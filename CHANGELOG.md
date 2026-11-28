@@ -3,6 +3,7 @@
 All notable changes to Reacher CM are documented here. Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach) with additional features, written with the help of AI coding tools; the entries from v0.9.1 down are Reach's own.
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
+- **Switch to open sessions from the sidebar** — Single-click or double-click a saved session, according to your setting, to switch to its first open tab in the current window.
 - **Preferences in the Sync portal** — View application preferences and edit account values from the portal. Each enrolled device reports which settings sync or stay local. In Settings → Sync, opt in to showing selected local values, such as notification position and terminal font size, on that device's portal page. Requires an updated Sync server.
 - **Set up sync from iOS and Android** — Start in the app, sign in through the browser, and compare a six-digit code on an existing trusted device to grant encrypted vault access. Organization vaults can join without a personal sync location. The approval QR is optional. Requires an updated Sync server.
 - **Vault locations and Turso migration on phones and tablets** — Settings → Sync shows the provider for each synced vault and puts provider configuration under **Change location**. iOS and Android can use the same verified move to Reacher CM Sync as desktop. When no vault still uses Turso, the saved setup can be removed. Organization vaults awaiting setup show a label and keep the vault ID in their details.
