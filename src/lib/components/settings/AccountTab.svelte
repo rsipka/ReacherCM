@@ -1,10 +1,12 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { faCircleCheck, faCircleXmark } from '@fortawesome/free-solid-svg-icons';
 	import VaultEnrollment from '#lib/components/account/VaultEnrollment.svelte';
 	import { onMount } from 'svelte';
 	import OrganizationVaults from './OrganizationVaults.svelte';
 	import SettingsCard from './SettingsCard.svelte';
 	import Button from '#lib/components/shared/Button.svelte';
+	import FaIcon from '#lib/components/shared/FaIcon.svelte';
 	import AccountSignIn from '#lib/components/account/AccountSignIn.svelte';
 	import Toggle from '#lib/components/shared/Toggle.svelte';
 	import { invoke } from '@tauri-apps/api/core';
@@ -44,6 +46,7 @@
 	let managedRemoval = $state(false);
 	let managedRemovalBusy = $state(false);
 	let action = $state<'load' | 'check' | 'sign-out' | null>('load');
+	let checkResult = $state('');
 	let error = $state('');
 	let message = $state('');
 
@@ -101,20 +104,22 @@
 	/** Signed in: clear what the sign-in form said before. */
 	function signedIn(requested: boolean): void {
 		setupVaults = requested;
+		checkResult = '';
 		error = '';
 		message = '';
 	}
 
 	async function check(): Promise<void> {
 		action = 'check';
+		checkResult = '';
 		error = '';
 		message = '';
 		try {
 			bindPreferenceAccount(await invoke<SyncAccount>('sync_account_check'));
-			message = 'sync_account.connected';
+			checkResult = 'sync_account.connected';
 		} catch (cause) {
-			error = syncAccountErrorKey(cause);
-			if (error === 'sync_account.error_revoked') {
+			checkResult = syncAccountErrorKey(cause);
+			if (checkResult === 'sync_account.error_revoked') {
 				bindPreferenceAccount(null);
 			}
 		} finally {
@@ -124,6 +129,7 @@
 
 	async function signOut(): Promise<void> {
 		action = 'sign-out';
+		checkResult = '';
 		error = '';
 		message = '';
 		try {
@@ -146,6 +152,18 @@
 		}
 	}
 </script>
+
+{#snippet connectionFeedback()}
+	<div role="status">
+		{#if checkResult}
+			{@const connected = checkResult === 'sync_account.connected'}
+			<span class="connection-result" class:connected title={t(checkResult)}>
+				<FaIcon icon={connected ? faCircleCheck : faCircleXmark} size={16} />
+				<span class="sr-only">{t(checkResult)}</span>
+			</span>
+		{/if}
+	</div>
+{/snippet}
 
 {#snippet accountFeedback()}
 	{#if message}<p class="feedback" role="status">{t(message)}</p>{/if}
@@ -171,9 +189,12 @@
 				<span class="setting-description server-address">{account.server}</span>
 			</div>
 			<div class="setting-control">
-				<Button variant="secondary" size="sm" disabled={action !== null} onclick={check}>
-					{t(action === 'check' ? 'sync_account.loading' : 'sync_account.check')}
-				</Button>
+				<div class="connection-check">
+					<Button variant="secondary" size="sm" disabled={action !== null} onclick={check}>
+						{t(action === 'check' ? 'sync_account.loading' : 'sync_account.check')}
+					</Button>
+					{@render connectionFeedback()}
+				</div>
 			</div>
 		</div>
 		<div class="setting-row">
@@ -282,6 +303,7 @@
 	<SettingsCard><p class="feedback" role="status">{t('sync_account.loading')}</p></SettingsCard>
 {:else}
 	<SettingsCard title={t(mobile ? 'sync_account.setup_title' : 'sync_account.sign_in')}>
+		{#if checkResult === 'sync_account.error_revoked'}{@render connectionFeedback()}{/if}
 		<AccountSignIn {mobile} bind:server bind:label initialError={error} initialMessage={message} onSignedIn={signedIn} />
 	</SettingsCard>
 	{@render vaults()}
@@ -291,6 +313,9 @@
 	.footer-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 	.footer-actions { padding: 8px 0; }
 	.server-address { overflow-wrap: anywhere; }
+	.connection-check { display: grid; justify-items: center; }
+	.connection-result { display: inline-flex; margin-block: 6px; color: var(--color-danger); }
+	.connection-result.connected { color: var(--color-success); }
 	.preference-group {
 		border-bottom: 1px solid var(--color-border);
 		padding-inline: 4px;
