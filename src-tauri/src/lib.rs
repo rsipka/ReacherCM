@@ -469,6 +469,13 @@ pub fn run() {
             vault_organization_grant,
             vault_organization_finish_rotation,
             sync_account_status,
+            ipc::sync_account_commands::vault_enrollment::sync_vault_enrollment_pending,
+            ipc::sync_account_commands::vault_enrollment::sync_vault_enrollment_start,
+            ipc::sync_account_commands::vault_enrollment::sync_vault_enrollment_claim,
+            ipc::sync_account_commands::vault_enrollment::sync_vault_enrollment_status,
+            ipc::sync_account_commands::vault_enrollment::sync_vault_enrollment_approve,
+            ipc::sync_account_commands::vault_enrollment::sync_vault_enrollment_finish,
+            ipc::sync_account_commands::vault_enrollment::sync_vault_enrollment_cancel,
             sync_account_sign_in,
             sync_account_cancel,
             sync_account_check,
@@ -903,6 +910,7 @@ pub fn run() {
             vault_save_settings,
             vault_get_turso_config,
             vault_set_turso_config,
+            vault_forget_turso_setup,
             // Turso Platform API
             turso_create_database,
             turso_create_database_token,
@@ -1118,6 +1126,7 @@ pub fn run() {
     #[cfg(not(desktop))]
     {
         builder = builder.invoke_handler(refuse_web_pages(tauri::generate_handler![
+            vault_enable_account_sync,
             vault_account_sync_enabled,
             vault_organizations,
             vault_organization_list,
@@ -1127,6 +1136,14 @@ pub fn run() {
             vault_organization_grant,
             vault_organization_finish_rotation,
             sync_account_status,
+            ipc::sync_account_commands::vault_enrollment::sync_vault_enrollment_pending,
+            ipc::sync_account_commands::vault_enrollment::sync_vault_enrollment_start,
+            ipc::sync_account_commands::vault_enrollment::sync_vault_enrollment_claim,
+            ipc::sync_account_commands::vault_enrollment::sync_vault_enrollment_status,
+            ipc::sync_account_commands::vault_enrollment::sync_vault_enrollment_approve,
+            ipc::sync_account_commands::vault_enrollment::sync_vault_enrollment_finish,
+            ipc::sync_account_commands::vault_enrollment::sync_vault_enrollment_cancel,
+            sync_account_mobile_sign_in,
             sync_account_pair_origin,
             sync_account_pair,
             sync_account_cancel,
@@ -1534,6 +1551,7 @@ pub fn run() {
             vault_save_settings,
             vault_get_turso_config,
             vault_set_turso_config,
+            vault_forget_turso_setup,
             // Turso Platform API
             turso_create_database,
             turso_create_database_token,

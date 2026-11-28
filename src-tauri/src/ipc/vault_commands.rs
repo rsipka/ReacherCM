@@ -1060,6 +1060,14 @@ pub async fn vault_save_settings(
     manager.save_settings(&settings).await.map_err(|e| e.to_string())
 }
 
+/// Clear the saved provisioning settings after all local vaults leave Turso.
+#[tauri::command]
+pub async fn vault_forget_turso_setup(state: State<'_, AppState>) -> Result<(), String> {
+    let _operation = crate::vault::manager::SYNC_OPERATIONS.write().await;
+    let manager = state.vault_manager.lock().await;
+    manager.forget_turso_setup().await.map_err(|e| e.to_string())
+}
+
 /// Get Turso config.
 #[tauri::command]
 #[tracing::instrument(skip(state))]
@@ -1340,7 +1348,6 @@ pub async fn vault_account_sync_enabled(state: State<'_, AppState>) -> Result<bo
 }
 
 /// Move the personal vault to the signed-in Reacher CM Sync account.
-#[cfg(desktop)]
 #[tauri::command]
 pub async fn vault_enable_account_sync(state: State<'_, AppState>) -> Result<String, String> {
     let account = crate::ipc::sync_account_commands::account_status()

@@ -213,7 +213,7 @@ export async function restoreLocalBeforeLink(): Promise<void> {
 	await refreshAfterIdentitySwitch();
 }
 
-async function refreshAfterIdentitySwitch(): Promise<void> {
+export async function refreshAfterIdentitySwitch(): Promise<void> {
 	forgetDevOpsProjects();
 	vaultState.activeVaultId = null;
 	vaultState.secrets.clear();

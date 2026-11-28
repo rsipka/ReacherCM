@@ -475,6 +475,31 @@ async fn an_organization_vault_rotates_without_losing_retained_offline_edits() {
         Err(VaultError::AccessDenied(_))
     ));
 
+    // A second installation can acquire this existing organization identity
+    // without a personal provider or requiring the owner to grant access again.
+    let transfer = recipient.export_account_device(&account).await.unwrap();
+    let mut phone = VaultManager::new(dir.path().join("phone"));
+    let local_uuid = phone.init_identity("phone-password").await.unwrap();
+    let local_settings = phone.get_vault_id_by_name(SETTINGS_VAULT).unwrap();
+    let (grants, personal_pending) = phone.import_account_device(&transfer, &account).await.unwrap();
+    assert!(!personal_pending);
+    assert_eq!(grants.len(), 1);
+    assert_eq!(grants[0].owner, owner_key);
+    assert!(phone.get_personal_sync_config().0.is_none());
+    let opened = phone
+        .open_organization_vault(&account, grants[0].organization, grants[0].vault, Some(&grants[0].owner))
+        .await
+        .unwrap();
+    assert_eq!(opened.name, "Team vault");
+    assert_eq!(
+        phone.read_secret(&info.id, &record).await.unwrap().expose_secret(),
+        secret.as_bytes()
+    );
+    phone.restore_local_vault_before_link().await.unwrap();
+    assert!(phone.unlock("phone-password").await.unwrap());
+    assert_eq!(phone.user_uuid.as_deref(), Some(local_uuid.as_str()));
+    assert_eq!(phone.get_vault_id_by_name(SETTINGS_VAULT), Some(local_settings));
+
     acl.lock().await.grants.get_mut("recipient").unwrap()["role"] = json!("editor");
     recipient
         .open_organization_vault(&account, org, id, None)

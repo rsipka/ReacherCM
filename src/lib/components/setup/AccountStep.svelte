@@ -1,5 +1,6 @@
 <script lang="ts">
 	import AccountSignIn from '#lib/components/account/AccountSignIn.svelte';
+	import VaultEnrollment from '#lib/components/account/VaultEnrollment.svelte';
 	import Button from '#lib/components/shared/Button.svelte';
 	import { isMobile } from '#lib/platform.js';
 	import { t } from '#lib/state/i18n.svelte.js';
@@ -13,6 +14,8 @@
 
 	let { onNext, onBack, busy = $bindable() }: Props = $props();
 	const mobile = isMobile();
+	let setupVaults = $state(false);
+	let linkBusy = $state(false);
 	let account = $derived(getSyncAccount());
 </script>
 
@@ -27,18 +30,19 @@
 			<span>{t('sync_account.signed_in_as')}</span>
 			<strong>{account.username}</strong>
 			<span>{account.server}</span>
+			{#if mobile}<VaultEnrollment autoStart={setupVaults} bind:busy={linkBusy} />{/if}
 		</div>
 	{:else}
 		<div class="sign-in">
-			<AccountSignIn {mobile} bind:busy />
+			<AccountSignIn {mobile} bind:busy onSignedIn={(requested) => (setupVaults = requested)} />
 		</div>
 	{/if}
 
 	<div class="step-actions">
-		<Button variant="ghost" size="md" disabled={busy && !account} onclick={onBack}>
+		<Button variant="ghost" size="md" disabled={(busy && !account) || linkBusy} onclick={onBack}>
 			{t('setup.back')}
 		</Button>
-		<Button variant={account ? 'primary' : 'ghost'} size="md" disabled={busy && !account} onclick={onNext}>
+		<Button variant={account ? 'primary' : 'ghost'} size="md" disabled={(busy && !account) || linkBusy} onclick={onNext}>
 			{t(account ? 'setup.next' : 'setup.skip')}
 		</Button>
 	</div>

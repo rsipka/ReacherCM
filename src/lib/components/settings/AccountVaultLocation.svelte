@@ -62,21 +62,18 @@
 				{t('sync_account.vault_enabled')}
 			{:else if busy}
 				{t('sync_account.vault_moving')}
-			{:else if mobile}
-				{t('sync_account.mobile_vault_link_help')}
 			{:else}
 				{t('sync_account.personal_vault_desc')}
 			{/if}
 		</span>
 	</div>
 	<div class="setting-control wrap-control">
-		{#if account && !vaultSync}
+		{#if account && !vaultSync && !busy}
+			<Button variant="secondary" size="sm" ariaExpanded={confirming} onclick={() => (confirming = !confirming)}>
+				{t('sync_account.vault_enable')}
+			</Button>
 			{#if mobile}
-				<Button variant="secondary" size="sm" onclick={onOpenVaultLinks}>{t('sync.join_device')}</Button>
-			{:else if !busy}
-				<Button variant="secondary" size="sm" ariaExpanded={confirming} onclick={() => (confirming = !confirming)}>
-					{t('sync_account.vault_enable')}
-				</Button>
+				<Button variant="ghost" size="sm" onclick={onOpenVaultLinks}>{t('sync_account.link_title')}</Button>
 			{/if}
 		{/if}
 	</div>

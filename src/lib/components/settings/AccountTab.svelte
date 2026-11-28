@@ -1,4 +1,6 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
+	import VaultEnrollment from '#lib/components/account/VaultEnrollment.svelte';
 	import { onMount } from 'svelte';
 	import OrganizationVaults from './OrganizationVaults.svelte';
 	import SettingsCard from './SettingsCard.svelte';
@@ -16,6 +18,9 @@
 		setShareLocalPreferenceValues, syncPreferences, type SyncAccount
 	} from '#lib/state/preference-sync.svelte.js';
 
+	let { vaults }: { vaults: Snippet } = $props();
+	let setupVaults = $state(false);
+	let linkedRevision = $state(0);
 	const mobile = isMobile();
 	const unavailableOnDevice = unavailablePreferenceKeys(mobile);
 	const groupLabels = {
@@ -94,7 +99,8 @@
 	}
 
 	/** Signed in: clear what the sign-in form said before. */
-	function signedIn(): void {
+	function signedIn(requested: boolean): void {
+		setupVaults = requested;
 		error = '';
 		message = '';
 	}
@@ -123,6 +129,7 @@
 		try {
 			const revoked = await invoke<boolean>('sync_account_sign_out');
 			bindPreferenceAccount(null);
+			setupVaults = false;
 			if (!revoked) message = 'sync_account.signed_out_locally';
 		} catch (cause) {
 			error = syncAccountErrorKey(cause);
@@ -187,6 +194,15 @@
 		</div>
 	</SettingsCard>
 
+	{#key account.deviceId}
+		<SettingsCard title={t('sync_account.device_approvals')}>
+			<VaultEnrollment autoStart={setupVaults} approvals onLinked={() => (linkedRevision += 1)} />
+		</SettingsCard>
+	{/key}
+	{@render vaults()}
+	{#key account.deviceId + '/' + linkedRevision}
+		<OrganizationVaults />
+	{/key}
 	<SettingsCard title={t('sync_account.preferences_title')}>
 		<div class="setting-row">
 			<div class="setting-info">
@@ -262,15 +278,13 @@
 		{/if}
 	</SettingsCard>
 
-	{#key account.server + '/' + account.username}
-		<OrganizationVaults />
-	{/key}
 {:else if action === 'load'}
 	<SettingsCard><p class="feedback" role="status">{t('sync_account.loading')}</p></SettingsCard>
 {:else}
-	<SettingsCard title={t(mobile ? 'sync_account.pair_start' : 'sync_account.sign_in')}>
+	<SettingsCard title={t(mobile ? 'sync_account.setup_title' : 'sync_account.sign_in')}>
 		<AccountSignIn {mobile} bind:server bind:label initialError={error} initialMessage={message} onSignedIn={signedIn} />
 	</SettingsCard>
+	{@render vaults()}
 {/if}
 
 <style>
