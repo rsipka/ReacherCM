@@ -32,6 +32,7 @@ type Result<T> = std::result::Result<T, &'static str>;
 const SERVER_ERROR: &str = "sync_account.error_server";
 const REVOKED: &str = "sync_account.error_revoked";
 const KEYCHAIN_ERROR: &str = "sync_account.error_keychain";
+const ACCOUNT_REQUEST_WAIT: Duration = Duration::from_secs(15);
 #[cfg(desktop)]
 const CALLBACK_ERROR: &str = "sync_account.error_callback";
 const CANCELED: &str = "sync_account.canceled";
@@ -929,7 +930,11 @@ async fn account_request(
     matches: impl Fn(&AccountView) -> bool,
     request: impl Fn(&Client, &Url) -> reqwest::RequestBuilder,
 ) -> Result<Response> {
-    let _action = ACTION.try_lock().map_err(|_| "sync_account.busy")?;
+    // Preference reporting, preference sync and vault sync can overlap. Let
+    // their requests take turns so refresh-token rotation stays serialized.
+    let _action = tokio::time::timeout(ACCOUNT_REQUEST_WAIT, ACTION.lock())
+        .await
+        .map_err(|_| "sync_account.busy")?;
     let mut stored = saved()?.filter(|stored| !stored.needs_sign_in).ok_or(REVOKED)?;
     if !matches(&stored.account) {
         return Err(REVOKED);
@@ -1034,6 +1039,59 @@ mod tls_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(desktop)]
+    #[tokio::test]
+    async fn organization_listing_waits_for_a_preference_report() {
+        use axum::routing::put;
+
+        let _account = VAULT_TEST_ACCOUNT.lock().await;
+        let entered = Arc::new(Notify::new());
+        let finish = Arc::new(Notify::new());
+        let router = Router::new()
+            .route(
+                "/api/v1/device/preferences",
+                put({
+                    let entered = entered.clone();
+                    let finish = finish.clone();
+                    move || async move {
+                        entered.notify_one();
+                        finish.notified().await;
+                        StatusCode::NO_CONTENT
+                    }
+                }),
+            )
+            .route("/api/v1/organizations", get(|| async { "[]" }));
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let service = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let account = seed_vault_test_account(&url, "member").await;
+        let report = tokio::spawn(sync_account_report_preferences(
+            account.device_id.clone(),
+            DevicePreferenceReport {
+                sync_enabled: false,
+                share_local_values: false,
+                modes: BTreeMap::new(),
+                local_values: BTreeMap::new(),
+            },
+        ));
+        tokio::time::timeout(Duration::from_secs(5), entered.notified())
+            .await
+            .unwrap();
+        let mut listing = std::pin::pin!(crate::vault::manager::VaultManager::organizations(&account));
+        tokio::select! {
+            biased;
+            _ = &mut listing => panic!("organization listing completed during report"),
+            _ = std::future::ready(()) => {}
+        }
+        finish.notify_one();
+        let organizations = listing.await;
+        let report_result = report.await;
+        clear_vault_test_account().await;
+        service.abort();
+        report_result.unwrap().unwrap();
+        assert!(organizations.unwrap().is_empty());
+    }
 
     #[cfg(desktop)]
     #[tokio::test]
