@@ -413,15 +413,15 @@ impl VaultManager {
             );
         }
 
-        // Keep the active manager intact until the staged identity opens and
-        // the initial sync succeeds. Its local vaults are never retargeted.
+        // Keep the active manager intact until the staged identity opens.
+        // Legacy links also wait for the initial sync before switching.
         let id = link.user_uuid.clone();
         let stored = self.write_link_identity(link).await?;
         let mut staged = Self::new(self.app_dir.clone());
         let opened = async {
             staged.open_with_secret_key(stored, secret).await?;
             staged.save_identity_current().await?;
-            if trusted_transfer {
+            if organization_only {
                 return Ok(None);
             }
             let vault = staged
@@ -432,6 +432,21 @@ impl VaultManager {
                 .sync_targets(Some(vault))?
                 .pop()
                 .ok_or(VaultError::Locked)?;
+            if trusted_transfer {
+                if previous.as_ref().and_then(|stored| stored.personal_sync_url.as_deref())
+                    .is_some_and(|config| !is_account_backend(Some(config)))
+                {
+                    // This account already has a verified copy of the vault.
+                    // Pull it in full and offer only this device’s pending
+                    // edits, including deletions. Old cached rows are not edits.
+                    let local = sync_engine::open_local(&target.local_path).await?;
+                    let tx = local.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+                    sync_local::reset(&tx).await?;
+                    sync_local::set_state(&tx, sync_engine::STATE_BACKEND, &target.backend.identity()).await?;
+                    tx.commit().await?;
+                }
+                return Ok(None);
+            }
             let report = sync_engine::sync(&target).await?;
             Ok::<_, VaultError>(Some((target, report)))
         }
