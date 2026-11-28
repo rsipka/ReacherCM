@@ -14,7 +14,7 @@ pub const LINK_PREFIX: &str = "reachercm-link1:";
 const ACCOUNT_LINK_PREFIX: &str = "reachercm-account-link1:";
 const LOCAL_VAULT_BEFORE_LINK: &str = "vault_identity.before-sync-link-local.json";
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct DeviceLink {
     user_uuid: String,
     salt: String,
@@ -33,6 +33,19 @@ struct DeviceLink {
     /// Only the vaults that sync: a local one has nothing to open elsewhere.
     #[serde(default)]
     user_vaults: Vec<StoredVaultRef>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct AccountDeviceTransfer {
+    identity: DeviceLink,
+    organizations: Vec<OrganizationDeviceTransfer>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct OrganizationDeviceTransfer {
+    pub(crate) organization: uuid::Uuid,
+    pub(crate) vault: uuid::Uuid,
+    pub(crate) owner: String,
 }
 
 /// Whether `text` is a link code rather than a plain backup key.
@@ -64,7 +77,138 @@ fn parse(code: &str) -> Result<DeviceLink, VaultError> {
         .map_err(|_| VaultError::SerializationError("The device link code is incomplete or damaged".into()))
 }
 
+fn validate_identity(link: &DeviceLink) -> Result<zeroize::Zeroizing<[u8; 32]>, VaultError> {
+    if uuid::Uuid::parse_str(&link.user_uuid).is_err() || link.user_uuid.len() != 36 {
+        return Err(VaultError::SerializationError(
+            "Invalid vault identity in device link".into(),
+        ));
+    }
+    let secret = zeroize::Zeroizing::new(
+        BASE64
+            .decode(&link.secret_key)
+            .map_err(|e| VaultError::SerializationError(e.to_string()))?,
+    );
+    if secret.len() != 32 {
+        return Err(VaultError::InvalidKeyLength {
+            expected: 32,
+            got: secret.len(),
+        });
+    }
+    let mut sk = zeroize::Zeroizing::new([0u8; 32]);
+    sk.copy_from_slice(&secret);
+    let public = PublicKey::from(&StaticSecret::from(*sk));
+    if BASE64.encode(public.as_bytes()) != link.public_key {
+        return Err(VaultError::SerializationError(
+            "The device link code is incomplete or damaged".into(),
+        ));
+    }
+    Ok(sk)
+}
+
 impl VaultManager {
+    pub(crate) async fn export_account_device(
+        &self,
+        account: &crate::ipc::sync_account_commands::AccountView,
+    ) -> Result<zeroize::Zeroizing<Vec<u8>>, VaultError> {
+        use crate::vault::sync_account_store::AccountTarget;
+        let identity = self.identity.as_ref().ok_or(VaultError::Locked)?;
+        let user_uuid = self.user_uuid.as_ref().ok_or(VaultError::Locked)?;
+        let data = tokio::fs::read(self.app_dir.join("vault_identity.json")).await?;
+        let stored: StoredIdentity = serde_json::from_slice(&data)?;
+        let personal = self.personal_sync_url.as_deref().zip(self.personal_sync_token.as_deref())
+            .and_then(|(config, username)| AccountTarget::parse(config, username).ok())
+            .filter(|target| target.organization.is_none() && target.matches_account(&account.server, &account.username));
+        let mut organizations = Vec::new();
+        for entry in &self.user_vaults {
+            let Some((config, username)) = entry.sync_url.as_deref().zip(entry.sync_token.as_deref()) else { continue };
+            let Ok(target) = AccountTarget::parse(config, username) else { continue };
+            let Some(organization) = target.organization else { continue };
+            if target.matches_account(&account.server, &account.username) {
+                if let Some(owner) = self.linked_organization_owner(&entry.id).await? {
+                    organizations.push(OrganizationDeviceTransfer { organization, vault: target.vault_id, owner });
+                }
+            }
+        }
+        if personal.is_none() && organizations.is_empty() {
+            return Err(VaultError::DeviceEnrollment("sync_account.link_no_vaults"));
+        }
+        if let Some(target) = &personal {
+            let id = target.vault_id.to_string();
+            if self.personal_vault_id().as_deref() != Some(id.as_str()) || self.sync_targets(Some(&id))?.is_empty() {
+                return Err(VaultError::Locked);
+            }
+        }
+        let mut transfer = AccountDeviceTransfer {
+            identity: DeviceLink {
+                user_uuid: user_uuid.clone(),
+                salt: stored.salt,
+                public_key: BASE64.encode(identity.public_key.as_bytes()),
+                secret_key: identity.with_secret(|secret| BASE64.encode(secret.as_bytes())),
+                encrypted_key: stored.encrypted_key,
+                nonce: stored.nonce,
+                personal_sync_url: personal.as_ref().map(AccountTarget::config),
+                personal_sync_token: personal.as_ref().map(|_| account.username.clone()),
+                internal_vault_ids: personal.as_ref().map(|target|
+                    [("__personal__".into(), target.vault_id.to_string())].into_iter().collect()
+                ).unwrap_or_default(),
+                user_vaults: Vec::new(),
+            },
+            organizations,
+        };
+        let encoded = serde_json::to_vec(&transfer);
+        zeroize::Zeroize::zeroize(&mut transfer.identity.secret_key);
+        Ok(zeroize::Zeroizing::new(encoded?))
+    }
+
+    pub(crate) async fn import_account_device(
+        &mut self,
+        data: &[u8],
+        account: &crate::ipc::sync_account_commands::AccountView,
+    ) -> Result<(Vec<OrganizationDeviceTransfer>, bool), VaultError> {
+        use crate::vault::sync_account_store::AccountTarget;
+        let transfer: AccountDeviceTransfer = serde_json::from_slice(data)?;
+        let mut link = transfer.identity;
+        let secret = validate_identity(&link);
+        zeroize::Zeroize::zeroize(&mut link.secret_key);
+        let secret = secret?;
+        let personal = match (&link.personal_sync_url, &link.personal_sync_token) {
+            (Some(config), Some(username)) => {
+                let target = AccountTarget::parse(config, username)?;
+                if target.organization.is_some() || !target.matches_account(&account.server, &account.username) {
+                    return Err(VaultError::DeviceEnrollment("sync_account.link_wrong_account"));
+                }
+                Some(target.vault_id.to_string())
+            }
+            (None, None) if link.internal_vault_ids.is_empty() && !transfer.organizations.is_empty() => None,
+            _ => return Err(VaultError::DeviceEnrollment("sync_account.link_wrong_account")),
+        };
+        if self.personal_sync_url.is_some() && self.personal_vault_id() != personal {
+            use subtle::ConstantTimeEq;
+            let same_identity = self.identity.as_ref().is_some_and(|identity| {
+                identity.uuid == link.user_uuid
+                    && identity.with_secret(|local| bool::from(local.as_bytes().ct_eq(&*secret)))
+            });
+            if personal.is_none() && same_identity {
+                return Ok((transfer.organizations, false));
+            }
+            return Err(VaultError::DeviceEnrollment("sync_account.link_existing_provider"));
+        }
+        if personal.is_some() && self.personal_sync_url.is_none() && !transfer.organizations.is_empty() {
+            // A personal server read can fail while organization vaults are healthy.
+            // Install the same identity for those vaults and leave personal available for retry.
+            if self.link_account_device(link.clone(), &secret, true).await.is_err() {
+                link.personal_sync_url = None;
+                link.personal_sync_token = None;
+                link.internal_vault_ids.clear();
+                self.link_account_device(link, &secret, true).await?;
+                return Ok((transfer.organizations, true));
+            }
+        } else {
+            self.link_account_device(link, &secret, true).await?;
+        }
+        Ok((transfer.organizations, false))
+    }
+
     /// A code that links another device to this identity and the vaults it
     /// syncs. It holds the identity's secret key and the sync tokens, so it
     /// is as sensitive as the backup key.
@@ -122,31 +266,11 @@ impl VaultManager {
     /// no longer opens.
     pub async fn link_device(&mut self, code: &str) -> Result<String, VaultError> {
         let account = is_account_link_code(code);
-        let link = parse(code)?;
-        if uuid::Uuid::parse_str(&link.user_uuid).is_err() || link.user_uuid.len() != 36 {
-            return Err(VaultError::SerializationError(
-                "Invalid vault identity in device link".into(),
-            ));
+        let mut link = parse(code)?;
+        for vault in &mut link.user_vaults {
+            vault.managed_grant = None;
         }
-        let secret = zeroize::Zeroizing::new(
-            BASE64
-                .decode(&link.secret_key)
-                .map_err(|e| VaultError::SerializationError(e.to_string()))?,
-        );
-        if secret.len() != 32 {
-            return Err(VaultError::InvalidKeyLength {
-                expected: 32,
-                got: secret.len(),
-            });
-        }
-        let mut sk = zeroize::Zeroizing::new([0u8; 32]);
-        sk.copy_from_slice(&secret);
-        let public = PublicKey::from(&StaticSecret::from(*sk));
-        if BASE64.encode(public.as_bytes()) != link.public_key {
-            return Err(VaultError::SerializationError(
-                "The device link code is incomplete or damaged".into(),
-            ));
-        }
+        let sk = validate_identity(&link)?;
         if let Some(url) = link.personal_sync_url.as_deref() {
             crate::vault::sync::check_sync_url(url)?;
         }
@@ -157,7 +281,7 @@ impl VaultManager {
             ));
         }
         if account {
-            return self.link_account_device(link, &sk).await;
+            return self.link_account_device(link, &sk, false).await;
         }
 
         if let Err(error) = store_key_in_keychain(&link.user_uuid, &sk[..]) {
@@ -217,18 +341,18 @@ impl VaultManager {
 
         Ok(StoredIdentity {
             personal_sync_token: link.personal_sync_token,
-            user_vaults: link.user_vaults.into_iter()
-                .map(|entry| StoredVaultRef { managed_grant: None, ..entry })
-                .collect(),
+            user_vaults: link.user_vaults,
             ..stored
         })
     }
 
     async fn link_account_device(
         &mut self,
-        link: DeviceLink,
+        mut link: DeviceLink,
         secret: &[u8; 32],
+        trusted_transfer: bool,
     ) -> Result<String, VaultError> {
+        let organization_only = trusted_transfer && link.personal_sync_url.is_none();
         let path = self.app_dir.join("vault_identity.json");
         let prior = match tokio::fs::read(&path).await {
             Ok(data) => Some(data),
@@ -257,11 +381,25 @@ impl VaultManager {
                 ));
             }
         }
-        self.prepare_account_link(&link, secret).await?;
+        if organization_only {
+            if !link.user_vaults.is_empty() {
+                return Err(VaultError::DeviceEnrollment("sync_account.link_wrong_account"));
+            }
+            if let Some(stored) = previous.as_ref().filter(|stored| stored.user_uuid == link.user_uuid) {
+                link.internal_vault_ids.clone_from(&stored.internal_vault_ids);
+            }
+        } else {
+            self.prepare_account_link(&link, secret).await?;
+        }
+        if trusted_transfer && self.user_uuid.as_ref() == Some(&link.user_uuid) && !self.is_locked() {
+            link.user_vaults.clone_from(&self.user_vaults);
+        }
         if let (Some(data), Some(identity)) = (&prior, &previous) {
-            if !is_account_backend(identity.personal_sync_url.as_deref()) {
-                private_fs::write_async(&self.app_dir.join(LOCAL_VAULT_BEFORE_LINK), data.clone())
-                    .await?;
+            let recovery = self.app_dir.join(LOCAL_VAULT_BEFORE_LINK);
+            if !is_account_backend(identity.personal_sync_url.as_deref())
+                && (!trusted_transfer || !recovery.is_file())
+            {
+                private_fs::write_async(&recovery, data.clone()).await?;
             }
             self.archive_account_link_identity(data).await?;
         }
@@ -283,6 +421,9 @@ impl VaultManager {
         let opened = async {
             staged.open_with_secret_key(stored, secret).await?;
             staged.save_identity_current().await?;
+            if trusted_transfer {
+                return Ok(None);
+            }
             let vault = staged
                 .internal_vault_ids
                 .get("__personal__")
@@ -292,13 +433,15 @@ impl VaultManager {
                 .pop()
                 .ok_or(VaultError::Locked)?;
             let report = sync_engine::sync(&target).await?;
-            Ok::<_, VaultError>((target, report))
+            Ok::<_, VaultError>(Some((target, report)))
         }
         .await;
         match opened {
-            Ok((target, report)) => {
+            Ok(receipt) => {
                 *self = staged;
-                sync_engine::report_applied(&target, report).await;
+                if let Some((target, report)) = receipt {
+                    sync_engine::report_applied(&target, report).await;
+                }
                 Ok(id)
             }
             Err(error) => {
@@ -322,8 +465,13 @@ impl VaultManager {
     }
 
     pub(crate) fn local_vault_recovery_available(&self) -> bool {
-        is_account_backend(self.personal_sync_url.as_deref())
-            && self.app_dir.join(LOCAL_VAULT_BEFORE_LINK).is_file()
+        let Some(current) = self.user_uuid.as_ref() else { return false };
+        let Ok(data) = std::fs::read(self.app_dir.join(LOCAL_VAULT_BEFORE_LINK)) else {
+            return false;
+        };
+        serde_json::from_slice::<StoredIdentity>(&data).is_ok_and(|previous| {
+            is_account_backend(self.personal_sync_url.as_deref()) || &previous.user_uuid != current
+        })
     }
 
     pub(crate) async fn restore_local_vault_before_link(&mut self) -> Result<(), VaultError> {

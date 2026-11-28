@@ -1596,7 +1596,10 @@ impl VaultManager {
                             if let Ok(db) = create_replica(&path, None).await {
                                 if let Ok(conn) = db.connect() {
                                     if let Ok(mut rows) =
-                                        conn.query("SELECT name FROM vault_header LIMIT 1", ()).await
+                                        conn.query(
+                                            "SELECT name FROM vault_header WHERE user_uuid = ? LIMIT 1",
+                                            [self.user_uuid.as_deref().ok_or(VaultError::IdentityNotInitialized)?],
+                                        ).await
                                     {
                                         if let Ok(Some(row)) = rows.next().await {
                                             let db_name: String = row.get(0).unwrap_or_default();
@@ -3291,6 +3294,29 @@ impl VaultManager {
         Ok(())
     }
 
+    pub(crate) async fn forget_turso_setup(&self) -> Result<(), VaultError> {
+        if self.is_locked() {
+            return Err(VaultError::Locked);
+        }
+        let urls = self.personal_sync_url.iter()
+            .chain(self.user_vaults.iter().filter_map(|vault| vault.sync_url.as_ref()))
+            .chain(self.vaults.values().filter_map(|vault| vault.sync_url.as_ref()));
+        for url in urls {
+            let scheme = url.trim().split_once(':').map(|(scheme, _)| scheme.to_ascii_lowercase());
+            if matches!(scheme.as_deref(), Some("libsql" | "https" | "http" | "wss" | "ws")) {
+                return Err(VaultError::TursoInUse);
+            }
+        }
+        let mut settings = self.get_settings().await?;
+        settings.turso_org = None;
+        settings.turso_api_token = None;
+        settings.turso_group = None;
+        settings.personal_db_url = None;
+        settings.personal_db_token = None;
+        settings.sync_enabled = false;
+        self.save_settings(&settings).await
+    }
+
     /// Get Turso config.
     pub async fn get_turso_config(&self) -> Result<(Option<String>, Option<String>), VaultError> {
         let settings = self.get_settings().await?;
@@ -4015,7 +4041,6 @@ mod device_link_tests;
 #[path = "manager_managed_access.rs"]
 mod managed_access;
 
-#[cfg(any(desktop, test))]
 #[path = "manager_account_sync.rs"]
 mod account_sync;
 

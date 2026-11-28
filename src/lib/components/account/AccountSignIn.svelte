@@ -15,13 +15,14 @@
 		label?: string;
 		initialError?: string;
 		initialMessage?: string;
-		onSignedIn?: () => void;
+		onSignedIn?: (setupVaults: boolean) => void;
 	}
 
 	let {
 		mobile, busy = $bindable(false), server = $bindable(''), label = $bindable(''),
 		initialError = '', initialMessage = '', onSignedIn
 	}: Props = $props();
+	let qrFallback = $state(false);
 	let pairingCode = $state('');
 	let pairingServer = $state('');
 	let verificationCode = $state('');
@@ -45,10 +46,12 @@
 		action = 'sign-in';
 		error = '';
 		try {
-			const signedIn = await invoke<SyncAccount>('sync_account_sign_in', { server, label });
+			const signedIn = await invoke<SyncAccount>(mobile ? 'sync_account_mobile_sign_in' : 'sync_account_sign_in', {
+				server, label: label.trim() || (mobile ? t('sync_account.mobile_device') : '')
+			});
 			server = signedIn.server;
+			onSignedIn?.(mobile);
 			bindPreferenceAccount(signedIn);
-			onSignedIn?.();
 		} catch (cause) {
 			error = syncAccountErrorKey(cause);
 		} finally {
@@ -92,7 +95,7 @@
 			const paired = await invoke<SyncAccount>('sync_account_pair', { code: pairingCode, label, verification });
 			server = paired.server;
 			bindPreferenceAccount(paired);
-			onSignedIn?.();
+			onSignedIn?.(false);
 		} catch (cause) {
 			error = syncAccountErrorKey(cause);
 		} finally {
@@ -113,7 +116,7 @@
 	{#if displayedError}<p class="description error" role="alert">{t(displayedError)}</p>{/if}
 {/snippet}
 
-{#if mobile}
+{#if mobile && qrFallback}
 	<form class="auth-form" onsubmit={pair}>
 		{#if pairingServer}
 			<div class="server-info">
@@ -137,6 +140,9 @@
 		{/if}
 		{@render accountFeedback()}
 		<div class="actions">
+			{#if !pairingServer && action === null}
+				<Button variant="ghost" onclick={() => { qrFallback = false; error = ''; }}>{t('sync_account.browser_continue')}</Button>
+			{/if}
 			{#if action === 'pair' || pairingServer}
 				<Button variant="ghost" onclick={() => {
 					if (action === 'pair') cancel();
@@ -153,13 +159,18 @@
 		<p class="description">{t('sync_account.sign_in_help')}</p>
 		<Input label={t('sync_account.server')} type="url" bind:value={server} placeholder="https://sync.example.com"
 			required disabled={action !== null} spellcheck={false} autocapitalize="off" />
-		<Input label={t('sync_account.device_name')} bind:value={label} maxlength={64} required disabled={action !== null} />
+		<Input label={t('sync_account.device_name')} bind:value={label} maxlength={64} required={!mobile} disabled={action !== null} />
 		{@render accountFeedback()}
 		<div class="actions">
 			{#if action === 'sign-in'}
 			<Button variant="ghost" onclick={cancel}>{t('common.cancel')}</Button>
 			{/if}
-			<Button type="submit" disabled={action !== null || !server.trim() || !label.trim()}>{t('sync_account.sign_in')}</Button>
+			{#if mobile && action === null}
+				<Button variant="ghost" onclick={() => { qrFallback = true; error = ''; }}>{t('sync_account.use_pairing_qr')}</Button>
+			{/if}
+			<Button type="submit" disabled={action !== null || !server.trim() || (!mobile && !label.trim())}>
+				{t(mobile ? 'sync_account.browser_continue' : 'sync_account.sign_in')}
+			</Button>
 		</div>
 	</form>
 {/if}
