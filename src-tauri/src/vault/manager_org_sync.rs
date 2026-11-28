@@ -33,7 +33,7 @@ impl SharedAccess {
 
 #[derive(Serialize)]
 pub struct SharedOrganizationVault {
-    id: Uuid,
+    pub(super) id: Uuid,
     role: String,
     name: Option<String>,
     rotation_required: bool,
@@ -428,6 +428,20 @@ impl VaultConnection {
 }
 
 impl VaultManager {
+    /// Carry the locally verified owner key to another installation of this identity.
+    pub(super) async fn linked_organization_owner(&self, id: &str) -> Result<Option<String>, VaultError> {
+        let Some(vault) = self.vaults.get(id).filter(|vault| vault.master_dek.is_some()
+            && vault.is_organization_vault() && !self.account_vault_suspended(id, vault)) else {
+            return Ok(None);
+        };
+        let (_, envelope) = vault.organization_access().await?;
+        match envelope {
+            Some(envelope) => Ok(Some(decode_envelope(&envelope)?.issuer)),
+            None if self.user_uuid.as_ref() == Some(&vault.header.user_uuid) => Ok(self.get_public_key()),
+            None => Ok(None),
+        }
+    }
+
     pub(crate) async fn organizations(
         account: &AccountView,
     ) -> Result<Vec<Organization>, VaultError> {

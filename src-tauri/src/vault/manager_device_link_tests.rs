@@ -132,6 +132,23 @@ async fn a_phone_can_join_and_sync_the_encrypted_account_vault() {
     let seed = source.sync_targets(Some(&vault)).unwrap().pop().unwrap();
     sync_engine::sync(&seed).await.unwrap();
 
+    let mut legacy_phone = VaultManager::new(dir.path().join("legacy-phone"));
+    legacy_phone.link_device(&source.export_device_link().await.unwrap()).await.unwrap();
+    let legacy = legacy_phone.sync_targets(Some(&vault)).unwrap().pop().unwrap();
+    sync_engine::sync(&legacy).await.unwrap();
+    let stale = legacy_phone.create_secret(
+        &vault, "Cached from the old provider", SecretCategory::Session,
+        SecretBox::new(Box::new(b"cached".to_vec())),
+    ).await.unwrap();
+    let local = sync_engine::open_local(&legacy.local_path).await.unwrap();
+    let change = sync_local::dirty(&local).await.unwrap().pop().unwrap();
+    assert_eq!(change.id, stale);
+    sync_local::clear_dirty(&local, &stale, change.changed_at).await.unwrap();
+    let pending = legacy_phone.create_secret(
+        &vault, "Queued phone edit", SecretCategory::Session,
+        SecretBox::new(Box::new(b"pending".to_vec())),
+    ).await.unwrap();
+
     let path = format!("/api/v1/vaults/{vault}");
     let bytes = Arc::new(Mutex::new(
         std::fs::read(folder.join(crate::vault::sync_store::FILE_NAME)).unwrap(),
@@ -191,8 +208,23 @@ async fn a_phone_can_join_and_sync_the_encrypted_account_vault() {
     let target =
         AccountTarget::from_account(&account, uuid::Uuid::parse_str(&vault).unwrap()).unwrap();
     source.personal_sync_url = Some(target.config());
-    source.personal_sync_token = Some(account.username);
+    source.personal_sync_token = Some(account.username.clone());
     source.save_identity_current().await.unwrap();
+    let transfer = source.export_account_device(&account).await.unwrap();
+    let (_, personal_pending) = legacy_phone.import_account_device(&transfer, &account).await.unwrap();
+    assert!(!personal_pending);
+    let moved = legacy_phone.sync_targets(Some(&vault)).unwrap().pop().unwrap();
+    let changes = sync_local::dirty(&local).await.unwrap();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].id, pending);
+    assert_eq!(
+        sync_local::state(&local, sync_engine::STATE_BACKEND).await.unwrap().as_deref(),
+        Some(moved.backend.identity().as_str())
+    );
+    sync_engine::sync(&moved).await.unwrap();
+    assert!(legacy_phone.read_secret(&vault, &stale).await.is_err());
+    assert_eq!(legacy_phone.read_secret(&vault, &pending).await.unwrap().expose_secret(), b"pending");
+
     let code = source.export_device_link().await.unwrap();
     assert!(device_link::is_account_link_code(&code));
     assert!(

@@ -218,10 +218,11 @@
 					<li>
 						<div class="vault-row">
 							<div class="setting-info">
-								{#if vault.name}
-									<span class="setting-label">{vault.name}</span>
-								{:else}
-									<code class="setting-description">{vault.id}</code>
+								<span class="setting-label">{vault.name ?? t('organization.shared_vault')}</span>
+								{#if !vault.name}
+									<details><summary class="setting-description">{t('organization.vault_id')}</summary>
+										<code class="setting-description vault-id">{vault.id}</code>
+									</details>
 								{/if}
 								<span class="setting-description">{t('organization.role_' + vault.role)}</span>
 							</div>
@@ -340,6 +341,7 @@
 </SettingsCard>
 
 <style>
+	.vault-id { overflow-wrap: anywhere; }
 	.actions, .toolbar { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
 	.actions { align-items: center; }
 	.toolbar { align-items: end; gap: 8px 14px; padding: 12px 0; }

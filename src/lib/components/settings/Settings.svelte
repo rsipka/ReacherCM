@@ -51,6 +51,7 @@
 	let query = $state('');
 	let searchEl = $state<HTMLInputElement | null>(null);
 	let contentEl = $state<HTMLElement | null>(null);
+	let syncRevision = $state(0);
 
 	let page = $derived(PAGES.find((p) => p.id === pageId) ?? PAGES[0]);
 	let results = $derived(searchSettings(query, t, (id) => pageName(id), mobile));
@@ -277,12 +278,26 @@
 	{:else if id === 'pwmanagers'}
 		<PasswordManagersTab />
 	{:else if id === 'sync'}
-		<AccountTab />
-		<SettingsCard title={t('sync.backend_title')}>
-			<SyncBackendSection onOpenVaultLinks={() => void goTo('sync.join_device')} />
-		</SettingsCard>
-		<SettingsCard title={t('sync.this_device')}><DeviceLinkSection /></SettingsCard>
-		<SettingsCard title={t('sync.status_title')}><SyncStatusSection /></SettingsCard>
+		<AccountTab>
+			{#snippet vaults()}
+				<SettingsCard title={t('sync.vaults_title')}>
+					<SyncStatusSection revision={syncRevision} />
+					<details>
+						<summary class="setting-label">{t('sync.change_location')}</summary>
+						<div class="setting-row">
+							<span class="setting-label">{t('sync.backend_title')}</span>
+						</div>
+						<SyncBackendSection onOpenVaultLinks={() => void goTo('sync_account.device_approvals')}
+							onChanged={() => (syncRevision += 1)} />
+					</details>
+				</SettingsCard>
+			{/snippet}
+		</AccountTab>
+		<Advanced>
+			<SettingsCard title={t('sync.this_device')}>
+				<DeviceLinkSection onJoined={() => (syncRevision += 1)} />
+			</SettingsCard>
+		</Advanced>
 	{:else if id === 'backup'}
 		<SettingsCard title={t('settings.backup')}><BackupTab /></SettingsCard>
 		<SettingsCard title={t('sync.backup_key_title')}><BackupKeySection /></SettingsCard>

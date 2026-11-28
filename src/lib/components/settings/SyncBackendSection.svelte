@@ -11,7 +11,12 @@
 
 	/** Sync location: where the personal vault syncs. One choice in the
 	 *  dropdown, and only that choice's settings under it. */
-	let { onOpenVaultLinks }: { onOpenVaultLinks: () => void } = $props();
+	let { onOpenVaultLinks, onChanged }: { onOpenVaultLinks: () => void; onChanged: () => void } = $props();
+
+	function locationChanged() {
+		void loadActive();
+		onChanged();
+	}
 
 	type Kind = 'account' | 'folder' | 'smb' | 'sftp' | 'git' | 's3' | 'turso';
 
@@ -268,6 +273,7 @@
 		try {
 			await setPersonalSync(loc.url, loc.token);
 			active = loc.url;
+			onChanged();
 			addToast(t('sync.backend_switched_toast'), 'success');
 		} catch (e) {
 			addToast(e instanceof Error ? e.message : String(e), 'error');
@@ -318,10 +324,10 @@
 	</div>
 
 	{#if kind === 'account'}
-		<AccountVaultLocation {onOpenVaultLinks} onChanged={() => void loadActive()} />
+		<AccountVaultLocation {onOpenVaultLinks} onChanged={locationChanged} />
 		{#if activeKind === 'account'}<VaultRestore />{/if}
 	{:else if kind === 'turso'}
-		<TursoSync personalOnTurso={activeKind === 'turso'} onChanged={() => void loadActive()} />
+		<TursoSync personalOnTurso={activeKind === 'turso'} onChanged={locationChanged} />
 	{:else if kind === 'folder'}
 		<div class="form-field">
 			<Input

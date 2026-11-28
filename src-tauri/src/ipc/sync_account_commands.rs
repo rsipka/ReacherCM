@@ -16,7 +16,7 @@ use axum::{
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use reqwest::{Client, Response, StatusCode};
 use serde::{Deserialize, Serialize};
-#[cfg(desktop)]
+#[cfg(any(desktop, mobile))]
 use sha2::{Digest, Sha256};
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::{Mutex, Notify};
@@ -48,7 +48,7 @@ struct CachedAccess {
     valid_until: Instant,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountView {
     pub(crate) server: String,
@@ -428,6 +428,71 @@ pub async fn sync_account_sign_in(server: String, label: String) -> Result<Accou
     )
     .await?;
     install_account(&http, &server, value).await
+}
+
+/// App-initiated mobile sign-in. The portal approves the request in the
+/// system browser and the phone resumes polling when brought to the foreground.
+#[cfg(mobile)]
+#[tauri::command]
+pub async fn sync_account_mobile_sign_in(
+    app: tauri::AppHandle,
+    server: String,
+    label: String,
+) -> Result<AccountView> {
+    let _action = ACTION.try_lock().map_err(|_| "sync_account.busy")?;
+    if account_status()?.is_some() {
+        return Err("sync_account.error_existing");
+    }
+    let server = origin(&server)?;
+    let http = http(&server)?;
+    let label = label.trim();
+    if label.is_empty() || label.chars().count() > 64 || label.chars().any(char::is_control) {
+        return Err("sync_account.error_label");
+    }
+    let platform = if cfg!(target_os = "ios") { "iOS" } else { "Android" };
+    let state = random_token();
+    let verifier = Zeroizing::new(random_token());
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    let mut authorization = endpoint(&server, "/oauth/authorize");
+    authorization.query_pairs_mut().extend_pairs([
+        ("client_id", "reachercm-mobile"),
+        ("response_type", "code"),
+        ("redirect_uri", "urn:reachercm:mobile"),
+        ("state", state.as_str()),
+        ("code_challenge", challenge.as_str()),
+        ("code_challenge_method", "S256"),
+        ("device_name", label),
+        ("platform", platform),
+    ]);
+    let cancel = CANCEL.notified();
+    tokio::pin!(cancel);
+    cancel.as_mut().enable();
+    app.opener()
+        .open_url(authorization.as_str(), None::<&str>)
+        .map_err(|_| "sync_account.error_browser")?;
+
+    let fields = [("state", state.as_str()), ("code_verifier", verifier.as_str())];
+    let started = Instant::now();
+    loop {
+        tokio::select! {
+            _ = &mut cancel => return Err(CANCELED),
+            _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+        }
+        if started.elapsed() >= Duration::from_secs(600) {
+            return Err("sync_account.error_expired");
+        }
+        let response = tokio::select! {
+            _ = &mut cancel => return Err(CANCELED),
+            response = post_form(&http, &server, "/oauth/mobile/redeem", &fields) => response?,
+        };
+        match response.status() {
+            StatusCode::ACCEPTED => continue,
+            StatusCode::OK => return install_account(&http, &server, parse_tokens(response).await?).await,
+            StatusCode::FORBIDDEN => return Err(CANCELED),
+            StatusCode::NOT_FOUND => return Err("sync_account.mobile_browser_upgrade"),
+            _ => return Err(SERVER_ERROR),
+        }
+    }
 }
 
 async fn install_account(http: &Client, server: &Url, value: Tokens) -> Result<AccountView> {
@@ -1114,3 +1179,6 @@ mod tests {
         );
     }
 }
+
+#[path = "sync_vault_enrollment.rs"]
+pub mod vault_enrollment;

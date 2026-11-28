@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { invoke } from '@tauri-apps/api/core';
 	import { listen } from '@tauri-apps/api/event';
 	import Button from '#lib/components/shared/Button.svelte';
 	import Input from '#lib/components/shared/Input.svelte';
@@ -30,6 +31,7 @@
 	let personalDbUrl = $state('');
 	let personalDbToken = $state('');
 	let savedCredentials = $state(false);
+	let confirmingRemoval = $state(false);
 	let error = $state('');
 	let statuses = $state<SyncStatus[]>([]);
 
@@ -164,6 +166,22 @@
 		saving = false;
 	}
 
+	async function forgetTursoSetup() {
+		saving = true;
+		error = '';
+		try {
+			await invoke('vault_forget_turso_setup');
+			updateSetting('pendingTursoOrg', '');
+			updateSetting('pendingTursoApiToken', '');
+			await loadSettings();
+			confirmingRemoval = false;
+		} catch (e) {
+			error = e instanceof Error ? e.message : String(e);
+		} finally {
+			saving = false;
+		}
+	}
+
 	function copyToClipboard(text: string) {
 		navigator.clipboard.writeText(text);
 		addToast(t('sync.copied_toast'), 'success');
@@ -230,14 +248,25 @@
 	</div>
 
 	{#if error}
-		<div class="form-error">{error}</div>
+		<div class="form-error" role="alert">{t(error)}</div>
 	{/if}
 
 	<div class="action-row">
 		<Button variant="primary" size="sm" onclick={handleSave} disabled={saving}>
 			{saving ? t('sync.setting_up') : personalOnTurso ? t('sync.save_setup') : t('sync.turso_use')}
 		</Button>
+		{#if !inUse && (savedCredentials || personalDbUrl || tursoOrg || tursoApiToken)}
+			<Button variant="ghost" size="sm" disabled={saving} ariaExpanded={confirmingRemoval}
+				onclick={() => (confirmingRemoval = !confirmingRemoval)}>{t('sync.forget_turso_setup')}</Button>
+		{/if}
 	</div>
+	{#if confirmingRemoval && !inUse}
+		<p class="section-desc">{t('sync.forget_turso_confirm')}</p>
+		<div class="action-row">
+			<Button variant="ghost" size="sm" disabled={saving} onclick={() => (confirmingRemoval = false)}>{t('common.cancel')}</Button>
+			<Button variant="secondary" size="sm" disabled={saving} onclick={forgetTursoSetup}>{t('common.confirm')}</Button>
+		</div>
+	{/if}
 
 	<!-- Shared vaults on Turso -->
 	<div class="section turso-part" class:in-use={sharedOnTurso.length > 0}>

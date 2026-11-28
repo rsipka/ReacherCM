@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
+	import { invoke } from '@tauri-apps/api/core';
+	import { addToast } from '#lib/state/toasts.svelte.js';
 	import { listen } from '@tauri-apps/api/event';
 	import ContextMenuBackdrop from '#lib/components/shared/ContextMenuBackdrop.svelte';
 	import { syncStatus, type SyncStatus } from '#lib/ipc/vault.js';
@@ -69,6 +71,39 @@
 			if (request === revision && !vaultState.locked) unavailable = true;
 		}
 	}
+
+	$effect(() => {
+		if (!account || vaultState.locked) return;
+		const seen = new Set<string>();
+		let stopped = false;
+		let checking = false;
+		async function checkApprovals(): Promise<void> {
+			if (document.hidden || checking) return;
+			checking = true;
+			try {
+				const pending = await invoke<{ id: string; label: string }[]>('sync_vault_enrollment_pending');
+				if (stopped) return;
+				for (const item of pending) {
+					if (seen.has(item.id)) continue;
+					seen.add(item.id);
+					addToast(t('sync_account.link_request', { device: item.label }), 'info', 15_000, {
+						label: t('sync_account.link_view_code'),
+						run: () => openSettings('sync_account.device_approvals')
+					});
+				}
+			} catch {
+				// Account sync can be offline or busy with another request.
+			} finally {
+				checking = false;
+			}
+		}
+		void checkApprovals();
+		const timer = setInterval(checkApprovals, 5000);
+		return () => {
+			stopped = true;
+			clearInterval(timer);
+		};
+	});
 
 	onMount(() => {
 		const unlisten = listen('vault-sync-status', () => void refresh()).catch(() => undefined);

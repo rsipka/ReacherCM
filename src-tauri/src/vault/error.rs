@@ -56,6 +56,12 @@ pub enum VaultError {
     #[error("Sync error: {0}")]
     SyncError(String),
 
+    #[error("{0}")]
+    DeviceEnrollment(&'static str),
+
+    #[error("sync.turso_still_in_use")]
+    TursoInUse,
+
     #[error("organization.verify_owner_required")]
     OrganizationOwnerVerificationRequired,
 

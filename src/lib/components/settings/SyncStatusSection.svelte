@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { vaultState } from '#lib/state/vault.svelte.js';
 	import { listen } from '@tauri-apps/api/event';
 	import VaultRestore from './VaultRestore.svelte';
 	import Button from '#lib/components/shared/Button.svelte';
@@ -13,20 +14,36 @@
 	import { addToast } from '#lib/state/toasts.svelte.js';
 	import { t } from '#lib/state/i18n.svelte.js';
 
-	let statuses = $state<SyncStatus[]>([]);
+	let { revision = 0 }: { revision?: number } = $props();
+	let statuses = $state<SyncStatus[] | null>(null);
+	let loading = $state(true);
+	let request = 0;
+	const providerLabels: Record<string, string> = {
+		account: 'sync.kind_account', folder: 'sync.folder_path', smb: 'sync.kind_smb',
+		sftp: 'sync.kind_sftp', git: 'sync.kind_git', s3: 'sync.provider_s3', turso: 'sync.kind_turso'
+	};
+
+	$effect(() => {
+		void revision;
+		void vaultState.vaultList;
+		if (!vaultState.locked) void refresh();
+	});
 	let busy = $state<string | null>(null);
 	let confirmUpgrade = $state<string | null>(null);
 
 	async function refresh() {
+		const current = ++request;
 		try {
-			statuses = await syncStatus();
+			const next = await syncStatus();
+			if (current === request) statuses = next;
 		} catch {
-			statuses = [];
+			if (current === request) statuses = null;
+		} finally {
+			if (current === request) loading = false;
 		}
 	}
 
 	onMount(() => {
-		void refresh();
 		const unlisten = listen('vault-sync-status', () => void refresh());
 		return () => void unlisten.then((u) => u());
 	});
@@ -51,17 +68,25 @@
 </script>
 
 <div class="section status">
-	<p class="section-desc">{t('sync.status_desc')}</p>
-
-	{#if statuses.length === 0}
-		<p class="section-desc">{t('sync.status_none')}</p>
+	{#if vaultState.locked}
+		<p class="section-desc">{t('vault.locked_toast')}</p>
+	{:else if statuses === null}
+		<p class="section-desc">{t(loading ? 'common.loading' : 'sync.status_unavailable')}</p>
+	{:else if !statuses.some((status) => status.name === '__personal__')}
+		<div class="setting-row">
+			<div class="setting-info">
+				<span class="setting-label">{t('sync.personal_vault')}</span>
+				<span class="setting-description">{t('sync.personal_local')}</span>
+			</div>
+		</div>
 	{/if}
 
-	{#each statuses as s (s.vaultId)}
+	{#each (vaultState.locked ? [] : (statuses ?? [])) as s (s.vaultId)}
 		<div class="vault-status">
 			<div class="setting-row">
 				<div class="setting-info">
 					<span class="setting-label">{label(s)}</span>
+					<span class="setting-description">{t(providerLabels[s.backend] ?? s.backend)}</span>
 					<span class="setting-description">
 						{s.lastSync
 							? t('sync.last_synced', { time: new Date(s.lastSync).toLocaleString() })
