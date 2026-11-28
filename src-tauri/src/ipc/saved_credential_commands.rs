@@ -225,7 +225,8 @@ fn wanted(s: &SessionConfig, vault: Option<&str>, folders: &[Folder]) -> Option<
 /// A session or folder that asks for each person's own login gets the one
 /// the reading person chose (`choices`): one of their own credentials, or
 /// the session's user name with their default key. None chosen yet: the
-/// session's own stored login stays, and the use says it is missing.
+/// session's own stored login stays, and the use says it is missing. A
+/// jump host can ask the same; its choice is filed under [`hop_target`].
 pub(crate) fn fill(s: &mut SessionConfig, vault: Option<&str>, folders: &[Folder], creds: &[SavedCredential], choices: &Choices) -> Replaced {
     let find = |id: &str| creds.iter().find(|c| c.id == id && c.vault_id.as_deref() == vault);
     let mut replaced = Replaced::default();
@@ -233,7 +234,7 @@ pub(crate) fn fill(s: &mut SessionConfig, vault: Option<&str>, folders: &[Folder
     if let Some((id, folder_id)) = wanted(s, vault, folders) {
         if id == PERSONAL_LOGIN {
             let target = folder_id.clone().unwrap_or_else(|| s.id.clone());
-            let chosen = choices.get(&target).and_then(|c| personal_login(s, c, creds));
+            let chosen = choices.get(&target).and_then(|c| personal_login(&s.username, s.domain.as_deref(), c, creds, "", &s.credential_ref_approvals));
             let missing = chosen.is_none();
             let own_username = Some(s.username.clone());
             let name = match chosen {
@@ -259,10 +260,29 @@ pub(crate) fn fill(s: &mut SessionConfig, vault: Option<&str>, folders: &[Folder
     let kept = &s.credential_ref_approvals;
     for (i, j) in s.jump_chain.iter_mut().flatten().enumerate() {
         j.credential = None;
-        let Some(id) = j.credential_id.clone().filter(|id| !id.is_empty() && id != OWN_LOGIN && id != PERSONAL_LOGIN) else {
+        let Some(id) = j.credential_id.clone().filter(|id| !id.is_empty() && id != OWN_LOGIN) else {
             replaced.hops.push(None);
             continue;
         };
+        if id == PERSONAL_LOGIN {
+            let target = hop_target(j);
+            let own_username = Some(j.username.clone());
+            let chosen = choices.get(&target).and_then(|c| personal_login(&j.username, None, c, creds, &format!("jump:{i}:"), kept));
+            let missing = chosen.is_none();
+            let name = match chosen {
+                Some((name, l)) => {
+                    replaced.hops.push(Some(OwnLogin::of_hop(j)));
+                    l.put_into_hop(j);
+                    name
+                }
+                None => {
+                    replaced.hops.push(None);
+                    String::new()
+                }
+            };
+            j.credential = Some(CredentialUse { id, name, folder_id: None, missing, personal_target: Some(target), own_username });
+            continue;
+        }
         match find(&id) {
             Some(c) => {
                 replaced.hops.push(Some(OwnLogin::of_hop(j)));
@@ -280,16 +300,32 @@ pub(crate) fn fill(s: &mut SessionConfig, vault: Option<&str>, folders: &[Folder
     replaced
 }
 
-/// The login a person's choice `chosen` gives session `s`, and its name:
-/// one of their own credentials (vault None), or [`DEFAULT_KEY`] with the
-/// session's user name. None when the credential is gone.
-fn personal_login(s: &SessionConfig, chosen: &str, creds: &[SavedCredential]) -> Option<(String, OwnLogin)> {
+/// The target a person's own login for jump host `j` is filed under: the
+/// host and port, so one choice covers that jump host in every session that
+/// goes through it (a jump host has no id of its own).
+pub(crate) fn hop_target(j: &JumpHostConfig) -> String {
+    format!("jump:{}:{}", j.host.trim().to_lowercase(), j.port)
+}
+
+/// The login a person's choice `chosen` gives a session or jump host whose
+/// own user name is `username`, and its name: one of their own credentials
+/// (vault None), or [`DEFAULT_KEY`] with that user name. A password manager
+/// entry gets the approvals kept under `slot`. None when the credential is
+/// gone.
+fn personal_login(
+    username: &str,
+    domain: Option<&str>,
+    chosen: &str,
+    creds: &[SavedCredential],
+    slot: &str,
+    kept: &std::collections::BTreeMap<String, Vec<String>>,
+) -> Option<(String, OwnLogin)> {
     if chosen == DEFAULT_KEY {
         let auth_method = AuthMethod::Key { path: None, passphrase: None, key_content: None, key_id: Some(DEFAULT_KEY.into()), passphrase_ref: None };
-        return Some((String::new(), OwnLogin { username: s.username.clone(), domain: s.domain.clone(), auth_method }));
+        return Some((String::new(), OwnLogin { username: username.to_string(), domain: domain.map(String::from), auth_method }));
     }
     let c = creds.iter().find(|c| c.id == chosen && c.vault_id.is_none())?;
-    Some((c.name.clone(), login_of(c, "", &s.credential_ref_approvals)))
+    Some((c.name.clone(), login_of(c, slot, kept)))
 }
 
 /// Fill in a session being saved, and work out which of its logins to
@@ -837,9 +873,6 @@ pub(crate) fn check_link(creds: &[SavedCredential], credential_id: Option<&str>,
 pub(crate) fn check_links(creds: &[SavedCredential], s: &SessionConfig, vault: Option<&str>) -> Result<(), String> {
     check_link(creds, s.credential_id.as_deref(), vault)?;
     for j in s.jump_chain.iter().flatten() {
-        if j.credential_id.as_deref() == Some(PERSONAL_LOGIN) {
-            return Err("A jump host cannot ask for each person's own login yet; link a credential or use its own login".to_string());
-        }
         check_link(creds, j.credential_id.as_deref(), vault)?;
     }
     Ok(())
@@ -1172,12 +1205,57 @@ mod tests {
     }
 
     #[test]
-    fn a_jump_host_cannot_ask_for_each_persons_own_yet() {
+    fn a_jump_host_can_ask_for_each_persons_own() {
         let mut s = session(None, None, Some("team"));
         with_hop(&mut s, Some(PERSONAL_LOGIN));
-        assert!(check_links(&[], &s, Some("team")).is_err());
-        let s = session(None, Some(PERSONAL_LOGIN), Some("team"));
         assert!(check_links(&[], &s, Some("team")).is_ok());
+        let creds = [cred("mine", "me", None)];
+        // Not chosen yet: the hop's own login stays, and it says so.
+        let mut unchosen = s.clone();
+        assert!(fill(&mut unchosen, Some("team"), &[], &creds, &Choices::new()).hops[0].is_none());
+        assert_eq!(hop(&unchosen).username, "hop-own");
+        let used = hop(&unchosen).credential.clone().unwrap();
+        assert!(used.missing);
+        assert_eq!(used.personal_target.as_deref(), Some("jump:bastion:22"));
+        assert_eq!(used.own_username.as_deref(), Some("hop-own"));
+        // Chosen: one of my credentials, filed under the host, not the session.
+        let mut mine = s.clone();
+        let replaced = fill(&mut mine, Some("team"), &[], &creds, &choices(&[("jump:bastion:22", "mine")]));
+        assert_eq!(replaced.hops[0].as_ref().unwrap().username, "hop-own");
+        assert_eq!(hop(&mine).username, "me");
+        assert_eq!(mine.username, "own", "the session's own login is untouched");
+        // My default key, as the hop's user name.
+        let mut key = s.clone();
+        fill(&mut key, Some("team"), &[], &creds, &choices(&[("jump:bastion:22", DEFAULT_KEY)]));
+        assert_eq!(hop(&key).username, "hop-own");
+        assert!(matches!(&hop(&key).auth_method, AuthMethod::Key { key_id: Some(k), .. } if k == DEFAULT_KEY));
+    }
+
+    #[test]
+    fn saving_never_stores_someones_own_hop_login_in_the_shared_session() {
+        let creds = [cred("mine", "me", None)];
+        let ch = choices(&[("jump:bastion:22", "mine")]);
+        let mut stored = session(None, None, Some("team"));
+        with_hop(&mut stored, Some(PERSONAL_LOGIN));
+        stored.jump_chain.as_mut().unwrap()[0].auth_method = AuthMethod::Agent;
+        let own = SessionLogins::all(&stored);
+        let mut read = stored.clone();
+        let replaced = fill(&mut read, Some("team"), &[], &creds, &ch);
+        let filled = SessionLogins::all(&read).only(&replaced);
+        for sent in [read.clone(), {
+            let mut e = read.clone();
+            let j = &mut e.jump_chain.as_mut().unwrap()[0];
+            j.username = "hop-own".into();
+            j.auth_method = AuthMethod::Agent;
+            e
+        }] {
+            let mut sent = sent;
+            let keep = fill_for_save(&mut sent, Some("team"), &[], &creds, &ch, Some((&own, &filled)));
+            let mut out = sent.clone();
+            keep.put_into(&mut out);
+            assert_eq!(hop(&out).username, "hop-own");
+            assert!(matches!(hop(&out).auth_method, AuthMethod::Agent));
+        }
     }
 
     fn entry(id: &str) -> crate::pwmanager::SecretRef {
