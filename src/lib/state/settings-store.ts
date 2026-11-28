@@ -296,7 +296,7 @@ export const defaults: Settings = {
 	mobileBarShow: 'auto',
 	doubleClickToOpen: false,
 	showUnsupportedSessions: true,
-	closeTabOnExit: false,
+	closeTabOnExit: true,
 	reopenFloatWindows: false,
 	serverMonitoring: true,
 	checkAddresses: true,

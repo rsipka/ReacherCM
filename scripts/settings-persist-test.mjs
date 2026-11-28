@@ -42,7 +42,7 @@ const CHANGED = {
 	mobileBarShow: 'never',
 	doubleClickToOpen: true,
 	showUnsupportedSessions: false,
-	closeTabOnExit: true,
+	closeTabOnExit: false,
 	reopenFloatWindows: true,
 	serverMonitoring: false,
 	checkAddresses: false,
@@ -143,6 +143,7 @@ for (const key of Object.keys(defaults)) {
 section('an update from an older version');
 const old = readStoredSettings({ theme: 'light', fontSize: 16 });
 check('saved values kept', old.theme === 'light' && old.fontSize === 16);
+check('close tab on exit defaults to on when missing', old.closeTabOnExit === true);
 check('missing ones are defaults', old.terminalCursorStyle === defaults.terminalCursorStyle && old.historyMode === 'off');
 check('an older install counts as set up', old.setupComplete === true);
 check('an older install keeps Ansible and OpenTofu', same(old.devopsTools, ['ansible', 'tofu']));
