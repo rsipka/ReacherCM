@@ -4,6 +4,7 @@ import { isMobile } from '#lib/platform.js';
 import { clearLogFolderWarning, logFolderExists, warnAboutLogFolder } from '#lib/state/log-folder.svelte.js';
 import { getSettings, onPortableSettingChanged, applyPortableSettings } from '#lib/state/settings.svelte.js';
 import { encodePreferences, unavailablePreferenceKeys } from '#lib/sync/preference-catalog.js';
+import { devicePreferenceReport } from '#lib/sync/device-preferences.js';
 import { defaults } from '#lib/state/settings-store.js';
 import {
 	incomingPreferences, portablePreferences, readPreferenceJournal, reconcilePreferences, setPreferenceIncluded, supportedPreferenceKeys,
@@ -19,11 +20,14 @@ export interface SyncAccount {
 interface Journal extends PreferenceJournal {
 	scope: string;
 	enabled: boolean;
+	shareLocalValues: boolean;
 }
 
 const STORAGE_KEY = 'reachercm-preference-sync';
 const POLL_INTERVAL = 30_000;
-const unavailableOnDevice = unavailablePreferenceKeys(isMobile());
+const REPORT_INTERVAL = 5 * 60_000;
+const mobile = isMobile();
+const unavailableOnDevice = unavailablePreferenceKeys(mobile);
 const defaultSkipped = readPreferenceJournal({}, unavailableOnDevice).skipped;
 let current = $state<SyncAccount | null>(null);
 let journal: Journal | null = null;
@@ -31,9 +35,13 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 let running = false;
 let accountRevision = 0;
 let resync = false;
+let reportTimer: ReturnType<typeof setTimeout> | undefined;
+let reporting = false;
+let lastReport: { account: SyncAccount; fingerprint: string; at: number } | undefined;
 
 export const preferenceSync = $state({
 	enabled: false, skipped: defaultSkipped, supported: null as readonly string[] | null, syncing: false, error: '', online: true,
+	shareLocalValues: false,
 });
 
 export function getSyncAccount(): SyncAccount | null {
@@ -49,7 +57,10 @@ function readJournal(): Journal | null {
 		const value = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null') as Partial<Journal> | null;
 		return value && typeof value.scope === 'string'
 			// Existing journals were written only when sync was enabled.
-			? { ...readPreferenceJournal(value, unavailableOnDevice), scope: value.scope, enabled: value.enabled !== false }
+			? {
+				...readPreferenceJournal(value, unavailableOnDevice), scope: value.scope,
+				enabled: value.enabled !== false, shareLocalValues: value.shareLocalValues === true,
+			}
 			: null;
 	} catch {
 		return null;
@@ -73,18 +84,20 @@ export function bindPreferenceAccount(account: SyncAccount | null): void {
 	const saved = readJournal();
 	journal = saved?.scope === scope(account) && account ? saved : null;
 	preferenceSync.enabled = journal?.enabled ?? false;
+	preferenceSync.shareLocalValues = journal?.shareLocalValues ?? false;
 	preferenceSync.skipped = journal?.skipped ?? defaultSkipped;
 	preferenceSync.supported = null;
 	preferenceSync.error = '';
 	persist();
 	if (journal?.enabled) schedule();
+	scheduleReport();
 }
 
 export function setPreferenceSync(enabled: boolean): void {
 	if (!current || enabled === preferenceSync.enabled) return;
 	const saved = journal ? { catalogVersion: PREFERENCE_CATALOG_VERSION, skipped: journal.skipped, seed: journal.seed } : {};
 	journal = {
-		scope: scope(current), enabled,
+		scope: scope(current), enabled, shareLocalValues: preferenceSync.shareLocalValues,
 		...readPreferenceJournal(saved, unavailableOnDevice),
 	};
 	preferenceSync.enabled = enabled;
@@ -93,17 +106,31 @@ export function setPreferenceSync(enabled: boolean): void {
 	preferenceSync.error = '';
 	persist();
 	if (enabled) schedule();
+	scheduleReport();
+}
+
+function ensureJournal(account: SyncAccount): Journal {
+	return journal ??= { scope: scope(account), enabled: false, shareLocalValues: false, ...readPreferenceJournal({}, unavailableOnDevice) };
+}
+
+export function setShareLocalPreferenceValues(share: boolean): void {
+	if (!current || share === preferenceSync.shareLocalValues) return;
+	ensureJournal(current).shareLocalValues = share;
+	preferenceSync.shareLocalValues = share;
+	persist();
+	scheduleReport();
 }
 
 export function setPreferenceSyncIncluded(key: PreferenceKey, included: boolean): void {
 	if (!current || !PREFERENCE_KEYS.includes(key) || unavailableOnDevice.includes(key)) return;
-	journal ??= { scope: scope(current), enabled: false, ...readPreferenceJournal({}, unavailableOnDevice) };
-	setPreferenceIncluded(journal, key, included);
+	const active = ensureJournal(current);
+	setPreferenceIncluded(active, key, included);
 	if (key === 'sessionLogFolder' && !included) clearLogFolderWarning('account');
-	preferenceSync.skipped = journal.skipped;
+	preferenceSync.skipped = active.skipped;
 	preferenceSync.error = '';
 	persist();
-	if (!journal.enabled) return;
+	scheduleReport();
+	if (!active.enabled) return;
 	if (running) resync = true;
 	else schedule();
 }
@@ -130,7 +157,7 @@ export function startPreferenceSync(): () => void {
 	}
 	function poll(): void {
 		updateOnline();
-		void syncPreferences();
+		void syncPreferences().then(reportPreferences);
 	}
 	function resume(): void {
 		refreshAccount();
@@ -148,6 +175,7 @@ export function startPreferenceSync(): () => void {
 	return () => {
 		stopped = true;
 		clearTimeout(timer);
+		clearTimeout(reportTimer);
 		clearInterval(interval);
 		stopChanges();
 		void unlisten.then((stop) => stop?.());
@@ -155,6 +183,31 @@ export function startPreferenceSync(): () => void {
 		window.removeEventListener('offline', updateOnline);
 		window.removeEventListener('focus', resume);
 	};
+}
+
+function scheduleReport(): void {
+	clearTimeout(reportTimer);
+	if (current) reportTimer = setTimeout(() => { void reportPreferences(); }, 1_000);
+}
+
+async function reportPreferences(): Promise<void> {
+	const account = current;
+	if (!account || reporting || !navigator.onLine) return;
+	const report = devicePreferenceReport(
+		getSettings(), journal?.skipped ?? defaultSkipped, journal?.enabled ?? false, journal?.shareLocalValues ?? false, mobile,
+	);
+	const fingerprint = JSON.stringify(report);
+	if (lastReport?.account === account && lastReport.fingerprint === fingerprint &&
+		Date.now() - lastReport.at < REPORT_INTERVAL) return;
+	reporting = true;
+	try {
+		await invoke('sync_account_report_preferences', { deviceId: account.deviceId, report });
+		lastReport = { account, fingerprint, at: Date.now() };
+	} catch (cause) {
+		if (current === account && cause === 'sync_account.error_revoked') bindPreferenceAccount(null);
+	} finally {
+		reporting = false;
+	}
 }
 
 function schedule(): void {

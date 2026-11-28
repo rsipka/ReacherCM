@@ -4263,6 +4263,8 @@
   "sync_account.preference_sync": "Sync",
   "sync_account.preference_keep_local": "Keep local",
   "sync_account.preference_input": "Input and shortcuts",
+  "sync_account.share_local_preferences": "Show local values in the Sync portal",
+  "sync_account.share_local_preferences_desc": "Share selected local values, such as notification position and font size, with your account. When you turn this off, the portal clears these values the next time this device checks in.",
   "sync_account.preference_selected": "{{count}} selected",
   "sync_account.preference_device_only": "Device only",
   "sync_account.synced_mark": "Synced with your Reacher CM account",

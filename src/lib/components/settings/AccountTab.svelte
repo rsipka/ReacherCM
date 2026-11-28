@@ -13,7 +13,7 @@
 
 	import {
 		bindPreferenceAccount, getSyncAccount, preferenceSync, setPreferenceSync, setPreferenceSyncIncluded,
-		syncPreferences, type SyncAccount
+		setShareLocalPreferenceValues, syncPreferences, type SyncAccount
 	} from '#lib/state/preference-sync.svelte.js';
 
 	const mobile = isMobile();
@@ -197,6 +197,16 @@
 				<Toggle hideLabel label={t('sync_account.sync_preferences')} checked={preferenceSync.enabled}
 					disabled={action !== null || preferenceSync.error === 'sync_account.error_revoked'}
 					onchange={setPreferenceSync} />
+			</div>
+		</div>
+		<div class="setting-row">
+			<div class="setting-info">
+				<span class="setting-label">{t('sync_account.share_local_preferences')}</span>
+				<span class="setting-description">{t('sync_account.share_local_preferences_desc')}</span>
+			</div>
+			<div class="setting-control">
+				<Toggle hideLabel label={t('sync_account.share_local_preferences')} checked={preferenceSync.shareLocalValues}
+					disabled={action !== null} onchange={setShareLocalPreferenceValues} />
 			</div>
 		</div>
 		{#each groups as group (group.label)}

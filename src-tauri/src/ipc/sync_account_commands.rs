@@ -820,6 +820,34 @@ pub async fn sync_account_preferences(
     Ok(snapshot)
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DevicePreferenceReport {
+    sync_enabled: bool,
+    share_local_values: bool,
+    modes: BTreeMap<String, String>,
+    local_values: BTreeMap<String, String>,
+}
+
+#[tauri::command]
+pub async fn sync_account_report_preferences(
+    device_id: String,
+    report: DevicePreferenceReport,
+) -> Result<()> {
+    let response = account_request(
+        |account| account.device_id == device_id,
+        |http, server| {
+            http.put(endpoint(server, "/api/v1/device/preferences"))
+                .json(&report)
+        },
+    )
+    .await?;
+    match response.status() {
+        StatusCode::NO_CONTENT | StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => Ok(()),
+        _ => Err(SERVER_ERROR),
+    }
+}
+
 pub(crate) async fn vault_request(
     server: &Url,
     username: &str,

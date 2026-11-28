@@ -4263,6 +4263,8 @@
   "sync_account.preference_sync": "Synchroniser",
   "sync_account.preference_keep_local": "Garder sur cet appareil",
   "sync_account.preference_input": "Saisie et raccourcis",
+  "sync_account.share_local_preferences": "Afficher les valeurs locales dans le portail de synchronisation",
+  "sync_account.share_local_preferences_desc": "Partagez avec votre compte certaines valeurs locales, comme la position des notifications et la taille du texte. Si vous désactivez cette option, le portail les efface à la prochaine connexion de l’appareil.",
   "sync_account.preference_selected": "{{count}} sélectionnées",
   "sync_account.preference_device_only": "Sur cet appareil uniquement",
   "sync_account.synced_mark": "Synchronisé avec votre compte Reacher CM",

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import en from '../src/lib/i18n/locales/en.json' with { type: 'json' };
+import { devicePreferenceReport } from '../src/lib/sync/device-preferences.ts';
 import {
 	DEFAULT_SKIPPED_KEYS, DEFAULT_SYNC_KEYS, LEGACY_PREFERENCE_KEYS, PREFERENCE_CATALOG, decodePreferences, encodePreferences,
 	unavailablePreferenceKeys,
@@ -19,6 +20,30 @@ test('only allowlisted preferences leave the device', () => {
 		fileEditorCommand: '/example', openrouterApiKey: 'example' }),
 	{ theme: 'system', locale: 'cs', terminalCursorStyle: 'bar' });
 	assert.deepEqual(portablePreferences({ locale: 'unknown', theme: null }), {});
+});
+
+test('device reports keep local values private until opted in and omit unavailable or synced values', () => {
+	const settings = {
+		fontSize: 18, theme: 'light', uiZoom: 1.25, toastPosition: 'top-left',
+		notificationHistory: false, sessionLogFolder: '/example/logs',
+		fileEditorCommand: 'example-editor', pendingTursoApiToken: 'example',
+	};
+	const skipped = ['fontSize', 'sessionLogFolder'];
+	const privateReport = devicePreferenceReport(settings, skipped, true, false, false);
+	assert.deepEqual(privateReport.localValues, {});
+	assert.equal(privateReport.modes.fontSize, 'keep_local');
+	assert.equal(privateReport.modes.theme, 'sync');
+	assert.equal(privateReport.modes.toastPosition, 'device_only');
+	assert.equal(privateReport.modes.mobileBarShow, 'unavailable');
+	assert.equal(privateReport.modes.pendingTursoApiToken, undefined);
+
+	const mobileReport = devicePreferenceReport(settings, skipped, true, true, true);
+	assert.deepEqual(mobileReport.localValues, { fontSize: '18', toastPosition: 'top-left', notificationHistory: 'false' });
+	assert.equal(mobileReport.modes.sessionLogFolder, 'unavailable');
+	assert.equal(mobileReport.modes.fileEditorCommand, 'unavailable');
+	const pausedReport = devicePreferenceReport(settings, skipped, false, true, false);
+	assert.equal(pausedReport.localValues.theme, 'light');
+	assert.equal(pausedReport.localValues.sessionLogFolder, undefined);
 });
 
 test('offline changes stay queued and rebase onto another device’s edits', async () => {

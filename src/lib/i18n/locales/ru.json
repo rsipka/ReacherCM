@@ -4263,6 +4263,8 @@
   "sync_account.preference_sync": "Синхронизировать",
   "sync_account.preference_keep_local": "Оставить на устройстве",
   "sync_account.preference_input": "Ввод и сочетания клавиш",
+  "sync_account.share_local_preferences": "Показывать локальные значения в портале синхронизации",
+  "sync_account.share_local_preferences_desc": "Делитесь с аккаунтом отдельными локальными значениями, например положением уведомлений и размером шрифта. После отключения портал удалит эти значения при следующем подключении устройства.",
   "sync_account.preference_selected": "Выбрано: {{count}}",
   "sync_account.preference_device_only": "Только на этом устройстве",
   "sync_account.synced_mark": "Синхронизируется с вашей учётной записью Reacher CM",
