@@ -31,6 +31,7 @@ export const SETTINGS_INDEX: IndexedRow[] = [
 	{ page: 'sync', label: 'sync_account.device_approvals', words: 'approve link phone tablet compare code' },
 	{ page: 'sync', label: 'sync_account.server', words: 'self hosted sign in login devices pair QR' },
 	{ page: 'sync', label: 'sync_account.sync_preferences', desc: 'sync_account.sync_preferences_desc', words: 'keep local skip device' },
+	{ page: 'sync', label: 'sync_account.share_local_preferences', desc: 'sync_account.share_local_preferences_desc', words: 'web portal device report' },
 	{ page: 'ai', label: 'ai_settings.enable', desc: 'ai_settings.enable_desc', words: 'llm openrouter assistant' },
 	{ page: 'ai', label: 'ai_settings.api_key', desc: 'ai_settings.api_key_desc' },
 	{ page: 'ai', label: 'ai_settings.model_browser' },

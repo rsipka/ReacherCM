@@ -4270,6 +4270,8 @@
   "sync_account.preference_sync": "Синхронизиране",
   "sync_account.preference_keep_local": "Запазване само тук",
   "sync_account.preference_input": "Въвеждане и клавишни комбинации",
+  "sync_account.share_local_preferences": "Показване на локалните стойности в портала за синхронизация",
+  "sync_account.share_local_preferences_desc": "Споделете с акаунта си избрани локални стойности, като позицията на известията и размера на шрифта. При изключване порталът ги изчиства при следващото свързване на устройството.",
   "sync_account.preference_selected": "Избрани: {{count}}",
   "sync_account.preference_device_only": "Само на това устройство",
   "sync_account.synced_mark": "Синхронизира се с профила ви в Reacher CM",

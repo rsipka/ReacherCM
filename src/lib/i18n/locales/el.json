@@ -4270,6 +4270,8 @@
   "sync_account.preference_sync": "Συγχρονισμός",
   "sync_account.preference_keep_local": "Διατήρηση τοπικά",
   "sync_account.preference_input": "Είσοδος και συντομεύσεις",
+  "sync_account.share_local_preferences": "Εμφάνιση τοπικών τιμών στην πύλη συγχρονισμού",
+  "sync_account.share_local_preferences_desc": "Μοιραστείτε με τον λογαριασμό σας επιλεγμένες τοπικές τιμές, όπως τη θέση ειδοποιήσεων και το μέγεθος γραμματοσειράς. Αν απενεργοποιήσετε την επιλογή, η πύλη τις διαγράφει την επόμενη φορά που συνδέεται η συσκευή.",
   "sync_account.preference_selected": "Επιλογές: {{count}}",
   "sync_account.preference_device_only": "Μόνο σε αυτή τη συσκευή",
   "sync_account.synced_mark": "Συγχρονίζεται με τον λογαριασμό σας Reacher CM",

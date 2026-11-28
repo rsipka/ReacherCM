@@ -4270,6 +4270,8 @@
   "sync_account.preference_sync": "同步",
   "sync_account.preference_keep_local": "保留在本机",
   "sync_account.preference_input": "输入与快捷键",
+  "sync_account.share_local_preferences": "在同步门户中显示本地值",
+  "sync_account.share_local_preferences_desc": "将通知位置和字号等选定的本地值分享到您的账户。关闭后，门户会在此设备下次连接时清除这些值。",
   "sync_account.preference_selected": "已选 {{count}} 项",
   "sync_account.preference_device_only": "仅限本机",
   "sync_account.synced_mark": "已与您的 Reacher CM 账户同步",

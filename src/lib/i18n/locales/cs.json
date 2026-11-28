@@ -4270,6 +4270,8 @@
   "sync_account.preference_sync": "Synchronizovat",
   "sync_account.preference_keep_local": "Ponechat místní",
   "sync_account.preference_input": "Vstup a klávesové zkratky",
+  "sync_account.share_local_preferences": "Zobrazit místní hodnoty v portálu synchronizace",
+  "sync_account.share_local_preferences_desc": "Sdílejte s účtem vybrané místní hodnoty, například polohu oznámení a velikost písma. Po vypnutí portál tyto hodnoty odstraní při příštím připojení zařízení.",
   "sync_account.preference_selected": "Vybráno: {{count}}",
   "sync_account.preference_device_only": "Jen na tomto zařízení",
   "sync_account.synced_mark": "Synchronizováno s vaším účtem Reacher CM",

@@ -13,6 +13,8 @@ interface PreferenceDefinition {
 	min?: number;
 	max?: number;
 	maxBytes?: number;
+	reportValue?: boolean;
+	deviceValueKind?: string;
 }
 
 export const PREFERENCE_CATALOG: Record<PreferenceKey, PreferenceDefinition> = catalog;

@@ -4270,6 +4270,8 @@
   "sync_account.preference_sync": "Synchronisieren",
   "sync_account.preference_keep_local": "Lokal beibehalten",
   "sync_account.preference_input": "Eingabe und Tastenkürzel",
+  "sync_account.share_local_preferences": "Lokale Werte im Sync-Portal anzeigen",
+  "sync_account.share_local_preferences_desc": "Ausgewählte lokale Werte wie Benachrichtigungsposition und Schriftgröße mit deinem Konto teilen. Nach dem Ausschalten löscht das Portal diese Werte beim nächsten Kontakt des Geräts.",
   "sync_account.preference_selected": "{{count}} ausgewählt",
   "sync_account.preference_device_only": "Nur auf diesem Gerät",
   "sync_account.synced_mark": "Wird mit deinem Reacher CM-Konto synchronisiert",
