@@ -1667,12 +1667,41 @@
 	 *  with it, or null when they cancelled. */
 	async function personalLoginFirst(session: SessionConfig): Promise<SessionConfig | null> {
 		const c = session.credential;
-		if (!c?.personal_target || !c.missing || oneOffCredential(session)) return session;
-		if (!(await askPersonalLogin(c.personal_target, session.name, c.own_username ?? session.username, passwordOnly(session)))) return null;
+		const own = !!c?.personal_target && c.missing && !oneOffCredential(session);
+		const hops = (session.jump_chain ?? []).filter((j) => j.credential?.personal_target && j.credential.missing);
+		if (!own && hops.length === 0) return session;
+		if (own && c?.personal_target && !(await askPersonalLogin(c.personal_target, session.name, c.own_username ?? session.username, passwordOnly(session)))) return null;
+		// Each jump host that asks, in order; one choice per jump host
+		// serves every session that goes through it.
+		const asked = new Set<string>();
+		for (const j of hops) {
+			const target = j.credential?.personal_target;
+			if (!target || asked.has(target)) continue;
+			asked.add(target);
+			if (!(await askPersonalLogin(target, hopName(j), j.credential?.own_username ?? j.username, false))) return null;
+		}
 		const fresh = sessions.find((s) => s.id === session.id);
 		if (!fresh) return null;
-		// Keep what this one connect changed (no tmux), take the new login.
-		return { ...session, username: fresh.username, domain: fresh.domain, auth_method: fresh.auth_method, credential: fresh.credential };
+		// Keep what this one connect changed (no tmux), take the new logins.
+		const login = own ? { username: fresh.username, domain: fresh.domain, auth_method: fresh.auth_method, credential: fresh.credential } : {};
+		return { ...session, ...login, ...(hops.length ? { jump_chain: fresh.jump_chain } : {}) };
+	}
+
+	/** A jump host as the login picker names it. */
+	function hopName(j: { host: string; port: number }): string {
+		return t('credential.personal_hop_name', { host: j.port === 22 ? j.host : `${j.host}:${j.port}` });
+	}
+
+	/** The jump hosts of a session that ask each person for their own login,
+	 *  each once. */
+	function personalHops(s: SessionConfig): NonNullable<SessionConfig['jump_chain']> {
+		const seen = new Set<string>();
+		return (s.jump_chain ?? []).filter((j) => {
+			const target = j.credential?.personal_target;
+			if (!target || seen.has(target)) return false;
+			seen.add(target);
+			return true;
+		});
 	}
 
 	// ---- Connect with: one connect with another saved credential ---------
@@ -2972,6 +3001,11 @@
 						{t('credential.personal_menu')}
 					</button>
 				{/if}
+				{#each personalHops(contextMenu.session) as hop (hop.credential?.personal_target)}
+					<button class="context-item" title={t('credential.personal_menu_hint')} onclick={() => { closeContextMenu(); if (hop.credential?.personal_target) void askPersonalLogin(hop.credential.personal_target, hopName(hop), hop.credential.own_username ?? hop.username, false); }} type="button">
+						{t('credential.personal_menu_hop', { host: hop.host })}
+					</button>
+				{/each}
 				{#if hasConnectChoices(contextMenu.session)}
 					{@const menuSession = contextMenu.session}
 					<button class="context-item context-sub" title={t('session.connect_to_hint')} onclick={() => openConnectPage(menuSession)} type="button">

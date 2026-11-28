@@ -524,6 +524,18 @@
 		return h.credentialId ? (credentials.find((c) => c.id === h.credentialId) ?? null) : null;
 	}
 
+	/** The jump host asks each person for their own login (shared vault). */
+	function hopPersonal(h: { credentialId: string }): boolean {
+		return h.credentialId === PERSONAL_LOGIN;
+	}
+
+	/** What the reading person signs in to a jump host with, as read. */
+	function myHopPersonal(h: (typeof jumpHops)[number]): string | null {
+		const c = h.read?.credential;
+		if (!hopPersonal(h) || !c?.personal_target || c.missing) return null;
+		return c.name || t('credential.personal_default_key');
+	}
+
 	function pickHopCredential(h: (typeof jumpHops)[number], next: string): void {
 		const wasFilled = !!h.read?.credential && !h.read.credential.missing;
 		h.credentialId = next;
@@ -980,7 +992,8 @@
 				jumpHops = editSession.jump_chain.map(j => ({
 					host: j.host,
 					port: String(j.port),
-					username: j.username,
+					// Each person's own: the hop's own user name is the one to edit.
+					username: j.credential?.personal_target ? (j.credential.own_username ?? j.username) : j.username,
 					authType: j.auth_method.type === 'Password' && j.auth_method.password_ref ? 'Manager' : j.auth_method.type,
 					password: j.auth_method.type === 'Password' ? (j.auth_method.password ?? '') : '',
 					keyPath: j.auth_method.type === 'Key' ? (j.auth_method.path ?? '') : '',
@@ -1091,7 +1104,7 @@
 		// "Password manager" without a chosen entry would save a login with
 		// no password at all.
 		const ssh = kind === 'ssh';
-		if (ssh && ((authType === 'Manager' && !passwordRef && !usedCredential && !personal) || (jumpEnabled && jumpHops.some((h) => h.authType === 'Manager' && !h.passwordRef && !hopCredential(h))))) {
+		if (ssh && ((authType === 'Manager' && !passwordRef && !usedCredential && !personal) || (jumpEnabled && jumpHops.some((h) => h.authType === 'Manager' && !h.passwordRef && !hopCredential(h) && !hopPersonal(h))))) {
 			error = t('session.manager_pick_entry');
 			return;
 		}
@@ -1234,7 +1247,8 @@
 					host: h.host.trim(),
 					port: parseInt(h.port, 10) || 22,
 					username: filled && h.read ? h.read.username : h.username.trim(),
-					auth_method: filled && h.read ? h.read.auth_method : hopAuth,
+					// Each person's own: nothing secret is kept with the shared session.
+					auth_method: hopPersonal(h) ? { type: 'Agent' } : filled && h.read ? h.read.auth_method : hopAuth,
 					credential_id: h.credentialId || null,
 				};
 			}));
@@ -2457,26 +2471,34 @@
 								<Input label={t('session.port')} bind:value={hop.port} type="number" placeholder="22" disabled={saving} />
 							</div>
 						</div>
-						{#if credentials.length > 0 || hop.credentialId}
+						{#if credentials.length > 0 || hop.credentialId || sessionVault !== null}
 							<div class="shell-field">
 								<label class="via-label" for={`hop-login-${i}`}>{t('credential.login')}</label>
 								<select id={`hop-login-${i}`} class="via-select" value={hop.credentialId} onchange={(e) => pickHopCredential(hop, e.currentTarget.value)} disabled={saving}>
 									<option value="">{t('credential.own_login_hop')}</option>
+									{#if sessionVault !== null || hopPersonal(hop)}
+										<option value={PERSONAL_LOGIN}>{t('credential.personal_login')}</option>
+									{/if}
 									{#each credentials as c (c.id)}
 										<option value={c.id}>{c.name} ({c.username})</option>
 									{/each}
-									{#if hop.credentialId && !hopCredential(hop)}
+									{#if hop.credentialId && !hopPersonal(hop) && !hopCredential(hop)}
 										<option value={hop.credentialId}>{t('credential.missing')}</option>
 									{/if}
 								</select>
-								{#if hopCredential(hop)}
+								{#if hopPersonal(hop)}
+									<p class="shell-hint">{t('credential.personal_hint_hop')}</p>
+									<p class="shell-hint">{myHopPersonal(hop) ? t('credential.personal_yours_hop', { name: myHopPersonal(hop) ?? '' }) : t('credential.personal_yours_none')}</p>
+								{:else if hopCredential(hop)}
 									<p class="shell-hint">{t('credential.login_hint', { username: hopCredential(hop)?.username ?? '' })}</p>
 								{:else if hop.credentialId}
 									<p class="shell-hint">{t('credential.missing_hint')}</p>
 								{/if}
 							</div>
 						{/if}
-						{#if !hopCredential(hop)}
+						{#if hopPersonal(hop)}
+						<Input label={t('credential.personal_username')} bind:value={hop.username} placeholder="root" disabled={saving} />
+						{:else if !hopCredential(hop)}
 						<Input label={t('session.username')} bind:value={hop.username} placeholder="root" disabled={saving} />
 
 						<div class="auth-section">
