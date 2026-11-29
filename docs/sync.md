@@ -4,7 +4,7 @@ Reacher CM keeps vaults on your device so you can work offline. When you set up 
 
 ## Choose a sync location
 
-Open **Settings → Sync → Vaults → Change location** to choose where your **personal** vault syncs. Leave sync unconfigured to keep personal data on this device. Legacy shared Turso vaults retain their own provider. Organization vaults use the Reacher CM Sync server where the organization is hosted.
+Open **Settings → Sync → Vaults → Change location** to choose where your **personal** vault syncs. Leave sync unconfigured to keep personal data on this device. Legacy shared Turso vaults retain their own provider. Organization vaults use the Reacher CM Sync server where the organization is hosted. The Sync server can see vault metadata such as the vault name, ID, and grants.
 
 | Location | What you need |
 | --- | --- |
@@ -17,6 +17,8 @@ Open **Settings → Sync → Vaults → Change location** to choose where your *
 | **Turso** | Your Turso organization, platform API token, and group. For an existing vault, check its format before relying on sealed record names. |
 
 For Folder, SMB, SFTP, Git, and S3, select **Test connection** before **Use for sync**. An empty destination receives the local vault on first sync. A destination holding this vault can rejoin it. If it holds a different vault, choose a separate destination or use a link from the device that already holds the intended vault.
+
+If you run your own Sync server, see [self-hosting](https://github.com/rsipka/ReacherCM-Sync/blob/main/docs/self-hosting.md) and [server and client compatibility](https://github.com/rsipka/ReacherCM-Sync/blob/main/docs/compatibility.md).
 
 ## Set up account sync
 
