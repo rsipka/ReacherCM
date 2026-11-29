@@ -20,8 +20,13 @@
 pub mod capture;
 pub mod scrub;
 pub mod store;
+#[cfg(desktop)]
+mod sync_cipher;
+#[cfg(desktop)]
+#[allow(dead_code)] // Used when the history sync worker is connected.
+mod sync_remote;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{hash_map::Entry, HashMap, VecDeque};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -31,7 +36,7 @@ use tokio::sync::mpsc;
 
 use capture::{Capture, Event};
 use scrub::Scrubber;
-use store::{RunMeta, Retention, Store};
+use store::{RunHandle, RunMeta, Retention, Store};
 
 /// The settings-vault entry that holds the file's key, as hex. Never
 /// returned by the generic settings commands.
@@ -323,7 +328,7 @@ pub fn spawn_writer(app: tauri::AppHandle) {
 async fn writer(app: tauri::AppHandle, mut rx: mpsc::UnboundedReceiver<Msg>) {
     let mut waiting: VecDeque<Msg> = VecDeque::new();
     let mut waiting_bytes = 0usize;
-    let mut runs: HashMap<u64, i64> = HashMap::new();
+    let mut runs: HashMap<u64, RunHandle> = HashMap::new();
     let mut metas: HashMap<u64, (RunMeta, i64)> = HashMap::new();
     let mut keep = Retention::default();
     let mut last_prune = 0i64;
@@ -376,24 +381,22 @@ async fn writer(app: tauri::AppHandle, mut rx: mpsc::UnboundedReceiver<Msg>) {
                     Ok(())
                 }
                 Msg::Event { run, event } => {
-                    let id = match runs.get(&run) {
-                        Some(id) => Ok(*id),
-                        None => match metas.get(&run) {
-                            Some((meta, at)) => store.new_run(meta, &device, *at).await.inspect(|id| {
-                                runs.insert(run, *id);
-                            }),
+                    let handle = match runs.entry(run) {
+                        Entry::Occupied(entry) => Ok(entry.into_mut()),
+                        Entry::Vacant(entry) => match metas.get(&run) {
+                            Some((meta, at)) => store.new_run(meta, &device, *at).await.map(|handle| entry.insert(handle)),
                             None => Err("history: event for an unknown run".to_string()),
                         },
                     };
-                    match id {
-                        Ok(id) => store.add(id, &event).await,
+                    match handle {
+                        Ok(handle) => store.add(handle, &event).await,
                         Err(e) => Err(e),
                     }
                 }
                 Msg::End { run, at } => {
                     metas.remove(&run);
                     match runs.remove(&run) {
-                        Some(id) => store.end_run(id, at).await,
+                        Some(handle) => store.end_run(&handle, at).await,
                         None => Ok(()),
                     }
                 }
