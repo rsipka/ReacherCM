@@ -1830,15 +1830,15 @@ pub fn run() {
             // the terminal listens for.
             #[cfg(desktop)]
             {
-                use tauri::menu::{MenuBuilder, PredefinedMenuItem, SubmenuBuilder};
-                // Only the Windows and Linux edit menu builds its own items.
                 #[cfg(not(target_os = "macos"))]
                 use tauri::menu::MenuItemBuilder;
+                use tauri::menu::{MenuBuilder, PredefinedMenuItem, SubmenuBuilder};
                 use tauri::Emitter;
 
                 let app_name = APP_NAME;
 
-                // --- Reach menu ---
+                // --- Application menu ---
+                #[cfg(not(target_os = "macos"))]
                 let about = PredefinedMenuItem::about(app, Some(&format!("About {APP_NAME}")), None)?;
                 let services = PredefinedMenuItem::services(app, None)?;
                 let separator1 = PredefinedMenuItem::separator(app)?;
@@ -1847,8 +1847,17 @@ pub fn run() {
                 let show_all = PredefinedMenuItem::show_all(app, None)?;
                 let separator2 = PredefinedMenuItem::separator(app)?;
                 let quit = PredefinedMenuItem::quit(app, Some(&format!("Quit {APP_NAME}")))?;
-                let reach_menu = SubmenuBuilder::new(app, app_name)
-                    .item(&about)
+                let app_submenu = SubmenuBuilder::new(app, app_name);
+                #[cfg(target_os = "macos")]
+                let app_submenu = app_submenu
+                    .text("about", format!("About {APP_NAME}"))
+                    .text("check-updates", "Check for Updates…")
+                    .separator()
+                    .text("settings", "Settings…")
+                    .separator();
+                #[cfg(not(target_os = "macos"))]
+                let app_submenu = app_submenu.item(&about);
+                let app_submenu = app_submenu
                     .item(&services)
                     .item(&separator1)
                     .item(&hide)
@@ -1902,7 +1911,7 @@ pub fn run() {
                     .build()?;
 
                 let app_menu = MenuBuilder::new(app)
-                    .item(&reach_menu)
+                    .item(&app_submenu)
                     .item(&file_menu)
                     .item(&edit_menu)
                     .item(&view_menu)
@@ -1919,10 +1928,19 @@ pub fn run() {
                 #[cfg(target_os = "linux")]
                 drop(app_menu);
 
-                // Route menu-bar Copy/Paste clicks to the webview so the active
-                // terminal can handle them.
-                app.on_menu_event(move |app_handle, event| {
+                // Route application commands to the main window and let the
+                // active terminal handle custom Copy/Paste clicks.
+                app.on_menu_event(|app_handle, event| {
                     match event.id().as_ref() {
+                        #[cfg(target_os = "macos")]
+                        action @ ("about" | "check-updates" | "settings") => {
+                            tray::show_main(app_handle);
+                            let _ = app_handle.emit_to(
+                                tauri::EventTarget::webview_window("main"),
+                                "app-menu-action",
+                                action,
+                            );
+                        }
                         "copy" => {
                             if let Some(w) = app_handle.get_webview_window("main") {
                                 let _ = w.emit("menu-copy", ());

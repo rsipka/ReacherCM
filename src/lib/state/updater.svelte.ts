@@ -5,6 +5,8 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import { isMobile } from '#lib/platform.js';
 import { getSettings } from '#lib/state/settings.svelte.js';
 import { REPO_URL } from '#lib/brand.js';
+import { addToast } from '#lib/state/toasts.svelte.js';
+import { t } from '#lib/state/i18n.svelte.js';
 
 /** A phone: Tauri's updater does not run there. Reach checks the same feed
  *  (app_update_check) and links to the release's APK; Android's installer
@@ -16,6 +18,7 @@ interface MobileUpdate {
 }
 let mobileUrl: string | null = null;
 
+let checkingUpdates = $state(false);
 let updateAvailable = $state(false);
 let updateVersion = $state<string | null>(null);
 let updateNotes = $state<string | null>(null);
@@ -39,6 +42,7 @@ let periodicInterval: ReturnType<typeof setInterval> | null = null;
 
 export function getUpdaterState() {
 	return {
+		get checkingUpdates() { return checkingUpdates; },
 		get updateAvailable() { return updateAvailable; },
 		get updateVersion() { return updateVersion; },
 		get updateNotes() { return updateNotes; },
@@ -78,7 +82,16 @@ export function closeWhatsNew(): void {
 
 let cachedUpdate: Awaited<ReturnType<typeof check>> | null = null;
 
-export async function checkForUpdate(): Promise<boolean> {
+let checkInFlight: Promise<boolean> | null = null;
+
+function checkForUpdate(): Promise<boolean> {
+	checkInFlight ??= runUpdateCheck().finally(() => {
+		checkInFlight = null;
+	});
+	return checkInFlight;
+}
+
+async function runUpdateCheck(): Promise<boolean> {
 	try {
 		error = null;
 		if (isMobile()) {
@@ -188,16 +201,18 @@ export function postponeRelaunch(): void {
 	relaunchPostponed = true;
 }
 
-/**
- * A check the user asked for (Settings > General > Check now), whether or
- * not automatic checks are on. A newer release shows the usual banner again
- * even if it was dismissed before. Returns what was found, or the error.
- */
-export async function manualUpdateCheck(): Promise<{ found: boolean; error: string | null }> {
-	if (downloading || installing) return { found: updateAvailable, error: null };
-	const found = await checkForUpdate();
-	if (found) dismissed = false;
-	return { found, error };
+/** Shared action for the application menu and Settings → About. */
+export async function checkForUpdatesNow(): Promise<void> {
+	if (checkingUpdates || downloading || installing) return;
+	checkingUpdates = true;
+	try {
+		const found = await checkForUpdate();
+		if (found) dismissed = false;
+		else if (error) addToast(t('settings.update_check_failed', { error }), 'error');
+		else addToast(t('settings.update_up_to_date'), 'success');
+	} finally {
+		checkingUpdates = false;
+	}
 }
 
 export function dismissUpdate(): void {
