@@ -34,11 +34,11 @@
 	interface Props {
 		open: boolean;
 		onclose: () => void;
-		/** A page id or a row's label key to show on opening (openSettings). */
-		target?: string;
+		/** Each request can target a page id or a row's label key. */
+		request: { target?: string };
 	}
 
-	let { open, onclose, target }: Props = $props();
+	let { open, onclose, request }: Props = $props();
 
 	/** A phone, upright or on its side: one screen at a time, iOS style. */
 	const phoneLayout = new MediaQuery('(max-width: 640px), (max-height: 480px)');
@@ -83,7 +83,7 @@
 	// setting, and a phone starts at the menu.
 	$effect(() => {
 		if (!open) return;
-		const wanted = target;
+		const wanted = request.target;
 		query = '';
 		if (wanted) {
 			void goTo(wanted);
