@@ -16,7 +16,7 @@
 	import X11ServerSetting from './X11ServerSetting.svelte';
 	import ReportProblem from './ReportProblem.svelte';
 	import { getSettings, updateSetting, syncTraySettings } from '#lib/state/settings.svelte.js';
-	import { manualUpdateCheck, getUpdaterState, openWhatsNew } from '#lib/state/updater.svelte.js';
+	import { checkForUpdatesNow, getUpdaterState, openWhatsNew } from '#lib/state/updater.svelte.js';
 	import { openSetupWizard } from '#lib/state/setup-wizard.svelte.js';
 	import { effectiveThreshold, MIN_PASTE_THRESHOLD } from '#lib/terminal/paste.js';
 	import { DEFAULT_WORD_SEPARATORS, rightClickMode } from '#lib/terminal/mouse.js';
@@ -173,21 +173,6 @@
 
 	function onCheckForUpdatesChange(checked: boolean) {
 		updateSetting('checkForUpdates', checked);
-	}
-
-	/** Check now: works with automatic checks off too. A newer release opens
-	 *  the usual update banner; otherwise a toast says how it went. */
-	let checkingUpdates = $state(false);
-	async function onCheckNow() {
-		if (checkingUpdates) return;
-		checkingUpdates = true;
-		try {
-			const { found, error } = await manualUpdateCheck();
-			if (error) addToast(t('settings.update_check_failed', { error }), 'error');
-			else if (!found) addToast(t('settings.update_up_to_date'), 'success');
-		} finally {
-			checkingUpdates = false;
-		}
 	}
 
 	async function onStartWithSystemChange(checked: boolean) {
@@ -794,8 +779,8 @@
 			<span class="setting-description">{t('settings.check_updates_desc')}</span>
 		</div>
 		<div class="setting-control update-controls">
-			<button class="discord-link" onclick={onCheckNow} disabled={checkingUpdates}>
-				<span>{checkingUpdates ? t('settings.check_updates_checking') : t('settings.check_updates_now')}</span>
+			<button class="discord-link" onclick={checkForUpdatesNow} disabled={updater.checkingUpdates || updater.downloading || updater.installing}>
+				<span>{updater.checkingUpdates ? t('settings.check_updates_checking') : t('settings.check_updates_now')}</span>
 			</button>
 			<Toggle
 				hideLabel

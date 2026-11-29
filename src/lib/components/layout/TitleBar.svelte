@@ -1,10 +1,12 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import Settings from '#lib/components/settings/Settings.svelte';
 	import NewIndicator from '#lib/components/shared/NewIndicator.svelte';
 	import { settingsHaveNew, newSince } from '#lib/state/whats-new.svelte.js';
 	import { registerSettingsOpener, actionLabel } from '#lib/state/shortcuts.svelte.js';
 	import { togglePalette } from '#lib/state/palette.svelte.js';
 	import { getCurrentWindow } from '@tauri-apps/api/window';
+	import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 	import { getAISettings } from '#lib/state/ai.svelte.js';
 	import { __APP_VERSION__ } from '#lib/version.js';
 	import { toggleAIPanel, getAIChatState } from '#lib/state/ai-chat.svelte.js';
@@ -15,6 +17,7 @@
 	import { runningWireguard } from '#lib/state/wireguard.svelte.js';
 	import { ROUTE_ICON } from '#lib/utils/route.js';
 	import { getSettings } from '#lib/state/settings.svelte.js';
+	import { checkForUpdatesNow } from '#lib/state/updater.svelte.js';
 	import NotificationHistory from './NotificationHistory.svelte';
 
 	/** On a Mac the window keeps the system's own traffic lights, drawn over
@@ -29,10 +32,10 @@
 
 	let settingsOpen = $state(false);
 	/** A page or row to show when Settings opens (see openSettings). */
-	let settingsTarget = $state<string | undefined>(undefined);
+	let settingsRequest = $state<{ target?: string }>({});
 
 	function openSettings(target?: string) {
-		settingsTarget = target;
+		settingsRequest = { target };
 		settingsOpen = true;
 	}
 
@@ -41,6 +44,25 @@
 	}
 
 	registerSettingsOpener(openSettings);
+
+	onMount(() => {
+		if (!macWindow) return;
+		const unlisten = getCurrentWebviewWindow().listen<string>('app-menu-action', ({ payload }) => {
+			switch (payload) {
+				case 'about':
+					openSettings('about');
+					break;
+				case 'check-updates':
+					openSettings('settings.check_updates');
+					void checkForUpdatesNow();
+					break;
+				case 'settings':
+					openSettings();
+					break;
+			}
+		});
+		return () => { void unlisten.then((stop) => stop()); };
+	});
 
 	let muted = $derived(isMuted());
 	/** Tunnels that are on, named in the tooltip; a click shows them in the sidebar. */
@@ -167,7 +189,7 @@
 	{/if}
 </header>
 
-<Settings open={settingsOpen} target={settingsTarget} onclose={closeSettings} />
+<Settings open={settingsOpen} request={settingsRequest} onclose={closeSettings} />
 
 <style>
 	.titlebar {
