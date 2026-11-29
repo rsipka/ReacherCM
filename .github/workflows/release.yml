@@ -534,8 +534,8 @@ jobs:
           for attempt in 1 2 3 4 5; do
             remote=$(git ls-remote origin refs/heads/update-feed)
             if [[ -n "$remote" ]]; then
-              git -C "$feed" fetch --no-tags origin refs/heads/update-feed
-              git -C "$feed" switch --discard-changes --detach FETCH_HEAD
+              git fetch --no-tags origin refs/heads/update-feed
+              git -C "$feed" switch --discard-changes --detach "$(git rev-parse FETCH_HEAD)"
             else
               git -C "$feed" switch --orphan "update-feed-new-$attempt"
             fi
@@ -561,7 +561,8 @@ jobs:
             if git -C "$feed" diff --cached --quiet; then exit 0; fi
             git -C "$feed" -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
               commit -qm "Update feed: $GITHUB_REF_NAME"
-            if git -C "$feed" push -q origin HEAD:refs/heads/update-feed; then exit 0; fi
+            commit=$(git -C "$feed" rev-parse HEAD)
+            if git push -q origin "$commit:refs/heads/update-feed"; then exit 0; fi
           done
           echo "::error::Could not publish the update feed after five attempts."
           exit 1
