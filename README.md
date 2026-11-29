@@ -22,15 +22,22 @@
 > ([Claude Code](https://claude.com/claude-code)), reviewed and tested by the maintainer.
 >
 > Reacher CM has its own app id, data folder and keychain entries, so it installs and runs next to
-> Reach. It starts empty: restore a Reach backup or point it at your sync location to bring data over.
+> Reach. It starts empty. See the [migration guide](docs/import-and-migration.md) to bring over your data.
 
 ---
 
+## Documentation
+
+- [Sync, backup, and recovery](docs/sync.md)
+- [Import and migration](docs/import-and-migration.md)
+- [Platform compatibility](docs/platform-compatibility.md)
+- [Contributing to the app](CONTRIBUTING.md)
+
 ## Why Reacher CM?
 
-PuTTY hasn't changed in decades, MobaXterm is Windows-only, and Termius charges a subscription for the basics. Reach, which Reacher CM is built on, is an SSH client built from scratch: native Rust networking, a fast UI, encrypted storage, and the same app on Windows, macOS, Linux and Android. No Electron, no subscription, no account.
+PuTTY hasn't changed in decades, MobaXterm is Windows-only, and Termius charges a subscription for the basics. Reach, which Reacher CM is built on, is an SSH client built from scratch: native Rust networking, a fast UI, encrypted storage, and apps for Windows, macOS, Linux, Android and iOS. Local use requires no account. A Reacher CM Sync server account is required for account-based sync.
 
-Reacher CM adds what people moving from Remote Desktop Manager and similar tools miss most: importing from RDM and other tools, saved credentials shared by many sessions, password managers, session notes, Telnet and serial sessions, broadcast input, and sync through a folder, SFTP, Git, an SMB share or an S3 bucket.
+Reacher CM adds what people moving from Remote Desktop Manager and similar tools miss most: importing from RDM and other tools, saved credentials shared by many sessions, password managers, session notes, Telnet and serial sessions, broadcast input, and several ways to sync an encrypted vault.
 
 ## Added in Reacher CM
 
@@ -45,7 +52,7 @@ Reacher CM adds what people moving from Remote Desktop Manager and similar tools
 - **RDP clipboard with pictures and file drops**: copy pictures both ways, drop files onto the desktop, see transfer progress, choose per session what the clipboard carries, and send and save files from a phone.
 - **Searchable session history**, encrypted, with secrets masked.
 - **Terminal your way**: hundreds of color schemes and your own themes, cursor style, copy and paste behaviour, and your installed fonts.
-- **Local-first sync**: every vault works offline and syncs in the background, through Turso, a folder, SFTP, Git, an SMB share without mounting it, or an S3 bucket (Amazon, MinIO, Backblaze B2, Wasabi, R2). Conflicting edits are kept as copies, not lost.
+- **Local-first sync**: vaults work offline. Personal data can sync through a Reacher CM account, Turso, a folder, SFTP, Git, SMB, or S3. [Set up sync or move a vault](docs/sync.md).
 - **Settings regrouped and searchable**, on desktop and phone.
 - **Update checks you can switch off**, signed **apt and dnf repositories**, a **Czech translation**, and early **iOS** builds.
 
@@ -56,10 +63,10 @@ See the [changelog](CHANGELOG.md) for details.
 ### Connect
 
 - **SSH** with tabs, split panes and tab groups, rendered with WebGL.
-- **Your `~/.ssh/config`, all of it.** ProxyJump, ProxyCommand, ControlMaster, Kerberos (GSSAPI), X11 forwarding, PKCS#11 and FIDO2 keys, and the rest of the 104 keywords.
+- **OpenSSH configuration import** with ProxyJump, ControlMaster, and other options. ProxyCommand, Kerberos (GSSAPI), X11 forwarding, and hardware key options have [platform requirements](docs/platform-compatibility.md).
 - **Remote Desktop (RDP), VNC and SPICE** in a tab. RDP shares the clipboard, files and a local folder as a drive. SPICE opens KVM/QEMU virtual machines, including Proxmox VE's and virt-manager's .vv files.
 - **WSL distros and local shells** next to your servers, plus a **serial console** for routers and switches.
-- **Host keys checked properly.** Trust on first use, a loud stop when a key changes, and never a silent accept.
+- **SSH host-key verification** prompts by default for new or changed keys. Imported OpenSSH policies can change that behavior. Weaker policies require explicit approval.
 
 ### Work
 
@@ -73,18 +80,18 @@ See the [changelog](CHANGELOG.md) for details.
 ### Stay safe
 
 - **Encrypted vault** for sessions, passwords and keys (XChaCha20-Poly1305, Argon2id), with optional encrypted cloud sync.
-- **Master password**, plus unlock with Windows Hello, Touch ID, Android biometrics or a FIDO2 security key. Auto-lock when idle or when your computer locks.
+- **Master password**, plus unlock with Windows Hello, Touch ID, iOS Face ID, Android biometrics, or a FIDO2 security key on supported devices. Auto-lock when idle or when your computer locks.
 - **Password managers**: point a session at a Passbolt, 1Password, Bitwarden or KeePass entry instead of keeping a copy.
-- **Backups** of your sessions and settings, optionally password-protected.
+- **Encrypted backups** of vaults, secrets, and settings require an export password. Restoring a full backup replaces current app data.
 - **Zero-trust defaults**: anything that opens a door, like session sharing or the MCP server, stays off until you switch it on.
 
-### DevOps (opt-in, in Settings → DevOps)
+### DevOps
 
 - **Databases**: PostgreSQL, MySQL, MariaDB, SQL Server, SQLite and Redis. A data grid, a schema-aware SQL editor, a table designer that shows the `ALTER` before it runs, and confirmations scaled to the risk. Connect directly or through an SSH session.
 - **Containers and Kubernetes**: Docker, Podman, Compose, Kubernetes and Helm on the servers you already reach.
 - **Ansible** and **OpenTofu**: run playbooks and plans with streaming output. On Windows, Ansible runs through WSL.
 
-Each tool is off on a fresh install. Switching one off hides it without deleting anything it saved.
+Databases, Containers, and Kubernetes are built in. Enable Ansible and OpenTofu in **Settings → DevOps**. Saved connections and projects are available under **Sessions → DevOps**.
 
 ### Collaborate
 
@@ -130,10 +137,12 @@ You'll need [Rust](https://rustup.rs), [Node.js 22+](https://nodejs.org) and the
 ```bash
 git clone https://github.com/rsipka/ReacherCM.git
 cd ReacherCM
-npm install
+npm ci
 npm run tauri dev     # run it
 npm run tauri build   # package it
 ```
+
+See the [contributor guide](CONTRIBUTING.md) for project-specific dependencies, local checks, and CI.
 
 ## Community
 

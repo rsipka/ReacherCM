@@ -6,15 +6,14 @@ your own devices, with the limits listed at the end.
 
 ## What works on iOS
 
-The same as on Android: SSH, SFTP, tunnels, Telnet, RDP (no sound yet), VNC,
-databases, Redis, Kubernetes, Docker and Podman over SSH, the vault and its
-sync, and AI chat.
+iOS supports SSH, file transfer, tunnels, Telnet, RDP, VNC, databases,
+Kubernetes, Docker and Podman over SSH, vault sync, and AI chat. RDP audio is
+desktop-only. Face ID or Touch ID can unlock a password-protected vault on
+supported devices under **Settings → Security**.
 
-Not on iOS, as not on Android: the local terminal, serial ports, ProxyCommand
-and LocalCommand, OpenTofu and Ansible run locally, WSL, the X server, USB
-security keys, PKCS#11 and security-key middleware, and Kerberos (GSSAPI).
-Face ID unlock is not there yet: it needs an iOS half of the
-`reach-unlock` plugin.
+See the [platform compatibility table](../../docs/platform-compatibility.md)
+for desktop-only capabilities and the [Sync guide](../../docs/sync.md) for
+browser sign-in, device approval, and vault recovery.
 
 iOS suspends an app shortly after it leaves the screen, so open sessions drop
 when you switch away from Reacher CM for more than a few seconds.
@@ -30,10 +29,10 @@ when you switch away from Reacher CM for more than a few seconds.
    sudo xcode-select -s /Applications/Xcode.app
    ```
 
-2. **Homebrew, CocoaPods, Node and Rust**:
+2. **Homebrew, XcodeGen, CMake, CocoaPods, Node and Rust**:
 
    ```sh
-   brew install cocoapods node
+   brew install xcodegen cmake cocoapods node
    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
    rustup target add aarch64-apple-ios x86_64-apple-ios aarch64-apple-ios-sim
    ```
@@ -116,8 +115,10 @@ LiveContainer's own.
 
 Without a Mac: the **iOS build** workflow (`.github/workflows/ios-build.yml`)
 builds the same unsigned IPA on a GitHub macOS runner. Run it from the Actions
-tab; it also runs on every push to main and on pull requests in the full CI
-tier (see `build-check.yml`); the IPA is the run's
+tab. Main pushes build when iOS or frontend inputs change. Pull requests
+build when the full CI tier is enabled and iOS build inputs change. See the
+[iOS workflow](../../.github/workflows/ios-build.yml) for its path filters.
+The IPA is the run's
 `ReacherCM-ios-unsigned` artifact (a zip holding the `.ipa`).
 
 ### Updates through a LiveContainer source
