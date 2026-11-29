@@ -236,6 +236,15 @@ async fn migrate(conn: &Connection) -> Result<(), String> {
         .await
         .map_err(err)?;
     }
+    if version < 4 {
+        tx.execute_batch(
+            "ALTER TABLE history_sync_cursors ADD COLUMN anchor TEXT NOT NULL DEFAULT '';
+            UPDATE history_sync_cursors SET cursor = 0;
+            PRAGMA user_version = 4;",
+        )
+        .await
+        .map_err(err)?;
+    }
     tx.commit().await.map_err(err)
 }
 

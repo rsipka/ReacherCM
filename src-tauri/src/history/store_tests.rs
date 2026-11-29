@@ -287,7 +287,7 @@ async fn invalid_history_page_rolls_back_deletions_and_search_changes() {
 #[tokio::test]
 async fn sealed_history_pages_and_cursors_survive_reopen() {
     use super::super::sync_cipher::{Change, Cipher};
-    use super::sync::RecordKind;
+    use super::sync::{HistoryCursor, RecordKind};
 
     const SCOPE: &str = "https://example.com/personal-vault";
     let key = [3; 32];
@@ -306,18 +306,24 @@ async fn sealed_history_pages_and_cursors_survive_reopen() {
         panic!("expected an entry");
     };
 
-    assert_eq!(destination.history_cursor(SCOPE).await.unwrap(), 0);
-    destination.merge_history_page(SCOPE, 0, 1, &[*entry], &[]).await.unwrap();
+    let zero = HistoryCursor::default();
+    let first = HistoryCursor { revision: 1, anchor: "a".repeat(32) };
+    let second = HistoryCursor { revision: 2, anchor: "b".repeat(32) };
+    assert_eq!(destination.history_cursor(SCOPE).await.unwrap(), zero);
+    destination.merge_history_page(SCOPE, &zero, &first, &[*entry], &[]).await.unwrap();
     drop(destination);
 
     let destination = open(&destination_dir).await;
-    assert_eq!(destination.history_cursor(SCOPE).await.unwrap(), 1);
-    assert_eq!(destination.history_cursor("another account").await.unwrap(), 0);
-    assert!(destination.merge_history_page(SCOPE, 0, 2, &[], &[]).await.is_err());
+    assert_eq!(destination.history_cursor(SCOPE).await.unwrap(), first);
+    assert_eq!(destination.history_cursor("another account").await.unwrap(), zero);
+    assert!(destination.merge_history_page(SCOPE, &zero, &second, &[], &[]).await.is_err());
     let mut entries = destination.history_entries(RecordKind::Command, None).await.unwrap();
     entries[0].sync_id = "invalid".into();
-    assert!(destination.merge_history_page(SCOPE, 1, 2, &entries, &[]).await.is_err());
-    assert_eq!(destination.history_cursor(SCOPE).await.unwrap(), 1);
+    assert!(destination.merge_history_page(SCOPE, &first, &second, &entries, &[]).await.is_err());
+    assert_eq!(destination.history_cursor(SCOPE).await.unwrap(), first);
+    assert!(destination.reset_history_cursor(SCOPE, &second).await.is_err());
+    destination.reset_history_cursor(SCOPE, &first).await.unwrap();
+    assert_eq!(destination.history_cursor(SCOPE).await.unwrap(), zero);
     let hits = destination.search(&Query { text: "synthetic-plaintext".into(), ..Default::default() }).await.unwrap();
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].device, "laptop-a");

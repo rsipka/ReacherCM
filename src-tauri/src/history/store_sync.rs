@@ -33,6 +33,22 @@ impl RecordKind {
     }
 }
 
+#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(in crate::history) struct HistoryCursor {
+    pub revision: i64,
+    pub anchor: String,
+}
+
+impl HistoryCursor {
+    pub(in crate::history) fn valid(&self) -> bool {
+        match self.revision {
+            0 => self.anchor.is_empty(),
+            n if n > 0 => valid_sync_id(&self.anchor),
+            _ => false,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::history) struct Deletion {
@@ -234,7 +250,10 @@ impl Store {
         Ok(deletions)
     }
 
-    pub(in crate::history) async fn history_cursor(&self, namespace: &str) -> Result<i64, String> {
+    pub(in crate::history) async fn history_cursor(
+        &self,
+        namespace: &str,
+    ) -> Result<HistoryCursor, String> {
         history_cursor(&self.conn, namespace).await
     }
 
@@ -243,14 +262,16 @@ impl Store {
     pub(in crate::history) async fn merge_history_page(
         &self,
         namespace: &str,
-        expected: i64,
-        cursor: i64,
+        expected: &HistoryCursor,
+        cursor: &HistoryCursor,
         entries: &[Entry],
         deletions: &[Deletion],
     ) -> Result<(), String> {
-        if expected < 0
-            || cursor < expected
-            || (cursor == expected && (!entries.is_empty() || !deletions.is_empty()))
+        if !expected.valid()
+            || !cursor.valid()
+            || cursor.revision < expected.revision
+            || (cursor.revision == expected.revision
+                && (cursor != expected || !entries.is_empty() || !deletions.is_empty()))
         {
             return Err(err("invalid terminal history page cursor"));
         }
@@ -259,14 +280,31 @@ impl Store {
             .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
             .await
             .map_err(err)?;
-        if history_cursor(&tx, namespace).await? != expected {
+        if history_cursor(&tx, namespace).await? != *expected {
             return Err(err("local terminal history cursor changed"));
         }
         merge_history(&tx, entries, deletions).await?;
+        save_history_cursor(&tx, namespace, cursor).await?;
+        tx.commit().await.map_err(err)
+    }
+
+    /// A relay that cannot verify the cursor requires a replay from zero.
+    pub(in crate::history) async fn reset_history_cursor(
+        &self,
+        namespace: &str,
+        expected: &HistoryCursor,
+    ) -> Result<(), String> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await
+            .map_err(err)?;
+        if history_cursor(&tx, namespace).await? != *expected {
+            return Err(err("local terminal history cursor changed"));
+        }
         tx.execute(
-            "INSERT INTO history_sync_cursors (namespace, cursor) VALUES (?1, ?2)
-             ON CONFLICT(namespace) DO UPDATE SET cursor = excluded.cursor",
-            libsql::params![namespace, cursor],
+            "DELETE FROM history_sync_cursors WHERE namespace = ?1",
+            [namespace],
         )
         .await
         .map_err(err)?;
@@ -285,18 +323,39 @@ impl Store {
     }
 }
 
-async fn history_cursor(conn: &libsql::Connection, namespace: &str) -> Result<i64, String> {
+async fn history_cursor(
+    conn: &libsql::Connection,
+    namespace: &str,
+) -> Result<HistoryCursor, String> {
     let mut rows = conn
         .query(
-            "SELECT cursor FROM history_sync_cursors WHERE namespace = ?1",
+            "SELECT cursor, anchor FROM history_sync_cursors WHERE namespace = ?1",
             [namespace],
         )
         .await
         .map_err(err)?;
     match rows.next().await.map_err(err)? {
-        Some(row) => row.get(0).map_err(err),
-        None => Ok(0),
+        Some(row) => Ok(HistoryCursor {
+            revision: row.get(0).map_err(err)?,
+            anchor: row.get(1).map_err(err)?,
+        }),
+        None => Ok(HistoryCursor::default()),
     }
+}
+
+async fn save_history_cursor(
+    tx: &Transaction,
+    namespace: &str,
+    cursor: &HistoryCursor,
+) -> Result<(), String> {
+    tx.execute(
+        "INSERT INTO history_sync_cursors (namespace, cursor, anchor) VALUES (?1, ?2, ?3)
+         ON CONFLICT(namespace) DO UPDATE SET cursor = excluded.cursor, anchor = excluded.anchor",
+        libsql::params![namespace, cursor.revision, cursor.anchor.as_str()],
+    )
+    .await
+    .map_err(err)?;
+    Ok(())
 }
 
 /// A deletion wins over any arrival of the same record, including replay.
@@ -332,14 +391,17 @@ async fn merge_history(
 }
 
 fn validate_sync_id(id: &str) -> Result<(), String> {
-    if id.len() != 32
-        || !id
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
+    if !valid_sync_id(id) {
         return Err(err("invalid history sync ID"));
     }
     Ok(())
+}
+
+fn valid_sync_id(id: &str) -> bool {
+    id.len() == 32
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 async fn merge_entry(tx: &Transaction, entry: &Entry) -> Result<(), String> {

@@ -5,7 +5,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 use crate::vault::{sync_account_store::AccountTarget, sync_record::RecordKey};
 
-use super::store::sync::{Deletion, Entry};
+use super::store::sync::{Deletion, Entry, HistoryCursor};
 use super::sync_cipher::{Change, Cipher, Envelope};
 
 const MAX_RECORDS: usize = 64;
@@ -13,25 +13,25 @@ const MAX_PAGE_BYTES: usize = 3 << 20;
 
 #[derive(Deserialize)]
 struct WirePage {
-    cursor: i64,
+    cursor: HistoryCursor,
     records: Vec<Envelope>,
     has_more: bool,
 }
 
 #[derive(Deserialize)]
 struct Cursor {
-    cursor: i64,
+    cursor: HistoryCursor,
 }
 
 #[derive(Serialize)]
 struct Upload<'a> {
-    cursor: i64,
+    cursor: &'a HistoryCursor,
     records: &'a [Envelope],
 }
 
 pub(super) enum Pull {
     Page {
-        cursor: i64,
+        cursor: HistoryCursor,
         entries: Vec<Entry>,
         deletions: Vec<Deletion>,
         has_more: bool,
@@ -40,7 +40,7 @@ pub(super) enum Pull {
 }
 
 pub(super) enum Push {
-    Accepted(i64),
+    Accepted(HistoryCursor),
     Conflict,
 }
 
@@ -80,12 +80,13 @@ impl Remote {
         self.cipher.seal(change)
     }
 
-    pub(super) async fn pull(&self, after: i64) -> Result<Pull, String> {
+    pub(super) async fn pull(&self, after: &HistoryCursor) -> Result<Pull, String> {
         let mut url = self
             .target
             .api(&format!("{}/terminal-history", self.target.vault_path()));
         url.query_pairs_mut()
-            .append_pair("after", &after.to_string());
+            .append_pair("after", &after.revision.to_string())
+            .append_pair("anchor", &after.anchor);
         let response = self
             .target
             .request(|http| http.get(url.clone()))
@@ -97,9 +98,11 @@ impl Remote {
             status => return Err(response_error(status)),
         }
         let page: WirePage = bounded_json(response).await?;
-        if page.cursor < after
+        if !page.cursor.valid()
+            || page.cursor.revision < after.revision
             || page.records.len() > MAX_RECORDS
-            || (page.cursor == after && !page.records.is_empty())
+            || (page.cursor.revision == after.revision
+                && (page.cursor != *after || !page.records.is_empty()))
             || (page.has_more && page.records.is_empty())
         {
             return Err("Invalid terminal history page from the server".into());
@@ -122,8 +125,12 @@ impl Remote {
 
     /// The returned cursor must be saved in the same transaction as the
     /// local acknowledgment of the sent batch.
-    pub(super) async fn push(&self, cursor: i64, records: &[Envelope]) -> Result<Push, String> {
-        if cursor < 0 || records.is_empty() || records.len() > MAX_RECORDS {
+    pub(super) async fn push(
+        &self,
+        cursor: &HistoryCursor,
+        records: &[Envelope],
+    ) -> Result<Push, String> {
+        if !cursor.valid() || records.is_empty() || records.len() > MAX_RECORDS {
             return Err("Invalid terminal history upload batch".into());
         }
         let url = self
@@ -141,7 +148,11 @@ impl Remote {
             status => return Err(response_error(status)),
         }
         let result: Cursor = bounded_json(response).await?;
-        if result.cursor < cursor || result.cursor > cursor.saturating_add(records.len() as i64) {
+        if !result.cursor.valid()
+            || result.cursor.revision < cursor.revision
+            || result.cursor.revision > cursor.revision.saturating_add(records.len() as i64)
+            || (result.cursor.revision == cursor.revision && result.cursor != *cursor)
+        {
             return Err("Invalid terminal history upload cursor from the server".into());
         }
         Ok(Push::Accepted(result.cursor))
