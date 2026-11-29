@@ -3,11 +3,9 @@
 
 use semver::Version;
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
 
 const FEEDS: &str = "https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed";
 const RELEASES: &str = "https://github.com/rsipka/ReacherCM/releases";
-const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -78,7 +76,6 @@ pub async fn app_update_check(
         .endpoints(endpoints)
         .and_then(|builder| {
             builder
-                .timeout(CHECK_TIMEOUT)
                 .version_comparator(move |current, release| {
                     channel.offers(&current, &release.version)
                 })
@@ -160,7 +157,7 @@ pub async fn app_update_check(
     }
     let current = app.package_info().version.to_string();
     let client = crate::http::client_builder()
-        .timeout(CHECK_TIMEOUT)
+        .timeout(std::time::Duration::from_secs(20))
         .build()
         .map_err(|e| e.to_string())?;
     for endpoint in channel.endpoints() {
