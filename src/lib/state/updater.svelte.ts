@@ -1,22 +1,20 @@
-import { check } from '@tauri-apps/plugin-updater';
+import { Update } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { invoke } from '@tauri-apps/api/core';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { isMobile } from '#lib/platform.js';
-import { getSettings } from '#lib/state/settings.svelte.js';
+import { isIos, isMobile } from '#lib/platform.js';
+import { getSettings, updateSetting } from '#lib/state/settings.svelte.js';
+import type { UpdateChannel } from '#lib/state/settings-store.js';
 import { REPO_URL } from '#lib/brand.js';
 import { addToast } from '#lib/state/toasts.svelte.js';
 import { t } from '#lib/state/i18n.svelte.js';
 
-/** A phone: Tauri's updater does not run there. Reach checks the same feed
- *  (app_update_check) and links to the release's APK; Android's installer
- *  checks the APK's signature against the installed app and asks the user. */
 interface MobileUpdate {
 	version: string;
 	url: string;
 	notes: string | null;
 }
-let mobileUrl: string | null = null;
+let mobileUrl = $state<string | null>(null);
 
 let checkingUpdates = $state(false);
 let updateAvailable = $state(false);
@@ -80,41 +78,69 @@ export function closeWhatsNew(): void {
 	whatsNewOpen = false;
 }
 
-let cachedUpdate: Awaited<ReturnType<typeof check>> | null = null;
+let cachedUpdate: Update | null = null;
+let channelRevision = 0;
+let checkInFlight: { revision: number; promise: Promise<boolean> } | null = null;
 
-let checkInFlight: Promise<boolean> | null = null;
-
-function checkForUpdate(): Promise<boolean> {
-	checkInFlight ??= runUpdateCheck().finally(() => {
-		checkInFlight = null;
-	});
-	return checkInFlight;
+function replaceUpdate(update: Update | null, mobile: MobileUpdate | null = null): void {
+	void cachedUpdate?.close().catch(console.error);
+	cachedUpdate = update;
+	mobileUrl = mobile?.url ?? null;
+	updateVersion = update?.version ?? mobile?.version ?? null;
+	updateNotes = update?.body ?? mobile?.notes ?? null;
+	updateAvailable = updateVersion !== null;
 }
 
-async function runUpdateCheck(): Promise<boolean> {
+function installingOrStaged(): boolean {
+	return downloading || installing || readyToRelaunch || relaunchPostponed;
+}
+
+export function setUpdateChannel(channel: UpdateChannel): void {
+	if (getSettings().updateChannel === channel || checkingUpdates || installingOrStaged()) return;
+	updateSetting('updateChannel', channel);
+	channelRevision++;
+	replaceUpdate(null);
+	startupBlocking = false;
+	downloadAttempts = 0;
+	dismissed = false;
+	error = null;
+}
+
+function checkForUpdate(): Promise<boolean> {
+	if (isIos() || installingOrStaged()) return Promise.resolve(false);
+	const revision = channelRevision;
+	if (checkInFlight?.revision !== revision) {
+		const channel = getSettings().updateChannel;
+		const promise = runUpdateCheck(channel, revision).finally(() => {
+			if (checkInFlight?.promise === promise) checkInFlight = null;
+		});
+		checkInFlight = { revision, promise };
+	}
+	return checkInFlight.promise;
+}
+
+async function runUpdateCheck(channel: UpdateChannel, revision: number): Promise<boolean> {
 	try {
 		error = null;
 		if (isMobile()) {
-			const found = await invoke<MobileUpdate | null>('app_update_check');
-			mobileUrl = found?.url ?? null;
-			updateAvailable = !!found;
-			updateVersion = found?.version ?? null;
-			updateNotes = found?.notes ?? null;
+			const found = await invoke<MobileUpdate | null>('app_update_check', { channel });
+			if (revision !== channelRevision) return false;
+			replaceUpdate(null, found);
 			return !!found;
 		}
-		const update = await check();
-		if (update) {
-			updateAvailable = true;
-			updateVersion = update.version;
-			updateNotes = update.body ?? null;
-			cachedUpdate = update;
-			return true;
+		const found = await invoke<ConstructorParameters<typeof Update>[0] | null>('app_update_check', { channel });
+		const update = found ? new Update(found) : null;
+		if (revision !== channelRevision || installingOrStaged()) {
+			void update?.close().catch(console.error);
+			return false;
 		}
-		updateAvailable = false;
-		return false;
+		replaceUpdate(update);
+		return update !== null;
 	} catch (e) {
 		console.error('Update check failed:', e);
-		error = e instanceof Error ? e.message : String(e);
+		if (revision === channelRevision && !installingOrStaged()) {
+			error = e instanceof Error ? e.message : String(e);
+		}
 		return false;
 	}
 }
@@ -203,7 +229,7 @@ export function postponeRelaunch(): void {
 
 /** Shared action for the application menu and Settings → About. */
 export async function checkForUpdatesNow(): Promise<void> {
-	if (checkingUpdates || downloading || installing) return;
+	if (isIos() || checkingUpdates || installingOrStaged()) return;
 	checkingUpdates = true;
 	try {
 		const found = await checkForUpdate();
@@ -226,7 +252,7 @@ export function skipStartupUpdate(): void {
 export function startPeriodicChecks(): void {
 	stopPeriodicChecks();
 	periodicInterval = setInterval(async () => {
-		if (automaticChecksOn() && !downloading && !installing && !startupBlocking) {
+		if (automaticChecksOn() && !installingOrStaged() && !startupBlocking) {
 			const found = await checkForUpdate();
 			if (found) {
 				dismissed = false;

@@ -47,6 +47,7 @@ const CHANGED = {
 	serverMonitoring: false,
 	checkAddresses: false,
 	checkForUpdates: false,
+	updateChannel: 'nightly',
 	playSounds: false,
 	terminalBellSound: false,
 	terminalBellFlash: true,

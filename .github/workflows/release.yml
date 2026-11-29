@@ -6,9 +6,8 @@ on:
       - 'v*'
 
 # vX.Y.Z-dev.N tags make a pre-release (Reacher CM Dev), vX.Y.Z a stable one.
-# Either way the release's latest.json and apps.json are copied to the
-# update-feed branch, which the in-app updaters and LiveContainer read: GitHub's
-# releases/latest skips pre-releases, so it cannot serve dev builds.
+# The release manifest goes to its channel on the update-feed branch.
+# Older clients and LiveContainer continue to use latest.json and apps.json.
 # See .github/dev-release.md.
 
 permissions:
@@ -507,21 +506,65 @@ jobs:
             gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest
           fi
 
-      # The update feed: one commit on the update-feed branch holding this
-      # release's latest.json (desktop updater, Android update check) and
-      # apps.json (LiveContainer). Replaced on every release, after the
-      # release is public so its download links already work.
+      # Update the appropriate channel once the download URLs are public.
+      # Keep the other channel manifests and the feeds for existing clients.
       - name: Update the update feed
         run: |
           set -euo pipefail
-          git checkout -q --orphan update-feed-new
-          git rm -rq --cached .
-          printf '%s\n' "Update feed of the latest Reacher CM release ($GITHUB_REF_NAME), written by release.yml. Do not edit." > FEED.md
-          git add -f latest.json apps.json FEED.md
-          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-            commit -qm "Update feed: $GITHUB_REF_NAME"
-          git push -q --force origin HEAD:refs/heads/update-feed
-          echo "update-feed now serves $GITHUB_REF_NAME"
+          feed=$(mktemp -d)
+          git worktree add --detach "$feed" HEAD
+          trap 'git worktree remove --force "$feed"' EXIT
+          version="${GITHUB_REF_NAME#v}"
+          channel=release.json
+          [[ "$version" != *-dev.* ]] || channel=prerelease.json
+
+          version_of() { jq -er '.version | ltrimstr("v")' "$1"; }
+          advance() {
+            local manifest=$1 previous
+            if [[ ! -f "$manifest" ]]; then return 0; fi
+            previous=$(version_of "$manifest") || exit 1
+            local comparison
+            comparison=$(VERSION="$version" PREVIOUS="$previous" node --input-type=module -e '
+              import { compareVersions } from "./scripts/release.mjs";
+              console.log(compareVersions(process.env.VERSION, process.env.PREVIOUS));
+            ') || exit 1
+            (( comparison >= 0 ))
+          }
+
+          for attempt in 1 2 3 4 5; do
+            remote=$(git ls-remote origin refs/heads/update-feed)
+            if [[ -n "$remote" ]]; then
+              git -C "$feed" fetch --no-tags origin refs/heads/update-feed
+              git -C "$feed" switch --discard-changes --detach FETCH_HEAD
+            else
+              git -C "$feed" switch --orphan "update-feed-new-$attempt"
+            fi
+
+            # On the first run, keep the previous manifest available in its
+            # channel even if this release belongs to the other channel.
+            if [[ -f "$feed/latest.json" ]]; then
+              previous=$(version_of "$feed/latest.json")
+              legacy_channel=release.json
+              [[ "$previous" != *-dev.* ]] || legacy_channel=prerelease.json
+              if [[ ! -f "$feed/$legacy_channel" ]]; then
+                cp "$feed/latest.json" "$feed/$legacy_channel"
+              fi
+            fi
+            if advance "$feed/$channel"; then
+              cp latest.json "$feed/$channel"
+            fi
+            if advance "$feed/latest.json"; then
+              cp latest.json apps.json "$feed/"
+            fi
+            printf '%s\n' 'Reacher CM update manifests, written by release.yml.' > "$feed/FEED.md"
+            git -C "$feed" add -f -- '*.json' FEED.md
+            if git -C "$feed" diff --cached --quiet; then exit 0; fi
+            git -C "$feed" -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -qm "Update feed: $GITHUB_REF_NAME"
+            if git -C "$feed" push -q origin HEAD:refs/heads/update-feed; then exit 0; fi
+          done
+          echo "::error::Could not publish the update feed after five attempts."
+          exit 1
 
       # dnf reads its repository from the website, which pages.yml fills from
       # the latest release. A release made with the workflow's own token never
