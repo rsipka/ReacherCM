@@ -17,7 +17,7 @@
 use std::io::{Read, Write};
 use std::path::Path;
 
-use libsql::Connection;
+use libsql::{Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
 use crate::history::capture::Event;
@@ -172,6 +172,76 @@ CREATE VIRTUAL TABLE IF NOT EXISTS commands_fts USING fts5(text, content='', con
 CREATE VIRTUAL TABLE IF NOT EXISTS output_fts USING fts5(text, content='', contentless_delete=1, tokenize='trigram');
 ";
 
+/// Give existing records the same kind of portable identity as new writes.
+/// The local integer IDs still link the history tables to their FTS indexes.
+async fn migrate(conn: &Connection) -> Result<(), String> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .await
+        .map_err(err)?;
+    let version: i64 = tx
+        .query("PRAGMA user_version", ())
+        .await
+        .map_err(err)?
+        .next()
+        .await
+        .map_err(err)?
+        .ok_or_else(|| err("missing history schema version"))?
+        .get(0)
+        .map_err(err)?;
+    if version < 1 {
+        for table in ["runs", "commands", "output"] {
+            tx.execute(&format!("ALTER TABLE {table} ADD COLUMN sync_id TEXT"), ())
+                .await
+                .map_err(err)?;
+            tx.execute(&format!("UPDATE {table} SET sync_id = lower(hex(randomblob(16)))"), ())
+                .await
+                .map_err(err)?;
+            tx.execute(&format!("CREATE UNIQUE INDEX {table}_sync_id ON {table}(sync_id)"), ())
+                .await
+                .map_err(err)?;
+            // Older builds can still add rows after opening an upgraded database.
+            tx.execute(
+                &format!("CREATE TRIGGER {table}_assign_sync_id AFTER INSERT ON {table}
+                    WHEN NEW.sync_id IS NULL BEGIN
+                        UPDATE {table} SET sync_id = lower(hex(randomblob(16))) WHERE id = NEW.id;
+                    END"),
+                (),
+            )
+            .await
+            .map_err(err)?;
+        }
+        tx.execute("PRAGMA user_version = 1", ()).await.map_err(err)?;
+    }
+    if version < 2 {
+        tx.execute_batch(
+            "CREATE TABLE history_deletions (
+                kind TEXT NOT NULL,
+                sync_id TEXT NOT NULL,
+                PRIMARY KEY (kind, sync_id)
+            ) WITHOUT ROWID;
+            PRAGMA user_version = 2;",
+        )
+        .await
+        .map_err(err)?;
+    }
+    if version < 3 {
+        tx.execute_batch(
+            "CREATE TABLE history_sync_cursors (
+                namespace TEXT PRIMARY KEY,
+                cursor INTEGER NOT NULL CHECK (cursor >= 0)
+            ) WITHOUT ROWID;
+            PRAGMA user_version = 3;",
+        )
+        .await
+        .map_err(err)?;
+    }
+    tx.commit().await.map_err(err)
+}
+
+#[path = "store_sync.rs"]
+pub(super) mod sync;
+
 fn err(e: impl std::fmt::Display) -> String {
     format!("history: {e}")
 }
@@ -219,6 +289,13 @@ pub fn snippet(body: &str, needle: &str) -> String {
     chars[start..end].iter().collect::<String>().trim().to_string()
 }
 
+/// A recording can outlive a forgotten run. Keep its sync ID alongside the
+/// row ID so it cannot append to a different run if SQLite reuses that row ID.
+pub struct RunHandle {
+    pub id: i64,
+    sync_id: String,
+}
+
 pub struct Store {
     _db: libsql::Database,
     conn: Connection,
@@ -237,6 +314,7 @@ impl Store {
             .await
             .map_err(err)?;
         conn.execute_batch(SCHEMA).await.map_err(err)?;
+        migrate(&conn).await?;
         // Local shells used to be saved under "localhost"; they belong
         // under the computer they ran on, which history from several
         // devices needs to tell apart.
@@ -251,37 +329,50 @@ impl Store {
         Ok(Store { _db: db, conn })
     }
 
-    pub async fn new_run(&self, meta: &RunMeta, device: &str, started: i64) -> Result<i64, String> {
+    pub async fn new_run(&self, meta: &RunMeta, device: &str, started: i64) -> Result<RunHandle, String> {
         let host = if meta.protocol == "local" && (meta.host.is_empty() || meta.host == "localhost") && !device.is_empty() {
             device.to_string()
         } else {
             meta.host.clone()
         };
-        self.conn
-            .execute(
-                "INSERT INTO runs (session_id, name, protocol, host, user, device, started) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        let row = self.conn
+            .query(
+                "INSERT INTO runs (session_id, name, protocol, host, user, device, started, sync_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, lower(hex(randomblob(16))))
+                 RETURNING id, sync_id",
                 libsql::params![meta.session_id.clone(), meta.name.clone(), meta.protocol.clone(), host, meta.user.clone(), device, started],
             )
             .await
-            .map_err(err)?;
-        Ok(self.conn.last_insert_rowid())
+            .map_err(err)?
+            .next()
+            .await
+            .map_err(err)?
+            .ok_or_else(|| err("could not create a history run"))?;
+        Ok(RunHandle { id: row.get(0).map_err(err)?, sync_id: row.get(1).map_err(err)? })
     }
 
-    pub async fn end_run(&self, run: i64, ended: i64) -> Result<(), String> {
-        self.conn.execute("UPDATE runs SET ended = ?1 WHERE id = ?2", libsql::params![ended, run]).await.map_err(err)?;
+    pub async fn end_run(&self, run: &RunHandle, ended: i64) -> Result<(), String> {
+        self.conn.execute(
+            "UPDATE runs SET ended = ?1 WHERE id = ?2 AND sync_id = ?3",
+            libsql::params![ended, run.id, run.sync_id.as_str()],
+        ).await.map_err(err)?;
         Ok(())
     }
 
-    pub async fn add(&self, run: i64, event: &Event) -> Result<(), String> {
+    pub async fn add(&self, run: &RunHandle, event: &Event) -> Result<(), String> {
         match event {
             Event::Command { at, text, cwd, redacted } => {
                 let tx = self.conn.transaction().await.map_err(err)?;
-                tx.execute(
-                    "INSERT INTO commands (run, at, text, cwd, redacted) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    libsql::params![run, *at, text.clone(), cwd.clone(), *redacted as i64],
+                let inserted = tx.execute(
+                    "INSERT INTO commands (run, at, text, cwd, redacted)
+                     SELECT id, ?3, ?4, ?5, ?6 FROM runs WHERE id = ?1 AND sync_id = ?2",
+                    libsql::params![run.id, run.sync_id.as_str(), *at, text.clone(), cwd.clone(), *redacted as i64],
                 )
                 .await
                 .map_err(err)?;
+                if inserted == 0 {
+                    return tx.commit().await.map_err(err);
+                }
                 let id = tx.last_insert_rowid();
                 tx.execute("INSERT INTO commands_fts (rowid, text) VALUES (?1, ?2)", libsql::params![id, text.clone()]).await.map_err(err)?;
                 tx.commit().await.map_err(err)?;
@@ -289,20 +380,25 @@ impl Store {
             Event::Exit { code } => {
                 self.conn
                     .execute(
-                        "UPDATE commands SET exit = ?1 WHERE id = (SELECT MAX(id) FROM commands WHERE run = ?2) AND exit IS NULL",
-                        libsql::params![*code, run],
+                        "UPDATE commands SET exit = ?1 WHERE id = (SELECT MAX(id) FROM commands WHERE run = ?2)
+                         AND exit IS NULL AND EXISTS (SELECT 1 FROM runs WHERE id = ?2 AND sync_id = ?3)",
+                        libsql::params![*code, run.id, run.sync_id.as_str()],
                     )
                     .await
                     .map_err(err)?;
             }
             Event::Output { first, last, text, redacted } => {
                 let tx = self.conn.transaction().await.map_err(err)?;
-                tx.execute(
-                    "INSERT INTO output (run, first, last, body, redacted) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    libsql::params![run, *first, *last, deflate(text), *redacted as i64],
+                let inserted = tx.execute(
+                    "INSERT INTO output (run, first, last, body, redacted)
+                     SELECT id, ?3, ?4, ?5, ?6 FROM runs WHERE id = ?1 AND sync_id = ?2",
+                    libsql::params![run.id, run.sync_id.as_str(), *first, *last, deflate(text), *redacted as i64],
                 )
                 .await
                 .map_err(err)?;
+                if inserted == 0 {
+                    return tx.commit().await.map_err(err);
+                }
                 let id = tx.last_insert_rowid();
                 tx.execute("INSERT INTO output_fts (rowid, text) VALUES (?1, ?2)", libsql::params![id, text.clone()]).await.map_err(err)?;
                 tx.commit().await.map_err(err)?;
@@ -458,39 +554,20 @@ impl Store {
     }
 
     pub async fn forget(&self, what: &Forget) -> Result<(), String> {
-        let (runs_where, param): (&str, libsql::Value) = match what {
-            Forget::Command { id } => {
-                let tx = self.conn.transaction().await.map_err(err)?;
-                tx.execute("DELETE FROM commands_fts WHERE rowid = ?1", [*id]).await.map_err(err)?;
-                tx.execute("DELETE FROM commands WHERE id = ?1", [*id]).await.map_err(err)?;
-                tx.commit().await.map_err(err)?;
-                return Ok(());
-            }
-            Forget::Output { id } => {
-                let tx = self.conn.transaction().await.map_err(err)?;
-                tx.execute("DELETE FROM output_fts WHERE rowid = ?1", [*id]).await.map_err(err)?;
-                tx.execute("DELETE FROM output WHERE id = ?1", [*id]).await.map_err(err)?;
-                tx.commit().await.map_err(err)?;
-                return Ok(());
-            }
-            Forget::Run { id } => ("id = ?1", (*id).into()),
-            Forget::Host { host } => ("host = ?1", host.clone().into()),
-            Forget::Session { session_id } => ("session_id = ?1", session_id.clone().into()),
-            Forget::All => ("?1 IS NULL", libsql::Value::Null),
+        let (kind, filter, param) = match what {
+            Forget::Command { id } => (sync::RecordKind::Command, "id = ?1", (*id).into()),
+            Forget::Output { id } => (sync::RecordKind::Output, "id = ?1", (*id).into()),
+            Forget::Run { id } => (sync::RecordKind::Run, "id = ?1", (*id).into()),
+            Forget::Host { host } => (sync::RecordKind::Run, "host = ?1", host.clone().into()),
+            Forget::Session { session_id } => (sync::RecordKind::Run, "session_id = ?1", session_id.clone().into()),
+            Forget::All => (sync::RecordKind::Run, "?1 IS NULL", libsql::Value::Null),
         };
         let tx = self.conn.transaction().await.map_err(err)?;
-        let runs = format!("SELECT id FROM runs WHERE {runs_where}");
-        for sql in [
-            format!("DELETE FROM commands_fts WHERE rowid IN (SELECT id FROM commands WHERE run IN ({runs}))"),
-            format!("DELETE FROM commands WHERE run IN ({runs})"),
-            format!("DELETE FROM output_fts WHERE rowid IN (SELECT id FROM output WHERE run IN ({runs}))"),
-            format!("DELETE FROM output WHERE run IN ({runs})"),
-            format!("DELETE FROM runs WHERE {runs_where}"),
-        ] {
-            tx.execute(&sql, [param.clone()]).await.map_err(err)?;
-        }
+        sync::forget_matching(&tx, kind, filter, param).await?;
         tx.commit().await.map_err(err)?;
-        let _ = self.conn.execute_batch("PRAGMA incremental_vacuum;").await;
+        if kind == sync::RecordKind::Run {
+            let _ = self.conn.execute_batch("PRAGMA incremental_vacuum;").await;
+        }
         Ok(())
     }
 
