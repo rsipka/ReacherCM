@@ -10,6 +10,7 @@
 pub mod compose;
 pub mod files;
 pub mod transport;
+pub mod updates;
 
 use std::collections::HashMap;
 use std::sync::Arc;

@@ -129,6 +129,14 @@ pub async fn ctr_containers(state: State<'_, AppState>, key: String) -> Result<V
 }
 
 #[tauri::command]
+pub async fn ctr_image_updates(
+    state: State<'_, AppState>,
+    key: String,
+) -> Result<std::collections::HashMap<String, container::updates::ImageUpdate>, String> {
+    host(&state, &key).await?.image_updates().await
+}
+
+#[tauri::command]
 pub async fn ctr_images(state: State<'_, AppState>, key: String) -> Result<Vec<ImageRow>, String> {
     host(&state, &key).await?.images().await
 }

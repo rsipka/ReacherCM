@@ -3,6 +3,7 @@
 All notable changes to Reacher CM are documented here. Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach) with additional features, written with the help of AI coding tools; the entries from v0.9.1 down are Reach's own.
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
+- **Docker image update checks** — Check registry tags for deployed Docker containers, including Compose services. The Containers workspace marks available updates on containers and stacks. The check reads registry metadata using Docker Buildx on the host.
 - **Steady terminal font size on Android** — With a larger phone font size, the terminal's letters no longer grow and shrink while you type. Android enlarged the terminal's text only once a line held enough of it; the terminal now keeps exactly its own font size, which pinch and A−/A+ still change. Not yet tried on a real phone.
 - **Close ended session tabs by default** — “Close the tab when a session ends” is enabled when no value has been saved. An existing saved choice is preserved.
 - **Sync connection check uses status icons** — Settings → Sync shows a green check mark or a red X below **Check connection**, with the result available to screen readers and in a tooltip.

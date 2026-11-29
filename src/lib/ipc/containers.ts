@@ -53,6 +53,10 @@ export interface ContainerRow {
 	service: string | null;
 }
 
+export type ImageUpdate =
+	| { status: 'available' | 'current' | 'pinned' | 'noRegistryDigest' }
+	| { status: 'unavailable'; error: string };
+
 export interface ImageRow {
 	id: string;
 	tags: string[];
@@ -97,6 +101,7 @@ export const ctrOpenLive = (connectionId: string, engine: Engine) => invoke<Open
 export const ctrClose = (key: string) => invoke<void>('ctr_close', { key });
 
 export const ctrContainers = (key: string) => invoke<ContainerRow[]>('ctr_containers', { key });
+export const ctrImageUpdates = (key: string) => invoke<Record<string, ImageUpdate>>('ctr_image_updates', { key });
 export const ctrImages = (key: string) => invoke<ImageRow[]>('ctr_images', { key });
 export const ctrVolumes = (key: string) => invoke<VolumeRow[]>('ctr_volumes', { key });
 export const ctrNetworks = (key: string) => invoke<NetworkRow[]>('ctr_networks', { key });
