@@ -1996,6 +1996,15 @@
 		height: 100%;
 		background: var(--bg-primary, var(--color-bg-primary));
 		position: relative;
+		/* Android's WebView applies the phone's font size (textZoom, see
+		   MainActivity.kt) through Chromium's text autosizer, which enlarges
+		   a block only once it holds "enough" text. xterm's rows and its
+		   hidden measuring span crossed that line while typing, so the
+		   terminal's letters and cells grew and shrank as you wrote. The
+		   terminal has its own font size (pinch, A−/A+), so the autosizer
+		   is kept out of it. */
+		-webkit-text-size-adjust: none;
+		text-size-adjust: none;
 	}
 
 	/* Takes what the key bar leaves, on a phone; all of it elsewhere. */
