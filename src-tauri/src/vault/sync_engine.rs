@@ -365,9 +365,10 @@ pub async fn sync(target: &Target) -> Result<Report, VaultError> {
         }
         sync_local::set_state(&local, STATE_BACKEND, &backend).await?;
     }
-    let result = match tokio::time::timeout(SYNC_TIMEOUT, sync_inner(target, &local)).await {
+    let timeout = if matches!(target.backend, Backend::Account(_)) { super::sync_account_store::TRANSFER_TIMEOUT * 3 } else { SYNC_TIMEOUT };
+    let result = match tokio::time::timeout(timeout, sync_inner(target, &local)).await {
         Ok(result) => result,
-        Err(_) => Err(VaultError::SyncError(format!("sync took longer than {} seconds", SYNC_TIMEOUT.as_secs()))),
+        Err(_) => Err(VaultError::SyncError(format!("sync took longer than {} seconds", timeout.as_secs()))),
     };
     match &result {
         Ok(report) => {
@@ -433,9 +434,10 @@ pub async fn due(target: &Target) -> bool {
 /// Try a backend before it is used: whether it can be reached, and whether
 /// it already holds a vault (and whose).
 pub async fn probe(backend: &Backend) -> Result<Option<String>, VaultError> {
-    let header = tokio::time::timeout(SYNC_TIMEOUT, backend.read_header())
+    let timeout = if matches!(backend, Backend::Account(_)) { super::sync_account_store::TRANSFER_TIMEOUT } else { SYNC_TIMEOUT };
+    let header = tokio::time::timeout(timeout, backend.read_header())
         .await
-        .map_err(|_| VaultError::SyncError(format!("no answer within {} seconds", SYNC_TIMEOUT.as_secs())))??;
+        .map_err(|_| VaultError::SyncError(format!("no answer within {} seconds", timeout.as_secs())))??;
     Ok(header.and_then(|(h, _)| match h.first() {
         Some(libsql::Value::Text(id)) => Some(id.clone()),
         _ => None,

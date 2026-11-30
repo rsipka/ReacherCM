@@ -280,10 +280,10 @@ impl S3Store {
         let status = response.status();
         if status.is_success() {
             let etag = etag_of(&response)?;
-            let data = response.bytes().await.map_err(|e| s3_error(format!("Could not read the vault file: {e}")))?;
-            return Ok(Some((data.to_vec(), etag)));
+            let data = crate::http::bounded_body(response, 64 << 20).await.map_err(s3_error)?;
+            return Ok(Some((data, etag)));
         }
-        let body = response.text().await.unwrap_or_default();
+        let body = String::from_utf8_lossy(&crate::http::bounded_body(response, 64 << 10).await.map_err(s3_error)?).into_owned();
         if status == reqwest::StatusCode::NOT_FOUND && error_code(&body).as_deref() != Some("NoSuchBucket") {
             return Ok(None);
         }
@@ -293,6 +293,9 @@ impl S3Store {
     /// Write the vault file, provided it is still at `expected` (`None`:
     /// still absent). Returns false if another device wrote first.
     pub async fn put(&mut self, data: &[u8], expected: Option<&str>) -> Result<bool, VaultError> {
+        if data.len() > 64 << 20 {
+            return Err(s3_error("The vault exceeds the S3 sync limit of 64 MiB"));
+        }
         let condition = match expected {
             Some(etag) => Condition::Matches(etag),
             None => Condition::Absent,
@@ -302,7 +305,7 @@ impl S3Store {
         if status.is_success() {
             return Ok(true);
         }
-        let body = response.text().await.unwrap_or_default();
+        let body = String::from_utf8_lossy(&crate::http::bounded_body(response, 64 << 10).await.map_err(s3_error)?).into_owned();
         // Another device wrote first (409: a write raced this one).
         if status == reqwest::StatusCode::PRECONDITION_FAILED || error_code(&body).as_deref() == Some("ConditionalRequestConflict") {
             return Ok(false);
@@ -319,7 +322,7 @@ impl S3Store {
             if status.is_success() {
                 return Ok(true);
             }
-            let body = response.text().await.unwrap_or_default();
+            let body = String::from_utf8_lossy(&crate::http::bounded_body(response, 64 << 10).await.map_err(s3_error)?).into_owned();
             return Err(explain(status, &body, &self.target));
         }
         Err(explain(status, &body, &self.target))

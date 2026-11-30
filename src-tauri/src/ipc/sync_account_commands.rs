@@ -1,3 +1,4 @@
+use crate::http::SyncJson;
 use std::collections::BTreeMap;
 #[cfg(desktop)]
 use std::net::Ipv4Addr;
@@ -61,6 +62,8 @@ pub struct AccountView {
 struct StoredAccount {
     account: AccountView,
     refresh: String,
+    #[serde(default)]
+    retry_secret: Option<String>,
     // Keep the last refresh token for the read-only device policy service.
     #[serde(default)]
     needs_sign_in: bool,
@@ -276,7 +279,7 @@ async fn tokens(client: &Client, origin: &Url, fields: &[(&str, &str)]) -> Resul
     let response = post_form(client, origin, "/oauth/token", fields).await?;
     if response.status() == StatusCode::BAD_REQUEST {
         let body = response
-            .json::<serde_json::Value>()
+            .sync_json::<serde_json::Value>()
             .await
             .map_err(|_| SERVER_ERROR)?;
         return Err(if body["error"] == "invalid_grant" {
@@ -292,7 +295,7 @@ async fn parse_tokens(response: Response) -> Result<Tokens> {
     let value = response
         .error_for_status()
         .map_err(|_| SERVER_ERROR)?
-        .json::<Tokens>()
+        .sync_json::<Tokens>()
         .await
         .map_err(|_| SERVER_ERROR)?;
     if !valid_token(&value.access_token)
@@ -317,7 +320,7 @@ async fn identity(client: &Client, server: &Url, tokens: &Tokens) -> Result<Iden
     let identity = response
         .error_for_status()
         .map_err(|_| SERVER_ERROR)?
-        .json::<Identity>()
+        .sync_json::<Identity>()
         .await
         .map_err(|_| SERVER_ERROR)?;
     if identity.device_id != tokens.device_id || identity.username.is_empty() {
@@ -512,6 +515,7 @@ async fn install_account(http: &Client, server: &Url, value: Tokens) -> Result<A
     let stored = StoredAccount {
         account: account.clone(),
         refresh: value.refresh_token.clone(),
+        retry_secret: None,
         needs_sign_in: false,
     };
     if let Err(err) = save(&stored) {
@@ -608,7 +612,7 @@ async fn pair_device(
     struct Claim {
         code: String,
     }
-    let claim = response.json::<Claim>().await.map_err(|_| SERVER_ERROR)?;
+    let claim = response.sync_json::<Claim>().await.map_err(|_| SERVER_ERROR)?;
     if claim.code.len() != 6 || !claim.code.bytes().all(|b| b.is_ascii_digit()) {
         return Err(SERVER_ERROR);
     }
@@ -670,6 +674,18 @@ pub async fn sync_account_sign_out() -> Result<bool> {
     let Ok(http) = http(&server) else {
         return Ok(false);
     };
+    if let Some(retry) = &stored.retry_secret {
+        // A refresh might already have committed before sign-out. Recover
+        // the active credential so revocation reaches the right token.
+        return match tokens(&http, &server, &[
+            ("client_id", CLIENT_ID), ("grant_type", "refresh_token"),
+            ("refresh_token", &stored.refresh), ("retry_secret", retry),
+        ]).await {
+            Ok(fresh) => Ok(revoke(&http, &server, &fresh.refresh_token).await),
+            Err(REVOKED) => Ok(true),
+            Err(_) => Ok(false),
+        };
+    }
     Ok(revoke(&http, &server, &stored.refresh).await)
 }
 
@@ -799,6 +815,12 @@ async fn refresh_access(
     server: &Url,
     stored: &mut StoredAccount,
 ) -> Result<Tokens> {
+    // Persist the operation secret before sending a rotating refresh. An
+    // interrupted request can then recover the same successor after restart.
+    if stored.retry_secret.is_none() {
+        stored.retry_secret = Some(random_token());
+        save(stored)?;
+    }
     let fresh = match tokens(
         client,
         server,
@@ -806,6 +828,7 @@ async fn refresh_access(
             ("client_id", CLIENT_ID),
             ("grant_type", "refresh_token"),
             ("refresh_token", &stored.refresh),
+            ("retry_secret", stored.retry_secret.as_deref().unwrap_or_default()),
         ],
     )
     .await
@@ -821,10 +844,8 @@ async fn refresh_access(
         return Err(SERVER_ERROR);
     }
     stored.refresh.clone_from(&fresh.refresh_token);
-    if let Err(err) = save(stored) {
-        revoke(client, server, &stored.refresh).await;
-        return Err(err);
-    }
+    stored.retry_secret = None;
+    save(stored)?;
     Ok(fresh)
 }
 
@@ -879,7 +900,7 @@ pub async fn sync_account_preferences(
         return Err(SERVER_ERROR);
     }
     let mut snapshot = response
-        .json::<PreferenceSnapshot>()
+        .sync_json::<PreferenceSnapshot>()
         .await
         .map_err(|_| SERVER_ERROR)?;
     snapshot.conflict = status == StatusCode::CONFLICT;
@@ -1011,6 +1032,7 @@ pub(crate) async fn seed_vault_test_tokens(
     save(&StoredAccount {
         account: account.clone(),
         refresh: refresh_token.clone(),
+        retry_secret: None,
         needs_sign_in: false,
     })
     .unwrap();
@@ -1039,6 +1061,36 @@ mod tls_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(desktop)]
+    #[tokio::test]
+    async fn refresh_retry_survives_reloading_the_account() {
+        let _account = VAULT_TEST_ACCOUNT.lock().await;
+        let (sender, mut requests) = tokio::sync::mpsc::channel(2);
+        let router = Router::new().route("/oauth/token", axum::routing::post(move |body: String| {
+            let sender = sender.clone();
+            async move {
+                sender.send(body).await.unwrap();
+                StatusCode::SERVICE_UNAVAILABLE
+            }
+        }));
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let server = origin(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let service = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        seed_vault_test_account(server.as_str(), "member").await;
+        for _ in 0..2 {
+            let mut stored = saved().unwrap().unwrap();
+            assert!(refresh_access(&http(&server).unwrap(), &server, &mut stored).await.is_err());
+        }
+        let first = requests.recv().await.unwrap();
+        assert_eq!(first, requests.recv().await.unwrap());
+        let stored = saved().unwrap().unwrap();
+        let field = url::form_urlencoded::parse(first.as_bytes()).find(|(k, _)| k == "retry_secret").unwrap().1;
+        assert!(valid_token(&field));
+        assert_eq!(stored.retry_secret.as_deref(), Some(field.as_ref()));
+        clear_vault_test_account().await;
+        service.abort();
+    }
 
     #[cfg(desktop)]
     #[tokio::test]
