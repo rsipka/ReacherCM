@@ -20,6 +20,8 @@ export interface QueueJob {
 	/** The side it is copied from. */
 	from: PaneKind;
 	toDir: string;
+	/** A name for the copy other than the source's (renamed in the F5/F6 dialog). */
+	toName?: string;
 	/** The source is deleted once the copy is done. */
 	move: boolean;
 	status: JobStatus;
@@ -59,10 +61,11 @@ export function listenQueue(conn: string, events: QueueEvents): () => void {
 	};
 }
 
-/** Add copies (or moves) of `entries` from one side to `toDir` on the other. */
-export function enqueue(conn: string, entries: FileEntry[], from: PaneKind, toDir: string, move: boolean): void {
+/** Add copies (or moves) of `entries` from one side to `toDir` on the other,
+ *  a single one named `toName` there when given. */
+export function enqueue(conn: string, entries: FileEntry[], from: PaneKind, toDir: string, move: boolean, toName?: string): void {
 	for (const entry of entries) {
-		jobs.push({ id: crypto.randomUUID(), conn, entry, from, toDir, move, status: 'queued' });
+		jobs.push({ id: crypto.randomUUID(), conn, entry, from, toDir, toName: entries.length === 1 ? toName : undefined, move, status: 'queued' });
 	}
 	void pump(conn);
 }
@@ -91,11 +94,11 @@ async function run(id: string): Promise<void> {
 	if (!start) return;
 	start.status = 'running';
 	start.error = undefined;
-	const { conn, entry, from, toDir, move } = start;
+	const { conn, entry, from, toDir, toName, move } = start;
 	const outcome = await copyEntry(conn, entry, from, toDir, (transferId) => {
 		const job = find(id);
 		if (job) job.transferId = transferId;
-	});
+	}, toName);
 	const job = find(id);
 	// Dropped while running (the connection closed).
 	if (!job) return;

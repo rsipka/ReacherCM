@@ -590,6 +590,31 @@
 		terminal?.focus();
 	}
 
+	// While the paste is being asked about, Enter pastes and Escape calls it
+	// off. The terminal kept the keyboard before, so Enter went to the shell
+	// (running whatever was on the line) and the dialog stayed open. Caught
+	// first, on the window, so neither key reaches the terminal.
+	$effect(() => {
+		if (pastePreview === null) return;
+		terminal?.blur();
+		const onKey = (e: KeyboardEvent) => {
+			if (e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
+			if (e.key === 'Enter' && !e.shiftKey) {
+				// A focused button (Cancel) answers Enter itself.
+				if (e.target instanceof HTMLButtonElement) return;
+				e.preventDefault();
+				e.stopPropagation();
+				confirmPaste();
+			} else if (e.key === 'Escape') {
+				e.preventDefault();
+				e.stopPropagation();
+				cancelPaste();
+			}
+		};
+		window.addEventListener('keydown', onKey, true);
+		return () => window.removeEventListener('keydown', onKey, true);
+	});
+
 	let unlistenData: UnlistenFn | undefined;
 	let unlistenExit: UnlistenFn | undefined;
 

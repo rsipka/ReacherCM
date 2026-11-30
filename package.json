@@ -43,6 +43,7 @@
     "ime:test": "node scripts/ime-test.mjs",
     "editor-command:test": "node scripts/editor-command-test.mjs",
     "compare:test": "node scripts/compare-test.mjs",
+    "copy-target:test": "node scripts/copy-target-test.mjs",
     "select:test": "node --import ./scripts/resolve-lib.mjs scripts/select-test.mjs",
     "rdp-import:test": "node scripts/rdp-import-test.mjs",
     "rdm-import:test": "node scripts/rdm-import-test.mjs",
