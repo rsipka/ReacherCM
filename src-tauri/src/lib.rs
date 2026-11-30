@@ -798,6 +798,7 @@ pub fn run() {
             session_share,
             // Tunnel commands
             tunnel_create,
+            tunnel_update,
             tunnel_start,
             tunnel_stop,
             tunnel_remove,
@@ -1465,6 +1466,7 @@ pub fn run() {
             session_share,
             // Tunnel commands
             tunnel_create,
+            tunnel_update,
             tunnel_start,
             tunnel_stop,
             tunnel_remove,

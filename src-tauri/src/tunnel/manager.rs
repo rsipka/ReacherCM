@@ -100,6 +100,33 @@ impl TunnelManager {
         config
     }
 
+    pub fn update(
+        &mut self,
+        id: &str,
+        tunnel_type: TunnelType,
+        local_port: u16,
+        remote_host: String,
+        remote_port: u16,
+        session_id: String,
+    ) -> Result<(), TunnelError> {
+        let tunnel = self
+            .tunnels
+            .get_mut(id)
+            .ok_or_else(|| TunnelError::NotFound(id.to_owned()))?;
+        if tunnel.starting.try_lock().is_err() {
+            return Err(TunnelError::Starting);
+        }
+        if tunnel.running() {
+            return Err(TunnelError::Running);
+        }
+        tunnel.config.tunnel_type = tunnel_type;
+        tunnel.config.local_port = local_port;
+        tunnel.config.remote_host = remote_host;
+        tunnel.config.remote_port = remote_port;
+        tunnel.config.session_id = session_id;
+        Ok(())
+    }
+
     pub fn reserve_start(
         &self,
         id: &str,
@@ -287,6 +314,46 @@ pub(crate) async fn relay_connection(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn editing_a_stopped_tunnel_updates_the_next_start_without_replacing_its_id() {
+        let mut manager = TunnelManager::new();
+        let config = manager.create(
+            TunnelType::Dynamic,
+            1080,
+            String::new(),
+            0,
+            "old-session".into(),
+        );
+        let edit = |manager: &mut TunnelManager| {
+            manager.update(
+                &config.id,
+                TunnelType::Local,
+                8080,
+                "example.com".into(),
+                443,
+                "new-session".into(),
+            )
+        };
+
+        let (_, starting) = manager.reserve_start(&config.id).unwrap();
+        assert!(matches!(edit(&mut manager), Err(TunnelError::Starting)));
+        assert_eq!(manager.list()[0].local_port, 1080);
+        drop(starting);
+
+        edit(&mut manager).unwrap();
+        let list = manager.list();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].id, config.id);
+        assert_eq!(list[0].status, TunnelStatus::Stopped);
+
+        let (updated, _starting) = manager.reserve_start(&config.id).unwrap();
+        assert!(matches!(updated.tunnel_type, TunnelType::Local));
+        assert_eq!(updated.local_port, 8080);
+        assert_eq!(updated.remote_host, "example.com");
+        assert_eq!(updated.remote_port, 443);
+        assert_eq!(updated.session_id, "new-session");
+    }
 
     #[tokio::test]
     async fn a_pending_start_blocks_duplicate_starts_and_removal_until_released() {

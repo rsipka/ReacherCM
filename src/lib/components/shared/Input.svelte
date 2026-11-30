@@ -2,7 +2,7 @@
 	import type { HTMLInputAttributes } from 'svelte/elements';
 	import RevealButton from './RevealButton.svelte';
 
-	interface Props extends Pick<HTMLInputAttributes, 'required' | 'maxlength' | 'autocomplete' | 'spellcheck' | 'autocapitalize'> {
+	interface Props extends Pick<HTMLInputAttributes, 'required' | 'maxlength' | 'autocomplete' | 'spellcheck' | 'autocapitalize' | 'inputmode'> {
 		label?: string;
 		value?: string;
 		type?: 'text' | 'password' | 'number' | 'url';
@@ -22,6 +22,7 @@
 		autocomplete,
 		spellcheck,
 		autocapitalize,
+		inputmode,
 		oninput
 	}: Props = $props();
 
@@ -54,6 +55,7 @@
 		{autocomplete}
 		{spellcheck}
 		{autocapitalize}
+		{inputmode}
 		bind:value
 		{oninput}
 		onfocus={() => (focused = true)}

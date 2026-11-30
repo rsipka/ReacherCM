@@ -3,6 +3,7 @@
 All notable changes to Reacher CM are documented here. Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach) with additional features, written with the help of AI coding tools; the entries from v0.9.1 down are Reach's own.
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
+- **Edit SSH tunnels** — Use the pencil in Tunnels to change the SSH session, forwarding type, local port, or destination of an existing tunnel. Stop an active tunnel before saving, then start it again to use the new settings.
 - Account sync recovers interrupted token refreshes with a compatible server and gives large vault transfers more time. Sync metadata and S3 downloads now enforce response-size limits.
 - Vault sync preserves conflicting edits in either upload order. Folder, SMB and SFTP sync respect existing writer locks. After an interrupted write, close all clients before manually removing a leftover lock.
 - **Copy and move dialogs in the file manager** — F5 and F6 in the full-pane file manager now open a dialog, as in Total Commander, that shows what is copied or moved and an editable target. For a single file or folder the target ends in its name, so you can give the copy another name on the way; on F6 a name alone, without a folder, renames it where it is. Several items go into the folder typed. The right-click menu's *Copy* and *Move* and the arrow buttons between the panes use it too. In all 10 languages. Not yet tried in the real app.
