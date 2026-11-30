@@ -76,7 +76,7 @@
 	import { addressKey, addressName, addressText, autoOrder, checksAddresses, plainOrder, connectMode, hasAltAddresses, isUnreachable, lastAddress, rememberAddress, sessionAddresses, type ResolvedAddress } from '#lib/sessions/addresses.js';
 	import AddressPicker from './AddressPicker.svelte';
 	// Passwords are now stored encrypted in vault, not in memory cache
-	import { createTab, updateTabOs, getSessionTabStates, getTabs, activateTab, tabSessionId, toggleFilesView, closeTab } from '#lib/state/tabs.svelte.js';
+	import { createTab, updateTabOs, getSessionTabStates, getTabs, activateTab, tabSessionId, toggleFilesView, closeTab, requestCloseSession } from '#lib/state/tabs.svelte.js';
 	import { getSettings } from '#lib/state/settings.svelte.js';
 	import { validatedSessionLogConfig } from '#lib/state/log-folder.svelte.js';
 	import { isMobile, isWindows } from '#lib/platform.js';
@@ -2582,7 +2582,7 @@
 		</div>
 	{:else}
 		<div class:folder-session={depth >= 0} class:drop-before={dropSlot?.id === session.id && dropSlot.before} class:drop-after={dropSlot?.id === session.id && !dropSlot.before} class:located={locatedId === session.id} data-session-id={session.id} style:padding-left={depth >= 0 ? `${Math.min(depth + 1, 8) * 14}px` : undefined}>
-			<SessionCard {session} vault={selectedVaultId === ALL_VAULTS && session.vault_id ? (vaultState.vaults.get(session.vault_id) ?? null) : null} onconnect={() => activateSession(session)} onedit={() => handleEdit(session)} ondelete={() => handleDelete(session)} oncontextmenu={(e) => openSessionContextMenu(e, session)} ondragstart={(e) => handleDragStart(e, session)} ondragend={() => {}} {selecting} selected={selected.has(session.id)} onselect={(e) => toggleSelect(session, e)} open={tabStates.has(session.id)} current={tabStates.get(session.id)?.current ?? false} connected={tabStates.get(session.id)?.connected ?? false} viaName={session.via_session_id ? (sessions.find((s) => s.id === session.via_session_id)?.name ?? null) : null} />
+			<SessionCard {session} vault={selectedVaultId === ALL_VAULTS && session.vault_id ? (vaultState.vaults.get(session.vault_id) ?? null) : null} onconnect={() => activateSession(session)} onedit={() => handleEdit(session)} onstop={() => requestCloseSession(session.id)} oncontextmenu={(e) => openSessionContextMenu(e, session)} ondragstart={(e) => handleDragStart(e, session)} ondragend={() => {}} {selecting} selected={selected.has(session.id)} onselect={(e) => toggleSelect(session, e)} open={tabStates.has(session.id)} current={tabStates.get(session.id)?.current ?? false} connected={tabStates.get(session.id)?.connected ?? false} viaName={session.via_session_id ? (sessions.find((s) => s.id === session.via_session_id)?.name ?? null) : null} />
 		</div>
 	{/if}
 {/snippet}
@@ -2978,6 +2978,11 @@
 				<button class="context-item" onclick={() => { if (contextMenu?.session) handleConnect(contextMenu.session); closeContextMenu(); }} type="button">
 					{t('session.connect')}
 				</button>
+				{#if tabStates.has(contextMenu.session.id)}
+					<button class="context-item" onclick={() => { if (contextMenu?.session) requestCloseSession(contextMenu.session.id); closeContextMenu(); }} type="button">
+						{t('session.stop')}
+					</button>
+				{/if}
 				{#if sessionKind(contextMenu.session) === 'ssh' || sessionKind(contextMenu.session) === 'rdp'}
 					<button class="context-item" onclick={() => { if (contextMenu?.session) openFileManager(contextMenu.session); closeContextMenu(); }} type="button" title={sessionKind(contextMenu.session) === 'rdp' ? t('session.rdp_files_hint') : undefined}>
 						{sessionKind(contextMenu.session) === 'rdp' ? t('session.open_file_manager_sftp') : t('session.open_file_manager')}
