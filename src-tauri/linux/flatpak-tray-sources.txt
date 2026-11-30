@@ -1,0 +1,7 @@
+Corresponding Ubuntu 24.04 source packages for the bundled tray libraries.
+Each .dsc lists the upstream source archive and the Ubuntu packaging archive.
+
+https://archive.ubuntu.com/ubuntu/pool/main/liba/libayatana-appindicator/libayatana-appindicator_0.5.93-1build3.dsc
+https://archive.ubuntu.com/ubuntu/pool/main/a/ayatana-ido/ayatana-ido_0.10.1-1build2.dsc
+https://archive.ubuntu.com/ubuntu/pool/main/liba/libayatana-indicator/libayatana-indicator_0.9.4-1build1.dsc
+https://archive.ubuntu.com/ubuntu/pool/main/libd/libdbusmenu/libdbusmenu_18.10.20180917~bzr492+repack1-3.1ubuntu5.dsc

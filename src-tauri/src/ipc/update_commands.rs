@@ -65,6 +65,13 @@ pub async fn app_update_check(
     use tauri::Manager;
     use tauri_plugin_updater::{Error, UpdaterExt};
 
+    #[cfg(target_os = "linux")]
+    if std::path::Path::new("/.flatpak-info").is_file() {
+        return Err(
+            "Flatpak updates are installed manually from the Reacher CM releases page.".into(),
+        );
+    }
+
     let endpoints = channel
         .endpoints()
         .iter()
