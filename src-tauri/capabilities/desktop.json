@@ -17,7 +17,6 @@
     "autostart:allow-enable",
     "autostart:allow-disable",
     "autostart:allow-is-enabled",
-    "updater:allow-check",
     "updater:allow-download-and-install",
     "drag:default"
   ]
