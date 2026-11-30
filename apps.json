@@ -23,9 +23,19 @@
       "versions": [
         {
           "version": "26.11.1",
+          "buildVersion": "14",
+          "marketingVersion": "26.11.1-dev.14",
+          "date": "2026-11-30T22:43:23.951Z",
+          "localizedDescription": "Reacher CM Dev 26.11.1-dev.14, a pre-release built from the fork's main.\n\nNew since v26.11.1-dev.13:\n\n- Edit SSH tunnels\n- Copy and move dialogs in the file manager\n- Enter confirms a multi-line paste\n- Update channels\n- Linux Flatpak\n- Top bar rearranged\n- Stop button on session rows\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
+          "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.11.1-dev.14/ReacherCM_26.11.1-dev.14_ios_arm64_unsigned.ipa",
+          "size": 35699852,
+          "minOSVersion": "15.0"
+        },
+        {
+          "version": "26.11.1",
           "buildVersion": "13",
           "marketingVersion": "26.11.1-dev.13",
-          "date": "2026-11-29T23:46:26.870Z",
+          "date": "2026-11-29T23:46:29.000Z",
           "localizedDescription": "Reacher CM Dev 26.11.1-dev.13, a pre-release built from the fork's main.\n\nNew since v26.11.1-dev.12:\n\n- Session history storage\n- macOS application menu\n- Steady terminal font size on Android\n- Close ended session tabs by default\n- Sync connection check uses status icons\n- Organization vaults load during preference sync\n- Switch to open sessions from the sidebar\n- Each person's own login for jump hosts\n- Each person's own login in shared vaults\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
           "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.11.1-dev.13/ReacherCM_26.11.1-dev.13_ios_arm64_unsigned.ipa",
           "size": 35727815,
@@ -110,23 +120,13 @@
           "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.11.1-dev.5/ReacherCM_26.11.1-dev.5_ios_arm64_unsigned.ipa",
           "size": 30151157,
           "minOSVersion": "15.0"
-        },
-        {
-          "version": "26.11.1",
-          "buildVersion": "4",
-          "marketingVersion": "26.11.1-dev.4",
-          "date": "2026-11-19T22:42:12.000Z",
-          "localizedDescription": "Reacher CM Dev 26.11.1-dev.4, a pre-release built from the fork's main.\n\nNew since v26.11.1-dev.3:\n\n- Face ID on iPhone and iPad, and SSH keys unlocked with biometrics on phones\n- MikroTik and UniFi devices get their own icon\n- Server fingerprints saved with the session\n- Keys unlocked at start work outside credentials too\n- Local shell history under the computer's name\n- Longer first-run setup, and run it again from Settings\n- Old name gone from messages\n- Website, changelog and license in About\n- Update check moved to About\n- Pictures and file transfers on the RDP clipboard\n- RDP files on phones and tablets\n- See which sessions go through a jump host or proxy\n- Close from the Session ended overlay\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
-          "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.11.1-dev.4/ReacherCM_26.11.1-dev.4_ios_arm64_unsigned.ipa",
-          "size": 29653348,
-          "minOSVersion": "15.0"
         }
       ],
       "version": "26.11.1",
-      "versionDate": "2026-11-29T23:46:26.870Z",
-      "versionDescription": "Reacher CM Dev 26.11.1-dev.13, a pre-release built from the fork's main.\n\nNew since v26.11.1-dev.12:\n\n- Session history storage\n- macOS application menu\n- Steady terminal font size on Android\n- Close ended session tabs by default\n- Sync connection check uses status icons\n- Organization vaults load during preference sync\n- Switch to open sessions from the sidebar\n- Each person's own login for jump hosts\n- Each person's own login in shared vaults\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
-      "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.11.1-dev.13/ReacherCM_26.11.1-dev.13_ios_arm64_unsigned.ipa",
-      "size": 35727815,
+      "versionDate": "2026-11-30T22:43:23.951Z",
+      "versionDescription": "Reacher CM Dev 26.11.1-dev.14, a pre-release built from the fork's main.\n\nNew since v26.11.1-dev.13:\n\n- Edit SSH tunnels\n- Copy and move dialogs in the file manager\n- Enter confirms a multi-line paste\n- Update channels\n- Linux Flatpak\n- Top bar rearranged\n- Stop button on session rows\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
+      "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.11.1-dev.14/ReacherCM_26.11.1-dev.14_ios_arm64_unsigned.ipa",
+      "size": 35699852,
       "appPermissions": {
         "entitlements": [],
         "privacy": {
