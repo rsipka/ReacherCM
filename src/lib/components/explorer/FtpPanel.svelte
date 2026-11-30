@@ -7,7 +7,7 @@
 	 */
 	import { onMount, tick, untrack } from 'svelte';
 	import { t } from '#lib/state/i18n.svelte.js';
-	import { setFtpConnection, setTabLink, type Tab } from '#lib/state/tabs.svelte.js';
+	import { getTabs, setFtpConnection, setTabLink, type Tab } from '#lib/state/tabs.svelte.js';
 	import { dropQueue } from '#lib/explorer/transfer-queue.svelte.js';
 	import { ftpConnect, ftpDisconnect, ftpTrustCert, FTP_PASSWORD_NEEDED, FTP_UNTRUSTED_CERT } from '#lib/ipc/ftp.js';
 	import Button from '#lib/components/shared/Button.svelte';
@@ -37,7 +37,8 @@
 
 	async function connect(typed?: string): Promise<void> {
 		const params = tab.ftpConnectParams;
-		if (!params) return;
+		const owner = tab;
+		if (!params || !getTabs().includes(owner)) return;
 		stage = { kind: 'connecting' };
 		setTabLink(tab.id, 'reconnecting');
 		const old = tab.ftpConnectionId;
@@ -46,14 +47,20 @@
 			dropQueue(old);
 			await ftpDisconnect(old).catch(() => {});
 		}
+		if (!getTabs().includes(owner)) return;
 		const id = crypto.randomUUID();
 		try {
 			await ftpConnect(id, params.sessionId, typed);
+			if (!getTabs().includes(owner)) {
+				await ftpDisconnect(id).catch(() => {});
+				return;
+			}
 			setFtpConnection(tab.id, id);
 			setTabLink(tab.id, undefined);
 			password = '';
 			stage = { kind: 'up' };
 		} catch (err) {
+			if (!getTabs().includes(owner)) return;
 			setTabLink(tab.id, 'down');
 			const msg = String(err);
 			if (msg === FTP_PASSWORD_NEEDED) {

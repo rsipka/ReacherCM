@@ -10,7 +10,7 @@
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import type { UnlistenFn } from '@tauri-apps/api/event';
 	import { t } from '#lib/state/i18n.svelte.js';
-	import { setMqttConnection, setTabLink, type Tab } from '#lib/state/tabs.svelte.js';
+	import { getTabs, setMqttConnection, setTabLink, type Tab } from '#lib/state/tabs.svelte.js';
 	import { addToast } from '#lib/state/toasts.svelte.js';
 	import {
 		base64ToBytes,
@@ -88,7 +88,7 @@
 	let rendered = $derived(shownBytes ? render(shownBytes, view) : null);
 
 	function onEvent(id: string, e: Parameters<Parameters<typeof onMqttEvent>[1]>[0]): void {
-		if (tab.mqttConnectionId !== id) return;
+		if (tab.mqttConnectionId !== id || !getTabs().includes(tab)) return;
 		if (e.type === 'messages') {
 			received += e.messages.length;
 			if (paused) return;
@@ -103,7 +103,8 @@
 
 	async function connect(typed?: string): Promise<void> {
 		const params = tab.mqttConnectParams;
-		if (!params) return;
+		const owner = tab;
+		if (!params || !getTabs().includes(owner)) return;
 		stage = { kind: 'connecting' };
 		setTabLink(tab.id, 'reconnecting');
 		const old = tab.mqttConnectionId;
@@ -111,19 +112,32 @@
 			setMqttConnection(tab.id, undefined);
 			await mqttDisconnect(old).catch(() => {});
 		}
-		unlisten?.();
+		if (!getTabs().includes(owner)) return;
+		stopListening();
 		const id = crypto.randomUUID();
-		// Hear the connection before it starts: retained messages come at once.
-		unlisten = await onMqttEvent(id, (e) => onEvent(id, e));
-		setMqttConnection(tab.id, id);
 		try {
+			// Hear the connection before it starts: retained messages come at once.
+			const listener = await onMqttEvent(id, (e) => onEvent(id, e));
+			if (!getTabs().includes(owner)) {
+				listener();
+				return;
+			}
+			unlisten = listener;
+			setMqttConnection(tab.id, id);
 			const opened = await mqttConnect(id, params.sessionId, typed);
+			if (!getTabs().includes(owner) || owner.mqttConnectionId !== id) {
+				if (unlisten === listener) stopListening();
+				await mqttDisconnect(id).catch(() => {});
+				return;
+			}
 			clientId = opened.clientId;
 			filters = opened.filters;
 			setTabLink(tab.id, undefined);
 			password = '';
 			stage = { kind: 'up' };
 		} catch (err) {
+			if (!getTabs().includes(owner)) return;
+			stopListening();
 			setMqttConnection(tab.id, undefined);
 			setTabLink(tab.id, 'down');
 			const msg = String(err);
@@ -141,6 +155,11 @@
 				stage = { kind: 'error', message: msg };
 			}
 		}
+	}
+
+	function stopListening(): void {
+		unlisten?.();
+		unlisten = undefined;
 	}
 
 	async function trust(fingerprint: string): Promise<void> {
@@ -276,9 +295,7 @@
 		void connect();
 	});
 
-	onDestroy(() => {
-		unlisten?.();
-	});
+	onDestroy(stopListening);
 
 	// The tab menu's Reconnect.
 	$effect(() => {
