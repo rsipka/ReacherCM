@@ -2897,16 +2897,16 @@
 
 		{#if loading}
 			<div class="loading-state"><span class="spinner"></span><span class="loading-text">{t('session.loading')}</span></div>
-		{:else if filteredSessions.length === 0 && folderTree.roots.length === 0}
-			<!-- svelte-ignore a11y_no_static_element_interactions -->
-			<div class="empty-state-area" data-folder-id="__ungrouped__" class:drop-active={dropTarget === null && dragging && !dropSlot} oncontextmenu={openBackgroundContextMenu}>
-				{#if creatingFolder}{@render newFolderRow()}{:else}<p class="empty-state">{searchQuery.trim() ? t('session.no_matches') : t('session.no_sessions_vault')}</p>{/if}
-			</div>
 		{:else}
 			{#if creatingFolder}{@render newFolderRow()}{/if}
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
 			<!-- svelte-ignore a11y_click_events_have_key_events -->
 			<div class="sessions-scroll" data-folder-id="__ungrouped__" class:drop-active={dropTarget === null && dragging && !dropSlot} oncontextmenu={openBackgroundContextMenu} onclick={closeContextMenu} onkeydown={onListKeydown}>
+				{#if filteredSessions.length === 0 && folderTree.roots.length === 0 && !creatingFolder}
+					<div class="empty-state-area">
+						<p class="empty-state">{searchQuery.trim() ? t('session.no_matches') : t('session.no_sessions_vault')}</p>
+					</div>
+				{/if}
 				{#if dragging}
 					<div class="no-folder-drop" data-folder-id="__ungrouped__" class:drop-active={dropTarget === null && !dropSlot}><FaIcon icon={faFolder} size={12} /><span>{t('session.no_folder')}</span></div>
 				{/if}
@@ -4170,7 +4170,6 @@
 		align-items: center;
 		gap: 10px;
 		padding: 16px 4px;
-		flex: 1;
 	}
 
 	.empty-state {
