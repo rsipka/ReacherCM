@@ -742,6 +742,21 @@ export function requestCloseBeside(id: string, scope: CloseScope): void {
 	pendingClose = { ids, keep: id };
 }
 
+/**
+ * Close every tab opened from saved session `sessionId` (the session row's
+ * Stop). One tab goes at once; more are asked about first, as closing
+ * several tabs from the tab bar asks.
+ */
+export function requestCloseSession(sessionId: string): void {
+	const ids = tabs.filter((t) => tabSessionId(t) === sessionId).map((t) => t.id);
+	if (ids.length === 0) return;
+	if (ids.length === 1) {
+		closeTab(ids[0]);
+		return;
+	}
+	pendingClose = { ids, keep: '' };
+}
+
 export function confirmPendingClose(): void {
 	const p = pendingClose;
 	pendingClose = null;
