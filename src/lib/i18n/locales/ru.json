@@ -324,7 +324,8 @@
   "session.connect_to": "Подключиться к {{name}}",
   "session.double_click_connect_to": "Дважды щёлкните, чтобы подключиться к {{name}}",
   "session.edit_name": "Редактировать {{name}}",
-  "session.delete_name": "Удалить {{name}}",
+  "session.stop": "Отключить",
+  "session.stop_name": "Отключить {{name}}",
   "session.delete_confirm": "Удалить \"{{name}}\"?",
   "session.auth_type": "{{type}} authentication",
   "session.password_optional": "Password (optional)",
@@ -4823,5 +4824,9 @@
   "s3.share_hour": "Копировать ссылку (на 1 час)",
   "s3.share_day": "Копировать ссылку (на 1 день)",
   "s3.share_week": "Копировать ссылку (на 7 дней)",
-  "s3.link_copied": "Ссылка на {{name}} скопирована"
+  "s3.link_copied": "Ссылка на {{name}} скопирована",
+  "titlebar.buttons_side": "Кнопки верхней панели",
+  "titlebar.buttons_side_desc": "С какой стороны верхней панели находятся Настройки, отключение звука, уведомления и другие кнопки приложения.",
+  "titlebar.side_left": "Слева",
+  "titlebar.side_right": "Справа"
 }

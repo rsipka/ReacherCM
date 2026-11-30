@@ -59,10 +59,10 @@ async fn search_commands_and_output_then_forget() {
     // Quotes in the query are text, not FTS syntax.
     assert!(s.search(&Query { text: "\"nginx OR".into(), ..Default::default() }).await.is_ok());
 
-    let t = s.transcript(run.id).await.unwrap();
+    let t = s.transcript(&run.sync_id).await.unwrap();
     assert_eq!(t.iter().map(|h| h.kind.as_str()).collect::<Vec<_>>(), vec!["command", "output", "command"]);
 
-    let id = hits[1].id;
+    let id = hits[1].id.clone();
     s.forget(&Forget::Command { id }).await.unwrap();
     let hits = s.search(&Query { text: "restart".into(), ..Default::default() }).await.unwrap();
     assert!(hits.is_empty());
@@ -143,8 +143,8 @@ async fn history_sync_ids_survive_migration_and_reopen() {
     let matches = store.search(&Query { text: "ready".into(), session_id: Some("s1".into()), ..Default::default() })
         .await.unwrap();
     assert_eq!(matches.len(), 2);
-    assert!(matches.iter().all(|hit| hit.run == 1 && hit.device == "laptop-a"));
-    assert_eq!(store.transcript(1).await.unwrap().len(), 2);
+    assert!(matches.iter().all(|hit| hit.run == migrated[0] && hit.device == "laptop-a"));
+    assert_eq!(store.transcript(&migrated[0]).await.unwrap().len(), 2);
     drop(store);
 
     let store = open(&dir).await;
@@ -217,14 +217,14 @@ async fn history_merge_preserves_both_devices_and_replays_deletions() {
     let results = b.search(&Query { session_id: Some("s1".into()), ..Default::default() }).await.unwrap();
     assert_eq!(results.len(), 3);
     assert_eq!(results[0].device, "laptop-b");
-    assert_eq!(results[0].run, run_b.id);
-    assert_ne!(results[1].run, run_b.id);
+    assert_eq!(results[0].run, run_b.sync_id);
+    assert_ne!(results[1].run, run_b.sync_id);
     assert_eq!(results[1].run, results[2].run);
     assert_eq!(results[2].exit, Some(1));
     assert_eq!(results[2].device, "laptop-a");
     assert!(results[1].redacted);
 
-    let output_id = results[1].id;
+    let output_id = results[1].id.clone();
     b.forget(&Forget::Output { id: output_id }).await.unwrap();
     let deletions = b.history_deletions(RecordKind::Output, None).await.unwrap();
     assert_eq!(deletions.len(), 1);
@@ -248,7 +248,9 @@ async fn history_merge_preserves_both_devices_and_replays_deletions() {
 async fn forgotten_live_run_cannot_append_to_a_reused_row_id() {
     let s = open(&tempdir("forgotten-live-run")).await;
     let old = s.new_run(&meta("old.example.com"), "laptop-a", 1).await.unwrap();
-    s.forget(&Forget::Run { id: old.id }).await.unwrap();
+    s.add(&old, &cmd(1, "echo old")).await.unwrap();
+    let old_hits = s.transcript(&old.sync_id).await.unwrap();
+    s.forget(&Forget::Run { id: old.sync_id.clone() }).await.unwrap();
     let new = s.new_run(&meta("new.example.com"), "laptop-a", 2).await.unwrap();
     assert_eq!(old.id, new.id);
     s.add(&new, &cmd(3, "echo new")).await.unwrap();
@@ -256,8 +258,13 @@ async fn forgotten_live_run_cannot_append_to_a_reused_row_id() {
     s.add(&old, &Event::Exit { code: 9 }).await.unwrap();
     s.end_run(&old, 5).await.unwrap();
 
-    let hits = s.transcript(new.id).await.unwrap();
+    assert!(s.transcript(&old.sync_id).await.unwrap().is_empty());
+    s.forget(&Forget::Command { id: old_hits[0].id.clone() }).await.unwrap();
+    s.forget(&Forget::Run { id: old_hits[0].run.clone() }).await.unwrap();
+    let hits = s.transcript(&new.sync_id).await.unwrap();
     assert_eq!(hits.len(), 1);
+    assert_eq!(old_hits[0].row_id, hits[0].row_id);
+    assert_ne!(old_hits[0].id, hits[0].id);
     assert_eq!(hits[0].text, "echo new");
     assert_eq!(hits[0].exit, None);
     let mut rows = s.conn.query("SELECT ended FROM runs WHERE id = ?1", [new.id]).await.unwrap();

@@ -68,6 +68,10 @@ export interface Settings {
 	compactLayout: boolean;
 	/** The bar over each terminal: always, when the pointer is over it, or never. */
 	terminalBar: 'always' | 'hover' | 'hidden';
+	/** Which end of the top bar holds Settings, mute, notifications and the
+	 *  other app buttons. Kept on this device: a Mac's traffic lights and a
+	 *  PC's window buttons sit at opposite ends. */
+	titlebarButtons: 'left' | 'right';
 	/** The extra-keys bar above a phone's keyboard, in order (see
 	 *  #lib/terminal/bar-keys); null is the built-in set. */
 	mobileBarKeys: string[] | null;
@@ -300,6 +304,7 @@ export const defaults: Settings = {
 	uiZoom: 1,
 	compactLayout: false,
 	terminalBar: 'always',
+	titlebarButtons: 'right',
 	mobileBarKeys: null,
 	mobileBarShow: 'auto',
 	doubleClickToOpen: false,
@@ -417,6 +422,7 @@ export function readStoredSettings(parsed: Partial<Settings>): Settings {
 		? parsed.mobileBarKeys.filter((k: unknown): k is string => typeof k === 'string')
 		: null;
 	settings.mobileBarShow = parsed.mobileBarShow === 'always' || parsed.mobileBarShow === 'never' ? parsed.mobileBarShow : defaults.mobileBarShow;
+	settings.titlebarButtons = parsed.titlebarButtons === 'left' ? 'left' : defaults.titlebarButtons;
 	settings.terminalBar = parsed.terminalBar === 'hover' || parsed.terminalBar === 'hidden' ? parsed.terminalBar : defaults.terminalBar;
 	settings.doubleClickToOpen = parsed.doubleClickToOpen ?? defaults.doubleClickToOpen;
 	settings.showUnsupportedSessions = parsed.showUnsupportedSessions !== false;

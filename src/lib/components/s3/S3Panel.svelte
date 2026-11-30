@@ -8,7 +8,7 @@
 	 */
 	import { onMount, tick, untrack } from 'svelte';
 	import { t } from '#lib/state/i18n.svelte.js';
-	import { setS3Connection, setTabLink, type Tab } from '#lib/state/tabs.svelte.js';
+	import { getTabs, setS3Connection, setTabLink, type Tab } from '#lib/state/tabs.svelte.js';
 	import { addToast } from '#lib/state/toasts.svelte.js';
 	import { dropQueue } from '#lib/explorer/transfer-queue.svelte.js';
 	import { s3Connect, s3Disconnect, s3Presign, s3TrustCert, S3_LOGIN_REFUSED, S3_SECRET_NEEDED, S3_UNTRUSTED_CERT } from '#lib/ipc/s3.js';
@@ -40,7 +40,8 @@
 
 	async function connect(typed?: string): Promise<void> {
 		const params = tab.s3ConnectParams;
-		if (!params) return;
+		const owner = tab;
+		if (!params || !getTabs().includes(owner)) return;
 		stage = { kind: 'connecting' };
 		setTabLink(tab.id, 'reconnecting');
 		const old = tab.s3ConnectionId;
@@ -49,14 +50,20 @@
 			dropQueue(old);
 			await s3Disconnect(old).catch(() => {});
 		}
+		if (!getTabs().includes(owner)) return;
 		const id = crypto.randomUUID();
 		try {
 			await s3Connect(id, params.sessionId, typed);
+			if (!getTabs().includes(owner)) {
+				await s3Disconnect(id).catch(() => {});
+				return;
+			}
 			setS3Connection(tab.id, id);
 			setTabLink(tab.id, undefined);
 			secret = '';
 			stage = { kind: 'up' };
 		} catch (err) {
+			if (!getTabs().includes(owner)) return;
 			setTabLink(tab.id, 'down');
 			const msg = String(err);
 			if (msg === S3_SECRET_NEEDED || msg.startsWith(S3_LOGIN_REFUSED)) {

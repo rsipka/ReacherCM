@@ -73,6 +73,9 @@ The release is published only when every platform is in it, so a failed
 build leaves it as a draft: re-run the failed jobs. Do not make the release
 by hand on GitHub; the workflow makes it.
 
+The Flatpak job reads the x86-64 Debian asset from the draft and attaches a
+sideloadable `.flatpak` and its SHA-256 checksum before publication.
+
 iOS gets the numeric version (`X.Y.Z`) as its marketing version and the dev
 number as its build number, since iOS allows only numbers there.
 

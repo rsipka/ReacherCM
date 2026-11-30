@@ -90,8 +90,11 @@ pub struct Query {
 pub struct Hit {
     /// "command" or "output".
     pub kind: String,
-    pub id: i64,
-    pub run: i64,
+    /// SQLite row order is local. UI actions use the stable history IDs.
+    #[serde(skip)]
+    row_id: i64,
+    pub id: String,
+    pub run: String,
     pub at: i64,
     /// The command, or the lines of output around the match.
     pub text: String,
@@ -110,9 +113,9 @@ pub struct Hit {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "what", rename_all = "camelCase")]
 pub enum Forget {
-    Command { id: i64 },
-    Output { id: i64 },
-    Run { id: i64 },
+    Command { id: String },
+    Output { id: String },
+    Run { id: String },
     Host { host: String },
     Session { session_id: String },
     All,
@@ -432,7 +435,7 @@ impl Store {
                 ("c.id IN (SELECT rowid FROM commands_fts WHERE commands_fts MATCH ?1)", phrase(text))
             };
             let sql = format!(
-                "SELECT c.id, c.run, c.at, c.text, c.cwd, c.exit, c.redacted, r.session_id, r.name, r.host, r.protocol, r.device
+                "SELECT c.id, r.sync_id, c.at, c.text, c.cwd, c.exit, c.redacted, r.session_id, r.name, r.host, r.protocol, r.device, c.sync_id
                  FROM commands c JOIN runs r ON r.id = c.run
                  WHERE {filter} AND (?2 IS NULL OR r.session_id = ?2) AND (?3 IS NULL OR r.host = ?3)
                    AND (?4 IS NULL OR c.at >= ?4) AND (?5 IS NULL OR c.at <= ?5)
@@ -446,7 +449,8 @@ impl Store {
             while let Some(row) = rows.next().await.map_err(err)? {
                 hits.push(Hit {
                     kind: "command".into(),
-                    id: row.get(0).map_err(err)?,
+                    row_id: row.get(0).map_err(err)?,
+                    id: row.get(12).map_err(err)?,
                     run: row.get(1).map_err(err)?,
                     at: row.get(2).map_err(err)?,
                     text: row.get(3).map_err(err)?,
@@ -473,7 +477,7 @@ impl Store {
                 ("o.id IN (SELECT rowid FROM output_fts WHERE output_fts MATCH ?1)", phrase(text), limit)
             };
             let sql = format!(
-                "SELECT o.id, o.run, o.first, o.body, o.redacted, r.session_id, r.name, r.host, r.protocol, r.device
+                "SELECT o.id, r.sync_id, o.first, o.body, o.redacted, r.session_id, r.name, r.host, r.protocol, r.device, o.sync_id
                  FROM output o JOIN runs r ON r.id = o.run
                  WHERE {filter} AND (?2 IS NULL OR r.session_id = ?2) AND (?3 IS NULL OR r.host = ?3)
                    AND (?4 IS NULL OR o.last >= ?4) AND (?5 IS NULL OR o.first <= ?5)
@@ -497,7 +501,8 @@ impl Store {
                 found += 1;
                 hits.push(Hit {
                     kind: "output".into(),
-                    id: row.get(0).map_err(err)?,
+                    row_id: row.get(0).map_err(err)?,
+                    id: row.get(10).map_err(err)?,
                     run: row.get(1).map_err(err)?,
                     at: row.get(2).map_err(err)?,
                     text: snippet(&body, text),
@@ -512,26 +517,27 @@ impl Store {
                 });
             }
         }
-        hits.sort_by(|a, b| b.at.cmp(&a.at).then(b.id.cmp(&a.id)));
+        hits.sort_by(|a, b| b.at.cmp(&a.at).then(b.row_id.cmp(&a.row_id)));
         hits.truncate(limit as usize);
         Ok(hits)
     }
 
     /// A run's commands and output in order, as read-only text.
-    pub async fn transcript(&self, run: i64) -> Result<Vec<Hit>, String> {
+    pub async fn transcript(&self, run: &str) -> Result<Vec<Hit>, String> {
         let mut items = Vec::new();
         let mut meta = self
             .conn
-            .query("SELECT session_id, name, host, protocol, device FROM runs WHERE id = ?1", [run])
+            .query("SELECT session_id, name, host, protocol, device FROM runs WHERE sync_id = ?1", [run])
             .await
             .map_err(err)?;
         let Some(m) = meta.next().await.map_err(err)? else { return Ok(items) };
         let (session_id, name, host, protocol, device): (Option<String>, String, String, String, String) =
             (m.get(0).map_err(err)?, m.get(1).map_err(err)?, m.get(2).map_err(err)?, m.get(3).map_err(err)?, m.get(4).map_err(err)?);
-        let base = |kind: &str, id: i64, at: i64, text: String, cwd: Option<String>, exit: Option<i64>, redacted: bool| Hit {
+        let base = |kind: &str, row_id: i64, id: String, at: i64, text: String, cwd: Option<String>, exit: Option<i64>, redacted: bool| Hit {
             kind: kind.into(),
+            row_id,
             id,
-            run,
+            run: run.to_owned(),
             at,
             text,
             cwd,
@@ -545,28 +551,28 @@ impl Store {
         };
         let mut rows = self
             .conn
-            .query("SELECT id, at, text, cwd, exit, redacted FROM commands WHERE run = ?1", [run])
+            .query("SELECT id, at, text, cwd, exit, redacted, sync_id FROM commands WHERE run = (SELECT id FROM runs WHERE sync_id = ?1)", [run])
             .await
             .map_err(err)?;
         while let Some(r) = rows.next().await.map_err(err)? {
-            items.push(base("command", r.get(0).map_err(err)?, r.get(1).map_err(err)?, r.get(2).map_err(err)?, r.get(3).map_err(err)?, r.get(4).map_err(err)?, r.get::<i64>(5).map_err(err)? != 0));
+            items.push(base("command", r.get(0).map_err(err)?, r.get(6).map_err(err)?, r.get(1).map_err(err)?, r.get(2).map_err(err)?, r.get(3).map_err(err)?, r.get(4).map_err(err)?, r.get::<i64>(5).map_err(err)? != 0));
         }
-        let mut rows = self.conn.query("SELECT id, first, body, redacted FROM output WHERE run = ?1", [run]).await.map_err(err)?;
+        let mut rows = self.conn.query("SELECT id, first, body, redacted, sync_id FROM output WHERE run = (SELECT id FROM runs WHERE sync_id = ?1)", [run]).await.map_err(err)?;
         while let Some(r) = rows.next().await.map_err(err)? {
             let body: Vec<u8> = r.get(2).map_err(err)?;
-            items.push(base("output", r.get(0).map_err(err)?, r.get(1).map_err(err)?, inflate(&body), None, None, r.get::<i64>(3).map_err(err)? != 0));
+            items.push(base("output", r.get(0).map_err(err)?, r.get(4).map_err(err)?, r.get(1).map_err(err)?, inflate(&body), None, None, r.get::<i64>(3).map_err(err)? != 0));
         }
         // A command comes before the output it printed, which starts at the
         // same moment or later; by id within the same kind.
-        items.sort_by(|a, b| a.at.cmp(&b.at).then((a.kind == "output").cmp(&(b.kind == "output"))).then(a.id.cmp(&b.id)));
+        items.sort_by(|a, b| a.at.cmp(&b.at).then((a.kind == "output").cmp(&(b.kind == "output"))).then(a.row_id.cmp(&b.row_id)));
         Ok(items)
     }
 
     pub async fn forget(&self, what: &Forget) -> Result<(), String> {
         let (kind, filter, param) = match what {
-            Forget::Command { id } => (sync::RecordKind::Command, "id = ?1", (*id).into()),
-            Forget::Output { id } => (sync::RecordKind::Output, "id = ?1", (*id).into()),
-            Forget::Run { id } => (sync::RecordKind::Run, "id = ?1", (*id).into()),
+            Forget::Command { id } => (sync::RecordKind::Command, "sync_id = ?1", id.clone().into()),
+            Forget::Output { id } => (sync::RecordKind::Output, "sync_id = ?1", id.clone().into()),
+            Forget::Run { id } => (sync::RecordKind::Run, "sync_id = ?1", id.clone().into()),
             Forget::Host { host } => (sync::RecordKind::Run, "host = ?1", host.clone().into()),
             Forget::Session { session_id } => (sync::RecordKind::Run, "session_id = ?1", session_id.clone().into()),
             Forget::All => (sync::RecordKind::Run, "?1 IS NULL", libsql::Value::Null),

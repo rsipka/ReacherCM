@@ -113,11 +113,13 @@ Get Reacher CM from its [releases page](https://github.com/rsipka/ReacherCM/rele
 
 - Windows: `.exe`, `.msi`
 - macOS: `.dmg`, Apple silicon and Intel
-- Linux: `.AppImage`, `.deb`, `.rpm`
+- Linux: `.AppImage`, `.deb`, `.rpm`, `.flatpak` (x86-64)
 - Android: `.apk`
 - iPhone and iPad: unsigned `.ipa` for [LiveContainer](https://github.com/LiveContainer/LiveContainer) or sideloading. Add the source `https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json` in LiveContainer's Sources tab and each release shows up as an update.
 
-Reacher CM updates itself from those releases. On Ubuntu, Debian, Fedora and RHEL it can also come from its signed apt and dnf repositories (stable releases only); setup is on the [website](https://rsipka.github.io/ReacherCM/#linux).
+The native desktop packages can check for updates from those releases. On Ubuntu, Debian, Fedora and RHEL, stable releases are also available from the signed apt and dnf repositories. Setup is on the [website](https://rsipka.github.io/ReacherCM/#linux).
+
+To install or update the Flatpak, download the `_amd64.flatpak` file and run `flatpak install --user --or-update ./ReacherCM_X.Y.Z_amd64.flatpak` with the downloaded filename.
 
 ## Built with
 

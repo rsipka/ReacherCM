@@ -13,7 +13,7 @@
 	import { openUrl } from '@tauri-apps/plugin-opener';
 	import { t } from '#lib/state/i18n.svelte.js';
 	import { addToast } from '#lib/state/toasts.svelte.js';
-	import { setProxmoxConnection, setTabLink, type Tab } from '#lib/state/tabs.svelte.js';
+	import { getTabs, setProxmoxConnection, setTabLink, type Tab } from '#lib/state/tabs.svelte.js';
 	import {
 		proxmoxConnect,
 		proxmoxDisconnect,
@@ -111,7 +111,8 @@
 
 	async function connect(typed?: string, code?: string): Promise<void> {
 		const p = params;
-		if (!p) return;
+		const owner = tab;
+		if (!p || !getTabs().includes(owner)) return;
 		stage = { kind: 'connecting' };
 		setTabLink(tab.id, 'reconnecting');
 		const old = tab.proxmoxConnectionId;
@@ -119,9 +120,15 @@
 			setProxmoxConnection(tab.id, undefined);
 			await proxmoxDisconnect(old).catch(() => {});
 		}
+		if (!getTabs().includes(owner)) return;
 		const id = crypto.randomUUID();
 		try {
-			opened = await proxmoxConnect(id, p.sessionId, typed, code);
+			const connection = await proxmoxConnect(id, p.sessionId, typed, code);
+			if (!getTabs().includes(owner)) {
+				await proxmoxDisconnect(id).catch(() => {});
+				return;
+			}
+			opened = connection;
 			setProxmoxConnection(tab.id, id);
 			setTabLink(tab.id, undefined);
 			password = otp = typedPassword = '';
@@ -131,6 +138,7 @@
 			if (opened.product === 'pbs') page = 'overview';
 			await load(page, true);
 		} catch (err) {
+			if (!getTabs().includes(owner)) return;
 			setTabLink(tab.id, 'down');
 			const msg = String(err);
 			if (msg === PVE_PASSWORD_NEEDED) {

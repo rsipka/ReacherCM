@@ -323,7 +323,8 @@
   "session.no_matches": "Žádná uložená relace neodpovídá.",
   "session.connect_to": "Připojit k {{name}}",
   "session.edit_name": "Upravit {{name}}",
-  "session.delete_name": "Smazat {{name}}",
+  "session.stop": "Odpojit",
+  "session.stop_name": "Odpojit {{name}}",
   "session.delete_confirm": "Smazat „{{name}}“?",
   "session.auth_type": "Ověření: {{type}}",
   "session.password_optional": "Heslo (nepovinné)",
@@ -4823,5 +4824,9 @@
   "s3.share_hour": "Kopírovat odkaz (platný 1 hodinu)",
   "s3.share_day": "Kopírovat odkaz (platný 1 den)",
   "s3.share_week": "Kopírovat odkaz (platný 7 dní)",
-  "s3.link_copied": "Odkaz na {{name}} zkopírován"
+  "s3.link_copied": "Odkaz na {{name}} zkopírován",
+  "titlebar.buttons_side": "Tlačítka horní lišty",
+  "titlebar.buttons_side_desc": "Na kterém konci horní lišty jsou Nastavení, ztlumení, oznámení a další tlačítka aplikace.",
+  "titlebar.side_left": "Vlevo",
+  "titlebar.side_right": "Vpravo"
 }
