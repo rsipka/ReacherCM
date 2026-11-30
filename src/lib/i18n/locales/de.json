@@ -4823,5 +4823,9 @@
   "s3.share_hour": "Link kopieren (1 Stunde gültig)",
   "s3.share_day": "Link kopieren (1 Tag gültig)",
   "s3.share_week": "Link kopieren (7 Tage gültig)",
-  "s3.link_copied": "Link zu {{name}} kopiert"
+  "s3.link_copied": "Link zu {{name}} kopiert",
+  "titlebar.buttons_side": "Schaltflächen der oberen Leiste",
+  "titlebar.buttons_side_desc": "An welchem Ende der oberen Leiste Einstellungen, Stummschalten, Benachrichtigungen und die anderen App-Schaltflächen sitzen.",
+  "titlebar.side_left": "Links",
+  "titlebar.side_right": "Rechts"
 }

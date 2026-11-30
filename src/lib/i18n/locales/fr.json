@@ -4823,5 +4823,9 @@
   "s3.share_hour": "Copier le lien (valable 1 heure)",
   "s3.share_day": "Copier le lien (valable 1 jour)",
   "s3.share_week": "Copier le lien (valable 7 jours)",
-  "s3.link_copied": "Lien vers {{name}} copié"
+  "s3.link_copied": "Lien vers {{name}} copié",
+  "titlebar.buttons_side": "Boutons de la barre supérieure",
+  "titlebar.buttons_side_desc": "À quelle extrémité de la barre supérieure se trouvent Paramètres, sourdine, notifications et les autres boutons de l'application.",
+  "titlebar.side_left": "Gauche",
+  "titlebar.side_right": "Droite"
 }

@@ -3,6 +3,7 @@
 All notable changes to Reacher CM are documented here. Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach) with additional features, written with the help of AI coding tools; the entries from v0.9.1 down are Reach's own.
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
+- **Top bar rearranged** — The version number moved from the top bar's left corner to the bottom right of the status bar. Settings, mute, notifications and the other app buttons now sit at the right end of the top bar, before the window buttons; Settings → Appearance → *Top bar buttons* puts them back on the left. In all 10 languages. Not yet tried in the real app.
 - **Update channels** — Settings → About lets you choose Release, Pre-release or Nightly on desktop and Android. Startup, periodic and manual checks use the saved choice on that device and offer newer builds from that channel. Stable installs default to Release and Dev installs default to Pre-release. Nightly builds require a publishing workflow.
 - **Session history storage** — Saved runs, commands, and output now have stable identifiers and can be merged across local history databases in preparation for account sync. Explicit deletions are tracked so a replay can’t bring forgotten entries back. The client can encrypt records for the new account relay. Background sync and its opt-in settings are pending.
 - **macOS application menu** — Open About or Settings and check for updates from the Reacher CM menu in the system menu bar.
