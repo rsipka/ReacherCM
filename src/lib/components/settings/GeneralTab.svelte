@@ -2,7 +2,7 @@
 	import { canFloat } from '#lib/state/windows.svelte.js';
 	import { allowNotifications } from '#lib/terminal/bell.js';
 	import { enable, disable, isEnabled } from '@tauri-apps/plugin-autostart';
-	import { isIos, isMobile } from '#lib/platform.js';
+	import { isMobile } from '#lib/platform.js';
 	import { openUrl } from '@tauri-apps/plugin-opener';
 	import FaIcon from '#lib/components/shared/FaIcon.svelte';
 	import { faBug, faCopy, faUpRightFromSquare } from '@fortawesome/free-solid-svg-icons';
@@ -776,7 +776,6 @@
 		</div>
 	{/if}
 
-	{#if !isIos()}
 	<div class="setting-row">
 		<div class="setting-info">
 			<label class="setting-label" for="update-channel">{t('settings.update_channel')}</label>
@@ -815,7 +814,6 @@
 			/>
 		</div>
 	</div>
-	{/if}
 
 	{/if}
 
