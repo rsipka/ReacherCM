@@ -3,6 +3,7 @@
 All notable changes to Reacher CM are documented here. Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach) with additional features, written with the help of AI coding tools; the entries from v0.9.1 down are Reach's own.
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
+- **Stop button on session rows** — A session with open tabs shows a stop button on its row (and *Disconnect* in its right-click menu) that closes its tabs and ends their connections. With one tab it closes at once; with several it asks first, as *Close others* does. The row no longer has a delete button, so a slip of the mouse cannot remove a session; *Delete* stays in the right-click menu.
 - **Session history storage** — Saved runs, commands, and output now have stable identifiers and can be merged across local history databases in preparation for account sync. Explicit deletions are tracked so a replay can’t bring forgotten entries back. The client can encrypt records for the new account relay. Background sync and its opt-in settings are pending.
 - **macOS application menu** — Open About or Settings and check for updates from the Reacher CM menu in the system menu bar.
 - **Steady terminal font size on Android** — With a larger phone font size, the terminal's letters no longer grow and shrink while you type. Android enlarged the terminal's text only once a line held enough of it; the terminal now keeps exactly its own font size, which pinch and A−/A+ still change. Not yet tried on a real phone.

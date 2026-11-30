@@ -25,7 +25,8 @@
 		vault?: VaultInfo | null;
 		onconnect: () => void;
 		onedit: () => void;
-		ondelete: () => void;
+		/** Close the session's open tabs (shown only while it has one). */
+		onstop: () => void;
 		oncontextmenu?: (e: MouseEvent) => void;
 		ondragstart?: (e: PointerEvent) => void;
 		ondragend?: () => void;
@@ -44,7 +45,7 @@
 		connected?: boolean;
 	}
 
-	let { session, vault = null, onconnect, onedit, ondelete, oncontextmenu, ondragstart, ondragend, selecting = false, selected = false, onselect, viaName = null, open = false, current = false, connected = false }: Props = $props();
+	let { session, vault = null, onconnect, onedit, onstop, oncontextmenu, ondragstart, ondragend, selecting = false, selected = false, onselect, viaName = null, open = false, current = false, connected = false }: Props = $props();
 	/** This device cannot open it (WinBox on a phone, WSL off Windows): the
 	 *  row stays, greyed, and a tap says why. Editing and the menu still work. */
 	let unavailableKey = $derived(unsupportedReason(session, { mobile: isMobile(), windows: isWindows() }));
@@ -380,16 +381,16 @@
 				<path d="M8 5v14l11-7z"/>
 			</svg>
 		</button>
+		{#if open}
+			<button class="action-btn stop-btn" onclick={onstop} title={t('session.stop')} aria-label={t('session.stop_name', { name: session.name })}>
+				<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+					<rect x="6" y="6" width="12" height="12" rx="1.5"/>
+				</svg>
+			</button>
+		{/if}
 		<button class="action-btn edit-btn" onclick={onedit} title={t('session.edit')} aria-label={t('session.edit_name', { name: session.name })}>
 			<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 				<path d="M17 3a2.85 2.85 0 0 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>
-			</svg>
-		</button>
-		<button class="action-btn delete-btn" onclick={ondelete} title={t('session.delete')} aria-label={t('session.delete_name', { name: session.name })}>
-			<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-				<path d="M3 6h18"/>
-				<path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/>
-				<path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>
 			</svg>
 		</button>
 	</div>
@@ -748,15 +749,14 @@
 		color: var(--color-accent);
 	}
 
-	.delete-btn:hover {
+	.stop-btn:hover {
 		color: var(--color-danger);
 	}
 
 	/* A phone: the row is the button. Tapping it connects; a long press opens
 	   the same menu a right-click does, with Edit and Delete. The drag handle,
-	   the three buttons and the auth badge would otherwise leave the name two
-	   letters wide ("Pro…"), and a delete button under a thumb is one slip from
-	   losing a session. */
+	   the row buttons and the auth badge would otherwise leave the name two
+	   letters wide ("Pro…"). */
 	@media (max-width: 700px) {
 		.drag-handle,
 		.session-actions,
