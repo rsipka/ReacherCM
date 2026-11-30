@@ -1903,7 +1903,9 @@
 	}
 
 	function activateSession(session: SessionConfig): void {
-		const open = getTabs().find((tab) => tabSessionId(tab) === session.id);
+		const kind = sessionKind(session);
+		const tabType = kind === 'wsl' ? 'local' : kind;
+		const open = getTabs().find((tab) => tab.type === tabType && tabSessionId(tab) === session.id);
 		if (open) {
 			activateTab(open.id);
 			return;
