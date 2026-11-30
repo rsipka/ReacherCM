@@ -46,9 +46,13 @@ const REPLACING_RIGHTS: u32 = 0x0002 // FILE_WRITE_DATA / FILE_ADD_FILE
 
 /// Owned by the user or the system, and nobody else can replace it.
 /// `name` is the manager's, at the start of every message.
-pub fn check_not_replaceable(name: &str, path: &Path, what: &str) -> Result<(), String> {
+pub fn check_not_replaceable(name: &str, path: &Path, what: &str, volume_root: bool) -> Result<(), String> {
     let me = current_user_sid().map_err(|e| format!("{name}: cannot read who runs Reacher CM: {e}"))?;
-    let (owner, writers) = read_access(path)
+    // A volume root may let users create siblings of the checked child.
+    // These rights alone cannot replace that child.
+    const ADD_CHILD: u32 = 0x0002 | 0x0004;
+    let rights = if volume_root { REPLACING_RIGHTS & !ADD_CHILD } else { REPLACING_RIGHTS };
+    let (owner, writers) = read_access(path, rights)
         .map_err(|e| format!("{name}: the permissions of {what} at {} cannot be read: {e}", path.display()))?;
     let trusted = |sid: &str| sid == me || [LOCAL_SYSTEM, ADMINISTRATORS, TRUSTED_INSTALLER].contains(&sid);
     if !trusted(&owner) {
@@ -62,7 +66,7 @@ pub fn check_not_replaceable(name: &str, path: &Path, what: &str) -> Result<(), 
 
 /// The owner, and every account an entry that applies to this object lets
 /// replace it. `None` access list (no DACL) means everyone may.
-fn read_access(path: &Path) -> Result<(String, Vec<String>), String> {
+fn read_access(path: &Path, rights: u32) -> Result<(String, Vec<String>), String> {
     let mut owner = PSID::default();
     let mut dacl: *mut ACL = std::ptr::null_mut();
     let mut sd = PSECURITY_DESCRIPTOR::default();
@@ -89,7 +93,7 @@ fn read_access(path: &Path) -> Result<(String, Vec<String>), String> {
             return Ok((owner, vec!["S-1-1-0".to_string()]));
         }
         // SAFETY: `dacl` points to a valid ACL inside the live descriptor.
-        Ok((owner, unsafe { possible_writers(dacl) }?))
+        Ok((owner, unsafe { possible_writers(dacl, rights) }?))
     })();
     // SAFETY: `sd` was allocated by GetNamedSecurityInfoW for the caller to free.
     unsafe { LocalFree(Some(HLOCAL(sd.0))) };
@@ -97,7 +101,7 @@ fn read_access(path: &Path) -> Result<(String, Vec<String>), String> {
 }
 
 /// `dacl` must point to a valid Windows ACL for this call.
-unsafe fn possible_writers(dacl: *const ACL) -> Result<Vec<String>, String> {
+unsafe fn possible_writers(dacl: *const ACL, rights: u32) -> Result<Vec<String>, String> {
     let mut writers = Vec::new();
     let count = unsafe { (*dacl).AceCount };
     for i in 0..u32::from(count) {
@@ -122,7 +126,7 @@ unsafe fn possible_writers(dacl: *const ACL) -> Result<Vec<String>, String> {
             | ACCESS_DENIED_CALLBACK_OBJECT_ACE_TYPE => continue,
             other => return Err(format!("unsupported access control entry type {other}")),
         };
-        if mask & REPLACING_RIGHTS != 0 {
+        if mask & rights != 0 {
             writers.push(sid_string(PSID(sid.cast_mut().cast()))?);
         }
     }
@@ -175,7 +179,7 @@ mod tests {
                 .map_err(|e| e.to_string())
                 .and_then(|()| {
                     assert!(present.as_bool() && !dacl.is_null());
-                    possible_writers(dacl)
+                    possible_writers(dacl, REPLACING_RIGHTS)
                 })
         };
         unsafe { LocalFree(Some(HLOCAL(sd.0))) };
