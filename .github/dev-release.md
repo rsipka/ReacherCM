@@ -81,11 +81,14 @@ number as its build number, since iOS allows only numbers there.
 
 ## Update feed
 
-Desktop and Android check the selected channel under Settings → About. Each
+Desktop, Android and iOS check the selected channel under Settings → About. Each
 channel offers only its own builds, and the app requires a newer version
 than the installed one. A stable install defaults to Release and a Dev
 install defaults to Pre-release. The selection is saved per device. The
 automatic check switch still controls startup and periodic checks.
+On iPhone and iPad, Download opens the unsigned IPA for LiveContainer or
+sideloading. The in-app check compares the full build version, including the
+Dev or Nightly suffix, even though the iOS bundle's marketing version is numeric.
 
 The manifests live on the `update-feed` branch.
 
@@ -113,7 +116,8 @@ continue to follow GitHub's latest stable release.
    releases, including versions reserved by drafts and tags. Extend the
    release script and tag validation so both publishers use the same allocator
    and reject duplicate reservations. Use `N` as the native build number and
-   keep 999 for stable. This lets `dev.14.nightly` upgrade to `dev.15` or the
+   retain the existing stable build numbers of 999 on Windows and Android
+   and 1000 on iOS. This lets `dev.14.nightly` upgrade to `dev.15` or the
    same base's stable release in both SemVer and native package ordering. Store
    the base, build number and source SHA in the dispatch output, and reuse
    them on retry. On a month change or after stable, allocate from the next
@@ -121,19 +125,23 @@ continue to follow GitHub's latest stable release.
 3. Extract the packaging jobs from `release.yml` into a reusable workflow so
    scheduled builds can call them directly. Stamp versions in each job's
    checkout of the pinned commit. Reuse the desktop signing key, Android
-   keystore and existing release asset names. Start with Windows, macOS,
-   Linux and Android nightlies. Keep iOS on the existing release and
-   LiveContainer path.
+   keystore and existing release asset names. Build Windows, macOS, Linux, and
+   Android packages plus an unsigned arm64 IPA using the existing iOS
+   packaging job. Stamp the full Nightly version in the app source and use
+   `X.Y.Z` and `N` for the IPA's marketing and build versions respectively.
 4. Upload to a versioned GitHub draft. Verify all desktop signatures and both
-   APKs, publish it as a GitHub pre-release with `latest=false`, then advance
-   `nightly.json` using the same fast-forward feed update. Leave stable
-   package repositories, website deploys and legacy feeds on their existing
-   publishing path. A failed build leaves the prior nightly available.
+   APKs, and inspect the IPA for its expected bundle ID and version. Publish
+   the draft as a GitHub pre-release with `latest=false`, then advance
+   `nightly.json` using the same fast-forward feed update. Publish
+   `apps-nightly.json` in the same commit as an opt-in LiveContainer source.
+   Extend the iOS source generator to keep Nightly entries out of `apps.json`
+   and put only Nightly builds in `apps-nightly.json`. A failed build leaves
+   the prior nightly available.
 5. Verify the first nightly with a manual run. Check an update from the
-   previous build on desktop and Android, then confirm that the next Dev
-   build can replace it. Retain the current nightly and the previous seven
-   successful nightlies. Use the source SHA and version in the workflow
-   summary to identify each build.
+   previous build on desktop, Android and iOS. Import the IPA in LiveContainer
+   and confirm that the next Dev build can replace it. Retain the current
+   nightly and the previous seven successful nightlies. Use the source SHA
+   and version in the workflow summary to identify each build.
 
 ## GitHub Actions setup
 

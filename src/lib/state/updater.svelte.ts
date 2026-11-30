@@ -2,7 +2,7 @@ import { Update } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { invoke } from '@tauri-apps/api/core';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { isIos, isMobile } from '#lib/platform.js';
+import { isMobile } from '#lib/platform.js';
 import { getSettings, updateSetting } from '#lib/state/settings.svelte.js';
 import type { UpdateChannel } from '#lib/state/settings-store.js';
 import { REPO_URL } from '#lib/brand.js';
@@ -53,7 +53,7 @@ export function getUpdaterState() {
 		get dismissed() { return dismissed; },
 		get readyToRelaunch() { return readyToRelaunch; },
 		get relaunchPostponed() { return relaunchPostponed; },
-		/** The update is a download link (a phone), not an in-place install. */
+		/** Mobile updates open a package download. */
 		get isDownloadLink() { return mobileUrl !== null; },
 		get whatsNewOpen() { return whatsNewOpen; },
 		/** The new version's GitHub release, where its full notes and files are. */
@@ -107,7 +107,7 @@ export function setUpdateChannel(channel: UpdateChannel): void {
 }
 
 function checkForUpdate(): Promise<boolean> {
-	if (isIos() || installingOrStaged()) return Promise.resolve(false);
+	if (installingOrStaged()) return Promise.resolve(false);
 	const revision = channelRevision;
 	if (checkInFlight?.revision !== revision) {
 		const channel = getSettings().updateChannel;
@@ -229,7 +229,7 @@ export function postponeRelaunch(): void {
 
 /** Shared action for the application menu and Settings → About. */
 export async function checkForUpdatesNow(): Promise<void> {
-	if (isIos() || checkingUpdates || installingOrStaged()) return;
+	if (checkingUpdates || installingOrStaged()) return;
 	checkingUpdates = true;
 	try {
 		const found = await checkForUpdate();

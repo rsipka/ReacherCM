@@ -1,5 +1,6 @@
-//! Selects the update feed on desktop and Android. Desktop downloads use
-//! Tauri's signed updater. Android links to the APK for the system installer.
+//! Selects the update feed on desktop and mobile. Desktop downloads use
+//! Tauri's signed updater. Android links to the APK and iOS links to the
+//! unsigned IPA for LiveContainer or sideloading.
 
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -137,7 +138,7 @@ async fn confirm_missing_desktop_feeds(endpoints: &[url::Url]) -> Result<(), Str
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct AppUpdate {
     pub version: String,
-    /// The APK for this phone, or the release page when there is none.
+    /// The mobile package download or the release page for other targets.
     pub url: String,
     pub notes: Option<String>,
 }
@@ -150,6 +151,12 @@ struct Feed {
     notes: Option<String>,
 }
 
+#[cfg(any(mobile, test))]
+enum MobileTarget<'a> {
+    Android(&'a str),
+    Ios,
+}
+
 /// The release's APK name for this CPU, as the release workflow names them.
 #[cfg(any(mobile, test))]
 fn apk_arch(arch: &str) -> Option<&'static str> {
@@ -160,18 +167,28 @@ fn apk_arch(arch: &str) -> Option<&'static str> {
     }
 }
 
-/// What to offer, given the installed version, the feed and the CPU.
+/// What to offer, given the installed version, the feed and the mobile platform.
 #[cfg(any(mobile, test))]
-fn decide(channel: UpdateChannel, current: &str, feed: &str, arch: &str) -> Option<AppUpdate> {
+fn decide(
+    channel: UpdateChannel,
+    current: &str,
+    feed: &str,
+    target: MobileTarget<'_>,
+) -> Option<AppUpdate> {
     let feed: Feed = serde_json::from_str(feed).ok()?;
     let latest = semver::Version::parse(feed.version.trim().trim_start_matches('v')).ok()?;
     let current = semver::Version::parse(current.trim().trim_start_matches('v')).ok()?;
     if !channel.offers(&current, &latest) {
         return None;
     }
-    let url = match apk_arch(arch) {
-        Some(a) => format!("{RELEASES}/download/v{latest}/ReacherCM_{latest}_android_{a}.apk"),
-        None => format!("{RELEASES}/tag/v{latest}"),
+    let url = match target {
+        MobileTarget::Ios => {
+            format!("{RELEASES}/download/v{latest}/ReacherCM_{latest}_ios_arm64_unsigned.ipa")
+        }
+        MobileTarget::Android(arch) => match apk_arch(arch) {
+            Some(a) => format!("{RELEASES}/download/v{latest}/ReacherCM_{latest}_android_{a}.apk"),
+            None => format!("{RELEASES}/tag/v{latest}"),
+        },
     };
     Some(AppUpdate {
         version: latest.to_string(),
@@ -186,12 +203,16 @@ pub async fn app_update_check(
     app: tauri::AppHandle,
     channel: UpdateChannel,
 ) -> Result<Option<AppUpdate>, String> {
-    // iOS installs apps only through the App Store, TestFlight or Xcode, never
-    // from a downloaded file, so there is nothing to offer and no feed to ask.
-    if cfg!(target_os = "ios") {
-        return Ok(None);
-    }
-    let current = app.package_info().version.to_string();
+    let (target, current) = if cfg!(target_os = "ios") {
+        // The iOS bundle config uses a numeric marketing version. The crate
+        // version retains the Dev or Nightly suffix stamped before packaging.
+        (MobileTarget::Ios, env!("CARGO_PKG_VERSION").to_owned())
+    } else {
+        (
+            MobileTarget::Android(std::env::consts::ARCH),
+            app.package_info().version.to_string(),
+        )
+    };
     let client = crate::http::client_builder()
         .timeout(std::time::Duration::from_secs(20))
         .build()
@@ -211,7 +232,7 @@ pub async fn app_update_check(
             .text()
             .await
             .map_err(|e| e.to_string())?;
-        return Ok(decide(channel, &current, &body, std::env::consts::ARCH));
+        return Ok(decide(channel, &current, &body, target));
     }
     Ok(None)
 }
@@ -220,6 +241,7 @@ pub async fn app_update_check(
 mod tests {
     use super::*;
 
+    const ANDROID_ARM64: MobileTarget<'static> = MobileTarget::Android("aarch64");
     const FEED_073: &str = r#"{"version":"0.7.3","notes":"VNC and logs","platforms":{}}"#;
 
     #[cfg(desktop)]
@@ -283,24 +305,29 @@ mod tests {
 
     #[test]
     fn offers_a_newer_version_with_the_phones_apk() {
-        let u = decide(UpdateChannel::Release, "0.7.2", FEED_073, "aarch64").unwrap();
+        let u = decide(UpdateChannel::Release, "0.7.2", FEED_073, ANDROID_ARM64).unwrap();
         assert_eq!(u.version, "0.7.3");
         assert_eq!(u.url, "https://github.com/rsipka/ReacherCM/releases/download/v0.7.3/ReacherCM_0.7.3_android_arm64.apk");
         assert_eq!(u.notes.as_deref(), Some("VNC and logs"));
-        assert!(decide(UpdateChannel::Release, "0.7.2", FEED_073, "arm")
-            .unwrap()
-            .url
-            .ends_with("ReacherCM_0.7.3_android_armv7.apk"));
+        assert!(decide(
+            UpdateChannel::Release,
+            "0.7.2",
+            FEED_073,
+            MobileTarget::Android("arm")
+        )
+        .unwrap()
+        .url
+        .ends_with("ReacherCM_0.7.3_android_armv7.apk"));
     }
 
     #[test]
     fn same_or_older_is_not_an_update() {
         assert_eq!(
-            decide(UpdateChannel::Release, "0.7.3", FEED_073, "aarch64"),
+            decide(UpdateChannel::Release, "0.7.3", FEED_073, ANDROID_ARM64),
             None
         );
         assert_eq!(
-            decide(UpdateChannel::Release, "0.8.0", FEED_073, "aarch64"),
+            decide(UpdateChannel::Release, "0.8.0", FEED_073, ANDROID_ARM64),
             None
         );
         // Compared as versions, not text: 0.7.10 is newer than 0.7.9.
@@ -308,7 +335,7 @@ mod tests {
             UpdateChannel::Release,
             "0.7.9",
             r#"{"version":"0.7.10"}"#,
-            "aarch64"
+            ANDROID_ARM64
         )
         .is_some());
         assert_eq!(
@@ -316,15 +343,46 @@ mod tests {
                 UpdateChannel::Release,
                 "0.7.10",
                 r#"{"version":"0.7.9"}"#,
-                "aarch64"
+                ANDROID_ARM64
             ),
             None
         );
     }
 
     #[test]
+    fn ios_offers_the_ipa_for_the_selected_channel() {
+        let current = "26.11.1-dev.13";
+        let nightly = r#"{"version":"26.11.1-dev.14.nightly"}"#;
+        let offer = decide(UpdateChannel::Nightly, current, nightly, MobileTarget::Ios).unwrap();
+        assert_eq!(
+            offer.url,
+            "https://github.com/rsipka/ReacherCM/releases/download/v26.11.1-dev.14.nightly/ReacherCM_26.11.1-dev.14.nightly_ios_arm64_unsigned.ipa"
+        );
+        assert!(decide(
+            UpdateChannel::Prerelease,
+            current,
+            nightly,
+            MobileTarget::Ios
+        )
+        .is_none());
+        assert!(decide(
+            UpdateChannel::Nightly,
+            &offer.version,
+            nightly,
+            MobileTarget::Ios
+        )
+        .is_none());
+    }
+
+    #[test]
     fn a_cpu_without_an_apk_gets_the_release_page() {
-        let u = decide(UpdateChannel::Release, "0.7.2", FEED_073, "x86_64").unwrap();
+        let u = decide(
+            UpdateChannel::Release,
+            "0.7.2",
+            FEED_073,
+            MobileTarget::Android("x86_64"),
+        )
+        .unwrap();
         assert_eq!(
             u.url,
             "https://github.com/rsipka/ReacherCM/releases/tag/v0.7.3"
@@ -343,7 +401,7 @@ mod tests {
             "",
         ] {
             let feed = serde_json::json!({ "version": v }).to_string();
-            if let Some(u) = decide(UpdateChannel::Release, "0.7.2", &feed, "aarch64") {
+            if let Some(u) = decide(UpdateChannel::Release, "0.7.2", &feed, ANDROID_ARM64) {
                 assert!(
                     u.url.starts_with(
                         "https://github.com/rsipka/ReacherCM/releases/download/v9.9.9/"
@@ -354,7 +412,7 @@ mod tests {
             }
         }
         assert_eq!(
-            decide(UpdateChannel::Release, "0.7.2", "not json", "aarch64"),
+            decide(UpdateChannel::Release, "0.7.2", "not json", ANDROID_ARM64),
             None
         );
         assert_eq!(
@@ -362,7 +420,7 @@ mod tests {
                 UpdateChannel::Release,
                 "0.7.2",
                 r#"{"notes":"no version"}"#,
-                "aarch64"
+                ANDROID_ARM64
             ),
             None
         );
