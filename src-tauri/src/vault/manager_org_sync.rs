@@ -1089,6 +1089,7 @@ impl VaultManager {
             .await?;
         match response.status() {
             StatusCode::NO_CONTENT => {}
+            StatusCode::INSUFFICIENT_STORAGE => return Err(organization_error("Vault storage quota exceeded. Contact your Sync server administrator.")),
             StatusCode::CONFLICT | StatusCode::PRECONDITION_FAILED => {
                 return Err(organization_error(
                     "The vault changed during key rotation. Try again.",

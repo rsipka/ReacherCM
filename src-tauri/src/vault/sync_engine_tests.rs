@@ -220,6 +220,26 @@ async fn both_edited_the_newer_wins_and_the_other_is_kept_as_a_copy() {
 }
 
 #[tokio::test]
+async fn older_edit_uploaded_first_is_kept_as_a_copy() {
+    let w = world(false).await;
+    let a = device(&w, "a").await;
+    let b = device(&w, "b").await;
+    a.put("s1", "base").await;
+    a.sync(&w).await;
+    b.sync(&w).await;
+    a.put("s1", "older").await;
+    b.put("s1", "newer").await;
+    b.later(5_000).await;
+    a.sync(&w).await;
+    assert_eq!(b.sync(&w).await.conflicts, 1);
+    a.sync(&w).await;
+    let names = a.names().await;
+    assert_eq!(names.len(), 2);
+    assert!(names.iter().any(|n| n.starts_with("older (conflict copy ")));
+    assert_eq!(names, b.names().await);
+}
+
+#[tokio::test]
 async fn a_conflict_copy_survives_a_first_full_read() {
     let w = world(false).await;
     let a = device(&w, "a").await;

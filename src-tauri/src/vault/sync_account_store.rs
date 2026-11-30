@@ -225,6 +225,7 @@ impl AccountTarget {
             StatusCode::NO_CONTENT => Ok(()),
             StatusCode::PRECONDITION_FAILED | StatusCode::NOT_FOUND =>
                 Err(error("The vault restore request changed. Review it again")),
+            StatusCode::INSUFFICIENT_STORAGE => Err(error("Vault storage quota exceeded. Contact your Sync server administrator.")),
             StatusCode::PAYLOAD_TOO_LARGE => Err(error("The restored vault exceeds the sync server's size limit")),
             _ => Err(error("The sync server could not publish the restored vault")),
         }
@@ -293,6 +294,7 @@ impl AccountTarget {
             )),
             StatusCode::LOCKED => Err(error("Review the pending vault restore in Sync & Backup, or cancel it in the portal")),
             StatusCode::FORBIDDEN => Err(error("This vault is read-only for this account")),
+            StatusCode::INSUFFICIENT_STORAGE => Err(error("Vault storage quota exceeded. Contact your Sync server administrator.")),
             StatusCode::PAYLOAD_TOO_LARGE => Err(error(
                 "The vault bundle exceeds the sync server's size limit",
             )),

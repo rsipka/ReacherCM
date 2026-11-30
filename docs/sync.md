@@ -18,6 +18,8 @@ Open **Settings → Sync → Vaults → Change location** to choose where your *
 
 For Folder, SMB, SFTP, Git, and S3, select **Test connection** before **Use for sync**. An empty destination receives the local vault on first sync. A destination holding this vault can rejoin it. If it holds a different vault, choose a separate destination or use a link from the device that already holds the intended vault.
 
+For Folder, SMB, and SFTP, update every device sharing the destination to get the writer-lock fix. If a write is interrupted and the lock persists, close Reacher CM on every device using that destination before removing only `reach-vault.reach.lock`. Then reopen the app and run **Sync now**.
+
 If you run your own Sync server, see [self-hosting](https://github.com/rsipka/ReacherCM-Sync/blob/main/docs/self-hosting.md) and [server and client compatibility](https://github.com/rsipka/ReacherCM-Sync/blob/main/docs/compatibility.md).
 
 ## Set up account sync
