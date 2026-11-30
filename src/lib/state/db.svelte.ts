@@ -11,6 +11,8 @@
 import * as db from '#lib/ipc/db.js';
 import type { Connected, DbConnection, DbConnectionView, DbObject, Engine } from '#lib/ipc/db.js';
 import { addToast } from '#lib/state/toasts.svelte.js';
+import { ask } from '#lib/state/ask.svelte.js';
+import { t } from '#lib/state/i18n.svelte.js';
 
 export type DbTab =
 	| { kind: 'query'; id: string; connId: string; database: string; schema: string | null; title: string; initialSql?: string }
@@ -78,6 +80,15 @@ export async function remove(id: string): Promise<void> {
 	await db.deleteConnection(id);
 	connections = connections.filter((c) => c.id !== id);
 	forget(id);
+}
+
+export async function confirmRemove(connection: DbConnectionView): Promise<void> {
+	if (!await ask(t('db.delete_connection_confirm', { name: connection.name }))) return;
+	try {
+		await remove(connection.id);
+	} catch (e) {
+		addToast(String(e), 'error');
+	}
 }
 
 export function getOpen(id: string): Connected | undefined {

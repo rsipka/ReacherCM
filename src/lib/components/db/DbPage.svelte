@@ -61,15 +61,6 @@
 		editor = { initial: isSaved ? c : { ...c, id: '', route: c.route.kind === 'live' ? { kind: 'direct' } : c.route }, connectOnly: false };
 	}
 
-	async function onDelete(c: DbConnectionView): Promise<void> {
-		if (!await ask(t('db.delete_connection_confirm', { name: c.name }))) return;
-		try {
-			await st.remove(c.id);
-		} catch (e) {
-			addToast(String(e), 'error');
-		}
-	}
-
 	/** A database found on a machine: prefill the editor with what is known. */
 	function onDetected(d: Detected, source: { connectionId: string | null; title: string }): void {
 		const info = engineInfo(d.engine);
@@ -151,7 +142,7 @@
 		<DbSidebar
 			onNewConnection={newConnection}
 			onEdit={edit}
-			{onDelete}
+			onDelete={st.confirmRemove}
 			onBackup={(connId, database, schema) => (job = { mode: 'backup', connId, database, schema })}
 			onRestore={(connId, database) => (job = { mode: 'restore', connId, database, schema: null })}
 			onImport={(connId, database, schema, table) => (importing = { connId, database, schema, table })}

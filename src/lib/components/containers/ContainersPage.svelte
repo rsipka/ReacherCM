@@ -44,10 +44,9 @@
 	} from '#lib/ipc/containers.js';
 	import { containerStatus, ago, bytes, type Status } from '#lib/devops/status.js';
 	import { openContainerShell } from '#lib/devops/shell.js';
-	import { busy } from '#lib/state/containers.svelte.js';
+	import { busy, getHostsVersion, hostsChanged } from '#lib/state/containers.svelte.js';
 	import { otherTabShowing } from '#lib/state/navigation.svelte.js';
 	import { activateTab, type Tab } from '#lib/state/tabs.svelte.js';
-	import { hostsChanged } from '#lib/state/containers.svelte.js';
 	import { addToast } from '#lib/state/toasts.svelte.js';
 	import { t } from '#lib/state/i18n.svelte.js';
 
@@ -153,11 +152,21 @@
 	// ---------------------------------------------------------------------
 	// Hosts and connecting
 
-	async function loadHosts(): Promise<void> {
+	async function loadHosts(cancelled: () => boolean): Promise<void> {
 		try {
-			hosts = await ctrHosts();
+			const list = await ctrHosts();
+			if (cancelled()) return;
+			hosts = list;
 		} catch (e) {
-			connectError = String(e);
+			if (!cancelled() && !hostsLoaded) {
+				connectError = String(e);
+				hostsLoaded = true;
+			}
+			return;
+		}
+		if (hostsLoaded) {
+			if (hostId) nameTab(hostId);
+			return;
 		}
 		hostsLoaded = true;
 		// The tab's own host (opened from the Sessions list) first.
@@ -176,6 +185,13 @@
 			if (pick && !otherTabShowing('containers', pick.id, tab?.id)) void connect(pick.id);
 		}
 	}
+
+	$effect(() => {
+		void getHostsVersion();
+		let cancelled = false;
+		void loadHosts(() => cancelled);
+		return () => { cancelled = true; };
+	});
 
 	async function connect(id: string): Promise<void> {
 		const other = otherTabShowing('containers', id, tab?.id);
@@ -264,7 +280,6 @@
 
 	// Refresh while visible; nothing while the page or the window is hidden.
 	onMount(() => {
-		void loadHosts();
 		const timer = setInterval(() => {
 			if (onScreen() && !confirm && !editorOpen) void refresh();
 		}, REFRESH_MS);
