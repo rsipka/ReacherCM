@@ -28,6 +28,7 @@
 	import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 	import { getCurrentWebview } from '@tauri-apps/api/webview';
 	import { currentMonitor, getCurrentWindow, type Monitor } from '@tauri-apps/api/window';
+	import { noteActivity } from '#lib/state/autolock.svelte.js';
 	import { addToast } from '#lib/state/toasts.svelte.js';
 	import {
 		FRAME_FULL,
@@ -52,6 +53,8 @@
 		rdpMouse,
 		rdpResize,
 		rdpSyncLocks,
+		rdpShortcutCapture,
+		rdpReleaseShortcuts,
 		rdpWindowFullscreen,
 		rdpUnicode,
 		parseResolution,
@@ -63,6 +66,7 @@
 		railWindowsSync,
 		type RdpRailWindow,
 		type MouseAction,
+		type RdpCaptureEvent,
 		type RdpClipEvent,
 		type RdpConnectParams,
 		type RdpStatus,
@@ -424,6 +428,89 @@
 	/** Pinned, the bar stays; otherwise it tucks itself away again. */
 	const barPinned = $derived(getSettings().rdpBarPinned);
 	let keysOpen = $state(false);
+	let captureToken = $state<string | null>(null);
+	let captureReady = $state(false);
+	let captureBusy = $state(false);
+	let captureRequest: Promise<void> | null = null;
+	const capturedKeys = new Set<number>();
+
+	function releaseCapture(): void {
+		const token = captureToken;
+		if (!token) return;
+		captureToken = null;
+		captureReady = false;
+		for (const scan of capturedKeys) {
+			sendInput(() => remote.key(scan & 0x7f, scan >= 0x80, true));
+		}
+		capturedKeys.clear();
+		releaseAll();
+		captureBusy = true;
+		// If focus changed while enabling, let the start finish before
+		// releasing its token. A late stop cannot release a newer grab.
+		void (captureRequest ?? Promise.resolve()).catch(() => {}).then(async () => {
+			await rdpReleaseShortcuts(token);
+		}).catch((err) => console.error('RDP shortcut release:', err)).finally(() => {
+			captureBusy = false;
+		});
+	}
+
+	function onCapturedKey(token: string, event: RdpCaptureEvent): void {
+		if (captureToken !== token) return;
+		if (event.type === 'released') {
+			releaseCapture();
+			return;
+		}
+		if (phase !== 'connected') return;
+		noteActivity();
+		const { scancode, extended, release } = event;
+		const scan = scancode + (extended ? 0x80 : 0);
+		if (!release && scan === 0x1c &&
+			(capturedKeys.has(0x1d) || capturedKeys.has(0x9d)) &&
+			(capturedKeys.has(0x38) || capturedKeys.has(0xb8))) {
+			void setFullscreen(false);
+			return;
+		}
+		if (release) {
+			if (!capturedKeys.delete(scan)) return;
+		} else {
+			capturedKeys.add(scan);
+		}
+		sendInput(() => remote.key(scancode, extended, release));
+	}
+
+	async function toggleShortcutCapture(): Promise<void> {
+		if (captureToken) {
+			releaseCapture();
+			canvas?.focus();
+			return;
+		}
+		if (captureBusy || !fullscreen || !active || phase !== 'connected') return;
+		keysOpen = false;
+		canvas?.focus();
+		if (document.activeElement !== canvas) return;
+		const token = crypto.randomUUID();
+		captureToken = token;
+		captureBusy = true;
+		captureRequest = rdpShortcutCapture(id, token, (event) => onCapturedKey(token, event));
+		try {
+			await captureRequest;
+			if (captureToken === token) captureReady = true;
+		} catch (err) {
+			if (captureToken !== token) return;
+			console.error('RDP shortcut capture:', err);
+			addToast(t(err === 'macos_accessibility' ? 'rdp.capture_accessibility' : 'rdp.capture_failed'), 'error', 7000);
+			releaseCapture();
+		} finally {
+			captureRequest = null;
+			if (captureToken === token) captureBusy = false;
+		}
+	}
+
+	function onCanvasBlur(): void {
+		if (captureToken) releaseCapture();
+		else releaseAll();
+	}
+
 
 	function showBar(): void {
 		barShown = true;
@@ -456,6 +543,7 @@
 	}
 
 	async function minimizeWindow(): Promise<void> {
+		releaseCapture();
 		try {
 			await getCurrentWindow().minimize();
 		} catch (err) {
@@ -485,6 +573,7 @@
 
 	async function setFullscreen(on: boolean): Promise<void> {
 		if (fullscreen === on) return;
+		if (!on) releaseCapture();
 		fullscreen = on;
 		lift(on);
 		try {
@@ -1406,6 +1495,7 @@
 
 	onDestroy(() => {
 		if (railView !== undefined) void rdpViewDetach(id, viewKey).catch(() => {});
+		releaseCapture();
 		unregisterCapture?.();
 		unregisterKeys?.();
 		unlisten?.();
@@ -1426,6 +1516,10 @@
 		// Not a disconnect: the panel is re-created whenever the page it lives
 		// on is left and returned to, and the session must outlive that. The
 		// tab closing is what ends the session; see closeTab.
+	});
+
+	$effect(() => {
+		if (!active || phase !== 'connected' || !fullscreen) releaseCapture();
 	});
 
 	$effect(() => {
@@ -1465,7 +1559,8 @@
 		onwheel={onWheel}
 		onkeydown={onKeyDown}
 		onkeyup={onKeyUp}
-		onblur={releaseAll}
+		onblur={onCanvasBlur}
+		data-rdp-shortcut-capture={captureToken ? 'true' : undefined}
 		onfocus={() => {
 			sendLocks(true);
 			if (phase === 'connected') void remote.clipboardSync().catch(() => {});
@@ -1528,7 +1623,7 @@
 	{/if}
 
 	{#if fullscreen && !onPhone}
-		<div class="fs-bar" class:shown={barShown || barPinned || keysOpen}>
+		<div class="fs-bar" class:shown={barShown || barPinned || keysOpen || captureReady}>
 			<button
 				type="button"
 				class="fs-icon"
@@ -1555,6 +1650,20 @@
 					</div>
 				{/if}
 			</div>
+			{#if protocol === 'rdp'}
+				<button
+					type="button"
+					class="fs-btn"
+					class:capture-active={captureReady}
+					aria-pressed={captureReady}
+					disabled={phase !== 'connected' || captureBusy}
+					title={t('rdp.capture_hint')}
+					onmousedown={(event) => event.preventDefault()}
+					onclick={() => void toggleShortcutCapture()}
+				>
+					{t(captureReady ? 'rdp.capture_release' : 'rdp.capture_start')}
+				</button>
+			{/if}
 			<button type="button" class="fs-btn" title={t('rdp.minimize')} onclick={() => void minimizeWindow()}>{t('rdp.minimize')}</button>
 			<button type="button" class="fs-exit" onclick={() => setFullscreen(false)}>{t('rdp.exit_fullscreen')}</button>
 		</div>
@@ -1888,6 +1997,11 @@
 	.fs-icon.on {
 		opacity: 1;
 		background: var(--color-accent-fill);
+	}
+
+	.fs-btn.capture-active {
+		background: var(--color-accent-fill);
+		color: white;
 	}
 
 	.fs-btn:disabled {

@@ -167,7 +167,7 @@ export function isReloadKey(e: Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 
 }
 
 function onKeydown(e: KeyboardEvent): void {
-	if (recording) return;
+	if (recording || (e.target as HTMLElement | null)?.dataset?.rdpShortcutCapture === 'true') return;
 	// Only the page's own reload is stopped: the key still goes on to the
 	// terminal, where F5 means something to programs like Midnight
 	// Commander and Ctrl+R searches the shell's history.
