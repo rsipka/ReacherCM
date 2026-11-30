@@ -1,3 +1,4 @@
+use crate::http::SyncJson;
 use super::*;
 use crate::ipc::sync_account_commands::AccountView;
 use crate::vault::sync_account_store::{AccountTarget, ORG_PREFIX};
@@ -452,7 +453,7 @@ impl VaultManager {
             .await?
             .error_for_status()
             .map_err(|_| organization_error("The server could not list organizations"))?
-            .json()
+            .sync_json()
             .await
             .map_err(|_| organization_error("Invalid organization list"))
     }
@@ -475,7 +476,7 @@ impl VaultManager {
             .await?
             .error_for_status()
             .map_err(|_| organization_error("The server could not list organization vaults"))?
-            .json()
+            .sync_json()
             .await
             .map_err(|_| organization_error("Invalid organization vault list"))
     }
@@ -872,7 +873,7 @@ impl VaultManager {
             .await?
             .error_for_status()
             .map_err(|_| organization_error("The server could not list the vault's grants"))?
-            .json()
+            .sync_json()
             .await
             .map_err(|_| organization_error("Invalid vault grant list"))
     }
@@ -999,7 +1000,7 @@ impl VaultManager {
             .await?
             .error_for_status()
             .map_err(|_| organization_error("The server could not start vault key rotation"))?
-            .json::<RotationState>()
+            .sync_json::<RotationState>()
             .await
             .map_err(|_| organization_error("Invalid vault rotation state"))?;
         if username.is_empty() && !state.rotation_required {
@@ -1080,7 +1081,7 @@ impl VaultManager {
         let body = bytes::Bytes::from(body);
         let response = target
             .request(|http| {
-                http.put(url.clone())
+                http.put(url.clone()).timeout(crate::vault::sync_account_store::TRANSFER_TIMEOUT)
                     .header(reqwest::header::IF_MATCH, &revision)
                     .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
                     .body(body.clone())

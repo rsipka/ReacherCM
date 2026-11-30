@@ -1,3 +1,4 @@
+use crate::http::SyncJson;
 use reqwest::{header, StatusCode};
 use serde::Deserialize;
 use url::Url;
@@ -8,6 +9,7 @@ use crate::vault::VaultError;
 
 pub(crate) const PREFIX: &str = "reachercm-sync:";
 pub(crate) const ORG_PREFIX: &str = "reachercm-org:";
+pub(crate) const TRANSFER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 const MAX_BYTES: usize = 64 << 20;
 const HISTORY_HEADER: &str = "X-Reacher-Vault-History";
 const RESTORE_REQUEST: &str = "X-Reacher-Vault-Restore-Request";
@@ -124,7 +126,7 @@ impl AccountTarget {
             return Err(error("The sync server could not list personal vaults"));
         }
         result
-            .json::<VaultList>()
+            .sync_json::<VaultList>()
             .await
             .map(|list| list.vault_ids)
             .map_err(|_| error("The sync server returned an invalid vault list"))
@@ -168,7 +170,7 @@ impl AccountTarget {
 
     pub(crate) async fn get(&self) -> Result<Option<(Vec<u8>, String)>, VaultError> {
         let url = self.bundle_url();
-        let response = self.request(|http| http.get(url.clone()).header(HISTORY_HEADER, "1")).await?;
+        let response = self.request(|http| http.get(url.clone()).timeout(TRANSFER_TIMEOUT).header(HISTORY_HEADER, "1")).await?;
         match response.status() {
             StatusCode::NOT_FOUND => return Ok(None),
             StatusCode::OK => {}
@@ -180,7 +182,10 @@ impl AccountTarget {
 
     async fn request_restore(&self, method: reqwest::Method) -> Result<Option<reqwest::Response>, VaultError> {
         let url = self.api(&format!("{}/restore", self.vault_path()));
-        let response = self.request(|http| http.request(method.clone(), url.clone())).await?;
+        let response = self.request(|http| {
+            let request = http.request(method.clone(), url.clone());
+            if method == reqwest::Method::GET { request.timeout(TRANSFER_TIMEOUT) } else { request }
+        }).await?;
         match response.status() {
             StatusCode::OK => Ok(Some(response)),
             StatusCode::NOT_FOUND => Ok(None),
@@ -211,7 +216,7 @@ impl AccountTarget {
             return Err(error("The restored vault bundle size is invalid"));
         }
         let url = self.api(&format!("{}/restore", self.vault_path()));
-        let response = self.request(|http| http.put(url.clone())
+        let response = self.request(|http| http.put(url.clone()).timeout(TRANSFER_TIMEOUT)
             .header(header::CONTENT_TYPE, "application/octet-stream")
             .header(header::IF_MATCH, review.active_revision.as_str())
             .header(RESTORE_REQUEST, review.request.as_str())
@@ -262,7 +267,7 @@ impl AccountTarget {
         let url = self.bundle_url();
         let response = sync_account_commands::vault_request(&self.server, &self.username, |http| {
             let request = http
-                .put(url.clone())
+                .put(url.clone()).timeout(TRANSFER_TIMEOUT)
                 .header(header::CONTENT_TYPE, "application/octet-stream")
                 .header(HISTORY_HEADER, "1")
                 .body(data.to_vec());
@@ -315,18 +320,8 @@ fn read_review(headers: &header::HeaderMap) -> Result<RestoreReview, VaultError>
     })
 }
 
-async fn read_bundle(mut response: reqwest::Response) -> Result<Vec<u8>, VaultError> {
-    if response.content_length().is_some_and(|n| n > MAX_BYTES as u64) {
-        return Err(error("The vault bundle exceeds the maximum size"));
-    }
-    let mut data = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| error("The vault download was interrupted"))? {
-        if chunk.len() > MAX_BYTES - data.len() {
-            return Err(error("The vault bundle exceeds the maximum size"));
-        }
-        data.extend_from_slice(&chunk);
-    }
-    Ok(data)
+async fn read_bundle(response: reqwest::Response) -> Result<Vec<u8>, VaultError> {
+    crate::http::bounded_body(response, MAX_BYTES).await.map_err(error)
 }
 
 fn valid_revision(tag: &str) -> bool {
