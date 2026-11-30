@@ -4824,5 +4824,9 @@
   "s3.share_hour": "Copia link (valido 1 ora)",
   "s3.share_day": "Copia link (valido 1 giorno)",
   "s3.share_week": "Copia link (valido 7 giorni)",
-  "s3.link_copied": "Link a {{name}} copiato"
+  "s3.link_copied": "Link a {{name}} copiato",
+  "titlebar.buttons_side": "Pulsanti della barra superiore",
+  "titlebar.buttons_side_desc": "A quale estremità della barra superiore si trovano Impostazioni, silenzia, notifiche e gli altri pulsanti dell'app.",
+  "titlebar.side_left": "Sinistra",
+  "titlebar.side_right": "Destra"
 }

@@ -556,6 +556,19 @@
 			</select>
 		</div>
 	</div>
+
+	<div class="setting-row">
+		<div class="setting-info">
+			<span class="setting-label">{t('titlebar.buttons_side')}</span>
+			<span class="setting-description">{t('titlebar.buttons_side_desc')}</span>
+		</div>
+		<div class="setting-control">
+			<select class="log-field" value={settings.titlebarButtons} aria-label={t('titlebar.buttons_side')} onchange={(e) => updateSetting('titlebarButtons', (e.currentTarget as HTMLSelectElement).value as 'left' | 'right')}>
+				<option value="left">{t('titlebar.side_left')}</option>
+				<option value="right">{t('titlebar.side_right')}</option>
+			</select>
+		</div>
+	</div>
 	{/if}
 
 	{#if part === 'text'}

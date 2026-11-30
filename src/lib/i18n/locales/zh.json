@@ -4824,5 +4824,9 @@
   "s3.share_hour": "复制链接（1 小时有效）",
   "s3.share_day": "复制链接（1 天有效）",
   "s3.share_week": "复制链接（7 天有效）",
-  "s3.link_copied": "已复制 {{name}} 的链接"
+  "s3.link_copied": "已复制 {{name}} 的链接",
+  "titlebar.buttons_side": "顶栏按钮",
+  "titlebar.buttons_side_desc": "设置、静音、通知等应用按钮位于顶栏的哪一端。",
+  "titlebar.side_left": "左侧",
+  "titlebar.side_right": "右侧"
 }

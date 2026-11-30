@@ -4824,5 +4824,9 @@
   "s3.share_hour": "Copy link (valid 1 hour)",
   "s3.share_day": "Copy link (valid 1 day)",
   "s3.share_week": "Copy link (valid 7 days)",
-  "s3.link_copied": "Link to {{name}} copied"
+  "s3.link_copied": "Link to {{name}} copied",
+  "titlebar.buttons_side": "Top bar buttons",
+  "titlebar.buttons_side_desc": "Which end of the top bar holds Settings, mute, notifications and the other app buttons.",
+  "titlebar.side_left": "Left",
+  "titlebar.side_right": "Right"
 }

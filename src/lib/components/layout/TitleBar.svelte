@@ -8,7 +8,6 @@
 	import { getCurrentWindow } from '@tauri-apps/api/window';
 	import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 	import { getAISettings } from '#lib/state/ai.svelte.js';
-	import { __APP_VERSION__ } from '#lib/version.js';
 	import { toggleAIPanel, getAIChatState } from '#lib/state/ai-chat.svelte.js';
 	import { t } from '#lib/state/i18n.svelte.js';
 	import { isMac, isMobile } from '#lib/platform.js';
@@ -64,6 +63,10 @@
 		return () => { void unlisten.then((stop) => stop()); };
 	});
 
+	/** Settings, mute, notifications and the rest: at the bar's right end by
+	 *  default, before the window buttons; the left end is a setting. */
+	let buttonsLeft = $derived(getSettings().titlebarButtons === 'left');
+
 	let muted = $derived(isMuted());
 	/** Tunnels that are on, named in the tooltip; a click shows them in the sidebar. */
 	let tunnels = $derived(runningWireguard());
@@ -95,11 +98,8 @@
 	}
 </script>
 
-<header class="titlebar" class:mac={macWindow} data-tauri-drag-region>
-	<div class="titlebar-left" data-tauri-drag-region>
-		<img src="/app-icon.png" alt="" class="app-icon" draggable="false" />
-		<span class="app-name">{APP_NAME}</span>
-		<span class="app-version">v{__APP_VERSION__}</span>
+{#snippet actions()}
+	<div class="titlebar-actions">
 		<!-- The gear is the only route to the settings tabs, so a badge on a tab
 		     would only ever be seen by someone already inside. -->
 		<button
@@ -154,6 +154,14 @@
 			</button>
 		{/if}
 	</div>
+{/snippet}
+
+<header class="titlebar" class:mac={macWindow} data-tauri-drag-region>
+	<div class="titlebar-left" data-tauri-drag-region>
+		<img src="/app-icon.png" alt="" class="app-icon" draggable="false" />
+		<span class="app-name">{APP_NAME}</span>
+		{#if buttonsLeft}{@render actions()}{/if}
+	</div>
 
 	<!-- The command palette's way in, where a search box is looked for; the
 	     shortcut is printed on it so it is learnt. -->
@@ -166,8 +174,11 @@
 		{#if actionLabel('app.palette')}<kbd class="search-key">{actionLabel('app.palette')}</kbd>{/if}
 	</button>
 
-	{#if !isMobile() && !macWindow}
+	{#if !buttonsLeft || (!isMobile() && !macWindow)}
 	<div class="titlebar-right">
+		{#if !buttonsLeft}{@render actions()}{/if}
+		{#if !isMobile() && !macWindow}
+		{#if !buttonsLeft}<span class="titlebar-sep" aria-hidden="true"></span>{/if}
 		<button class="window-btn" onclick={minimize} aria-label={t('titlebar.minimize')}>
 			<svg width="10" height="10" viewBox="0 0 10 10" fill="none">
 				<path d="M1 5h8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
@@ -185,6 +196,7 @@
 				<path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
 			</svg>
 		</button>
+		{/if}
 	</div>
 	{/if}
 </header>
@@ -302,11 +314,18 @@
 		letter-spacing: 0.02em;
 	}
 
-	.app-version {
-		font-size: 0.6875rem;
-		font-weight: 400;
-		color: var(--color-text-secondary);
-		letter-spacing: 0.01em;
+	.titlebar-actions {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+
+	/* Keeps the app's own buttons apart from the window's. */
+	.titlebar-sep {
+		width: 1px;
+		height: 16px;
+		margin: 0 6px;
+		background-color: var(--color-border);
 	}
 
 	/* The gear is small and sits in a busy corner, so it takes the accent
