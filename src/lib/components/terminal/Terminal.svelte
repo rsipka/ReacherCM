@@ -175,6 +175,7 @@
 	let autoAttempt = 0;
 	let autoSince = 0;
 	let autoTimer: ReturnType<typeof setTimeout> | undefined;
+	let sshReconnectAttempt: AbortController | undefined;
 
 	function startAutoReconnect(): void {
 		if (!inTmux || autoReconnecting) return;
@@ -196,6 +197,7 @@
 	}
 
 	function stopAutoReconnect(): void {
+		if (autoReconnecting) sshReconnectAttempt?.abort();
 		autoReconnecting = false;
 		clearTimeout(autoTimer);
 	}
@@ -1329,11 +1331,12 @@
 		}
 		if (!terminal || !sshConnectParams || reconnecting) return 'busy';
 		reconnecting = true;
-		disconnected = false;
 		cleanEnd = false;
 
 		const term = terminal;
 		const newId = crypto.randomUUID();
+		const attempt = new AbortController();
+		sshReconnectAttempt = attempt;
 
 		try {
 			term.write(`\r\n\x1b[33m[${t('terminal.reconnecting')}]\x1b[0m\r\n`);
@@ -1344,7 +1347,7 @@
 					id: newId,
 					cols: term.cols,
 					rows: term.rows,
-				});
+				}, attempt.signal);
 			} catch (err) {
 				// The address it used no longer answers (the laptop left the
 				// office): the session's others, as Auto orders them.
@@ -1359,12 +1362,13 @@
 				let last = err;
 				let done = false;
 				for (const a of order) {
+					attempt.signal.throwIfAborted();
 					term.write(`\x1b[33m[${t('session.trying_address', { name: addressName(a, fb.sessionPort) })}]\x1b[0m\r\n`);
 					const own = a.viaSessionId ? fb.viaChains?.[a.viaSessionId] : undefined;
 					if (a.viaSessionId && !own) continue;
 					const moved = { host: a.host, port: a.port, jumpChain: own ?? (a.routed && !a.tunnelOnly ? fb.jumpChain : undefined), proxy: a.routed && !own && !a.tunnelOnly ? fb.proxy : undefined, wireguard: a.wireguardId ?? null };
 					try {
-						await sshConnect({ ...sshConnectParams, ...moved, id: newId, cols: term.cols, rows: term.rows });
+						await sshConnect({ ...sshConnectParams, ...moved, id: newId, cols: term.cols, rows: term.rows }, attempt.signal);
 						// Later reconnects, duplicates and tmux windows go there too.
 						Object.assign(sshConnectParams, moved);
 						if (sessionId) rememberAddress(sessionId, a);
@@ -1384,17 +1388,25 @@
 
 			// Switch to new connection
 			currentConnectionId = newId;
+			disconnected = false;
 			await setupEventListeners(term);
+			attempt.signal.throwIfAborted();
 
 			term.write(`\r\n\x1b[32m[${t('terminal.reconnected')}]\x1b[0m\r\n`);
 			onReconnected?.(newId);
 			return null;
 		} catch (err) {
+			if (attempt.signal.aborted) {
+				disconnected = true;
+				void sshDisconnect(newId).catch(() => {});
+				return 'cancelled';
+			}
 			const reason = untrustedRefsFromError(err) ? t('pwmanager.untrusted_reopen') : String(err);
 			term.write(`\r\n\x1b[31m[${t('terminal.reconnect_failed')}: ${reason}]\x1b[0m\r\n`);
 			disconnected = true;
 			return untrustedRefsFromError(err) ? 'approval needed' : String(err);
 		} finally {
+			sshReconnectAttempt = undefined;
 			reconnecting = false;
 		}
 	}
@@ -1658,6 +1670,7 @@
 		});
 
 		return () => {
+			sshReconnectAttempt?.abort();
 			stopHandoff?.();
 			stopHandoff = undefined;
 			const bufferId = termType === 'ssh' && currentConnectionId ? currentConnectionId : ptyId;

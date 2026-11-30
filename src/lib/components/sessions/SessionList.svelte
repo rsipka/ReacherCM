@@ -1142,6 +1142,7 @@
 	let connectKeyPassphrase = $state('');
 	let connecting = $state(false);
 	let connectingId = $state<string | undefined>();
+	let connectionAttempt: AbortController | undefined;
 	let connectError = $state<string | undefined>();
 	let rememberPassword = $state(false);
 	let hasSavedPassword = $state(false);
@@ -2041,7 +2042,7 @@
 	}
 
 	async function doConnect(): Promise<void> {
-		if (!connectSession) return;
+		if (!connectSession || connecting) return;
 		// A new attempt: the last one's steps, and the step it broke at, go.
 		connectingId = undefined;
 		// Don't submit an empty password while in fallback mode — that just
@@ -2074,7 +2075,9 @@
 		}
 
 		const id = crypto.randomUUID();
+		const attempt = new AbortController();
 		connectingId = id;
+		connectionAttempt = attempt;
 
 		// If the user is in password-fallback mode, force password auth regardless of saved method.
 		const authType = passwordFallback ? 'Password' : session.auth_method.type;
@@ -2206,7 +2209,7 @@
 				connectParams = paramsFor(used);
 				tryingAddress = targets.length > 1 || connectAddress ? used : undefined;
 				try {
-					await sshConnect(connectParams);
+					await sshConnect(connectParams, attempt.signal);
 					break;
 				} catch (e) {
 					const msg = String(e);
@@ -2226,9 +2229,8 @@
 				connectParams.tmux = chosen === null ? null : { ...connectParams.tmux, name: chosen ?? connectParams.tmux.name, ask: false, legacy: undefined };
 			}
 
-			// Cancelled while the handshake was in flight: the backend had no
-			// connection to drop yet, so this one is unwanted. Close it instead
-			// of opening a tab. (Idea from the ReachQ fork by CPTProgrammer.)
+			// Cancellation may also happen after SSH connects, while reading
+			// which tmux session was chosen.
 			if (connectingId !== id) {
 				sshDisconnect(id).catch(() => {});
 				return;
@@ -2325,12 +2327,15 @@
 			// A cancelled attempt finishing late must not mark a newer one,
 			// still in flight, as done.
 			if (connectingId === id) {
+				connectionAttempt = undefined;
 				connecting = false;
 				tryingAddress = undefined;
 			}
 		}
 		if (untrusted) {
-			if (await askToApprove(untrusted)) await doConnect();
+			const approved = await askToApprove(untrusted);
+			if (connectingId !== id) return;
+			if (approved) await doConnect();
 			else cancelConnect();
 		}
 	}
@@ -2344,10 +2349,8 @@
 	}
 
 	function cancelConnect(): void {
-		if (connecting && connectingId) {
-			// Try to clean up the in-flight connection on the backend
-			sshDisconnect(connectingId).catch(() => {});
-		}
+		connectionAttempt?.abort();
+		connectionAttempt = undefined;
 		connecting = false;
 		connectingId = undefined;
 		connectSession = undefined;

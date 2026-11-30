@@ -496,6 +496,7 @@ pub fn run() {
             zmodem_download,
             zmodem_cancel,
             ssh_zmodem_exec,
+            ipc::desktop_connect::desktop_prepare_connect,
             rdp_connect,
             rdp_disconnect,
             rdp_mouse,
@@ -550,6 +551,7 @@ pub fn run() {
             mcp_regenerate_token,
             mcp_confirm_response,
             // SSH commands
+            ssh_prepare_connect,
             ssh_connect,
             crate::ipc::ssh_commands::ssh_probe_addresses,
             crate::ipc::net_commands::net_resolve,
@@ -1166,6 +1168,7 @@ pub fn run() {
             zmodem_download,
             zmodem_cancel,
             ssh_zmodem_exec,
+            ipc::desktop_connect::desktop_prepare_connect,
             rdp_connect,
             rdp_disconnect,
             rdp_mouse,
@@ -1220,6 +1223,7 @@ pub fn run() {
             mcp_regenerate_token,
             mcp_confirm_response,
             // SSH commands
+            ssh_prepare_connect,
             ssh_connect,
             crate::ipc::ssh_commands::ssh_probe_addresses,
             crate::ipc::net_commands::net_resolve,

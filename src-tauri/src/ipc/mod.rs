@@ -16,6 +16,7 @@ pub mod pty_commands;
 pub mod serial_commands;
 #[cfg(desktop)]
 pub mod freerdp_commands;
+pub(crate) mod desktop_connect;
 pub mod rdp_commands;
 pub mod telnet_commands;
 pub mod zmodem_commands;
