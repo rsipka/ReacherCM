@@ -15,7 +15,7 @@ use windows::core::{HSTRING, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, HLOCAL};
 use windows::Win32::Security::Authorization::{ConvertSidToStringSidW, GetNamedSecurityInfoW, SE_FILE_OBJECT};
 use windows::Win32::Security::{
-    GetAce, GetTokenInformation, TokenUser, ACCESS_ALLOWED_ACE, ACCESS_ALLOWED_CALLBACK_ACE, ACE_HEADER, ACL,
+    AclSizeInformation, GetAclInformation, GetTokenInformation, TokenUser, ACL, ACL_SIZE_INFORMATION,
     DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, TOKEN_QUERY, TOKEN_USER,
 };
 use windows::Win32::System::SystemServices::{
@@ -100,37 +100,71 @@ fn read_access(path: &Path, rights: u32) -> Result<(String, Vec<String>), String
     result
 }
 
-/// `dacl` must point to a valid Windows ACL for this call.
+/// `dacl` must point to a live, DWORD-aligned Windows ACL.
 unsafe fn possible_writers(dacl: *const ACL, rights: u32) -> Result<Vec<String>, String> {
+    let mut info = ACL_SIZE_INFORMATION::default();
+    // SAFETY: the ACL is part of the live descriptor and the output buffer
+    // has the size and type required by AclSizeInformation.
+    unsafe {
+        GetAclInformation(
+            dacl,
+            std::ptr::from_mut(&mut info).cast(),
+            std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32,
+            AclSizeInformation,
+        )
+    }
+    .map_err(|e| e.to_string())?;
+    // SAFETY: Windows reports the bytes in use in this allocated ACL. It
+    // remains live and unmodified for the duration of this read.
+    let bytes = unsafe { std::slice::from_raw_parts(dacl.cast::<u8>(), info.AclBytesInUse as usize) };
+    let mut remaining = bytes.get(std::mem::size_of::<ACL>()..).ok_or("truncated ACL")?;
     let mut writers = Vec::new();
-    let count = unsafe { (*dacl).AceCount };
-    for i in 0..u32::from(count) {
-        let mut ace = std::ptr::null_mut();
-        unsafe { GetAce(dacl, i, &mut ace) }.map_err(|e| e.to_string())?;
-        let header = unsafe { &*ace.cast::<ACE_HEADER>() };
-        if header.AceFlags & INHERIT_ONLY_ACE != 0 {
-            continue;
-        }
-        // Treat a callback allow as a possible grant without trying to
-        // evaluate its condition against another user's security token.
-        let (mask, sid) = match u32::from(header.AceType) {
-            ACCESS_ALLOWED_ACE_TYPE => {
-                let allowed = unsafe { &*ace.cast::<ACCESS_ALLOWED_ACE>() };
-                (allowed.Mask, std::ptr::addr_of!(allowed.SidStart))
-            }
-            ACCESS_ALLOWED_CALLBACK_ACE_TYPE => {
-                let allowed = unsafe { &*ace.cast::<ACCESS_ALLOWED_CALLBACK_ACE>() };
-                (allowed.Mask, std::ptr::addr_of!(allowed.SidStart))
-            }
-            ACCESS_DENIED_ACE_TYPE | ACCESS_DENIED_OBJECT_ACE_TYPE | ACCESS_DENIED_CALLBACK_ACE_TYPE
-            | ACCESS_DENIED_CALLBACK_OBJECT_ACE_TYPE => continue,
-            other => return Err(format!("unsupported access control entry type {other}")),
-        };
-        if mask & rights != 0 {
-            writers.push(sid_string(PSID(sid.cast_mut().cast()))?);
+    for _ in 0..info.AceCount {
+        let (sid, rest) = next_writer_ace(remaining, rights)?;
+        remaining = rest;
+        if let Some(sid) = sid {
+            // The ACL and every ACE are DWORD-aligned. The parser verified
+            // the SID revision and its full extent before returning it.
+            writers.push(sid_string(PSID(sid.as_ptr().cast_mut().cast()))?);
         }
     }
+    if !remaining.is_empty() {
+        return Err("access control entry count does not match the ACL size".into());
+    }
     Ok(writers)
+}
+
+/// Read one ACE from the used ACL bytes. Both supported allow layouts have
+/// a four-byte header and four-byte mask before the SID.
+fn next_writer_ace(bytes: &[u8], rights: u32) -> Result<(Option<&[u8]>, &[u8]), String> {
+    let [kind, flags, size_low, size_high, ..] = bytes else {
+        return Err("truncated access control entry header".into());
+    };
+    let size = usize::from(u16::from_le_bytes([*size_low, *size_high]));
+    if size < 4 || !size.is_multiple_of(4) {
+        return Err("invalid access control entry size".into());
+    }
+    let (ace, rest) = bytes.split_at_checked(size).ok_or("truncated access control entry")?;
+    if flags & INHERIT_ONLY_ACE != 0 {
+        return Ok((None, rest));
+    }
+    match u32::from(*kind) {
+        ACCESS_ALLOWED_ACE_TYPE | ACCESS_ALLOWED_CALLBACK_ACE_TYPE => {
+            // Treat a callback allow as a possible grant without evaluating its condition.
+            let [_, _, _, _, m0, m1, m2, m3, sid @ ..] = ace else {
+                return Err("truncated access control entry mask".into());
+            };
+            let mask = u32::from_le_bytes([*m0, *m1, *m2, *m3]);
+            let [1, count @ 0..=15, _, _, _, _, _, _, ..] = sid else {
+                return Err("invalid access control entry SID header".into());
+            };
+            let sid = sid.get(..8 + usize::from(*count) * 4).ok_or("truncated access control entry SID")?;
+            Ok(((mask & rights != 0).then_some(sid), rest))
+        }
+        ACCESS_DENIED_ACE_TYPE | ACCESS_DENIED_OBJECT_ACE_TYPE | ACCESS_DENIED_CALLBACK_ACE_TYPE
+        | ACCESS_DENIED_CALLBACK_OBJECT_ACE_TYPE => Ok((None, rest)),
+        other => Err(format!("unsupported access control entry type {other}")),
+    }
 }
 
 fn sid_string(sid: PSID) -> Result<String, String> {
@@ -163,6 +197,28 @@ mod tests {
     use super::*;
     use windows::core::BOOL;
     use windows::Win32::Security::{Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityDescriptorDacl};
+
+    #[test]
+    fn writer_ace_checks_its_own_bounds() {
+        let mut entry = [
+            ACCESS_ALLOWED_ACE_TYPE as u8, 0, 20, 0,
+            0x02, 0, 0, 0, // File write data.
+            1, 1, 0, 0, 0, 0, 0, 1, // SID revision, count and identifier authority.
+            0, 0, 0, 0, // Everyone.
+        ];
+        let (sid, remaining) = next_writer_ace(&entry, REPLACING_RIGHTS).unwrap();
+        assert_eq!(sid, Some(&entry[8..]));
+        assert!(remaining.is_empty());
+
+        for end in [0, 3, 8, 19] {
+            assert!(next_writer_ace(&entry[..end], REPLACING_RIGHTS).is_err());
+        }
+        entry[2] = 8;
+        assert!(next_writer_ace(&entry, REPLACING_RIGHTS).is_err());
+        entry[2] = 20;
+        entry[9] = 2;
+        assert!(next_writer_ace(&entry, REPLACING_RIGHTS).is_err());
+    }
 
     #[test]
     fn conditional_write_grants_count_as_possible_writers() {
