@@ -3,6 +3,7 @@
 All notable changes to Reacher CM are documented here. Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach) with additional features, written with the help of AI coding tools; the entries from v0.9.1 down are Reach's own.
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
+- **Linux Flatpak** — Stable and Dev releases include a sideloadable x86-64 `.flatpak` and its SHA-256 checksum. Install updates by downloading the newer Flatpak from GitHub Releases.
 - Fixed stale terminal History results that could delete newer entries, connections left alive after closing a connecting tab, sidebar clicks that opened an auxiliary tab in place of the saved session, and desktop update checks that reported feed outages as no update.
 - **Top bar rearranged** — The version number moved from the top bar's left corner to the bottom right of the status bar. Settings, mute, notifications and the other app buttons now sit at the right end of the top bar, before the window buttons; Settings → Appearance → *Top bar buttons* puts them back on the left. In all 10 languages. Not yet tried in the real app.
 - **Stop button on session rows** — A session with open tabs shows a stop button on its row (and *Disconnect* in its right-click menu) that closes its tabs and ends their connections. With one tab it closes at once; with several it asks first, as *Close others* does. The row no longer has a delete button, so a slip of the mouse cannot remove a session; *Delete* stays in the right-click menu.

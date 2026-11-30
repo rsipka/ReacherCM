@@ -412,8 +412,48 @@ jobs:
             --config "{\"version\":\"${version%-dev.*}\",\"bundle\":{\"createUpdaterArtifacts\":false,\"linux\":{\"rpm\":{\"release\":\"$release\"}}}}"
           gh release upload "$GITHUB_REF_NAME" src-tauri/target/release/bundle/rpm/*.rpm --clobber
 
+  build-flatpak:
+    needs: [create-release, build-desktop]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install Flatpak and the GNOME runtime
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y appstream desktop-file-utils flatpak
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user --noninteractive flathub org.gnome.Platform//51 org.gnome.Sdk//51
+
+      - name: Download the matching Debian package from the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.create-release.outputs.id }}
+        run: |
+          set -euo pipefail
+          deb="ReacherCM_${GITHUB_REF_NAME#v}_amd64.deb"
+          read -r asset digest < <(
+            gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets" --paginate |
+              jq -r --arg name "$deb" '.[] | select(.name == $name and .state == "uploaded") | [.id, .digest] | @tsv'
+          ) || { echo "::error::$deb is missing from the release."; exit 1; }
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo "::error::$deb has no SHA-256 digest."; exit 1; }
+          gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$asset" > "$RUNNER_TEMP/$deb"
+          printf '%s  %s\n' "${digest#sha256:}" "$RUNNER_TEMP/$deb" | sha256sum --check
+
+      - name: Build the x86-64 Flatpak
+        run: bash scripts/build-flatpak.sh "$RUNNER_TEMP/ReacherCM_${GITHUB_REF_NAME#v}_amd64.deb" "$RUNNER_TEMP/flatpak"
+
+      - name: Upload the Flatpak and its checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bundle="$RUNNER_TEMP/flatpak/ReacherCM_${GITHUB_REF_NAME#v}_amd64.flatpak"
+          gh release upload "$GITHUB_REF_NAME" "$bundle" "$bundle.sha256" --clobber
+
   publish-release:
-    needs: [create-release, build-desktop, build-android, build-ios]
+    needs: [create-release, build-desktop, build-flatpak, build-android, build-ios]
     runs-on: ubuntu-24.04
     steps:
       # First: checking out later would clean away the files below.
