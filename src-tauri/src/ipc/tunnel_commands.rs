@@ -12,6 +12,66 @@ pub async fn tunnel_create(
     remote_port: u16,
     session_id: String,
 ) -> Result<TunnelConfig, String> {
+    let (remote_host, remote_port) = validate_tunnel(
+        &state,
+        &tunnel_type,
+        local_port,
+        &remote_host,
+        remote_port,
+        &session_id,
+    )
+    .await?;
+    Ok(state.tunnel_manager.lock().await.create(
+        tunnel_type,
+        local_port,
+        remote_host,
+        remote_port,
+        session_id,
+    ))
+}
+
+#[tauri::command]
+pub async fn tunnel_update(
+    state: tauri::State<'_, AppState>,
+    tunnel_id: String,
+    tunnel_type: TunnelType,
+    local_port: u16,
+    remote_host: String,
+    remote_port: u16,
+    session_id: String,
+) -> Result<(), String> {
+    let (remote_host, remote_port) = validate_tunnel(
+        &state,
+        &tunnel_type,
+        local_port,
+        &remote_host,
+        remote_port,
+        &session_id,
+    )
+    .await?;
+    state
+        .tunnel_manager
+        .lock()
+        .await
+        .update(
+            &tunnel_id,
+            tunnel_type,
+            local_port,
+            remote_host,
+            remote_port,
+            session_id,
+        )
+        .map_err(|err| err.to_string())
+}
+
+async fn validate_tunnel(
+    state: &AppState,
+    tunnel_type: &TunnelType,
+    local_port: u16,
+    remote_host: &str,
+    remote_port: u16,
+    session_id: &str,
+) -> Result<(String, u16), String> {
     if local_port == 0 {
         return Err("Local port must be between 1 and 65535".into());
     }
@@ -23,15 +83,9 @@ pub async fn tunnel_create(
         TunnelType::Local => (remote_host.to_owned(), remote_port),
         TunnelType::Dynamic => (String::new(), 0),
     };
-    let session = stored_session(&state, &session_id).await?;
+    let session = stored_session(state, session_id).await?;
     ssh_commands::require_ssh_session(&session)?;
-    Ok(state.tunnel_manager.lock().await.create(
-        tunnel_type,
-        local_port,
-        remote_host,
-        remote_port,
-        session_id,
-    ))
+    Ok((remote_host, remote_port))
 }
 
 #[tauri::command]

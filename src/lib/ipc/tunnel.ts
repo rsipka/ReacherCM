@@ -24,6 +24,17 @@ export async function tunnelStart(tunnelId: string): Promise<void> {
   return invoke('tunnel_start', { tunnelId });
 }
 
+export async function tunnelUpdate(
+  tunnelId: string,
+  tunnelType: TunnelConfig['tunnel_type'],
+  localPort: number,
+  remoteHost: string,
+  remotePort: number,
+  sessionId: string
+): Promise<void> {
+  return invoke('tunnel_update', { tunnelId, tunnelType, localPort, remoteHost, remotePort, sessionId });
+}
+
 export async function tunnelStop(tunnelId: string): Promise<void> {
   return invoke('tunnel_stop', { tunnelId });
 }

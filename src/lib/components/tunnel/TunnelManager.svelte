@@ -1,7 +1,8 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
-	import { tunnelCreate, tunnelStart, tunnelStop, tunnelRemove, tunnelList, type TunnelConfig } from '#lib/ipc/tunnel.js';
+	import { faPen } from '@fortawesome/free-solid-svg-icons';
+	import { tunnelCreate, tunnelUpdate, tunnelStart, tunnelStop, tunnelRemove, tunnelList, type TunnelConfig } from '#lib/ipc/tunnel.js';
 	import { sessionList, sessionKind, sessionApproveSecretRefs, untrustedRefsFromError, type UntrustedRefs } from '#lib/ipc/sessions.js';
 	import { addToast } from '#lib/state/toasts.svelte.js';
 	import { t } from '#lib/state/i18n.svelte.js';
@@ -10,6 +11,7 @@
 	import WireGuardPanel from './WireGuardPanel.svelte';
 	import Input from '#lib/components/shared/Input.svelte';
 	import Button from '#lib/components/shared/Button.svelte';
+	import FaIcon from '#lib/components/shared/FaIcon.svelte';
 
 	const TUNNEL_TYPES = [
 		{ type: 'Local', label: 'tunnel.local_forward' },
@@ -20,14 +22,22 @@
 	let sessions = $state<{ id: string; label: string }[]>([]);
 	let sessionsError = $state('');
 	let loading = $state(true);
-	let showForm = $state(false);
+	let formMode = $state<{ tunnelId?: string } | null>(null);
+	let formElement = $state<HTMLDivElement>();
 	let formSessionId = $state('');
 	let formType = $state<TunnelConfig['tunnel_type']>('Local');
 	let formLocalPort = $state('8080');
 	let formRemoteHost = $state('localhost');
 	let formRemotePort = $state('80');
-	let creating = $state(false);
+	let saving = $state(false);
 	const busy = new SvelteSet<string>();
+	let editingId = $derived(formMode?.tunnelId);
+	let editingTunnel = $derived(tunnels.find((tunnel) => tunnel.id === editingId));
+	let canSave = $derived(
+		!saving &&
+		sessions.some((session) => session.id === formSessionId) &&
+		(!editingId || (editingTunnel?.status === 'stopped' && !busy.has(editingId)))
+	);
 
 	let approval = $state<{ tunnel: TunnelConfig; asked: UntrustedRefs } | null>(null);
 	let approving = $state(false);
@@ -75,17 +85,21 @@
 		};
 	});
 
-	function handleNewTunnel(): void {
-		formSessionId = sessions.length === 1 ? sessions[0].id : '';
-		formType = 'Local';
-		formLocalPort = '8080';
-		formRemoteHost = 'localhost';
-		formRemotePort = '80';
-		showForm = true;
+	async function openTunnelForm(tunnel?: TunnelConfig): Promise<void> {
+		if (saving) return;
+		formSessionId = tunnel?.session_id ?? (sessions.length === 1 ? sessions[0].id : '');
+		formType = tunnel?.tunnel_type ?? 'Local';
+		formLocalPort = String(tunnel?.local_port ?? 8080);
+		formRemoteHost = tunnel?.remote_host || 'localhost';
+		formRemotePort = String(tunnel?.remote_port || 80);
+		formMode = { tunnelId: tunnel?.id };
+		await tick();
+		formElement?.focus();
 	}
 
-	async function handleCreateTunnel(): Promise<void> {
-		if (!formSessionId || creating) return;
+	async function handleSaveTunnel(): Promise<void> {
+		if (!formMode || !canSave) return;
+		const tunnelId = formMode.tunnelId;
 		const localPort = Number(formLocalPort);
 		const remotePort = Number(formRemotePort);
 		const dynamic = formType === 'Dynamic';
@@ -104,15 +118,22 @@
 		}
 
 		try {
-			creating = true;
-			await tunnelCreate(formType, localPort, formRemoteHost.trim(), dynamic ? 0 : remotePort, formSessionId);
-			showForm = false;
-			addToast(t('tunnel.created_toast', { port: localPort }), 'success');
-		} catch (err) {
-			addToast(t('toast.tunnel_create_failed', { error: String(err) }), 'error');
-		} finally {
+			saving = true;
+			const remoteHost = dynamic ? '' : formRemoteHost.trim();
+			const destinationPort = dynamic ? 0 : remotePort;
+			if (tunnelId) {
+				await tunnelUpdate(tunnelId, formType, localPort, remoteHost, destinationPort, formSessionId);
+			} else {
+				await tunnelCreate(formType, localPort, remoteHost, destinationPort, formSessionId);
+			}
 			await loadTunnels();
-			creating = false;
+			formMode = null;
+			addToast(t(tunnelId ? 'tunnel.updated_toast' : 'tunnel.created_toast', { port: localPort }), 'success');
+		} catch (err) {
+			addToast(t(tunnelId ? 'toast.tunnel_update_failed' : 'toast.tunnel_create_failed', { error: String(err) }), 'error');
+			await loadTunnels();
+		} finally {
+			saving = false;
 		}
 	}
 
@@ -177,7 +198,7 @@
 	<WireGuardPanel />
 
 	<div class="actions-row">
-		<button class="new-tunnel-btn" onclick={handleNewTunnel}>
+		<button class="new-tunnel-btn" onclick={() => openTunnelForm()} disabled={saving}>
 			<svg width="14" height="14" viewBox="0 0 24 24" fill="none">
 				<path
 					d="M12 5v14M5 12h14"
@@ -190,11 +211,11 @@
 		</button>
 	</div>
 
-	{#if showForm}
-		<div class="create-form">
+	{#if formMode}
+		<div class="create-form" bind:this={formElement} tabindex="-1">
 			<div class="form-header">
-				<span class="form-title">{t('tunnel.create_tunnel')}</span>
-				<button class="form-close" onclick={() => (showForm = false)} disabled={creating} aria-label={t('common.close')}>
+				<span class="form-title">{t(editingId ? 'tunnel.edit_tunnel' : 'tunnel.create_tunnel')}</span>
+				<button class="form-close" onclick={() => (formMode = null)} disabled={saving} aria-label={t('common.close')}>
 					<svg width="12" height="12" viewBox="0 0 14 14" fill="none">
 						<path d="M1 1L13 13M13 1L1 13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
 					</svg>
@@ -204,8 +225,11 @@
 			<div class="form-body">
 				<label class="session-field">
 					<span>{t('tunnel.ssh_session')}</span>
-					<select bind:value={formSessionId} disabled={creating || !sessions.length}>
+					<select bind:value={formSessionId} disabled={saving || !sessions.length}>
 						<option value="" disabled>{t('tunnel.pick_ssh_session')}</option>
+						{#if formSessionId && !sessions.some((session) => session.id === formSessionId)}
+							<option value={formSessionId} disabled>{t('tunnel.ssh_session_unavailable')}</option>
+						{/if}
 						{#each sessions as session (session.id)}
 							<option value={session.id}>{session.label}</option>
 						{/each}
@@ -222,22 +246,26 @@
 							class="type-option"
 							class:selected={formType === tt.type}
 							onclick={() => (formType = tt.type)}
+							disabled={saving}
 						>
 							{t(tt.label)}
 						</button>
 					{/each}
 				</div>
 
-				<Input label={t('tunnel.local_port')} bind:value={formLocalPort} type="number" placeholder="8080" />
+				<Input label={t('tunnel.local_port')} bind:value={formLocalPort} inputmode="numeric" placeholder="8080" disabled={saving} />
 				{#if formType !== 'Dynamic'}
-					<Input label={t('tunnel.remote_host')} bind:value={formRemoteHost} placeholder="localhost" />
-					<Input label={t('tunnel.remote_port')} bind:value={formRemotePort} type="number" placeholder="80" />
+					<Input label={t('tunnel.remote_host')} bind:value={formRemoteHost} placeholder="localhost" disabled={saving} />
+					<Input label={t('tunnel.remote_port')} bind:value={formRemotePort} inputmode="numeric" placeholder="80" disabled={saving} />
+				{/if}
+				{#if editingTunnel && editingTunnel.status !== 'stopped'}
+					<p class="empty-state" role="status">{t('tunnel.stop_before_saving')}</p>
 				{/if}
 
 				<div class="form-actions">
-					<Button variant="ghost" size="sm" onclick={() => (showForm = false)} disabled={creating}>{t('common.cancel')}</Button>
-					<Button variant="primary" size="sm" onclick={handleCreateTunnel} disabled={creating || !formSessionId}>
-						{creating ? t('tunnel.creating') : t('tunnel.create')}
+					<Button variant="ghost" size="sm" onclick={() => (formMode = null)} disabled={saving}>{t('common.cancel')}</Button>
+					<Button variant="primary" size="sm" onclick={handleSaveTunnel} disabled={!canSave}>
+						{editingId ? t('common.save') : saving ? t('tunnel.creating') : t('tunnel.create')}
 					</Button>
 				</div>
 			</div>
@@ -249,7 +277,7 @@
 			<span class="spinner"></span>
 			<span class="loading-text">{t('tunnel.loading')}</span>
 		</div>
-	{:else if tunnels.length === 0 && !showForm}
+	{:else if tunnels.length === 0 && !formMode}
 		<p class="empty-state">{t('tunnel.no_tunnels')}</p>
 	{:else}
 		{#if tunnels.length > 0}
@@ -260,14 +288,23 @@
 						<TunnelCard
 							{tunnel}
 							sessionLabel={sessions.find((session) => session.id === tunnel.session_id)?.label ?? t('tunnel.ssh_session_unavailable')}
-							busy={busy.has(tunnel.id)}
+							busy={busy.has(tunnel.id) || (saving && editingId === tunnel.id)}
 							onstart={() => handleStart(tunnel)}
 							onstop={() => handleStop(tunnel)}
 						/>
 						<button
-							class="delete-btn"
+							class="row-action"
+							onclick={() => openTunnelForm(tunnel)}
+							disabled={saving || busy.has(tunnel.id)}
+							title={t('tunnel.edit_tunnel')}
+							aria-label={t('tunnel.edit_tunnel')}
+						>
+							<FaIcon icon={faPen} size={12} />
+						</button>
+						<button
+							class="row-action delete-btn"
 							onclick={() => handleStop(tunnel, true)}
-							disabled={busy.has(tunnel.id) || tunnel.status === 'starting'}
+							disabled={busy.has(tunnel.id) || tunnel.status === 'starting' || editingId === tunnel.id}
 							title={t('tunnel.remove')}
 							aria-label={t('tunnel.remove')}
 						>
@@ -468,37 +505,42 @@
 
 	.tunnel-row :global(.tunnel-card) {
 		flex: 1;
+		min-width: 0;
 	}
 
-	.delete-btn {
+	.row-action {
 		display: flex;
 		align-items: center;
 		justify-content: center;
 		width: 24px;
 		height: 24px;
+		flex-shrink: 0;
 		padding: 0;
 		border: none;
 		border-radius: 4px;
 		background: transparent;
 		color: var(--color-text-secondary);
 		cursor: pointer;
-		opacity: 0;
 		transition:
 			background-color var(--duration-default) var(--ease-default),
-			color var(--duration-default) var(--ease-default),
-			opacity var(--duration-default) var(--ease-default);
+			color var(--duration-default) var(--ease-default);
 	}
 
-	.tunnel-row:hover .delete-btn {
-		opacity: 1;
+	.row-action:disabled {
+		opacity: 0.4;
+		cursor: default;
 	}
 
-	.delete-btn:hover {
+	.row-action:hover:not(:disabled) {
 		background-color: var(--color-surface-active);
+		color: var(--color-text-primary);
+	}
+
+	.delete-btn:hover:not(:disabled) {
 		color: var(--color-danger);
 	}
 
-	.delete-btn:active {
+	.row-action:active:not(:disabled) {
 		transform: scale(0.92);
 	}
 
