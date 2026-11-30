@@ -87,7 +87,7 @@ const HISTORY = [
 	{ text: 'git pull --rebase', at: now - 3 * 86400_000, exit: 0 },
 	{ text: 'df -h', at: now - 4 * 86400_000, exit: 0 }
 ].map((h, i) => ({
-	kind: 'command', id: i + 1, run: i < 3 ? 1 : 2, at: h.at, text: h.text, cwd: '~', exit: h.exit, redacted: false,
+	kind: 'command', id: `command-${i + 1}`, run: i < 3 ? 'run-1' : 'run-2', at: h.at, text: h.text, cwd: '~', exit: h.exit, redacted: false,
 	sessionId: null, name: 'web-01', host: 'web-01.example.com', protocol: 'ssh', device: 'laptop'
 }));
 

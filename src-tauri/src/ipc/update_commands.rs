@@ -73,7 +73,7 @@ pub async fn app_update_check(
         .map_err(|e: url::ParseError| e.to_string())?;
     let updater = webview
         .updater_builder()
-        .endpoints(endpoints)
+        .endpoints(endpoints.clone())
         .and_then(|builder| {
             builder
                 .version_comparator(move |current, release| {
@@ -91,10 +91,39 @@ pub async fn app_update_check(
             raw_json: update.raw_json.clone(),
             rid: webview.resources_table().add(update),
         })),
-        // A static feed can be absent until the first build is published.
-        Ok(None) | Err(Error::ReleaseNotFound) => Ok(None),
+        Ok(None) => Ok(None),
+        Err(Error::ReleaseNotFound) => {
+            confirm_missing_desktop_feeds(&endpoints).await?;
+            Ok(None)
+        }
         Err(e) => Err(e.to_string()),
     }
+}
+
+/// Tauri returns ReleaseNotFound for both missing manifests and HTTP outages.
+/// Check the status only on that error so ordinary checks make a single request
+/// to each feed and the signed installer still uses Tauri's normal download.
+#[cfg(desktop)]
+async fn confirm_missing_desktop_feeds(endpoints: &[url::Url]) -> Result<(), String> {
+    let client = crate::http::client_builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|e| e.to_string())?;
+    for endpoint in endpoints {
+        let status = client
+            .get(endpoint.clone())
+            .header(reqwest::header::ACCEPT, "application/json")
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .status();
+        if status != reqwest::StatusCode::NOT_FOUND {
+            return Err(format!(
+                "No update manifest received. Feed returned HTTP {status}."
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(any(mobile, test))]
@@ -185,6 +214,42 @@ mod tests {
     use super::*;
 
     const FEED_073: &str = r#"{"version":"0.7.3","notes":"VNC and logs","platforms":{}}"#;
+
+    #[cfg(desktop)]
+    #[tokio::test]
+    async fn missing_desktop_feeds_are_distinct_from_outages() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint: url::Url = format!("http://{}/feed", listener.local_addr().unwrap())
+            .parse()
+            .unwrap();
+        let server = tokio::spawn(async move {
+            for status in ["404 Not Found", "404 Not Found", "503 Service Unavailable"] {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = [0; 1024];
+                assert_ne!(stream.read(&mut request).await.unwrap(), 0);
+                stream
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+            }
+        });
+
+        confirm_missing_desktop_feeds(std::slice::from_ref(&endpoint))
+            .await
+            .unwrap();
+        let error = confirm_missing_desktop_feeds(&[endpoint.clone(), endpoint])
+            .await
+            .unwrap_err();
+        assert!(error.contains("503"), "{error}");
+        server.await.unwrap();
+    }
 
     #[test]
     fn channels_offer_only_their_own_newer_builds() {

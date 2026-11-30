@@ -9,7 +9,7 @@
 	import { openUrl } from '@tauri-apps/plugin-opener';
 	import { t } from '#lib/state/i18n.svelte.js';
 	import { addToast } from '#lib/state/toasts.svelte.js';
-	import { setBmcConnection, setTabLink, type Tab } from '#lib/state/tabs.svelte.js';
+	import { getTabs, setBmcConnection, setTabLink, type Tab } from '#lib/state/tabs.svelte.js';
 	import {
 		bmcConnect,
 		bmcDisconnect,
@@ -97,7 +97,8 @@
 
 	async function connect(typed?: string): Promise<void> {
 		const p = params;
-		if (!p) return;
+		const owner = tab;
+		if (!p || !getTabs().includes(owner)) return;
 		stage = { kind: 'connecting' };
 		setTabLink(tab.id, 'reconnecting');
 		const old = tab.bmcConnectionId;
@@ -105,9 +106,15 @@
 			setBmcConnection(tab.id, undefined);
 			await bmcDisconnect(old).catch(() => {});
 		}
+		if (!getTabs().includes(owner)) return;
 		const id = crypto.randomUUID();
 		try {
-			opened = await bmcConnect(id, p.sessionId, typed);
+			const connection = await bmcConnect(id, p.sessionId, typed);
+			if (!getTabs().includes(owner)) {
+				await bmcDisconnect(id).catch(() => {});
+				return;
+			}
+			opened = connection;
 			void saveVendorIcon(p.sessionId, opened.vendor);
 			setBmcConnection(tab.id, id);
 			setTabLink(tab.id, undefined);
@@ -116,6 +123,7 @@
 			overview = sensors = hardware = null;
 			await load(page, true);
 		} catch (err) {
+			if (!getTabs().includes(owner)) return;
 			setTabLink(tab.id, 'down');
 			const msg = String(err);
 			if (msg === BMC_PASSWORD_NEEDED) {

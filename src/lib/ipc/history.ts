@@ -44,8 +44,8 @@ export interface HistoryQuery {
 
 export interface HistoryHit {
 	kind: 'command' | 'output';
-	id: number;
-	run: number;
+	id: string;
+	run: string;
 	/** Milliseconds since 1970. */
 	at: number;
 	text: string;
@@ -61,9 +61,9 @@ export interface HistoryHit {
 }
 
 export type HistoryForget =
-	| { what: 'command'; id: number }
-	| { what: 'output'; id: number }
-	| { what: 'run'; id: number }
+	| { what: 'command'; id: string }
+	| { what: 'output'; id: string }
+	| { what: 'run'; id: string }
 	| { what: 'host'; host: string }
 	| { what: 'session'; sessionId: string }
 	| { what: 'all' };
@@ -97,7 +97,7 @@ export function historySearch(query: HistoryQuery): Promise<HistoryHit[]> {
 	return invoke<HistoryHit[]>('history_search', { query });
 }
 
-export function historyTranscript(run: number): Promise<HistoryHit[]> {
+export function historyTranscript(run: string): Promise<HistoryHit[]> {
 	return invoke<HistoryHit[]>('history_transcript', { run });
 }
 
