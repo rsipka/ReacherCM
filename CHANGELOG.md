@@ -3,6 +3,7 @@
 All notable changes to Reacher CM are documented here. Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach) with additional features, written with the help of AI coding tools; the entries from v0.9.1 down are Reach's own.
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
+- **DevOps context menus** — Right-click or long-press Databases, Containers, and Ansible in the Sessions sidebar to open the workspace or add an entry. Saved connections, hosts, and projects have their own menus for opening, disconnecting, or managing them.
 - **Edit SSH tunnels** — Use the pencil in Tunnels to change the SSH session, forwarding type, local port, or destination of an existing tunnel. Stop an active tunnel before saving, then start it again to use the new settings.
 - Account sync recovers interrupted token refreshes with a compatible server and gives large vault transfers more time. Sync metadata and S3 downloads now enforce response-size limits.
 - Vault sync preserves conflicting edits in either upload order. Folder, SMB and SFTP sync respect existing writer locks. After an interrupted write, close all clients before manually removing a leftover lock.

@@ -248,6 +248,20 @@ try {
 	check('no page switcher in the tab bar', (await page.locator('.page-switcher, .page-btn').count()) === 0);
 	await shot('sessions', { x: 0, y: 0, width: 640, height: 520 });
 
+	console.log('\nDevOps context menus');
+	const menuAction = (name) => page.getByRole('menuitem', { name, exact: true });
+	for (const [tool, label] of [['databases', 'New connection'], ['containers', 'Add host'], ['ansible', 'New project']]) {
+		await group().locator(`.row-line[data-tool=${tool}] > .row`).click({ button: 'right' });
+		check(`${tool} heading opens its own menu`, await menuAction(label).isVisible() && !await page.locator('.context-menu').isVisible());
+		await menuAction(label).click();
+		check(`${tool} heading opens the editor`, await page.getByRole('dialog', { name: label, exact: true }).isVisible());
+		await page.keyboard.press('Escape');
+	}
+	const search = page.getByPlaceholder('Search, /regex/ or user@host');
+	await search.fill('pg-main');
+	check('a DevOps-only search keeps the matching row visible', await items('databases').filter({ hasText: 'pg-main' }).isVisible());
+	await search.fill('');
+
 	console.log('\na cluster opens its own tab');
 	await items('kubernetes').filter({ hasText: 'prod' }).click();
 	check('a tab named after the cluster', await until(async () => (await activeTitle()) === 'prod'), JSON.stringify(await tabTitles()));
@@ -274,23 +288,42 @@ try {
 	const ctrOpens = count('ctr_open');
 	await items('containers').filter({ hasText: 'docker-01' }).click();
 	check('picking an open host brings its tab forward', await until(async () => (await activeTitle()) === 'docker-01') && count('ctr_open') === ctrOpens);
-	await page.locator('.tabbar [role=tab]', { hasText: 'docker-02' }).locator('.tab-close').click();
+	await items('containers').filter({ hasText: 'docker-02' }).click({ button: 'right' });
+	await menuAction('Host settings').click();
+	check('a host context menu opens its saved settings', await page.getByRole('dialog', { name: 'Host settings', exact: true }).isVisible());
+	await page.keyboard.press('Escape');
+	await items('containers').filter({ hasText: 'docker-02' }).click({ button: 'right' });
+	await menuAction('Close tab').click();
 	check('closing a host tab closes its connection', await until(async () => calls.some((c) => c.cmd === 'ctr_close' && c.args.key === 'h2')));
 	check('only that one', !calls.some((c) => c.cmd === 'ctr_close' && c.args.key === 'h1'));
 
 	console.log('\ndatabases');
-	await items('databases').filter({ hasText: 'pg-main' }).click();
+	await items('databases').filter({ hasText: 'pg-main' }).click({ button: 'right' });
+	await menuAction('Edit connection').click();
+	check('a database context menu opens its saved settings', await page.getByRole('dialog', { name: 'Edit connection', exact: true }).isVisible());
+	await page.keyboard.press('Escape');
+	await items('databases').filter({ hasText: 'pg-main' }).click({ button: 'right' });
+	await menuAction('Connect').click();
 	check('a connection opens the Databases tab', await until(async () => (await activeTitle()) === 'Databases'));
 	check('and connects it', await until(async () => last('db_connect')?.args.id === 'd1'));
 	check('it is marked open in the list', await until(async () => (await group().locator('.row.item.open[data-tool=databases]').count()) === 1));
 	await row('Databases').click();
 	check('one Databases tab', (await tabTitles()).filter((x) => x === 'Databases').length === 1);
+	await items('databases').filter({ hasText: 'pg-main' }).click({ button: 'right' });
+	await menuAction('Disconnect').click();
+	check('disconnect acts on that connection', await until(async () => last('db_disconnect')?.args.id === 'd1' && (await group().locator('.row.item.open[data-tool=databases]').count()) === 0));
 	await shot('tabs', { x: 0, y: 0, width: 1280, height: 120 });
 
 	console.log('\nprojects');
-	await items('ansible').filter({ hasText: 'site' }).click();
+	await items('ansible').filter({ hasText: 'site' }).click({ button: 'right' });
+	await menuAction('Open site').click();
 	check('a project opens the Ansible tab', await until(async () => (await activeTitle()) === 'Ansible'));
 	check('with that project', await until(async () => last('ansible_open_project')?.args.projectId === 'a1'));
+	await items('ansible').filter({ hasText: 'site' }).click({ button: 'right' });
+	await menuAction('Delete').click();
+	check('project deletion asks for confirmation', await page.getByText('Delete this project?', { exact: false }).isVisible());
+	await page.keyboard.press('Escape');
+	check('cancelling does not delete the project', count('ansible_delete_project') === 0);
 
 	console.log('\na workspace that fails');
 	await row('OpenTofu').click();

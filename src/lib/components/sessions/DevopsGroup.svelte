@@ -9,18 +9,24 @@
 	 */
 	import { getEnabledDevopsTools, type DevopsTool, type DevopsToolId } from '#lib/state/devops.svelte.js';
 	import { openDevopsTab, tabTarget } from '#lib/state/navigation.svelte.js';
-	import { getActiveTab, getTabs } from '#lib/state/tabs.svelte.js';
+	import { closeTab, getActiveTab, getTabs } from '#lib/state/tabs.svelte.js';
 	import { getClustersVersion } from '#lib/state/k8s.svelte.js';
-	import { getHostsVersion } from '#lib/state/containers.svelte.js';
+	import { getHostsVersion, hostsChanged } from '#lib/state/containers.svelte.js';
 	import { k8sClusters } from '#lib/ipc/k8s.js';
-	import { ctrHosts } from '#lib/ipc/containers.js';
+	import { ctrHostDelete, ctrHosts, type ContainerHost, type Environment } from '#lib/ipc/containers.js';
+	import type { DbConnectionView } from '#lib/ipc/db.js';
 	import * as dbState from '#lib/state/db.svelte.js';
 	import * as ansible from '#lib/state/ansible.svelte.js';
 	import * as tofu from '#lib/state/tofu.svelte.js';
 	import { vaultState } from '#lib/state/vault.svelte.js';
 	import { addToast } from '#lib/state/toasts.svelte.js';
+	import { ask } from '#lib/state/ask.svelte.js';
+	import { longPress } from '#lib/utils/longPress.js';
+	import DbMenu, { type MenuItem } from '#lib/components/db/DbMenu.svelte';
+	import ConnectionEditor from '#lib/components/db/ConnectionEditor.svelte';
+	import HostEditor from '#lib/components/containers/HostEditor.svelte';
+	import AnsibleProjectEditor from '#lib/components/ansible/AnsibleProjectEditor.svelte';
 	import EnvBadge from '#lib/components/devops/EnvBadge.svelte';
-	import type { Environment } from '#lib/ipc/containers.js';
 	import { t } from '#lib/state/i18n.svelte.js';
 
 	interface Props {
@@ -84,16 +90,18 @@
 			.catch(() => (clusters = []));
 	});
 
-	let hosts = $state<{ id: string; name: string; environment: Environment }[]>([]);
+	let hosts = $state<ContainerHost[]>([]);
 	$effect(() => {
 		void getHostsVersion();
 		if (!on.has('containers')) {
 			hosts = [];
 			return;
 		}
+		let cancelled = false;
 		ctrHosts()
-			.then((list) => (hosts = (list ?? []).map((h) => ({ id: h.id, name: h.name, environment: h.environment }))))
-			.catch(() => (hosts = []));
+			.then((list) => { if (!cancelled) hosts = list ?? []; })
+			.catch(() => { if (!cancelled) hosts = []; });
+		return () => { cancelled = true; };
 	});
 
 	$effect(() => {
@@ -124,7 +132,7 @@
 			case 'containers':
 				return [...(tool === 'kubernetes' ? clusters : hosts)].sort(byName).map((x) => {
 					const its = mine.filter((tab) => tabTarget(tab) === x.id);
-					return { ...x, open: its.length > 0, current: its.some((tab) => tab.id === active?.id) };
+					return { id: x.id, name: x.name, environment: x.environment, open: its.length > 0, current: its.some((tab) => tab.id === active?.id) };
 				});
 			case 'databases':
 				return [...(dbState.getConnections() ?? [])].sort(byName).map((c) => ({
@@ -149,27 +157,18 @@
 
 	// ---- Opening ---------------------------------------------------------------
 
-	async function openItem(tool: DevopsTool, item: Item): Promise<void> {
-		switch (tool.id) {
+	async function openItem(tool: DevopsToolId, item: { id: string; name: string }): Promise<void> {
+		switch (tool) {
 			case 'kubernetes':
 			case 'containers':
-				openDevopsTab(tool.id, item.id, item.name);
+				openDevopsTab(tool, item.id, item.name);
 				return;
-			case 'databases': {
-				openDevopsTab('databases');
-				if (dbState.getOpen(item.id)) {
-					if (dbState.engineOf(item.id) === 'redis') dbState.openRedis(item.id);
-					return;
-				}
-				if (dbState.isConnecting(item.id)) return;
-				const info = await dbState.openConnection(item.id);
-				if (info?.engine === 'redis') dbState.openRedis(item.id);
-				return;
-			}
+			case 'databases':
+				return openDatabase(item.id);
 			case 'ansible':
 			case 'tofu': {
-				const st = tool.id === 'ansible' ? ansible : tofu;
-				openDevopsTab(tool.id);
+				const st = tool === 'ansible' ? ansible : tofu;
+				openDevopsTab(tool);
 				if (st.getActiveProjectId() === item.id) return;
 				// A run goes on in its project; switching would hide it.
 				if (st.isCommandRunning()) {
@@ -184,6 +183,13 @@
 				return;
 			}
 		}
+	}
+
+	async function openDatabase(id: string): Promise<void> {
+		openDevopsTab('databases');
+		if (dbState.isConnecting(id)) return;
+		const info = dbState.getOpen(id) ?? await dbState.openConnection(id);
+		if (info?.engine === 'redis') dbState.openRedis(id);
 	}
 
 	/** A tool's own row: its tab (a Kubernetes or Containers tab at its picker). */
@@ -201,6 +207,152 @@
 	function toolState(tool: DevopsTool): { open: boolean; current: boolean } {
 		const mine = tabsOf(tool.id);
 		return { open: mine.length > 0, current: mine.some((x) => x.id === active?.id) };
+	}
+
+	// ---- Context menus ----------------------------------------------------------
+
+	const createLabels = {
+		databases: 'db.new_connection',
+		containers: 'ctr.add_host',
+		ansible: 'ansible.new_project'
+	} as const;
+	type MenuTool = keyof typeof createLabels;
+
+	function hasMenu(id: DevopsToolId): id is MenuTool {
+		return Object.hasOwn(createLabels, id);
+	}
+
+	type Editor =
+		| { tool: 'databases'; connection: DbConnectionView | null }
+		| { tool: 'containers'; host: ContainerHost | null }
+		| { tool: 'ansible' };
+
+	let editor = $state<Editor | null>(null);
+	let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
+
+	function showMenu(e: MouseEvent, items: MenuItem[]): void {
+		e.preventDefault();
+		e.stopPropagation();
+		menu = { x: e.clientX, y: e.clientY, items };
+	}
+
+	function toolMenu(e: MouseEvent, tool: DevopsTool): void {
+		const id = tool.id;
+		if (!hasMenu(id)) return;
+		showMenu(e, [
+			{ label: t('devops.open_item', { name: tool.label() }), action: () => openTool(tool) },
+			{ label: t(createLabels[id]), action: () => {
+				if (id === 'databases') editor = { tool: id, connection: null };
+				else if (id === 'containers') editor = { tool: id, host: null };
+				else editor = { tool: id };
+			} }
+		]);
+	}
+
+	function closeHostTab(id: string): void {
+		const tab = tabsOf('containers').find((tab) => tabTarget(tab) === id);
+		if (tab) closeTab(tab.id);
+	}
+
+	function hostSaved(host: ContainerHost, previous: ContainerHost | null): void {
+		hostsChanged();
+		if (!previous) {
+			openDevopsTab('containers', host.id, host.name);
+			return;
+		}
+		// An existing connection still uses the previous route, engine and access mode.
+		if (host.engine !== previous.engine || host.readOnly !== previous.readOnly ||
+			host.route.kind !== previous.route.kind ||
+			(host.route.kind === 'session' && previous.route.kind === 'session' && host.route.sessionId !== previous.route.sessionId)) {
+			closeHostTab(host.id);
+		}
+	}
+
+	function hostDeleted(id: string): void {
+		closeHostTab(id);
+		hostsChanged();
+	}
+
+	async function removeHost(host: ContainerHost): Promise<void> {
+		const label = t('ctr.remove_host');
+		if (!await ask(`${label} “${host.name}”?\n${t('ctr.remove_host_sure')}`, { confirmLabel: label })) return;
+		try {
+			await ctrHostDelete(host.id);
+			hostDeleted(host.id);
+		} catch (e) {
+			addToast(String(e), 'error');
+		}
+	}
+
+	function busyProject(id: string): boolean {
+		return ansible.getActiveProjectId() === id && ansible.isCommandRunning();
+	}
+
+	async function removeProject(item: Item): Promise<void> {
+		const label = t('ansible.delete');
+		if (!await ask(`${item.name}\n${t('ansible.delete_confirm')}`, { confirmLabel: label })) return;
+		if (busyProject(item.id)) {
+			addToast(t('devops.project_busy'), 'warning');
+			return;
+		}
+		try {
+			await ansible.deleteProject(item.id);
+		} catch (e) {
+			addToast(String(e), 'error');
+		}
+	}
+
+	function itemMenu(e: MouseEvent, tool: DevopsTool, item: Item): void {
+		const openItemAction = () => void openItem(tool.id, item);
+		const label = t('devops.open_item', { name: item.name });
+		switch (tool.id) {
+			case 'databases': {
+				const connection = dbState.getConnection(item.id);
+				if (!connection) return;
+				const open = dbState.getOpen(item.id);
+				const connecting = dbState.isConnecting(item.id);
+				const items: MenuItem[] = [
+					{ label: open ? label : t('db.connect'), disabled: connecting, action: openItemAction }
+				];
+				if (open) items.push({ label: t('db.disconnect'), action: () => void dbState.closeConnection(item.id) });
+				showMenu(e, [
+					...items,
+					{ separator: true, label: '' },
+					{ label: t('db.edit_connection'), disabled: connecting, action: () => (editor = { tool: 'databases', connection }) },
+					{ label: t('db.delete_connection'), disabled: connecting, danger: true, action: () => void dbState.confirmRemove(connection) }
+				]);
+				return;
+			}
+			case 'containers': {
+				const host = hosts.find((host) => host.id === item.id);
+				if (!host) return;
+				const items: MenuItem[] = [{ label, action: openItemAction }];
+				if (item.open) items.push({ label: t('shortcuts.tab_close'), action: () => closeHostTab(item.id) });
+				showMenu(e, [
+					...items,
+					{ separator: true, label: '' },
+					{ label: t('ctr.edit_host'), action: () => (editor = { tool: 'containers', host }) },
+					{ label: t('ctr.remove_host'), danger: true, action: () => void removeHost(host) }
+				]);
+				return;
+			}
+			case 'ansible': {
+				const items: MenuItem[] = [{ label, action: openItemAction }];
+				const busy = busyProject(item.id);
+				if (item.open) items.push({
+					label: t('ansible.back_to_projects'),
+					disabled: busy,
+					action: () => {
+						if (ansible.getActiveProjectId() === item.id && !busyProject(item.id)) ansible.closeProject();
+					}
+				});
+				showMenu(e, [
+					...items,
+					{ separator: true, label: '' },
+					{ label: t('ansible.delete'), disabled: busy, danger: true, action: () => void removeProject(item) }
+				]);
+			}
+		}
 	}
 
 	// ---- Search ------------------------------------------------------------------
@@ -233,7 +385,7 @@
 			{#each rows as { tool, all, items } (tool.id)}
 				{@const st = toolState(tool)}
 				<div class="row-line" data-tool={tool.id}>
-					<button class="row" class:open={st.open} class:current={st.current} onclick={() => openTool(tool)} title={tool.description()}>
+					<button class="row" class:open={st.open} class:current={st.current} onclick={() => openTool(tool)} oncontextmenu={(e) => toolMenu(e, tool)} use:longPress={hasMenu(tool.id)} title={tool.description()}>
 						<svg class="row-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
 							<path d={tool.icon} stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
 						</svg>
@@ -248,7 +400,7 @@
 				</div>
 				{#if !isFolded(tool.id)}
 					{#each items as item (item.id)}
-						<button class="row item" data-tool={tool.id} class:open={item.open} class:current={item.current} onclick={() => void openItem(tool, item)} title={t('devops.open_item', { name: item.name })}>
+						<button class="row item" data-tool={tool.id} class:open={item.open} class:current={item.current} onclick={() => void openItem(tool.id, item)} oncontextmenu={(e) => itemMenu(e, tool, item)} use:longPress={hasMenu(tool.id)} title={t('devops.open_item', { name: item.name })}>
 							<span class="dot" class:on={item.open} aria-hidden="true"></span>
 							<span class="row-name">{item.name}</span>
 							{#if item.environment}<EnvBadge environment={item.environment} />{/if}
@@ -258,6 +410,23 @@
 			{/each}
 		{/if}
 	</div>
+{/if}
+
+{#if menu}
+	<DbMenu x={menu.x} y={menu.y} items={menu.items} onclose={() => (menu = null)} />
+{/if}
+
+{#if editor?.tool === 'databases'}
+	{@const isNew = !editor.connection}
+	<ConnectionEditor open initial={editor.connection} onclose={() => (editor = null)} onsaved={(c) => { if (isNew) void openDatabase(c.id); }} />
+{:else if editor?.tool === 'containers'}
+	{@const previous = editor.host}
+	<HostEditor open host={previous} onclose={() => (editor = null)} onsaved={(host) => hostSaved(host, previous)} ondeleted={hostDeleted} />
+{:else if editor?.tool === 'ansible'}
+	<AnsibleProjectEditor open onclose={() => (editor = null)} oncreate={(project) => {
+		editor = null;
+		void openItem('ansible', project);
+	}} />
 {/if}
 
 <style>
