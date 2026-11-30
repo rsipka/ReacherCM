@@ -41,6 +41,7 @@ export const SETTINGS_INDEX: IndexedRow[] = [
 	{ page: 'shortcuts', label: 'shortcuts.title', desc: 'shortcuts.desc', words: 'keyboard shortcuts hotkeys keybindings keys bind rebind', desktopOnly: true },
 	{ page: 'appearance', label: 'settings.compact_layout', desc: 'settings.compact_layout_desc' },
 	{ page: 'appearance', label: 'termbar.setting', desc: 'termbar.setting_desc' },
+	{ page: 'appearance', label: 'titlebar.buttons_side', desc: 'titlebar.buttons_side_desc', words: 'top bar title bar gear mute notifications left right' },
 	{ page: 'terminal', label: 'settings.terminal_font', desc: 'settings.font_desc', words: 'font typeface monospace' },
 	{ page: 'terminal', label: 'settings.font_size', desc: 'settings.font_size_hint', words: 'zoom text size' },
 	{ page: 'terminal', label: 'cursor.style', desc: 'cursor.style_desc', words: 'caret block underline bar' },

@@ -324,7 +324,8 @@
   "session.connect_to": "Свържи с {{name}}",
   "session.double_click_connect_to": "Щракнете двукратно, за да се свържете с {{name}}",
   "session.edit_name": "Редактирай {{name}}",
-  "session.delete_name": "Изтрий {{name}}",
+  "session.stop": "Прекъсване",
+  "session.stop_name": "Прекъсване на {{name}}",
   "session.delete_confirm": "Изтриване на \"{{name}}\"?",
   "session.auth_type": "Удостоверяване чрез {{type}}",
   "session.password_optional": "Парола (незадължително)",
@@ -4823,5 +4824,9 @@
   "s3.share_hour": "Копирай връзка (валидна 1 час)",
   "s3.share_day": "Копирай връзка (валидна 1 ден)",
   "s3.share_week": "Копирай връзка (валидна 7 дни)",
-  "s3.link_copied": "Връзката към {{name}} е копирана"
+  "s3.link_copied": "Връзката към {{name}} е копирана",
+  "titlebar.buttons_side": "Бутони на горната лента",
+  "titlebar.buttons_side_desc": "В кой край на горната лента са Настройки, заглушаване, известия и другите бутони на приложението.",
+  "titlebar.side_left": "Вляво",
+  "titlebar.side_right": "Вдясно"
 }

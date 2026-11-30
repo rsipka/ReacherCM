@@ -4,6 +4,7 @@
 	import Clock from './Clock.svelte';
 	import SyncAccountIndicator from './SyncAccountIndicator.svelte';
 	import HistoryIndicator from './HistoryIndicator.svelte';
+	import { __APP_VERSION__ } from '#lib/version.js';
 
 	let activeTab = $derived(getActiveTab());
 
@@ -39,6 +40,7 @@
 		<HistoryIndicator />
 		<SyncAccountIndicator />
 		<Clock />
+		<span class="app-version">v{__APP_VERSION__}</span>
 	</div>
 </footer>
 
@@ -86,6 +88,21 @@
 		align-items: center;
 		justify-content: flex-end;
 		gap: 10px;
+	}
+
+	/* The build, in the corner where it is looked up rather than seen. */
+	.app-version {
+		flex-shrink: 0;
+		white-space: nowrap;
+		color: var(--color-text-tertiary, var(--color-text-secondary));
+		font-variant-numeric: tabular-nums;
+	}
+
+	/* A phone's bar is for the connection; Settings > About has the version. */
+	@media (max-width: 480px) {
+		.app-version {
+			display: none;
+		}
 	}
 
 	.status-indicator {

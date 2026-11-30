@@ -32,8 +32,8 @@ pub async fn history_search(app: tauri::AppHandle, query: Query) -> Result<Vec<H
 }
 
 #[tauri::command]
-pub async fn history_transcript(app: tauri::AppHandle, run: i64) -> Result<Vec<Hit>, String> {
-    crate::history::with_store(&app, async |s| s.transcript(run).await).await
+pub async fn history_transcript(app: tauri::AppHandle, run: String) -> Result<Vec<Hit>, String> {
+    crate::history::with_store(&app, async |s| s.transcript(&run).await).await
 }
 
 #[tauri::command]

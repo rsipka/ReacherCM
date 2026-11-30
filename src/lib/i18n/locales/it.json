@@ -324,7 +324,8 @@
   "session.connect_to": "Connetti a {{name}}",
   "session.double_click_connect_to": "Doppio clic per connetterti a {{name}}",
   "session.edit_name": "Modifica {{name}}",
-  "session.delete_name": "Elimina {{name}}",
+  "session.stop": "Disconnetti",
+  "session.stop_name": "Disconnetti {{name}}",
   "session.delete_confirm": "Eliminare \"{{name}}\"?",
   "session.auth_type": "Autenticazione {{type}}",
   "session.password_optional": "Password (facoltativa)",
@@ -4823,5 +4824,9 @@
   "s3.share_hour": "Copia link (valido 1 ora)",
   "s3.share_day": "Copia link (valido 1 giorno)",
   "s3.share_week": "Copia link (valido 7 giorni)",
-  "s3.link_copied": "Link a {{name}} copiato"
+  "s3.link_copied": "Link a {{name}} copiato",
+  "titlebar.buttons_side": "Pulsanti della barra superiore",
+  "titlebar.buttons_side_desc": "A quale estremità della barra superiore si trovano Impostazioni, silenzia, notifiche e gli altri pulsanti dell'app.",
+  "titlebar.side_left": "Sinistra",
+  "titlebar.side_right": "Destra"
 }
