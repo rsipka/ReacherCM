@@ -1,3 +1,4 @@
+use crate::http::SyncJson;
 use super::{account_request, endpoint, valid_token, AccountView, Result as AccountResult};
 use crate::state::AppState;
 use crate::vault::manager::{request_sync, VaultManager, SYNC_OPERATIONS};
@@ -79,7 +80,7 @@ async fn send(
     )
     .await?;
     match response.status() {
-        StatusCode::OK => response.json().await.map_err(|_| ERROR),
+        StatusCode::OK => response.sync_json().await.map_err(|_| ERROR),
         StatusCode::GONE => Err(EXPIRED),
         StatusCode::NOT_FOUND => Err("sync_account.link_server_upgrade"),
         _ => Err(ERROR),
@@ -167,7 +168,7 @@ pub async fn sync_vault_enrollment_pending() -> AccountResult<Vec<PendingVaultEn
     )
     .await?;
     match response.status() {
-        StatusCode::OK => response.json().await.map_err(|_| ERROR),
+        StatusCode::OK => response.sync_json().await.map_err(|_| ERROR),
         StatusCode::NOT_FOUND => Ok(Vec::new()),
         _ => Err(ERROR),
     }

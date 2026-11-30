@@ -19,9 +19,6 @@ use crate::vault::error::VaultError;
 /// The vault file's name in a folder, on a server or in a repository.
 pub const FILE_NAME: &str = "reach-vault.reach";
 
-/// A lock older than this was left by a device that stopped mid-write.
-const STALE_LOCK_MS: i64 = 120_000;
-
 /// How long one network step may take.
 const STEP_TIMEOUT: Duration = Duration::from_secs(45);
 
@@ -31,10 +28,6 @@ fn sync_error(msg: impl Into<String>) -> VaultError {
 
 pub(super) fn revision_of(data: &[u8]) -> String {
     Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
-}
-
-fn now_ms() -> i64 {
-    crate::vault::sync_engine::now_ms()
 }
 
 async fn bounded<T>(what: &str, f: impl std::future::Future<Output = Result<T, VaultError>>) -> Result<T, VaultError> {
@@ -191,27 +184,14 @@ impl Files {
         Ok(true)
     }
 
-    /// Take the lock: a file only one device can create. One left by a
-    /// device that stopped mid-write is taken over once it is old.
+    // These file protocols have no conditional unlink. Expiring a lock by
+    // age could remove a live writer's lock after a pause or clock change.
     async fn lock(&mut self) -> Result<(), VaultError> {
-        let stamp = now_ms().to_string();
-        for _ in 0..2 {
-            if self.create_new(&Self::lock_name(), stamp.as_bytes()).await? {
-                return Ok(());
-            }
-            let held_since = self
-                .read(&Self::lock_name())
-                .await?
-                .and_then(|d| String::from_utf8(d).ok())
-                .and_then(|s| s.trim().parse::<i64>().ok())
-                .unwrap_or(0);
-            if now_ms() - held_since < STALE_LOCK_MS {
-                return Err(sync_error("Another device is writing to the sync location; trying again shortly"));
-            }
-            tracing::warn!("Taking over a sync lock left {} s ago", (now_ms() - held_since) / 1000);
-            self.remove(&Self::lock_name()).await?;
+        // Older clients interpret this field as a timestamp.
+        if self.create_new(&Self::lock_name(), i64::MAX.to_string().as_bytes()).await? {
+            return Ok(());
         }
-        Err(sync_error("Could not take the sync lock"))
+        Err(sync_error("The sync location is locked. If a writer stopped, close all clients before removing reach-vault.reach.lock."))
     }
 
     async fn check_dir(&mut self) -> Result<(), VaultError> {
@@ -879,13 +859,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_lock_held_is_respected_and_a_stale_one_taken_over() {
+    async fn an_existing_lock_is_never_stolen() {
         let dir = temp_dir("lock");
         let mut store = Store::folder(&dir).await.unwrap();
-        std::fs::write(dir.join(Files::lock_name()), now_ms().to_string()).unwrap();
-        assert!(store.put(b"x", None).await.is_err());
-        std::fs::write(dir.join(Files::lock_name()), (now_ms() - STALE_LOCK_MS - 1).to_string()).unwrap();
-        assert!(store.put(b"x", None).await.unwrap());
+        for contents in ["", "0", "invalid"] {
+            let lock = dir.join(Files::lock_name());
+            std::fs::write(&lock, contents).unwrap();
+            assert!(store.put(b"x", None).await.is_err());
+            assert_eq!(std::fs::read_to_string(lock).unwrap(), contents);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

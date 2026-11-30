@@ -13,10 +13,12 @@ Open **Settings → Sync → Vaults → Change location** to choose where your *
 | **SMB** | A server, share, and login with access to the destination. The optional subfolder must already exist. Reacher CM connects directly to the share. |
 | **SFTP** | A host, remote directory, and password or private key. On first connection, verify the server fingerprint before selecting **Trust this key**. |
 | **Git** | A repository the device's `git` command can access with an SSH key, credential helper, or HTTPS token. Use a dedicated branch. Each sync replaces its history with a single commit. |
-| **S3** | An endpoint, bucket, and access keys that can read and write `reach-vault.reach` under the selected bucket prefix. Choose a dedicated prefix and specify the region if the endpoint does not identify it. |
+| **S3** | An endpoint, bucket, and access keys that can read and write `reach-vault.reach` under the selected bucket prefix. Vault files can be up to 64 MiB. Choose a dedicated prefix and specify the region if the endpoint does not identify it. |
 | **Turso** | Your Turso organization, platform API token, and group. For an existing vault, check its format before relying on sealed record names. |
 
 For Folder, SMB, SFTP, Git, and S3, select **Test connection** before **Use for sync**. An empty destination receives the local vault on first sync. A destination holding this vault can rejoin it. If it holds a different vault, choose a separate destination or use a link from the device that already holds the intended vault.
+
+For Folder, SMB, and SFTP, update every device sharing the destination to get the writer-lock fix. If a write is interrupted and the lock persists, close Reacher CM on every device using that destination before removing only `reach-vault.reach.lock`. Then reopen the app and run **Sync now**.
 
 If you run your own Sync server, see [self-hosting](https://github.com/rsipka/ReacherCM-Sync/blob/main/docs/self-hosting.md) and [server and client compatibility](https://github.com/rsipka/ReacherCM-Sync/blob/main/docs/compatibility.md).
 
