@@ -40,9 +40,10 @@ async function downloadTree(conn: string, remoteDir: string, root: string, paren
 	return true;
 }
 
-/** Copy one entry of the `from` side into `toDir` on the other side.
- *  `onId` hears the id of each transfer as it starts. */
-export async function copyEntry(conn: string, entry: FileEntry, from: PaneKind, toDir: string, onId?: (id: string) => void): Promise<CopyOutcome> {
+/** Copy one entry of the `from` side into `toDir` on the other side, as
+ *  `name` (its own name unless given). `onId` hears the id of each transfer
+ *  as it starts. */
+export async function copyEntry(conn: string, entry: FileEntry, from: PaneKind, toDir: string, onId?: (id: string) => void, name: string = entry.name): Promise<CopyOutcome> {
 	try {
 		if (from === 'local') {
 			const done = await runTransfer({
@@ -50,20 +51,20 @@ export async function copyEntry(conn: string, entry: FileEntry, from: PaneKind, 
 				connectionId: conn,
 				filename: entry.name,
 				totalBytes: entry.isDirectory ? 0 : entry.size,
-				start: (id) => sftpUpload(conn, entry.path, remoteJoin(toDir, entry.name), id),
+				start: (id) => sftpUpload(conn, entry.path, remoteJoin(toDir, name), id),
 				onId
 			});
 			return done ? 'done' : 'cancelled';
 		}
 		if (entry.isDirectory) {
-			return (await downloadTree(conn, entry.path, toDir, [entry.name], onId)) ? 'done' : 'cancelled';
+			return (await downloadTree(conn, entry.path, toDir, [name], onId)) ? 'done' : 'cancelled';
 		}
 		const done = await runTransfer({
 			kind: 'downloading',
 			connectionId: conn,
 			filename: entry.name,
 			totalBytes: entry.size,
-			start: (id) => sftpDownload(conn, entry.path, { root: toDir, names: [entry.name] }, id),
+			start: (id) => sftpDownload(conn, entry.path, { root: toDir, names: [name] }, id),
 			onId
 		});
 		return done ? 'done' : 'cancelled';

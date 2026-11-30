@@ -2,9 +2,10 @@
 	/**
 	 * The full-pane file manager of an SSH tab: this computer on the left,
 	 * the server on the right, worked from the keyboard as in Midnight
-	 * Commander (Tab switches sides, F5 copies to the other side, F6 moves,
-	 * F7 makes a folder, F8 deletes, Insert marks). It covers the tab's
-	 * terminal, which keeps running behind it.
+	 * Commander (Tab switches sides, F5 copies to the other side and F6 moves
+	 * or renames, both after a Total Commander style dialog; F7 makes a
+	 * folder, F8 deletes, Insert marks). It covers the tab's terminal, which
+	 * keeps running behind it.
 	 *
 	 * Narrower than SINGLE_BELOW (a phone, a folded foldable) it shows one
 	 * side at a time with a switch between them; wider (a tablet, Samsung
@@ -30,6 +31,8 @@
 	import { compareFolders } from '#lib/explorer/compare.js';
 	import TextPanel from './TextPanel.svelte';
 	import { Pane, findByPrefix, remoteJoin, remoteParent, type Row } from '#lib/explorer/pane.svelte.js';
+	import { asFolder, joinPath, parseTarget } from '#lib/explorer/copy-target.js';
+	import CopyDialog from './CopyDialog.svelte';
 	import { enqueue, getQueue, jobPercent, cancelJob, retryJob, removeJob, clearFinished, listenQueue, type QueueJob } from '#lib/explorer/transfer-queue.svelte.js';
 	import { formatModified } from '#lib/explorer/format.js';
 	import { formatBytes } from '#lib/utils/formatters.js';
@@ -185,25 +188,91 @@
 
 	// ---- Actions ---------------------------------------------------------
 
-	/** F5/F6: the selection joins the transfer queue. */
-	async function copy(move = false): Promise<void> {
+	/** The F5/F6 dialog, open: what goes from which side, and where to. */
+	let transfer = $state<{ move: boolean; src: Pane; dst: Pane; items: FileEntry[]; initial: string; error: string; busy: boolean } | undefined>();
+
+	/** F5/F6: ask where to (with the name for a single item, to change on
+	 *  the way); then the selection joins the transfer queue. */
+	function copy(move = false): void {
 		const src = pane;
 		const dst = other;
 		const items = src.selection();
 		if (items.length === 0 || !dst.path) return;
-		const taken = items.filter((i) => dst.entries.some((e) => e.name === i.name));
-		const what = describe(items);
-		// One side at a time, the other side's folder is out of sight: say where.
-		const to = single ? `${sideName(dst.kind)}: ${dst.path}` : dst.path;
-		let question = move ? t('files.move_confirm', { what, to }) : single ? t('files.copy_confirm', { what, to }) : '';
-		if (taken.length > 0) {
-			question = [question, t('files.overwrite_confirm', { count: taken.length, to: dst.path })].filter(Boolean).join(' ');
-		}
-		if (question && !(await ask(question, { confirmLabel: move ? t('files.move') : taken.length > 0 ? t('files.overwrite') : t('files.copy') }))) return;
+		const initial = items.length === 1 ? joinPath(dst.kind, dst.path, items[0].name) : asFolder(dst.kind, dst.path);
+		transfer = { move, src, dst, items, initial, error: '', busy: false };
+	}
 
-		enqueue(connectionId, items, src.kind, dst.path, move);
-		for (const item of items) src.marked.delete(item.path);
-		queueOpen = true;
+	function closeTransfer(): void {
+		transfer = undefined;
+		void tick().then(() => rootEl?.focus());
+	}
+
+	/** The names in a folder of one side; undefined when it cannot be listed
+	 *  (there is no such folder). */
+	async function namesIn(p: Pane, dir: string): Promise<FileEntry[] | undefined> {
+		if (dir === p.path) return p.entries;
+		try {
+			return p.kind === 'local' ? (await localListDir(dir)).entries : await sftpListDir(connectionId, dir);
+		} catch {
+			return undefined;
+		}
+	}
+
+	async function commitTransfer(text: string): Promise<void> {
+		const tr = transfer;
+		if (!tr || tr.busy) return;
+		const { move, src, dst, items } = tr;
+		const one = items.length === 1 ? items[0] : undefined;
+		const target = parseTarget(dst.kind, dst.path, text);
+		if (!target) return;
+		tr.error = '';
+		tr.busy = true;
+		try {
+			// A name alone: F6 renames in the source's folder; F5 has no copy
+			// within one side, so a folder of that name on the other side.
+			if (target.kind === 'here' && one && move) {
+				if (target.name !== one.name) {
+					if (src.kind === 'local') await localRename(one.path, target.name);
+					else await sftpRename(connectionId, one.path, remoteJoin(src.path, target.name));
+				}
+				closeTransfer();
+				await src.load(src.path, target.name);
+				return;
+			}
+			if (target.kind === 'here' && one) {
+				tr.error = t('files.copy_same_side', { where: sideName(dst.kind) });
+				return;
+			}
+			let dir = target.kind === 'here' ? joinPath(dst.kind, dst.path, target.name) : target.dir;
+			let name = target.kind === 'there' ? target.name : undefined;
+			// Several items go into a folder, and a single one into a folder
+			// that is already there keeps its name.
+			if (name !== undefined) {
+				const named = joinPath(dst.kind, dir, name);
+				const inDir = await namesIn(dst, dir);
+				if (!one || inDir?.some((e) => e.name === name && e.isDirectory)) {
+					dir = named;
+					name = undefined;
+				}
+			}
+			const existing = await namesIn(dst, dir);
+			if (existing === undefined) {
+				tr.error = t('files.no_such_folder', { path: dir });
+				return;
+			}
+			const taken = items.filter((i) => existing.some((e) => e.name === (one && name ? name : i.name)));
+			if (taken.length > 0 && !(await ask(t('files.overwrite_confirm', { count: taken.length, to: dir }), { confirmLabel: t('files.overwrite') }))) {
+				return;
+			}
+			closeTransfer();
+			enqueue(connectionId, items, src.kind, dir, move, one && name !== one.name ? name : undefined);
+			for (const item of items) src.marked.delete(item.path);
+			queueOpen = true;
+		} catch (err) {
+			tr.error = errorText(err);
+		} finally {
+			tr.busy = false;
+		}
 	}
 
 	function removeEntry(p: Pane, entry: FileEntry): Promise<void> {
@@ -491,8 +560,8 @@
 		}
 		if (items.length) items.push({ label: '', separator: true });
 		items.push(
-			{ label: t('files.copy_to', { where: otherSide }), hint: 'F5', action: () => void copy() },
-			{ label: t('files.move_to', { where: otherSide }), hint: 'F6', action: () => void copy(true) }
+			{ label: t('files.copy_to', { where: otherSide }), hint: 'F5', action: () => copy() },
+			{ label: t('files.move_to', { where: otherSide }), hint: 'F6', action: () => copy(true) }
 		);
 		if (one) items.push({ label: t('explorer.rename'), hint: 'F2', action: startRename });
 		items.push({ label: sel.length > 1 ? t('files.delete_n', { count: sel.length }) : t('common.delete'), hint: 'F8', danger: true, disabled: busy, action: () => void remove() });
@@ -582,7 +651,7 @@
 	}
 
 	function onKeydown(e: KeyboardEvent): void {
-		if (prompt || editingPath || panel || menu) return;
+		if (prompt || editingPath || panel || menu || transfer) return;
 		if (e.target instanceof HTMLInputElement) return;
 		const mod = e.ctrlKey || e.metaKey;
 		const p = pane;
@@ -636,11 +705,11 @@
 				else compareDirs();
 				break;
 			case 'F5':
-				void copy();
+				copy();
 				break;
 			case 'F6':
 				if (e.shiftKey) startRename();
-				else void copy(true);
+				else copy(true);
 				break;
 			case 'F7':
 				startMkdir();
@@ -766,8 +835,8 @@
 		{ key: 'F3', label: 'files.view', run: () => void view() },
 		// On a phone only a server file can be edited, in the app's editor.
 		{ key: 'F4', label: 'explorer.edit', run: () => void edit(), remoteOnly: mobile },
-		{ key: 'F5', label: 'files.copy', run: () => void copy() },
-		{ key: 'F6', label: 'files.move', run: () => void copy(true) },
+		{ key: 'F5', label: 'files.copy', run: () => copy() },
+		{ key: 'F6', label: 'files.move', run: () => copy(true) },
 		{ key: 'F7', label: 'explorer.new_folder', run: startMkdir },
 		{ key: 'F8', label: 'common.delete', run: () => void remove() },
 		{ key: 'F9', label: 'files.compare', run: compareDirs },
@@ -891,8 +960,8 @@
 		{#if !single || side === 'local'}{@render paneView(local)}{/if}
 		{#if !single}
 		<div class="mid" aria-hidden="true">
-			<button class="arrow-btn" type="button" tabindex="-1" title={`${t('files.copy')} (F5)`} onclick={() => { side = 'local'; void copy(); }}>{@render icon('M5 12h14M13 6l6 6-6 6', 16)}</button>
-			<button class="arrow-btn" type="button" tabindex="-1" title={`${t('files.copy')} (F5)`} onclick={() => { side = 'remote'; void copy(); }}>{@render icon('M19 12H5M11 6l-6 6 6 6', 16)}</button>
+			<button class="arrow-btn" type="button" tabindex="-1" title={`${t('files.copy')} (F5)`} onclick={() => { side = 'local'; copy(); }}>{@render icon('M5 12h14M13 6l6 6-6 6', 16)}</button>
+			<button class="arrow-btn" type="button" tabindex="-1" title={`${t('files.copy')} (F5)`} onclick={() => { side = 'remote'; copy(); }}>{@render icon('M19 12H5M11 6l-6 6 6 6', 16)}</button>
 			<span class="mid-gap"></span>
 			<button class="arrow-btn" type="button" tabindex="-1" title={`${t('files.compare_files')} (⇧F9)`} onclick={() => void compareFiles()}>{@render icon('M8 4v16M16 4v16M4 8h4M4 12h4M16 12h4M16 16h4', 16)}</button>
 			<button class="arrow-btn" type="button" tabindex="-1" title={`${t('files.compare_folders')} (F9)`} onclick={compareDirs}>{@render icon('M3 6h6l2 2h10v11H3zM12 11v5M9.5 13.5h5', 16)}</button>
@@ -919,7 +988,7 @@
 						{@const cancelLabel = t(job.status === 'running' && job.from === 'local' ? 'files.stop_upload' : 'common.cancel')}
 						<div class="job {job.status}">
 							<span class="tr-dir" title={job.from === 'local' ? t('files.upload') : t('files.download')}>{job.from === 'local' ? '↑' : '↓'}</span>
-							<span class="tr-name" title={`${job.entry.path} → ${job.toDir}`}>{job.entry.name}{#if job.move}<span class="job-move"> · {t('files.move')}</span>{/if}</span>
+							<span class="tr-name" title={`${job.entry.path} → ${job.toDir}`}>{job.entry.name}{#if job.toName}{' → '}{job.toName}{/if}{#if job.move}<span class="job-move"> · {t('files.move')}</span>{/if}</span>
 							{#if job.status === 'running'}
 								<span class="tr-bar"><span style:width="{Math.min(100, jobPercent(job))}%"></span></span>
 							{:else}
@@ -948,6 +1017,21 @@
 
 	{#if panel}
 		<TextPanel content={panel} onclose={closePanel} />
+	{/if}
+
+	{#if transfer}
+		<CopyDialog
+			move={transfer.move}
+			items={transfer.items}
+			from={sideName(transfer.src.kind)}
+			to={sideName(transfer.dst.kind)}
+			toKind={transfer.dst.kind}
+			initial={transfer.initial}
+			error={transfer.error}
+			busy={transfer.busy}
+			onsubmit={(target) => void commitTransfer(target)}
+			oncancel={closeTransfer}
+		/>
 	{/if}
 
 	{#if prompt}
