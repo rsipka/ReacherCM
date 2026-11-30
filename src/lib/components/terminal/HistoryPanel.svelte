@@ -22,7 +22,7 @@
 	let error = $state('');
 	let busy = $state(false);
 	/** A whole run, shown instead of the results. */
-	let transcript = $state<{ hits: HistoryHit[]; focus: number } | null>(null);
+	let transcript = $state<{ hits: HistoryHit[]; focus: string } | null>(null);
 	let inputEl = $state<HTMLInputElement | undefined>();
 
 	let opened = $derived(historyPanel());
@@ -87,7 +87,7 @@
 	/** The results in runs: what a run shares (session, host, start) is said
 	 *  once above its rows instead of on every row. */
 	let groups = $derived.by(() => {
-		const out: { run: number; first: HistoryHit; hits: HistoryHit[] }[] = [];
+		const out: { run: string; first: HistoryHit; hits: HistoryHit[] }[] = [];
 		for (const h of hits) {
 			const last = out[out.length - 1];
 			if (last && last.run === h.run) last.hits.push(h);
@@ -120,7 +120,7 @@
 
 	async function showRun(hit: HistoryHit): Promise<void> {
 		try {
-			transcript = { hits: await historyTranscript(hit.run), focus: hit.id };
+			transcript = { hits: await historyTranscript(hit.run), focus: hit.kind + hit.id };
 		} catch (e) {
 			error = String(e);
 		}
@@ -132,7 +132,7 @@
 		if (transcript) transcript.hits = transcript.hits.filter((h) => !(h.kind === hit.kind && h.id === hit.id));
 	}
 
-	async function forgetRun(run: number): Promise<void> {
+	async function forgetRun(run: string): Promise<void> {
 		await historyForget({ what: 'run', id: run });
 		hits = hits.filter((h) => h.run !== run);
 		transcript = null;
@@ -158,7 +158,7 @@
 			</div>
 			<div class="transcript">
 				{#each transcript.hits as h (h.kind + h.id)}
-					<div class="item {h.kind}" class:focus={h.id === transcript.focus} use:scrollFocus={h.id === transcript.focus}>
+					<div class="item {h.kind}" class:focus={h.kind + h.id === transcript.focus} use:scrollFocus={h.kind + h.id === transcript.focus}>
 						{#if h.kind === 'command'}
 							<span class="prompt">$</span> {h.text}{#if h.exit !== null && h.exit !== 0}<span class="exit">exit {h.exit}</span>{/if}
 						{:else}
