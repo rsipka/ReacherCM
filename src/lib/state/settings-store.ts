@@ -27,6 +27,13 @@ import { DEFAULT_HIGHLIGHT, DEFAULT_HIGHLIGHT_KINDS, highlightKinds, type Highli
 /** The localStorage key. Kept from Reach, so an update finds what was saved. */
 export const STORAGE_KEY = 'reach-settings';
 
+export type UpdateChannel = 'release' | 'prerelease' | 'nightly';
+
+const buildVersion = typeof APP_VERSION === 'string' ? APP_VERSION : '';
+const defaultUpdateChannel: UpdateChannel = buildVersion.endsWith('.nightly')
+	? 'nightly'
+	: buildVersion.includes('-dev.') ? 'prerelease' : 'release';
+
 export interface Settings {
 	theme: 'dark' | 'light' | 'system';
 	/** Id of an installed theme. Overrides `theme` when set. */
@@ -89,6 +96,7 @@ export interface Settings {
 	/** Look for a new release at launch and every 45 minutes. Off: only
 	 *  Settings > General > Check now asks, so nothing goes out on its own. */
 	checkForUpdates: boolean;
+	updateChannel: UpdateChannel;
 	/** The chime when a notification (toast) appears. Off by default on phones
 	 *  and tablets, where the system's own sounds already say enough. */
 	playSounds: boolean;
@@ -301,6 +309,7 @@ export const defaults: Settings = {
 	serverMonitoring: true,
 	checkAddresses: true,
 	checkForUpdates: true,
+	updateChannel: defaultUpdateChannel,
 	playSounds: !isMobile(),
 	terminalBellSound: !isMobile(),
 	terminalBellFlash: isMobile(),
@@ -416,6 +425,9 @@ export function readStoredSettings(parsed: Partial<Settings>): Settings {
 	settings.serverMonitoring = parsed.serverMonitoring ?? defaults.serverMonitoring;
 	settings.checkAddresses = parsed.checkAddresses ?? defaults.checkAddresses;
 	settings.checkForUpdates = parsed.checkForUpdates ?? defaults.checkForUpdates;
+	if (parsed.updateChannel === 'release' || parsed.updateChannel === 'prerelease' || parsed.updateChannel === 'nightly') {
+		settings.updateChannel = parsed.updateChannel;
+	}
 	settings.playSounds = parsed.playSounds ?? defaults.playSounds;
 	settings.terminalBellSound = parsed.terminalBellSound ?? defaults.terminalBellSound;
 	settings.terminalBellFlash = parsed.terminalBellFlash ?? defaults.terminalBellFlash;

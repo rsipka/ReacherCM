@@ -78,20 +78,59 @@ number as its build number, since iOS allows only numbers there.
 
 ## Update feed
 
-GitHub's `releases/latest` skips pre-releases, so the updaters do not read
-it. The last step of a release replaces the `update-feed` branch with one
-commit holding that release's `latest.json` and `apps.json`:
+Desktop and Android check the selected channel under Settings → About. Each
+channel offers only its own builds, and the app requires a newer version
+than the installed one. A stable install defaults to Release and a Dev
+install defaults to Pre-release. The selection is saved per device. The
+automatic check switch still controls startup and periodic checks.
 
-- Desktop updater and the Android update check:
-  `https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/latest.json`
-- LiveContainer source:
-  `https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json`
+The manifests live on the `update-feed` branch.
 
-So every install, dev or stable, is offered the newest release of either
-kind. Builds from before this feed (up to 0.9.2-dev.3) still read
-`releases/latest`; install the next build by hand once. The AppImage's own
-zsync updates still follow GitHub's latest release, so they skip dev
-builds.
+| Channel | Manifest | Publishes |
+| --- | --- | --- |
+| Release | `release.json` | Stable tags |
+| Pre-release | `prerelease.json` | Dev tags |
+| Nightly | `nightly.json` | Proposed nightly tags |
+
+The publisher advances the corresponding manifest after its release is public.
+During rollout, Release can read the manifest attached to GitHub's latest
+stable release, and Pre-release can read a Dev manifest from the legacy feed.
+Older app versions still use `latest.json` for stable and Dev builds, and
+LiveContainer still uses `apps.json`. The AppImage's own zsync updates
+continue to follow GitHub's latest stable release.
+
+### Proposed nightly workflow
+
+1. Add **Nightly Release** with a daily schedule after the existing 01:17 UTC
+   Build check and a manual trigger restricted to main. Pin the main commit
+   at the start. Skip it if that commit already has a completed nightly.
+   Require a successful full Build check for that commit, starting one if
+   needed, before granting the packaging job access to signing credentials.
+2. Use `X.Y.Z-dev.N.nightly` for that commit. Allocate `N` jointly with Dev
+   releases, including versions reserved by drafts and tags. Extend the
+   release script and tag validation so both publishers use the same allocator
+   and reject duplicate reservations. Use `N` as the native build number and
+   keep 999 for stable. This lets `dev.14.nightly` upgrade to `dev.15` or the
+   same base's stable release in both SemVer and native package ordering. Store
+   the base, build number and source SHA in the dispatch output, and reuse
+   them on retry. On a month change or after stable, allocate from the next
+   base as the release script does today.
+3. Extract the packaging jobs from `release.yml` into a reusable workflow so
+   scheduled builds can call them directly. Stamp versions in each job's
+   checkout of the pinned commit. Reuse the desktop signing key, Android
+   keystore and existing release asset names. Start with Windows, macOS,
+   Linux and Android nightlies. Keep iOS on the existing release and
+   LiveContainer path.
+4. Upload to a versioned GitHub draft. Verify all desktop signatures and both
+   APKs, publish it as a GitHub pre-release with `latest=false`, then advance
+   `nightly.json` using the same fast-forward feed update. Leave stable
+   package repositories, website deploys and legacy feeds on their existing
+   publishing path. A failed build leaves the prior nightly available.
+5. Verify the first nightly with a manual run. Check an update from the
+   previous build on desktop and Android, then confirm that the next Dev
+   build can replace it. Retain the current nightly and the previous seven
+   successful nightlies. Use the source SHA and version in the workflow
+   summary to identify each build.
 
 ## GitHub Actions setup
 

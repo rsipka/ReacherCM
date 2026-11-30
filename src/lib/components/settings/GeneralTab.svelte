@@ -2,7 +2,7 @@
 	import { canFloat } from '#lib/state/windows.svelte.js';
 	import { allowNotifications } from '#lib/terminal/bell.js';
 	import { enable, disable, isEnabled } from '@tauri-apps/plugin-autostart';
-	import { isMobile } from '#lib/platform.js';
+	import { isIos, isMobile } from '#lib/platform.js';
 	import { openUrl } from '@tauri-apps/plugin-opener';
 	import FaIcon from '#lib/components/shared/FaIcon.svelte';
 	import { faBug, faCopy, faUpRightFromSquare } from '@fortawesome/free-solid-svg-icons';
@@ -16,7 +16,8 @@
 	import X11ServerSetting from './X11ServerSetting.svelte';
 	import ReportProblem from './ReportProblem.svelte';
 	import { getSettings, updateSetting, syncTraySettings } from '#lib/state/settings.svelte.js';
-	import { checkForUpdatesNow, getUpdaterState, openWhatsNew } from '#lib/state/updater.svelte.js';
+	import { checkForUpdatesNow, getUpdaterState, openWhatsNew, setUpdateChannel } from '#lib/state/updater.svelte.js';
+	import type { UpdateChannel } from '#lib/state/settings-store.js';
 	import { openSetupWizard } from '#lib/state/setup-wizard.svelte.js';
 	import { effectiveThreshold, MIN_PASTE_THRESHOLD } from '#lib/terminal/paste.js';
 	import { DEFAULT_WORD_SEPARATORS, rightClickMode } from '#lib/terminal/mouse.js';
@@ -36,6 +37,8 @@
 
 	const settings = getSettings();
 	const updater = getUpdaterState();
+	const updateBusy = $derived(updater.checkingUpdates || updater.downloading || updater.installing
+		|| updater.readyToRelaunch || updater.relaunchPostponed);
 
 	/** Report a problem: the dialog cleans and shows the log before anything is shared. */
 	let reportOpen = $state(false);
@@ -773,13 +776,35 @@
 		</div>
 	{/if}
 
+	{#if !isIos()}
+	<div class="setting-row">
+		<div class="setting-info">
+			<label class="setting-label" for="update-channel">{t('settings.update_channel')}</label>
+			<span class="setting-description" id="update-channel-desc">{t('settings.update_channel_desc')}</span>
+		</div>
+		<div class="setting-control">
+			<select
+				id="update-channel"
+				class="update-channel"
+				value={settings.updateChannel}
+				aria-describedby="update-channel-desc"
+				disabled={updateBusy}
+				onchange={(event) => setUpdateChannel(event.currentTarget.value as UpdateChannel)}
+			>
+				<option value="release">{t('settings.update_channel_release')}</option>
+				<option value="prerelease">{t('settings.update_channel_prerelease')}</option>
+				<option value="nightly">{t('settings.update_channel_nightly')}</option>
+			</select>
+		</div>
+	</div>
+
 	<div class="setting-row">
 		<div class="setting-info">
 			<span class="setting-label">{t('settings.check_updates')}</span>
 			<span class="setting-description">{t('settings.check_updates_desc')}</span>
 		</div>
 		<div class="setting-control update-controls">
-			<button class="discord-link" onclick={checkForUpdatesNow} disabled={updater.checkingUpdates || updater.downloading || updater.installing}>
+			<button class="discord-link" onclick={checkForUpdatesNow} disabled={updateBusy}>
 				<span>{updater.checkingUpdates ? t('settings.check_updates_checking') : t('settings.check_updates_now')}</span>
 			</button>
 			<Toggle
@@ -790,6 +815,7 @@
 			/>
 		</div>
 	</div>
+	{/if}
 
 	{/if}
 
@@ -918,6 +944,16 @@
 		font-family: var(--font-mono, monospace);
 		font-size: 0.8125rem;
 		color: var(--color-text-secondary);
+	}
+
+	.update-channel {
+		max-width: 100%;
+		padding: 7px 10px;
+		border-radius: var(--radius-btn);
+		border: 1px solid var(--color-border-strong);
+		background: var(--color-bg-primary);
+		color: var(--color-text-primary);
+		font: inherit;
 	}
 
 	.update-controls {
