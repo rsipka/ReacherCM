@@ -85,6 +85,12 @@ export function historyStart(stream: string, config: TapConfig): Promise<TapStat
 	return invoke<TapStatus>('history_start', { stream, config });
 }
 
+export function historyCheckMaskPattern(
+	pattern: string, before: string, selection: string, after: string
+): Promise<boolean> {
+	return invoke<boolean>('history_check_mask_pattern', { pattern, before, selection, after });
+}
+
 export function historyStop(stream: string): Promise<void> {
 	return invoke('history_stop', { stream });
 }

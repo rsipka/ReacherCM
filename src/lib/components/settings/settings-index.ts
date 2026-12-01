@@ -64,6 +64,7 @@ export const SETTINGS_INDEX: IndexedRow[] = [
 	{ page: 'sessions', label: 'settings.tmux_connect_windows', desc: 'settings.tmux_connect_windows_desc', words: 'tmux windows tabs' },
 	{ page: 'sessions', label: 'settings.tmux_hide_status', desc: 'settings.tmux_hide_status_desc', words: 'tmux status bar line' },
 	{ page: 'sessions', label: 'settings.log_header', desc: 'settings.log_header_desc' },
+	{ page: 'sessions', label: 'settings.log_mask_secrets', desc: 'settings.log_mask_secrets_desc' },
 	{ page: 'sessions', label: 'history.settings_mode', desc: 'history.settings_mode_desc', words: 'command history' },
 	{ page: 'sessions', label: 'history.settings_keep', desc: 'history.settings_keep_desc' },
 	{ page: 'sessions', label: 'history.settings_patterns', desc: 'history.settings_patterns_desc' },

@@ -19,6 +19,10 @@ fn command_line_options() {
     let s = plain();
     assert_eq!(s.scrub("mysql -u root -pS3cr3t db").0, format!("mysql -u root -p{MASK} db"));
     assert_eq!(s.scrub("tool --password=xyz --token abc").0, format!("tool --password={MASK} --token {MASK}"));
+    assert_eq!(
+        s.scrub(r#"tool --password="two \"quoted\" words" --token 'another token'"#).0,
+        format!("tool --password={MASK} --token {MASK}")
+    );
     assert_eq!(s.scrub("curl -u admin:pa55 https://x").0, format!("curl -u admin:{MASK} https://x"));
     assert_eq!(s.scrub("sshpass -p 'pw' ssh host").0, format!("sshpass -p {MASK} ssh host"));
     // -p elsewhere is a flag, not a password.

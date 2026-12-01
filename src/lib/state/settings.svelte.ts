@@ -33,6 +33,11 @@ export function getSettings(): Settings {
 	return settings;
 }
 
+/** Shared by searchable history and plain-text logs. */
+export function sessionMaskPatterns(): string[] {
+	return settings.historyPatterns.split('\n').map((pattern) => pattern.trim()).filter(Boolean);
+}
+
 /**
  * The session log to ask `ssh_connect` for, or null when logging is off.
  * `session` is the saved session's name, for `&S` in the file name.
@@ -45,7 +50,9 @@ export function sessionLogConfig(session = ''): SessionLogConfig | null {
 		name: settings.sessionLogName.trim(),
 		session: session.trim(),
 		append: settings.sessionLogAppend,
-		header: settings.sessionLogHeader
+		header: settings.sessionLogHeader,
+		maskSecrets: settings.sessionLogMaskSecrets,
+		patterns: settings.sessionLogMaskSecrets ? sessionMaskPatterns() : []
 	};
 }
 

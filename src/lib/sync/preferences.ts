@@ -36,7 +36,7 @@ export interface PreferencePatch {
 	changes: Preferences;
 }
 
-export const PREFERENCE_CATALOG_VERSION = 4;
+export const PREFERENCE_CATALOG_VERSION = 5;
 
 export interface PreferenceJournal {
 	initialized: boolean;
@@ -54,13 +54,15 @@ export function readPreferenceJournal(
 	const saved = Array.isArray(value.skipped) ? value.skipped : [];
 	const savedSeed = Array.isArray(value.seed) ? value.seed : [];
 	const legacyExpanded = value.catalogVersion === 2 || value.catalogVersion === 3;
+	const previousCatalog = value.catalogVersion === 4;
 	const legacySkipped = PREFERENCE_KEYS.filter((key) => saved.includes(key)
-		|| (value.catalogVersion === 2 && key === 'sessionLogFolder'));
+		|| (value.catalogVersion === 2 && key === 'sessionLogFolder')
+		|| ((legacyExpanded || previousCatalog) && key === 'sessionLogMaskSecrets'));
 	// Old journals recorded the whole skip list. Migrate the old default list,
 	// and preserve lists that differ because this device chose its own settings.
-	const oldDefaults = legacyExpanded && PREFERENCE_KEYS.every((key) => key === 'mobileBarShow'
+	const oldDefaults = legacyExpanded && PREFERENCE_KEYS.every((key) => key === 'mobileBarShow' || key === 'sessionLogMaskSecrets'
 		|| legacySkipped.includes(key) === !LEGACY_PREFERENCE_KEYS.includes(key));
-	const useDefaults = oldDefaults || (!legacyExpanded && value.catalogVersion !== PREFERENCE_CATALOG_VERSION);
+	const useDefaults = oldDefaults || (!legacyExpanded && !previousCatalog && value.catalogVersion !== PREFERENCE_CATALOG_VERSION);
 	const skipped = PREFERENCE_KEYS.filter((key) => unavailable.includes(key) || (useDefaults
 		? DEFAULT_SKIPPED_KEYS.includes(key) || (!oldDefaults && legacySkipped.includes(key))
 		: legacySkipped.includes(key)));

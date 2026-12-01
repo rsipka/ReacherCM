@@ -896,6 +896,21 @@
 		</div>
 	</div>
 
+	<div class="setting-row">
+		<div class="setting-info">
+			<span class="setting-label">{t('settings.log_mask_secrets')}</span>
+			<span class="setting-description">{t('settings.log_mask_secrets_desc')}</span>
+		</div>
+		<div class="setting-control">
+			<Toggle
+				hideLabel
+				checked={settings.sessionLogMaskSecrets}
+				label={t('settings.log_mask_secrets')}
+				onchange={(v) => updateSetting('sessionLogMaskSecrets', v)}
+			/>
+		</div>
+	</div>
+
 	{#if settings.sessionLogMode !== 'off'}
 		<div class="setting-row">
 			<div class="setting-info">

@@ -151,6 +151,8 @@ export interface Settings {
 	sessionLogAppend: boolean;
 	/** Start each log with a date line. */
 	sessionLogHeader: boolean;
+	/** Mask recognized secrets in plain-text session logs. */
+	sessionLogMaskSecrets: boolean;
 	/** Session history: what terminal tabs record into the encrypted,
 	 *  searchable history, unless their session chooses otherwise. Off
 	 *  unless turned on, like the file log. */
@@ -336,6 +338,7 @@ export const defaults: Settings = {
 	sessionLogName: DEFAULT_LOG_NAME,
 	sessionLogAppend: true,
 	sessionLogHeader: true,
+	sessionLogMaskSecrets: false,
 	historyMode: 'off',
 	historyOutputDays: 90,
 	historyCommandDays: 365,
@@ -458,6 +461,7 @@ export function readStoredSettings(parsed: Partial<Settings>): Settings {
 			: parsed.sessionLogName;
 	settings.sessionLogAppend = parsed.sessionLogAppend ?? defaults.sessionLogAppend;
 	settings.sessionLogHeader = parsed.sessionLogHeader ?? defaults.sessionLogHeader;
+	settings.sessionLogMaskSecrets = parsed.sessionLogMaskSecrets ?? defaults.sessionLogMaskSecrets;
 	settings.historyMode = parsed.historyMode ?? defaults.historyMode;
 	settings.historyOutputDays = parsed.historyOutputDays ?? defaults.historyOutputDays;
 	settings.historyCommandDays = parsed.historyCommandDays ?? defaults.historyCommandDays;

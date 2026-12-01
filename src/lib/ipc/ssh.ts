@@ -175,6 +175,8 @@ export interface SessionLogConfig {
   session: string;
   append: boolean;
   header: boolean;
+  maskSecrets: boolean;
+  patterns: string[];
 }
 
 export async function sessionLogDefaultDir(): Promise<string> {

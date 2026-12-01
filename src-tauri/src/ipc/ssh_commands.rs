@@ -431,10 +431,11 @@ pub async fn ssh_connect(
             Some(t) if !t.ask && t.legacy.is_none() => Some(crate::ssh::tmux::start_command(t, shell.as_deref())?),
             _ => shell,
         };
-        let login = crate::ssh::client::LoginOptions {
+        let mut login = crate::ssh::client::LoginOptions {
             inject_colors: inject_colors.unwrap_or(false) && tmux.is_none() && x11_desktop.is_none(),
             show_login_message: show_login_message.unwrap_or(true),
             log: session_log,
+            log_secrets: Vec::new(),
             tmux_ask,
             terminal: terminal.and_then(|t| t.tidy()).unwrap_or_default(),
         };
@@ -520,6 +521,9 @@ pub async fn ssh_connect(
         let (key_source, stored_passphrase) =
             resolve_key_source(&state, key_id, key_path).await?;
         let key_passphrase = key_passphrase.filter(|p| !p.is_empty()).or(stored_passphrase);
+        if login.log.as_ref().is_some_and(|log| log.mask_secrets) {
+            login.log_secrets.extend(password.iter().chain(key_passphrase.iter()).cloned());
+        }
         let auth = build_auth(&auth_method, password, key_source, key_passphrase, try_agent_keys.unwrap_or(false))?;
 
         // Establish the connection WITHOUT holding the global ssh_manager lock. The

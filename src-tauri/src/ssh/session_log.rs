@@ -26,10 +26,11 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
+
+use crate::history::scrub::{KeyMarkers, PrivateKeyBlock, Scrubber, MASK};
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -59,6 +60,12 @@ pub struct SessionLogConfig {
     /// Start with PuTTY's date line.
     #[serde(default = "yes")]
     pub header: bool,
+    /// Strip controls and mask secrets before writing.
+    #[serde(default)]
+    pub mask_secrets: bool,
+    /// The same custom patterns as Session history.
+    #[serde(default)]
+    pub patterns: Vec<String>,
 }
 
 fn yes() -> bool {
@@ -206,6 +213,74 @@ impl vte::Perform for Printable {
     }
 }
 
+/// A masked log must see the whole printable line before releasing any of it.
+const MAX_MASKED_LINE: usize = 256 * 1024;
+
+struct MaskedOutput {
+    scrubber: Scrubber,
+    private_key: PrivateKeyBlock,
+    line: String,
+    long_line: Option<KeyMarkers>,
+    withheld: bool,
+}
+
+impl MaskedOutput {
+    fn new(scrubber: Scrubber) -> Self {
+        Self {
+            scrubber,
+            private_key: PrivateKeyBlock::default(),
+            line: String::new(),
+            long_line: None,
+            withheld: false,
+        }
+    }
+
+    fn push(&mut self, printable: &str, paused: bool) -> Vec<u8> {
+        let mut out = Vec::new();
+        for part in printable.split_inclusive('\n') {
+            self.withheld |= paused;
+            let (part, ended) = part.strip_suffix('\n').map_or((part, false), |line| (line, true));
+            if let Some(markers) = &mut self.long_line {
+                markers.scan(part);
+            } else if part.len() > MAX_MASKED_LINE - self.line.len() {
+                let mut markers = KeyMarkers::default();
+                markers.scan(&self.line);
+                markers.scan(part);
+                self.long_line = Some(markers);
+                self.line.clear();
+            } else {
+                self.line.push_str(part);
+            }
+            if ended {
+                self.finish_line(&mut out, true);
+            }
+        }
+        out
+    }
+
+    fn finish_line(&mut self, out: &mut Vec<u8>, ended: bool) {
+        let withheld = std::mem::take(&mut self.withheld);
+        let (body, ending) = if ended {
+            self.line.strip_suffix('\r').map_or((self.line.as_str(), "\n"), |line| (line, "\r\n"))
+        } else {
+            (self.line.as_str(), "")
+        };
+        let filtered = match self.long_line.take() {
+            Some(markers) => self.private_key.skip_long_line(markers).then(|| MASK.to_string()),
+            None => self.private_key.scrub(&self.scrubber, body).map(|(line, _)| line),
+        };
+        if let Some(line) = filtered.filter(|_| !withheld) {
+            out.extend_from_slice(line.as_bytes());
+            out.extend_from_slice(ending.as_bytes());
+        }
+        self.line.clear();
+    }
+
+    fn withhold_partial_line(&mut self) {
+        self.withheld |= !self.line.is_empty() || self.long_line.is_some();
+    }
+}
+
 /// What goes to a log's writer thread.
 enum ToWriter {
     Data(Vec<u8>),
@@ -213,13 +288,21 @@ enum ToWriter {
     Close,
 }
 
-const ON: u8 = 0;
-const PAUSED: u8 = 1;
-const STOPPED: u8 = 2;
+#[derive(PartialEq, Eq)]
+enum LogState {
+    On,
+    Paused,
+    Stopped,
+}
+
+struct LogOutput {
+    state: LogState,
+    mask: Option<MaskedOutput>,
+}
 
 /// The part of a log the bottom bar can reach while the terminal owns it.
 struct Control {
-    state: AtomicU8,
+    output: Mutex<LogOutput>,
     tx: mpsc::Sender<ToWriter>,
     path: PathBuf,
     header: bool,
@@ -240,8 +323,30 @@ fn registry() -> &'static Mutex<HashMap<String, Arc<Control>>> {
     REG.get_or_init(Default::default)
 }
 
-fn status_of(c: &Control) -> LogStatus {
-    LogStatus { path: c.path.display().to_string(), paused: c.state.load(Ordering::Relaxed) == PAUSED }
+impl Control {
+    fn output(&self) -> std::sync::MutexGuard<'_, LogOutput> {
+        self.output.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn status(&self, output: &LogOutput) -> LogStatus {
+        LogStatus { path: self.path.display().to_string(), paused: output.state == LogState::Paused }
+    }
+
+    fn write(&self, bytes: Vec<u8>) {
+        if !bytes.is_empty() {
+            let _ = self.tx.send(ToWriter::Data(bytes));
+        }
+    }
+
+    fn finish_line(&self, output: &mut LogOutput) {
+        if output.state == LogState::On {
+            if let Some(mask) = &mut output.mask {
+                let mut bytes = Vec::new();
+                mask.finish_line(&mut bytes, false);
+                self.write(bytes);
+            }
+        }
+    }
 }
 
 /// A marker line, so a gap in the log is visible when it is read later.
@@ -251,7 +356,7 @@ fn marker(what: &str) -> Vec<u8> {
 
 /// The log of `stream`, if it is writing or paused.
 pub fn log_status(stream: &str) -> Option<LogStatus> {
-    registry().lock().unwrap_or_else(|e| e.into_inner()).get(stream).map(|c| status_of(c))
+    registry().lock().unwrap_or_else(|e| e.into_inner()).get(stream).map(|c| c.status(&c.output()))
 }
 
 /// Pauses or resumes the log of `stream`. Output while paused is not
@@ -259,11 +364,22 @@ pub fn log_status(stream: &str) -> Option<LogStatus> {
 pub fn set_log_paused(stream: &str, paused: bool) -> Option<LogStatus> {
     let reg = registry().lock().unwrap_or_else(|e| e.into_inner());
     let c = reg.get(stream)?;
-    let (from, to, what) = if paused { (ON, PAUSED, "paused") } else { (PAUSED, ON, "resumed") };
-    if c.state.compare_exchange(from, to, Ordering::Relaxed, Ordering::Relaxed).is_ok() && c.header {
-        let _ = c.tx.send(ToWriter::Data(marker(what)));
+    let mut output = c.output();
+    let (from, to, what) = if paused {
+        (LogState::On, LogState::Paused, "paused")
+    } else {
+        (LogState::Paused, LogState::On, "resumed")
+    };
+    if output.state == from {
+        output.state = to;
+        if let Some(mask) = &mut output.mask {
+            mask.withhold_partial_line();
+        }
+        if c.header {
+            c.write(marker(what));
+        }
     }
-    Some(status_of(c))
+    Some(c.status(&output))
 }
 
 /// Stops the log of `stream` for good: the file is closed and nothing more
@@ -272,12 +388,14 @@ pub fn stop_log(stream: &str) -> bool {
     let Some(c) = registry().lock().unwrap_or_else(|e| e.into_inner()).remove(stream) else {
         return false;
     };
-    if c.state.swap(STOPPED, Ordering::Relaxed) != STOPPED {
-        if c.header {
-            let _ = c.tx.send(ToWriter::Data(marker("stopped")));
-        }
-        let _ = c.tx.send(ToWriter::Close);
+    let mut output = c.output();
+    c.finish_line(&mut output);
+    output.state = LogState::Stopped;
+    output.mask = None;
+    if c.header {
+        c.write(marker("stopped"));
     }
+    let _ = c.tx.send(ToWriter::Close);
     true
 }
 
@@ -293,7 +411,7 @@ pub struct SessionLog {
 }
 
 impl SessionLog {
-    pub fn open(cfg: &SessionLogConfig, host: &str, port: u16) -> io::Result<SessionLog> {
+    pub fn open(cfg: &SessionLogConfig, host: &str, port: u16, secrets: Vec<String>) -> io::Result<SessionLog> {
         let now = chrono::Local::now();
         let path = resolve_path(cfg, host, port, &now)?;
         if let Some(dir) = path.parent() {
@@ -329,7 +447,9 @@ impl SessionLog {
                 }
             }
         })?;
-        let control = Arc::new(Control { state: AtomicU8::new(ON), tx, path, header: cfg.header });
+        let mask = cfg.mask_secrets.then(|| MaskedOutput::new(Scrubber::new(secrets, &cfg.patterns).0));
+        let output = Mutex::new(LogOutput { state: LogState::On, mask });
+        let control = Arc::new(Control { output, tx, path, header: cfg.header });
         Ok(SessionLog { mode: cfg.mode, parser: vte::Parser::new(), control, stream: None })
     }
 
@@ -345,30 +465,36 @@ impl SessionLog {
 
     /// Whether it still writes (not stopped from the bottom bar).
     pub fn is_open(&self) -> bool {
-        self.control.state.load(Ordering::Relaxed) != STOPPED
+        self.control.output().state != LogState::Stopped
     }
 
     /// Logs output exactly as it is about to be shown.
     pub fn push(&mut self, text: &str) {
-        if self.control.state.load(Ordering::Relaxed) != ON {
+        let mut output = self.control.output();
+        let paused = output.state == LogState::Paused;
+        if output.state == LogState::Stopped || (paused && output.mask.is_none()) {
             return;
         }
-        let bytes = match self.mode {
-            LogMode::All => text.as_bytes().to_vec(),
-            LogMode::Printable => {
-                let mut p = Printable(Vec::new());
-                self.parser.advance(&mut p, text.as_bytes());
-                p.0
+        let bytes = if self.mode == LogMode::All && output.mask.is_none() {
+            text.as_bytes().to_vec()
+        } else {
+            let mut printable = Printable(Vec::new());
+            self.parser.advance(&mut printable, text.as_bytes());
+            if let Some(mask) = &mut output.mask {
+                // Printable emits UTF-8 characters and ASCII whitespace.
+                let text = std::str::from_utf8(&printable.0).expect("printable UTF-8");
+                mask.push(text, paused)
+            } else {
+                printable.0
             }
         };
-        if !bytes.is_empty() {
-            let _ = self.control.tx.send(ToWriter::Data(bytes));
-        }
+        self.control.write(bytes);
     }
 }
 
 impl Drop for SessionLog {
     fn drop(&mut self) {
+        self.control.finish_line(&mut self.control.output());
         // Only its own entry: a reconnect may have registered a new log
         // under the same stream.
         if let Some(stream) = &self.stream {

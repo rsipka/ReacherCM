@@ -11,6 +11,25 @@ pub fn history_start(stream: String, config: TapConfig) -> Result<TapStatus, Str
     crate::history::start(&stream, config)
 }
 
+/// Validate with the same regex engine used by the recorder.
+#[tauri::command]
+pub fn history_check_mask_pattern(
+    pattern: String,
+    before: String,
+    selection: String,
+    after: String,
+) -> Result<bool, String> {
+    if pattern.is_empty() || pattern.len() > 16_384 || pattern.contains(['\r', '\n']) {
+        return Err("Invalid masking pattern".into());
+    }
+    let regex = regex::Regex::new(&pattern).map_err(|_| "Invalid masking pattern".to_string())?;
+    let start = before.len();
+    let end = start + selection.len();
+    let line = before + &selection + &after;
+    let covers_selection = regex.find_iter(&line).any(|matched| matched.start() <= start && matched.end() >= end);
+    Ok(covers_selection)
+}
+
 #[tauri::command]
 pub fn history_stop(stream: String) {
     crate::history::stop(&stream);
@@ -49,4 +68,22 @@ pub fn history_configure(retention: Retention) {
 #[tauri::command]
 pub async fn history_stats(app: tauri::AppHandle) -> Result<Stats, String> {
     crate::history::with_store(&app, async |s| s.stats().await).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mask_pattern_must_cover_the_selection_in_context() {
+        let check = |pattern: &str| history_check_mask_pattern(
+            pattern.into(), "EXAMPLE_FIELD='".into(), "café example".into(), "'".into(),
+        );
+        assert_eq!(check(r"^EXAMPLE_FIELD=.+"), Ok(true));
+        assert_eq!(check(r"café example"), Ok(true));
+        assert_eq!(check(r"café"), Ok(false));
+        assert_eq!(check(r"EXAMPLE_FIELD"), Ok(false));
+        // Rust regex rejects constructs that the terminal recorders cannot use.
+        assert!(check(r"(?<=EXAMPLE_FIELD=).+").is_err());
+    }
 }

@@ -3,6 +3,7 @@
 All notable changes to Reacher CM are documented here. Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach) with additional features, written with the help of AI coding tools; the entries from v0.9.1 down are Reach's own.
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
+- **Mask secrets in text logs** — Settings → Sessions → Session logging can mask known session secrets, common password and token formats, private-key blocks, and the same *Also mask* patterns used by Session history. The option starts off, can be included in account preference sync, and applies when a new log opens. Masked logs save printable text in either logging mode. Unrecognized secrets can still appear in the log. Right-click a single-line terminal selection to draft, check, and add an *Also mask* rule.
 - Password Manager settings on Android and iOS show KeePass and explain that Passbolt, 1Password, and Bitwarden are desktop-only.
 - **DevOps context menus** — Right-click or long-press Databases, Containers, and Ansible in the Sessions sidebar to open the workspace or add an entry. Saved connections, hosts, and projects have their own menus for opening, disconnecting, or managing them.
 - **Edit SSH tunnels** — Use the pencil in Tunnels to change the SSH session, forwarding type, local port, or destination of an existing tunnel. Stop an active tunnel before saving, then start it again to use the new settings.

@@ -156,7 +156,7 @@ pub fn start(stream: &str, cfg: TapConfig) -> Result<TapStatus, String> {
             if l.session.trim().is_empty() {
                 l.session = cfg.meta.name.clone();
             }
-            let mut log = crate::ssh::session_log::SessionLog::open(&l, host, 0).map_err(|e| format!("Session log: {e}"))?;
+            let mut log = crate::ssh::session_log::SessionLog::open(&l, host, 0, if l.mask_secrets { cfg.secrets.clone() } else { Vec::new() }).map_err(|e| format!("Session log: {e}"))?;
             log.register(stream);
             Some(log)
         }
