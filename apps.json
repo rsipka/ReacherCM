@@ -22,10 +22,20 @@
       "category": "developer",
       "versions": [
         {
+          "version": "26.12.1",
+          "buildVersion": "1",
+          "marketingVersion": "26.12.1-dev.1",
+          "date": "2026-12-01T11:54:54.240Z",
+          "localizedDescription": "Reacher CM Dev 26.12.1-dev.1, a pre-release built from the fork's main.\n\nNew since v26.11.1-dev.14:\n\n- Cancel pending connections\n- Capture remote desktop shortcuts\n- Mask secrets in terminal logs\n- DevOps context menus\n- Flatpak update downloads\n- Password managers\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
+          "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.12.1-dev.1/ReacherCM_26.12.1-dev.1_ios_arm64_unsigned.ipa",
+          "size": 36131301,
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "26.11.1",
           "buildVersion": "14",
           "marketingVersion": "26.11.1-dev.14",
-          "date": "2026-11-30T22:43:23.951Z",
+          "date": "2026-11-30T22:43:25.000Z",
           "localizedDescription": "Reacher CM Dev 26.11.1-dev.14, a pre-release built from the fork's main.\n\nNew since v26.11.1-dev.13:\n\n- Edit SSH tunnels\n- Copy and move dialogs in the file manager\n- Enter confirms a multi-line paste\n- Update channels\n- Linux Flatpak\n- Top bar rearranged\n- Stop button on session rows\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
           "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.11.1-dev.14/ReacherCM_26.11.1-dev.14_ios_arm64_unsigned.ipa",
           "size": 35699852,
@@ -110,23 +120,13 @@
           "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.11.1-dev.6/ReacherCM_26.11.1-dev.6_ios_arm64_unsigned.ipa",
           "size": 31508499,
           "minOSVersion": "15.0"
-        },
-        {
-          "version": "26.11.1",
-          "buildVersion": "5",
-          "marketingVersion": "26.11.1-dev.5",
-          "date": "2026-11-20T13:12:05.000Z",
-          "localizedDescription": "Reacher CM Dev 26.11.1-dev.5, a pre-release built from the fork's main.\n\nNew since v26.11.1-dev.4:\n\n- WinBox 4 sessions\n- Raspberry Pi OS detected\n- Floating session windows\n- Terminals without WebGL2 work\n- Several addresses for one server\n- IronRDP updated\n- Full-pane file manager for SSH tabs\n- Configurable keyboard shortcuts\n- Session sharing works, and Start and Join are in the + menu\n- Split the view any way, and drag panes where you want them\n- Mute sounds, and a configurable terminal bell\n- Find in the terminal's right-click menu, longer scrollback, line numbers and timestamps\n- Log files named after the session\n- Smoother text selection in the terminal on Linux\n- What's new in an update\n- Highlight errors and addresses in the terminal\n- OS logos back in colour, and shown in the OS icon list\n- More in a tab's right-click menu\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
-          "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.11.1-dev.5/ReacherCM_26.11.1-dev.5_ios_arm64_unsigned.ipa",
-          "size": 30151157,
-          "minOSVersion": "15.0"
         }
       ],
-      "version": "26.11.1",
-      "versionDate": "2026-11-30T22:43:23.951Z",
-      "versionDescription": "Reacher CM Dev 26.11.1-dev.14, a pre-release built from the fork's main.\n\nNew since v26.11.1-dev.13:\n\n- Edit SSH tunnels\n- Copy and move dialogs in the file manager\n- Enter confirms a multi-line paste\n- Update channels\n- Linux Flatpak\n- Top bar rearranged\n- Stop button on session rows\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
-      "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.11.1-dev.14/ReacherCM_26.11.1-dev.14_ios_arm64_unsigned.ipa",
-      "size": 35699852,
+      "version": "26.12.1",
+      "versionDate": "2026-12-01T11:54:54.240Z",
+      "versionDescription": "Reacher CM Dev 26.12.1-dev.1, a pre-release built from the fork's main.\n\nNew since v26.11.1-dev.14:\n\n- Cancel pending connections\n- Capture remote desktop shortcuts\n- Mask secrets in terminal logs\n- DevOps context menus\n- Flatpak update downloads\n- Password managers\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
+      "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.12.1-dev.1/ReacherCM_26.12.1-dev.1_ios_arm64_unsigned.ipa",
+      "size": 36131301,
       "appPermissions": {
         "entitlements": [],
         "privacy": {
