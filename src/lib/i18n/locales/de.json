@@ -3071,6 +3071,7 @@
   "ssh.weak_kex": "{{host}} verwendet keinen Post-Quanten-Schlüsselaustausch ({{kex}}): Die Sitzung könnte jetzt aufgezeichnet und später entschlüsselt werden. Ein Server-Update behebt das.",
   "settings.password_managers": "Passwortmanager",
   "pwmanager.intro": "Lassen Sie das Passwort oder die Passphrase einer Sitzung aus einem Eintrag im Passwortmanager kommen, statt sie in Reach zu speichern. Passbolt, 1Password und Bitwarden werden über ihre Kommandozeilen-Tools unterstützt, KeePass-Datenbanken werden direkt gelesen.",
+  "pwmanager.mobile_desktop_only": "Die Integrationen für Passbolt, 1Password und Bitwarden gibt es nur in der Desktop-App. Sitzungen, die sie verwenden, brauchen auf Mobilgeräten andere Anmeldedaten.",
   "pwmanager.enable": "Passwortmanager verwenden",
   "pwmanager.enable_desc": "Gespeicherte Sitzungen und Datenbankverbindungen dürfen ein Passwort aus einem Passwortmanager beziehen.",
   "pwmanager.cli": "go-passbolt-cli",

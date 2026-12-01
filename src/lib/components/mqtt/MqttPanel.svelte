@@ -105,6 +105,11 @@
 		const params = tab.mqttConnectParams;
 		const owner = tab;
 		if (!params || !getTabs().includes(owner)) return;
+		const id = crypto.randomUUID();
+		const previousAttempt = owner.pendingConnectionId;
+		owner.pendingConnectionId = id;
+		const isCurrent = () => owner.pendingConnectionId === id && getTabs().includes(owner);
+		if (previousAttempt) void mqttDisconnect(previousAttempt).catch(() => {});
 		stage = { kind: 'connecting' };
 		setTabLink(tab.id, 'reconnecting');
 		const old = tab.mqttConnectionId;
@@ -112,20 +117,19 @@
 			setMqttConnection(tab.id, undefined);
 			await mqttDisconnect(old).catch(() => {});
 		}
-		if (!getTabs().includes(owner)) return;
+		if (!isCurrent()) return;
 		stopListening();
-		const id = crypto.randomUUID();
 		try {
 			// Hear the connection before it starts: retained messages come at once.
 			const listener = await onMqttEvent(id, (e) => onEvent(id, e));
-			if (!getTabs().includes(owner)) {
+			if (!isCurrent()) {
 				listener();
 				return;
 			}
 			unlisten = listener;
 			setMqttConnection(tab.id, id);
-			const opened = await mqttConnect(id, params.sessionId, typed);
-			if (!getTabs().includes(owner) || owner.mqttConnectionId !== id) {
+			const opened = await mqttConnect(id, params.sessionId, typed, isCurrent);
+			if (!isCurrent() || owner.mqttConnectionId !== id) {
 				if (unlisten === listener) stopListening();
 				await mqttDisconnect(id).catch(() => {});
 				return;
@@ -136,7 +140,7 @@
 			password = '';
 			stage = { kind: 'up' };
 		} catch (err) {
-			if (!getTabs().includes(owner)) return;
+			if (!isCurrent()) return;
 			stopListening();
 			setMqttConnection(tab.id, undefined);
 			setTabLink(tab.id, 'down');
@@ -154,6 +158,8 @@
 			} else {
 				stage = { kind: 'error', message: msg };
 			}
+		} finally {
+			if (owner.pendingConnectionId === id) owner.pendingConnectionId = undefined;
 		}
 	}
 

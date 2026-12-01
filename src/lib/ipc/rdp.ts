@@ -1,6 +1,6 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { SecretRef } from '#lib/ipc/pwmanager.js';
-import { ensureSessionWireguard } from '#lib/state/wireguard.svelte.js';
+import { prepareDesktopConnect } from './desktop-connect.js';
 
 /**
  * Remote desktop over RDP.
@@ -152,7 +152,8 @@ export const FRAME_POINTER_SHAPE_HEADER = 9;
  */
 export async function rdpConnect(
 	params: RdpConnectParams,
-	onFrame: (frame: ArrayBuffer) => void
+	onFrame: (frame: ArrayBuffer) => void,
+	isClosed: () => boolean
 ): Promise<void> {
 	const onFrameChannel = new Channel<ArrayBuffer | Uint8Array | number[]>();
 	onFrameChannel.onmessage = (data) => {
@@ -169,8 +170,8 @@ export async function rdpConnect(
 		onFrame(copy);
 	};
 	const { sessionId, forwardLockKeys: _forwardLockKeys, ...rest } = params;
-	await ensureSessionWireguard(sessionId, params.host, params.port);
-	await invoke('rdp_connect', { params: rest, sessionId: sessionId ?? null, onFrame: onFrameChannel });
+	const reservation = await prepareDesktopConnect('rdp', params, isClosed);
+	await invoke('rdp_connect', { params: rest, sessionId: sessionId ?? null, reservation, onFrame: onFrameChannel });
 }
 
 /** A RemoteApp window as the panel's window row shows it; changes come on `rdp-windows-{id}`. */

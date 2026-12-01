@@ -3071,6 +3071,7 @@
   "ssh.weak_kex": "{{host}} non usa uno scambio di chiavi post-quantistico ({{kex}}): la sessione potrebbe essere registrata ora e decifrata in seguito. Aggiornare il server risolve.",
   "settings.password_managers": "Gestori di password",
   "pwmanager.intro": "Fai puntare la password o la passphrase di una sessione a una voce di un gestore di password invece di salvarla in Reach. Passbolt, 1Password e Bitwarden sono supportati tramite i loro strumenti a riga di comando, mentre i database KeePass vengono letti direttamente.",
+  "pwmanager.mobile_desktop_only": "Le integrazioni con Passbolt, 1Password e Bitwarden sono disponibili solo nell’app desktop. Le sessioni che le usano richiedono altre credenziali sui dispositivi mobili.",
   "pwmanager.enable": "Usa i gestori di password",
   "pwmanager.enable_desc": "Consente alle sessioni e alle connessioni a database salvate di prendere una password da un gestore di password.",
   "pwmanager.cli": "go-passbolt-cli",

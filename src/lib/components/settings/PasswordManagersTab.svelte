@@ -50,7 +50,9 @@
 	import { addToast } from '#lib/state/toasts.svelte.js';
 	import { t } from '#lib/state/i18n.svelte.js';
 	import { isLocked } from '#lib/state/vault.svelte.js';
+	import { isMobile } from '#lib/platform.js';
 
+	const mobile = isMobile();
 	const RELEASES_URL = 'https://github.com/passbolt/go-passbolt-cli/releases';
 	const OP_GUIDE_URL = 'https://developer.1password.com/docs/cli/get-started/';
 	const BW_GUIDE_URL = 'https://bitwarden.com/help/cli/';
@@ -667,7 +669,7 @@
 </script>
 
 <div class="tab-content">
-	<p class="intro">{t('pwmanager.intro')}</p>
+	<p class="intro">{t(mobile ? 'pwmanager.mobile_desktop_only' : 'pwmanager.intro')}</p>
 
 	{#if isLocked()}
 		<p class="hint warn" role="status">{t('pwmanager.unlock_first')}</p>
@@ -687,7 +689,7 @@
 		</div>
 	</div>
 
-	{#if view}
+	{#if view && !mobile}
 		<div class="section provider" class:dimmed={!enabled}>
 			<h3 class="section-title">Passbolt</h3>
 
@@ -1155,7 +1157,9 @@
 
 			<p class="note">{t('pwmanager.bw_note')}</p>
 		</div>
+	{/if}
 
+	{#if view}
 		<div class="section provider" class:dimmed={!enabled || !kpEnabled}>
 			<h3 class="section-title">KeePass</h3>
 

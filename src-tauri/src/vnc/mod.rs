@@ -176,6 +176,7 @@ impl MouseAction {
 
 /// One open desktop.
 struct Open {
+    _cancel_opening: tokio_util::sync::DropGuard,
     input: mpsc::Sender<Input>,
     task: tokio::task::JoinHandle<()>,
     flow: Arc<Flow>,
@@ -285,8 +286,11 @@ impl VncManager {
         let flow = Arc::new(Flow::new());
         let frames = Arc::new(std::sync::Mutex::new(frames));
         let security = Arc::new(std::sync::Mutex::new(None));
-        let task = tokio::spawn(session(app, params, way, rx, Arc::clone(&frames), Arc::clone(&flow), Arc::clone(&security)));
-        self.open.insert(id, Open { input, task, flow, frames, security });
+        let cancel_opening = tokio_util::sync::CancellationToken::new();
+        let task = tokio::spawn(session(
+            app, params, way, rx, Arc::clone(&frames), Arc::clone(&flow), Arc::clone(&security), cancel_opening.clone(),
+        ));
+        self.open.insert(id, Open { _cancel_opening: cancel_opening.drop_guard(), input, task, flow, frames, security });
     }
 
     pub fn send(&self, id: &str, event: Input) -> Result<(), String> {
@@ -322,6 +326,7 @@ impl VncManager {
 }
 
 /// Connect, log in, then run the pump until either side ends it.
+#[expect(clippy::too_many_arguments, reason = "inputs and shared state for the VNC worker")]
 async fn session(
     app: AppHandle,
     params: VncConnectParams,
@@ -330,6 +335,7 @@ async fn session(
     frames: Arc<std::sync::Mutex<Channel<InvokeResponseBody>>>,
     flow: Arc<Flow>,
     security: Arc<std::sync::Mutex<Option<Security>>>,
+    cancel_opening: tokio_util::sync::CancellationToken,
 ) {
     let id = params.id.clone();
     let status = |s: RdpStatus| {
@@ -369,7 +375,12 @@ async fn session(
             None => Ok((open(&host, port, &login).await?, Security::plain(if via_ssh { "ssh" } else { "none" }))),
         }
     };
-    let client = match tokio::time::timeout(CONNECT_TIMEOUT, opening).await {
+    let opened = tokio::select! {
+        biased;
+        _ = cancel_opening.cancelled() => return,
+        result = tokio::time::timeout(CONNECT_TIMEOUT, opening) => result,
+    };
+    let client = match opened {
         Ok(Ok((client, protected))) => {
             tracing::info!("VNC {id}: security {protected:?}");
             *security.lock().unwrap_or_else(|e| e.into_inner()) = Some(protected);

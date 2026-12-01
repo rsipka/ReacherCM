@@ -113,6 +113,11 @@
 		const p = params;
 		const owner = tab;
 		if (!p || !getTabs().includes(owner)) return;
+		const id = crypto.randomUUID();
+		const previousAttempt = owner.pendingConnectionId;
+		owner.pendingConnectionId = id;
+		const isCurrent = () => owner.pendingConnectionId === id && getTabs().includes(owner);
+		if (previousAttempt) void proxmoxDisconnect(previousAttempt).catch(() => {});
 		stage = { kind: 'connecting' };
 		setTabLink(tab.id, 'reconnecting');
 		const old = tab.proxmoxConnectionId;
@@ -120,11 +125,10 @@
 			setProxmoxConnection(tab.id, undefined);
 			await proxmoxDisconnect(old).catch(() => {});
 		}
-		if (!getTabs().includes(owner)) return;
-		const id = crypto.randomUUID();
+		if (!isCurrent()) return;
 		try {
-			const connection = await proxmoxConnect(id, p.sessionId, typed, code);
-			if (!getTabs().includes(owner)) {
+			const connection = await proxmoxConnect(id, p.sessionId, typed, code, isCurrent);
+			if (!isCurrent()) {
 				await proxmoxDisconnect(id).catch(() => {});
 				return;
 			}
@@ -138,7 +142,7 @@
 			if (opened.product === 'pbs') page = 'overview';
 			await load(page, true);
 		} catch (err) {
-			if (!getTabs().includes(owner)) return;
+			if (!isCurrent()) return;
 			setTabLink(tab.id, 'down');
 			const msg = String(err);
 			if (msg === PVE_PASSWORD_NEEDED) {
@@ -159,6 +163,8 @@
 				await tick();
 				inputEl?.focus();
 			}
+		} finally {
+			if (owner.pendingConnectionId === id) owner.pendingConnectionId = undefined;
 		}
 	}
 

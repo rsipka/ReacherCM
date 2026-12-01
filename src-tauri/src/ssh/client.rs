@@ -1118,12 +1118,12 @@ pub struct ConnectionInfo {
 pub(crate) struct ActiveConnection {
     cmd_tx: mpsc::UnboundedSender<SessionCommand>,
     info: ConnectionInfo,
+    control: Option<crate::ssh::control::ControlPlan>,
     handle: SharedHandle,
     /// The file explorer's SFTP session, opened on first use.
     sftp: crate::sftp::backend::SftpSlot,
     /// Keep intermediate jump host sessions alive for the lifetime of this connection.
-    /// These are intentionally stored but never directly read — dropping them closes the tunnels.
-    #[allow(dead_code)]
+    /// Dropping them closes the tunnels.
     jump_handles: Vec<SharedHandle>,
     /// What the key exchange settled on; empty on a shared (ControlMaster)
     /// connection, whose handshake was another tab's.
@@ -1139,12 +1139,55 @@ pub(crate) struct HeadlessConnection {
 }
 
 pub struct SshManager {
+    // None reserves the ID before a cancellable frontend call sends ssh_connect.
+    pending: HashMap<String, Option<tokio_util::sync::CancellationToken>>,
     connections: HashMap<String, ActiveConnection>,
 }
 
 impl SshManager {
     pub fn new() -> Self {
-        Self { connections: HashMap::new() }
+        Self { pending: HashMap::new(), connections: HashMap::new() }
+    }
+
+    pub(crate) fn reserve_connect(&mut self, id: &str) -> Result<(), String> {
+        if self.pending.contains_key(id) || self.connections.contains_key(id) {
+            return Err("An SSH connection already uses this ID".into());
+        }
+        self.pending.insert(id.to_owned(), None);
+        Ok(())
+    }
+
+    pub(crate) fn begin_connect(&mut self, id: &str, prepared: bool) -> Result<tokio_util::sync::CancellationToken, String> {
+        if !prepared {
+            self.reserve_connect(id)?;
+        }
+        let Some(slot @ None) = self.pending.get_mut(id) else {
+            return Err("SSH connection cancelled or already started".into());
+        };
+        let cancel = tokio_util::sync::CancellationToken::new();
+        *slot = Some(cancel.clone());
+        Ok(cancel)
+    }
+
+    pub(crate) fn cancel_connect(&mut self, id: &str) -> bool {
+        match self.pending.get(id) {
+            Some(Some(cancel)) => cancel.cancel(),
+            Some(None) => { self.pending.remove(id); }
+            None => return false,
+        }
+        true
+    }
+
+    pub(crate) fn finish_connect(
+        &mut self,
+        id: &str,
+        connected: Result<ActiveConnection, String>,
+    ) -> Result<ConnectionInfo, String> {
+        let cancel = self.pending.remove(id).flatten().ok_or("SSH attempt is no longer pending")?;
+        if cancel.is_cancelled() {
+            return Err("SSH connection cancelled".into());
+        }
+        connected.map(|conn| self.register(conn))
     }
 
     /// Register a freshly-established connection and return its info.
@@ -1153,8 +1196,12 @@ impl SshManager {
     /// the caller takes the global `ssh_manager` lock only to call this, which
     /// is a single HashMap insert — so a slow/hanging handshake on one host no
     /// longer blocks `ssh_send` / `ssh_resize` / `ssh_disconnect` on others.
-    pub(crate) fn register(&mut self, conn: ActiveConnection) -> ConnectionInfo {
+    fn register(&mut self, mut conn: ActiveConnection) -> ConnectionInfo {
         let info = conn.info.clone();
+        if let Some(plan) = conn.control.take() {
+            let target = crate::ssh::control::target(&info.username, &info.host, info.port);
+            crate::ssh::control::register(&plan, &conn.handle, &conn.jump_handles, &target);
+        }
         self.connections.insert(info.id.clone(), conn);
         info
     }
@@ -1209,10 +1256,9 @@ impl SshManager {
         let (handle, channel, tty) = within_connect_limit(timeout_duration, connect_future).await?;
 
         let shared: SharedHandle = Arc::new(tokio::sync::Mutex::new(handle));
-        if let Some(cp) = &opts.control {
-            crate::ssh::control::register(cp, &shared, &[], &crate::ssh::control::target(&info.username, &info.host, info.port));
-        }
-        into_active_connection(channel, shared, info, shell.as_deref(), login, app_handle, Vec::new(), opts.session.clone(), tty, opts.forwards.clone(), opts.connlog.clone(), opts.negotiated.clone()).await
+        let mut conn = into_active_connection(channel, shared, info, shell.as_deref(), login, app_handle, Vec::new(), opts.session, tty, opts.forwards, opts.connlog, opts.negotiated).await?;
+        conn.control = opts.control;
+        Ok(conn)
     }
 
     /// Connect and authenticate, directly or through a proxy. Opens no channel:
@@ -1447,10 +1493,9 @@ impl SshManager {
         };
 
         let shared: SharedHandle = Arc::new(tokio::sync::Mutex::new(target_handle));
-        if let Some(cp) = &opts.control {
-            crate::ssh::control::register(cp, &shared, &jump_handles, &crate::ssh::control::target(&info.username, &info.host, info.port));
-        }
-        into_active_connection(channel, shared, info, shell.as_deref(), login, app_handle, jump_handles, opts.session.clone(), tty, opts.forwards.clone(), opts.connlog.clone(), opts.negotiated.clone()).await
+        let mut conn = into_active_connection(channel, shared, info, shell.as_deref(), login, app_handle, jump_handles, opts.session, tty, opts.forwards, opts.connlog, opts.negotiated).await?;
+        conn.control = opts.control;
+        Ok(conn)
     }
 
     /// Connect and authenticate on the target through each jump host in turn.
@@ -2790,6 +2835,7 @@ async fn into_active_connection(
     Ok(ActiveConnection {
         cmd_tx,
         info,
+        control: None,
         handle: shared,
         sftp: Default::default(),
         jump_handles,
@@ -3520,6 +3566,86 @@ mod connect_limit_tests {
         let out = within_connect_limit(Duration::from_millis(300), slow(900)).await;
         hostkey_prompts().lock().unwrap().remove("test-prompt");
         assert_eq!(out.unwrap(), "done");
+    }
+}
+
+#[cfg(test)]
+mod connect_cancellation_tests {
+    use super::*;
+    use std::time::Duration;
+    use tokio::sync::oneshot;
+    use tokio::time::timeout;
+
+    #[test]
+    fn cancellation_before_connect_cannot_start_the_attempt() {
+        let mut manager = SshManager::new();
+        manager.reserve_connect("cancelled").unwrap();
+        assert!(manager.cancel_connect("cancelled"));
+        assert!(manager.begin_connect("cancelled", true).is_err());
+    }
+
+    struct Server;
+
+    impl russh::server::Handler for Server {
+        type Error = russh::Error;
+    }
+
+    struct WaitingForApproval {
+        prompt: Option<oneshot::Sender<()>>,
+        withdrawn: Option<oneshot::Sender<()>>,
+    }
+
+    impl russh::client::Handler for WaitingForApproval {
+        type Error = russh::Error;
+
+        async fn check_server_key(
+            &mut self,
+            _: &russh::keys::PublicKeyOrCertificate,
+        ) -> Result<bool, Self::Error> {
+            // Moving this sender into the prompt future lets the test see
+            // when the pending question is dropped without an answer.
+            let _withdrawn = self.withdrawn.take().unwrap();
+            let _ = self.prompt.take().unwrap().send(());
+            std::future::pending().await
+        }
+    }
+
+    #[tokio::test]
+    async fn cancellation_drops_a_handshake_waiting_for_host_key_approval() {
+        let mut manager = SshManager::new();
+        manager.reserve_connect("pending").unwrap();
+        let cancel = manager.begin_connect("pending", true).unwrap();
+        let (client_stream, server_stream) = tokio::io::duplex(16 * 1024);
+        let mut server_config = russh::server::Config::default();
+        server_config.keys.push(russh::keys::PrivateKey::random(
+            &mut rand::rng(),
+            russh::keys::Algorithm::Ed25519,
+        ).unwrap());
+        let server = tokio::spawn(async move {
+            russh::server::run_stream(Arc::new(server_config), server_stream, Server).await.unwrap().await
+        });
+        let (prompt, asked) = oneshot::channel();
+        let (withdrawn, closed) = oneshot::channel();
+        let attempt = tokio::spawn(async move {
+            tokio::select! {
+                _ = cancel.cancelled() => (),
+                _ = russh::client::connect_stream(
+                    Arc::new(russh::client::Config::default()),
+                    client_stream,
+                    WaitingForApproval { prompt: Some(prompt), withdrawn: Some(withdrawn) },
+                ) => panic!("the connection finished without an answer"),
+            }
+        });
+
+        let limit = Duration::from_secs(5);
+        timeout(limit, asked).await.unwrap().unwrap();
+        assert!(manager.cancel_connect("pending"));
+        timeout(limit, attempt).await.unwrap().unwrap();
+        assert!(timeout(limit, closed).await.unwrap().is_err());
+        let _ = timeout(limit, server).await.unwrap().unwrap();
+
+        assert!(manager.finish_connect("pending", Err("handshake abandoned".into())).is_err());
+        manager.reserve_connect("pending").unwrap();
     }
 }
 

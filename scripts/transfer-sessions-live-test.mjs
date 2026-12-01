@@ -2,7 +2,7 @@
  * FTP, SFTP and SCP sessions in the real app, in a browser page with a
  * stand-in for Tauri: the editor's Transfers tab, an FTP session that
  * meets an untrusted certificate, is trusted and opens in the full-pane
- * file manager, and an SFTP session that opens there too.
+ * file manager, cancellation and retry, and an SFTP session that opens there too.
  *
  * Needs Playwright's Chromium; skips cleanly without it. Starts `vite dev`
  * on a free port. SHOT_DIR=dir saves screenshots.
@@ -89,6 +89,8 @@ const REMOTE = {
 };
 const LOCAL = { path: '/home/me/Projects/site', parent: '/home/me/Projects', entries: [entry('/home/me/Projects/site', 'dist', true), entry('/home/me/Projects/site', 'src', true), entry('/home/me/Projects/site', 'package.json', false, 1422), entry('/home/me/Projects/site', 'README.md', false, 3920)] };
 let certTrusted = false;
+let holdNextFtp = false;
+let rejectLateFtp;
 
 const browser = await chromium.launch({ args: ['--disable-webgl', '--disable-3d-apis'] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 780 }, deviceScaleFactor: process.env.SHOT_DIR ? 2 : 1 });
@@ -116,6 +118,10 @@ await page.exposeBinding('__bridge', async (_src, { cmd, args }) => {
 		case 'session_get':
 			return SESSIONS.find((s) => s.id === args.sessionId);
 		case 'ftp_connect':
+			if (holdNextFtp) {
+				holdNextFtp = false;
+				return new Promise((_resolve, reject) => { rejectLateFtp = reject; });
+			}
 			if (!certTrusted) throw `FTP_UNTRUSTED_CERT:${FP}`;
 			return { home: '/srv/www' };
 		case 'ftp_session_cert_trust':
@@ -224,6 +230,25 @@ try {
 	check('and the file manager opens at the login folder', await until(async () => (await page.locator('.pane').nth(1).innerText()).includes('index.html')));
 	check('no way back to a terminal FTP has none of', !(await page.locator('.terminal-wrapper.active').innerText()).includes('F10'));
 	await shot('ftp-files');
+
+	const closeFtp = page.getByRole('button', { name: 'Close tab Web hosting', exact: true });
+	await closeFtp.click();
+	holdNextFtp = true;
+	await card('Web hosting').hover();
+	await card('Web hosting').locator('.connect-btn').click();
+	check('the second FTP connection is pending', await until(() => !!rejectLateFtp));
+	const pendingFtp = calls.findLast((c) => c.cmd === 'ftp_connect').args;
+	check('the pending connection has a native reservation', calls.some((c) =>
+		c.cmd === 'ftp_prepare_connect' && c.args.id === pendingFtp.id && c.args.reservation === pendingFtp.reservation));
+	await closeFtp.click();
+	check('closing the connecting tab cancels its pending attempt', await until(() =>
+		calls.some((c) => c.cmd === 'ftp_disconnect' && c.args.connectionId === pendingFtp.id)));
+	rejectLateFtp?.('FTP_UNTRUSTED_CERT:' + FP);
+	await card('Web hosting').hover();
+	await card('Web hosting').locator('.connect-btn').click();
+	check('a fresh FTP attempt opens after cancellation', await until(async () =>
+		(await page.locator('.pane').nth(1).innerText()).includes('index.html')));
+	check('the cancelled attempt cannot show its certificate prompt', (await page.locator('.ftp-panel .fp').count()) === 0);
 
 	console.log('\nSFTP');
 	await card('Backup box').hover();

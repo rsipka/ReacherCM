@@ -19,12 +19,14 @@ pub async fn rdp_connect(
     params: RdpConnectParams,
     session_id: Option<String>,
     on_frame: Channel,
+    reservation: Option<uuid::Uuid>,
 ) -> Result<(), String> {
     // Boxed: Tauri builds a command's future on the main thread and passes it
     // by value before spawning it, and the main thread's stack is small
     // (1 MB on Windows). Only a pointer is left there this way.
-    Box::pin(async move {
-        let id = params.id.clone();
+    let id = params.id.clone();
+    let attempt = state.desktop_connects.start(&id, reservation)?;
+    attempt.run(Box::pin(async {
         let mut params = params;
         // A password held by a password manager, fetched now; not for a panel
         // that only re-attaches to a running desktop. The entry is the stored
@@ -58,23 +60,25 @@ pub async fn rdp_connect(
         if crate::rdp::kerberos::wanted(params.options.as_ref()) && !state.rdp_manager.lock().await.running(&id) {
             params.kdc = crate::rdp::kerberos::find_kdc(params.options.as_ref(), &params.username, &params.domain, &params.host).await;
         }
-        state
-            .rdp_manager
-            .lock()
-            .await
-            .connect(app_handle, params, on_frame)
+        let mut manager = state.rdp_manager.lock().await;
+        attempt.check()?;
+        manager.connect(app_handle, params, on_frame)
             .map_err(|e| {
                 // The panel shows this; the log keeps it.
                 tracing::warn!("RDP {id}: connect rejected: {e}");
                 e
             })
-    })
-    .await
+    })).await
 }
 
 #[tauri::command]
 pub async fn rdp_disconnect(state: tauri::State<'_, AppState>, id: String) -> Result<(), String> {
-    state.rdp_manager.lock().await.disconnect(&id)
+    let mut manager = state.rdp_manager.lock().await;
+    let cancelled = state.desktop_connects.cancel(&id);
+    match manager.disconnect(&id) {
+        Err(_) if cancelled => Ok(()),
+        result => result,
+    }
 }
 
 /// Every open desktop, on the way out of the app.

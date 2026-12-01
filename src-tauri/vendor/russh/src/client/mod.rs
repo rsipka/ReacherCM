@@ -1326,9 +1326,23 @@ where
     );
     session.begin_rekey()?;
     let (kex_done_signal, kex_done_signal_rx) = oneshot::channel();
-    // The session runs in the caller's span, so what it logs stays with
-    // the connection it belongs to (Reach's LogLevel).
-    let join = russh_util::runtime::spawn(tracing::Instrument::in_current_span(session.run(stream, handler, Some(kex_done_signal))));
+    // Until the caller owns a Handle, dropping this future must stop the
+    // session, including a handler waiting for host-key approval.
+    let (startup_complete, startup_owner) = oneshot::channel();
+    let run = async move {
+        let session = session.run(stream, handler, Some(kex_done_signal));
+        tokio::pin!(session);
+        tokio::select! {
+            biased;
+            owner = startup_owner => match owner {
+                Ok(()) => session.await,
+                Err(_) => Err(H::Error::from(crate::Error::Disconnect)),
+            },
+            result = &mut session => result,
+        }
+    };
+    // Keep what it logs with the connection it belongs to (Reach's LogLevel).
+    let join = russh_util::runtime::spawn(tracing::Instrument::in_current_span(run));
 
     let agent_session_binding = match kex_done_signal_rx.await {
         Ok(binding) => binding,
@@ -1341,6 +1355,7 @@ where
         }
     };
 
+    let _ = startup_complete.send(());
     Ok(Handle {
         sender: handle_sender,
         receiver: handle_receiver,

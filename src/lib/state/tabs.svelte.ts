@@ -100,6 +100,10 @@ export interface Tab {
 	ftpConnectParams?: FtpConnectParams;
 	/** An FTP tab's open connection, kept apart like `telnetConnectionId`. */
 	ftpConnectionId?: string;
+	/** The pending FTP login, so closing the tab can stop it immediately. */
+	ftpConnectingId?: string;
+	/** Pending S3, Redfish, Proxmox or MQTT login. */
+	pendingConnectionId?: string;
 	/** What a server management (BMC) tab connects to; its panel connects it.
 	 *  Same shape as an FTP tab's: the backend takes the rest from the session. */
 	bmcConnectParams?: FtpConnectParams;
@@ -364,18 +368,42 @@ export function closeTab(id: string): void {
 		void vncDisconnect(id).catch(() => {});
 	} else if (tabs[index].type === 'spice') {
 		void spiceDisconnect(id).catch(() => {});
-	} else if (tabs[index].type === 'ftp' && tabs[index].ftpConnectionId) {
-		dropQueue(tabs[index].ftpConnectionId!);
-		void ftpDisconnect(tabs[index].ftpConnectionId!).catch(() => {});
-	} else if (tabs[index].type === 's3' && tabs[index].s3ConnectionId) {
-		dropQueue(tabs[index].s3ConnectionId!);
-		void s3Disconnect(tabs[index].s3ConnectionId!).catch(() => {});
-	} else if (tabs[index].type === 'bmc' && tabs[index].bmcConnectionId) {
-		void bmcDisconnect(tabs[index].bmcConnectionId!).catch(() => {});
-	} else if (tabs[index].type === 'proxmox' && tabs[index].proxmoxConnectionId) {
-		void proxmoxDisconnect(tabs[index].proxmoxConnectionId!).catch(() => {});
-	} else if (tabs[index].type === 'mqtt' && tabs[index].mqttConnectionId) {
-		void mqttDisconnect(tabs[index].mqttConnectionId!).catch(() => {});
+	} else if (tabs[index].type === 'ftp') {
+		const { ftpConnectingId, ftpConnectionId } = tabs[index];
+		if (ftpConnectingId) void ftpDisconnect(ftpConnectingId).catch(() => {});
+		if (ftpConnectionId) {
+			dropQueue(ftpConnectionId);
+			void ftpDisconnect(ftpConnectionId).catch(() => {});
+		}
+	} else if (tabs[index].type === 's3') {
+		const pending = tabs[index].pendingConnectionId;
+		const connection = tabs[index].s3ConnectionId;
+		if (pending && pending !== connection) void s3Disconnect(pending).catch(() => {});
+		if (connection) {
+			dropQueue(connection);
+			void s3Disconnect(connection).catch(() => {});
+		}
+	} else if (tabs[index].type === 'bmc') {
+		const pending = tabs[index].pendingConnectionId;
+		if (pending) void bmcDisconnect(pending).catch(() => {});
+		const connection = tabs[index].bmcConnectionId;
+		if (connection && connection !== pending) {
+			void bmcDisconnect(connection).catch(() => {});
+		}
+	} else if (tabs[index].type === 'proxmox') {
+		const pending = tabs[index].pendingConnectionId;
+		if (pending) void proxmoxDisconnect(pending).catch(() => {});
+		const connection = tabs[index].proxmoxConnectionId;
+		if (connection && connection !== pending) {
+			void proxmoxDisconnect(connection).catch(() => {});
+		}
+	} else if (tabs[index].type === 'mqtt') {
+		const pending = tabs[index].pendingConnectionId;
+		if (pending) void mqttDisconnect(pending).catch(() => {});
+		const connection = tabs[index].mqttConnectionId;
+		if (connection && connection !== pending) {
+			void mqttDisconnect(connection).catch(() => {});
+		}
 	}
 
 	const wasActive = tabs[index].active;

@@ -2,19 +2,18 @@ import { Update } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { invoke } from '@tauri-apps/api/core';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { isMobile } from '#lib/platform.js';
 import { getSettings, updateSetting } from '#lib/state/settings.svelte.js';
 import type { UpdateChannel } from '#lib/state/settings-store.js';
 import { REPO_URL } from '#lib/brand.js';
 import { addToast } from '#lib/state/toasts.svelte.js';
 import { t } from '#lib/state/i18n.svelte.js';
 
-interface MobileUpdate {
+interface DownloadUpdate {
 	version: string;
 	url: string;
 	notes: string | null;
 }
-let mobileUrl = $state<string | null>(null);
+let downloadUrl = $state<string | null>(null);
 
 let checkingUpdates = $state(false);
 let updateAvailable = $state(false);
@@ -53,8 +52,7 @@ export function getUpdaterState() {
 		get dismissed() { return dismissed; },
 		get readyToRelaunch() { return readyToRelaunch; },
 		get relaunchPostponed() { return relaunchPostponed; },
-		/** Mobile updates open a package download. */
-		get isDownloadLink() { return mobileUrl !== null; },
+		get isDownloadLink() { return downloadUrl !== null; },
 		get whatsNewOpen() { return whatsNewOpen; },
 		/** The new version's GitHub release, where its full notes and files are. */
 		get releasePageUrl() { return releasePageUrl(updateVersion); }
@@ -82,12 +80,12 @@ let cachedUpdate: Update | null = null;
 let channelRevision = 0;
 let checkInFlight: { revision: number; promise: Promise<boolean> } | null = null;
 
-function replaceUpdate(update: Update | null, mobile: MobileUpdate | null = null): void {
+function replaceUpdate(update: Update | null, download: DownloadUpdate | null = null): void {
 	void cachedUpdate?.close().catch(console.error);
 	cachedUpdate = update;
-	mobileUrl = mobile?.url ?? null;
-	updateVersion = update?.version ?? mobile?.version ?? null;
-	updateNotes = update?.body ?? mobile?.notes ?? null;
+	downloadUrl = download?.url ?? null;
+	updateVersion = update?.version ?? download?.version ?? null;
+	updateNotes = update?.body ?? download?.notes ?? null;
 	updateAvailable = updateVersion !== null;
 }
 
@@ -122,20 +120,16 @@ function checkForUpdate(): Promise<boolean> {
 async function runUpdateCheck(channel: UpdateChannel, revision: number): Promise<boolean> {
 	try {
 		error = null;
-		if (isMobile()) {
-			const found = await invoke<MobileUpdate | null>('app_update_check', { channel });
-			if (revision !== channelRevision) return false;
-			replaceUpdate(null, found);
-			return !!found;
-		}
-		const found = await invoke<ConstructorParameters<typeof Update>[0] | null>('app_update_check', { channel });
-		const update = found ? new Update(found) : null;
+		const found = await invoke<ConstructorParameters<typeof Update>[0] | DownloadUpdate | null>(
+			'app_update_check', { channel }
+		);
+		const update = found && 'rid' in found ? new Update(found) : null;
 		if (revision !== channelRevision || installingOrStaged()) {
 			void update?.close().catch(console.error);
 			return false;
 		}
-		replaceUpdate(update);
-		return update !== null;
+		replaceUpdate(update, found && 'url' in found ? found : null);
+		return found !== null;
 	} catch (e) {
 		console.error('Update check failed:', e);
 		if (revision === channelRevision && !installingOrStaged()) {
@@ -154,17 +148,16 @@ function automaticChecksOn(): boolean {
 export async function startupUpdateCheck(): Promise<void> {
 	if (!automaticChecksOn()) return;
 	const found = await checkForUpdate();
-	// A phone gets the banner, not the dialog: there is nothing to install in
-	// place, only a link to open.
-	if (found && !isMobile()) {
+	// Downloads for external installers use the update banner.
+	if (found && cachedUpdate) {
 		startupBlocking = true;
 	}
 }
 
 export async function downloadAndInstall(): Promise<void> {
-	if (mobileUrl) {
+	if (downloadUrl) {
 		try {
-			await openUrl(mobileUrl);
+			await openUrl(downloadUrl);
 			dismissed = true;
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);

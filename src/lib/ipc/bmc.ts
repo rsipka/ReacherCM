@@ -1,3 +1,4 @@
+import { reserveConnection } from './connect-attempt.js';
 import type { BmcVnc } from '#lib/ipc/sessions.js';
 import { invoke } from '@tauri-apps/api/core';
 import { ensureSessionWireguard } from '#lib/state/wireguard.svelte.js';
@@ -122,9 +123,10 @@ export interface BmcVirtualMedia {
 	inserted: boolean;
 }
 
-export async function bmcConnect(id: string, sessionId: string, password?: string): Promise<BmcOpened> {
+export async function bmcConnect(id: string, sessionId: string, password: string | undefined, isCurrent: () => boolean): Promise<BmcOpened> {
 	await ensureSessionWireguard(sessionId);
-	return invoke('bmc_connect', { id, sessionId, password: password || null });
+	const reservation = await reserveConnection('bmc', id, isCurrent);
+	return invoke('bmc_connect', { id, sessionId, reservation, password: password || null });
 }
 
 export async function bmcDisconnect(connectionId: string): Promise<void> {

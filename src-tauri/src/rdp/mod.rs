@@ -312,6 +312,8 @@ type Views = Arc<std::sync::Mutex<Vec<Arc<View>>>>;
 /// and it has a second benefit: a stall inside one desktop cannot starve
 /// anything else in the app.
 struct Open {
+    // Dropping the entry also withdraws any certificate verification prompt.
+    _cancel_verification: tokio_util::sync::DropGuard,
     input: RdpInputSender,
     session: std::thread::JoinHandle<()>,
     pump: tokio::task::JoinHandle<()>,
@@ -388,7 +390,8 @@ impl RdpManager {
             "RDP {id}: connecting to {}:{} as {} at {}x{}",
             params.host, params.port, params.username, params.width, params.height
         );
-        let config = build_config(&params, app.clone()).map_err(|e| {
+        let cancel_verification = tokio_util::sync::CancellationToken::new();
+        let config = build_config(&params, app.clone(), cancel_verification.clone()).map_err(|e| {
             tracing::warn!("RDP {id}: configuration rejected: {e}");
             e
         })?;
@@ -472,7 +475,7 @@ impl RdpManager {
         ));
 
         let scale = desktop_scale(&params).unwrap_or(100);
-        self.open.insert(id, Open { input, session, pump, flow, frames, clipboard, scale, windows, views });
+        self.open.insert(id, Open { _cancel_verification: cancel_verification.drop_guard(), input, session, pump, flow, frames, clipboard, scale, windows, views });
         Ok(())
     }
 
@@ -722,7 +725,11 @@ pub fn mouse_pdu(x: u16, y: u16, action: &str, button: u8, delta: i16) -> Result
     })
 }
 
-fn build_config(p: &RdpConnectParams, app: AppHandle) -> Result<ironrdp_client::config::Config, String> {
+fn build_config(
+    p: &RdpConnectParams,
+    app: AppHandle,
+    cancel_verification: tokio_util::sync::CancellationToken,
+) -> Result<ironrdp_client::config::Config, String> {
     let destination = Destination::new(format!("{}:{}", p.host, p.port)).map_err(|e| e.to_string())?;
 
     // Certificates are checked strictly first; one the platform trusts passes
@@ -749,14 +756,23 @@ fn build_config(p: &RdpConnectParams, app: AppHandle) -> Result<ironrdp_client::
         );
         let (tx, rx) = std::sync::mpsc::channel();
         let (app, host) = (app.clone(), host.clone());
-        tauri::async_runtime::spawn(async move {
+        let cancel = cancel_verification.clone();
+        let task = tauri::async_runtime::spawn(async move {
             let host_id = format!("rdp:{host}:{port}");
-            let ok = crate::ssh::client::verify_host_identity(Some(app), &host, port, &host_id, &fingerprint, "x509 certificate").await;
+            let verify = crate::ssh::client::verify_host_identity(Some(app), &host, port, &host_id, &fingerprint, "x509 certificate");
+            let ok = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => false,
+                ok = verify => ok,
+            };
             let _ = tx.send(ok);
         });
         // The prompt itself times out at 120 s; this only guards against
         // the task never reporting back.
-        rx.recv_timeout(Duration::from_secs(130)).unwrap_or(false)
+        rx.recv_timeout(Duration::from_secs(130)).unwrap_or_else(|_| {
+            task.abort();
+            false
+        })
     });
     let (width, height) = clamp_desktop(p.width, p.height);
 

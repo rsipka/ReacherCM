@@ -3071,6 +3071,7 @@
   "ssh.weak_kex": "{{host}} is not using a post-quantum key exchange ({{kex}}): the session could be recorded now and decrypted later. Upgrading the server fixes it.",
   "settings.password_managers": "Password managers",
   "pwmanager.intro": "Point a session's password or passphrase at an entry in a password manager instead of saving it in Reach. Passbolt, 1Password and Bitwarden are supported through their command-line tools, and KeePass databases are read directly.",
+  "pwmanager.mobile_desktop_only": "Passbolt, 1Password, and Bitwarden integrations are desktop-only. Sessions that reference them need another credential on mobile.",
   "pwmanager.enable": "Use password managers",
   "pwmanager.enable_desc": "Let saved sessions and database connections take a password from a password manager.",
   "pwmanager.cli": "go-passbolt-cli",

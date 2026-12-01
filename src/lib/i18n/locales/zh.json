@@ -3071,6 +3071,7 @@
   "ssh.weak_kex": "{{host}} 未使用后量子密钥交换（{{kex}}）：会话可能现在被记录、以后被解密。升级服务器即可解决。",
   "settings.password_managers": "密码管理器",
   "pwmanager.intro": "让会话的密码或口令指向密码管理器中的条目，而不是保存在 Reach 中。Passbolt、1Password 和 Bitwarden 通过各自的命令行工具支持，KeePass 数据库则直接读取。",
+  "pwmanager.mobile_desktop_only": "Passbolt、1Password 和 Bitwarden 集成仅在桌面版可用。引用这些集成的会话在移动设备上需要使用其他凭据。",
   "pwmanager.enable": "使用密码管理器",
   "pwmanager.enable_desc": "允许已保存的会话和数据库连接从密码管理器获取密码。",
   "pwmanager.cli": "go-passbolt-cli",
