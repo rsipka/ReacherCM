@@ -29,63 +29,70 @@ pub async fn s3_connect(
     id: String,
     session_id: String,
     secret: Option<String>,
+    reservation: Option<uuid::Uuid>,
 ) -> Result<S3Opened, String> {
-    let stored = stored_session(&state, &session_id).await?;
-    if stored.kind != crate::state::SessionKind::S3 {
-        return Err("Not an S3 session".into());
-    }
-    let opts = stored.s3.clone().unwrap_or_default();
-    let secret = match secret.filter(|p| !p.is_empty()) {
-        Some(p) => p,
-        None => match &stored.auth_method {
-            AuthMethod::Password { password_ref: Some(_), .. } => {
-                require_trusted_refs(&stored, None, &["password".to_string()])?;
-                let reason = crate::pwmanager::Reason::Connect(stored.name.clone());
-                let entry = desktop_ref(&stored)?;
-                crate::pwmanager::with_prompt(&app, reason, crate::pwmanager::resolve_to_string(&state, entry)).await?
-            }
-            AuthMethod::Password { password: own, .. } => own.clone().unwrap_or_default(),
-            _ => String::new(),
-        },
-    };
-    if secret.is_empty() {
-        return Err(SECRET_NEEDED.into());
-    }
-    // Through the session's WireGuard tunnel when the window turned it on.
-    let mut socks = None;
-    if let Some(wg) = stored.wireguard_id.clone().filter(|w| !w.is_empty()) {
-        if crate::wireguard::manager::is_up(&wg).await {
-            socks = Some(crate::wireguard::socks(&wg).await.map_err(|e| e.to_string())?);
+    let key = crate::ipc::connect_attempt::ConnectKind::S3.key(&id);
+    let attempt = state.pending_connects.start(&key, reservation)?;
+    let (conn, opened) = attempt.run(async {
+        let stored = stored_session(&state, &session_id).await?;
+        if stored.kind != crate::state::SessionKind::S3 {
+            return Err("Not an S3 session".into());
         }
-    }
-    let params = crate::s3::Params {
-        host: stored.host.clone(),
-        port: stored.port,
-        http: opts.http,
-        region: opts.region.clone(),
-        path_style: opts.path_style,
-        bucket: opts.bucket.clone(),
-        access_key: stored.username.clone(),
-        secret_key: secret,
-        trusted: opts.certs.clone(),
-        socks,
-    };
-    let fail = |e: crate::s3::S3Error| match e {
-        crate::s3::S3Error::UntrustedCert(fp) => format!("{UNTRUSTED_CERT}{fp}"),
-        crate::s3::S3Error::Login(m) => format!("{LOGIN_REFUSED}{m}"),
-        other => other.to_string(),
-    };
-    let conn = crate::s3::S3Conn::new(&params).map_err(fail)?;
-    conn.check().await.map_err(fail)?;
-    tracing::info!("S3 session {} connected", stored.name);
-    let home = conn.home();
-    state.s3_manager.insert(id, conn);
-    Ok(S3Opened { home })
+        let opts = stored.s3.clone().unwrap_or_default();
+        let secret = match secret.filter(|p| !p.is_empty()) {
+            Some(p) => p,
+            None => match &stored.auth_method {
+                AuthMethod::Password { password_ref: Some(_), .. } => {
+                    require_trusted_refs(&stored, None, &["password".to_string()])?;
+                    let reason = crate::pwmanager::Reason::Connect(stored.name.clone());
+                    let entry = desktop_ref(&stored)?;
+                    crate::pwmanager::with_prompt(&app, reason, crate::pwmanager::resolve_to_string(&state, entry)).await?
+                }
+                AuthMethod::Password { password: own, .. } => own.clone().unwrap_or_default(),
+                _ => String::new(),
+            },
+        };
+        if secret.is_empty() {
+            return Err(SECRET_NEEDED.into());
+        }
+        // Through the session's WireGuard tunnel when the window turned it on.
+        let mut socks = None;
+        if let Some(wg) = stored.wireguard_id.clone().filter(|w| !w.is_empty()) {
+            if crate::wireguard::manager::is_up(&wg).await {
+                socks = Some(crate::wireguard::socks(&wg).await.map_err(|e| e.to_string())?);
+            }
+        }
+        let params = crate::s3::Params {
+            host: stored.host.clone(),
+            port: stored.port,
+            http: opts.http,
+            region: opts.region.clone(),
+            path_style: opts.path_style,
+            bucket: opts.bucket.clone(),
+            access_key: stored.username.clone(),
+            secret_key: secret,
+            trusted: opts.certs.clone(),
+            socks,
+        };
+        let fail = |e: crate::s3::S3Error| match e {
+            crate::s3::S3Error::UntrustedCert(fp) => format!("{UNTRUSTED_CERT}{fp}"),
+            crate::s3::S3Error::Login(m) => format!("{LOGIN_REFUSED}{m}"),
+            other => other.to_string(),
+        };
+        let conn = crate::s3::S3Conn::new(&params).map_err(fail)?;
+        conn.check().await.map_err(fail)?;
+        tracing::info!("S3 session {} connected", stored.name);
+        let home = conn.home();
+        Ok((conn, S3Opened { home }))
+    }).await?;
+    attempt.complete(|| state.s3_manager.insert(id, conn))?;
+    Ok(opened)
 }
 
 /// Close an S3 session, and stop its transfers.
 #[tauri::command]
 pub async fn s3_disconnect(state: State<'_, AppState>, connection_id: String) -> Result<(), String> {
+    state.pending_connects.cancel(&crate::ipc::connect_attempt::ConnectKind::S3.key(&connection_id));
     crate::ipc::sftp_commands::cancel_transfers_on(&state, &connection_id);
     state.s3_manager.remove(&connection_id);
     Ok(())

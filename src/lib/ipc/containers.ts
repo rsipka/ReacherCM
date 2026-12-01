@@ -1,3 +1,4 @@
+import { connectWithSignal } from './connect-attempt.js';
 /**
  * The Containers workspace's backend: Docker, Podman and Compose on a saved
  * host (through its SSH session) or a terminal tab's server. See
@@ -39,6 +40,7 @@ export interface Opened {
 	key: string;
 	info: HostInfo;
 	readOnly: boolean;
+	reservation?: string | null;
 }
 
 export interface ContainerRow {
@@ -92,9 +94,10 @@ export const ctrHosts = () => invoke<ContainerHost[]>('ctr_hosts');
 export const ctrHostSave = (host: ContainerHost) => invoke<ContainerHost>('ctr_host_save', { host });
 export const ctrHostDelete = (id: string) => invoke<void>('ctr_host_delete', { id });
 
-export const ctrOpen = (hostId: string) => explainUntrustedRefs(invoke<Opened>('ctr_open', { hostId }));
+export const ctrOpen = (hostId: string, signal?: AbortSignal) => explainUntrustedRefs(
+	connectWithSignal('containers', hostId, signal, (reservation) => invoke<Opened>('ctr_open', { hostId, reservation })));
 export const ctrOpenLive = (connectionId: string, engine: Engine) => invoke<Opened>('ctr_open_live', { connectionId, engine });
-export const ctrClose = (key: string) => invoke<void>('ctr_close', { key });
+export const ctrClose = (key: string, reservation?: string | null) => invoke<void>('ctr_close', { key, reservation: reservation ?? null });
 
 export const ctrContainers = (key: string) => invoke<ContainerRow[]>('ctr_containers', { key });
 export const ctrImages = (key: string) => invoke<ImageRow[]>('ctr_images', { key });

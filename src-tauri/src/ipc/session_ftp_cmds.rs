@@ -15,6 +15,12 @@ pub struct FtpOpened {
     pub home: String,
 }
 
+/// Reserve an attempt so closing the tab can cancel it before it starts.
+#[tauri::command]
+pub fn ftp_prepare_connect(state: State<'_, AppState>, id: String, reservation: uuid::Uuid) {
+    state.ftp_connects.reserve(&id, reservation);
+}
+
 /// Connect a saved FTP session under the connection id `id`. The address,
 /// login and certificates are the stored session's; `password`, typed in
 /// for this connect, wins over the saved one. Fails with `FTP_PASSWORD_NEEDED`
@@ -28,8 +34,22 @@ pub async fn ftp_connect(
     id: String,
     session_id: String,
     password: Option<String>,
+    reservation: Option<uuid::Uuid>,
 ) -> Result<FtpOpened, String> {
-    let stored = stored_session(&state, &session_id).await?;
+    let attempt = state.ftp_connects.start(&id, reservation)?;
+    let conn = attempt.run(open_ftp(&state, &app, &session_id, password)).await?;
+    let home = conn.home.clone();
+    attempt.complete(|| state.ftp_manager.insert(id, conn))?;
+    Ok(FtpOpened { home })
+}
+
+async fn open_ftp(
+    state: &AppState,
+    app: &tauri::AppHandle,
+    session_id: &str,
+    password: Option<String>,
+) -> Result<crate::ftp::FtpConn, String> {
+    let stored = stored_session(state, session_id).await?;
     if stored.kind != crate::state::SessionKind::Ftp {
         return Err("Not an FTP session".into());
     }
@@ -42,7 +62,7 @@ pub async fn ftp_connect(
                 require_trusted_refs(&stored, None, &["password".to_string()])?;
                 let reason = crate::pwmanager::Reason::Connect(stored.name.clone());
                 let entry = desktop_ref(&stored)?;
-                crate::pwmanager::with_prompt(&app, reason, crate::pwmanager::resolve_to_string(&state, entry)).await?
+                crate::pwmanager::with_prompt(app, reason, crate::pwmanager::resolve_to_string(state, entry)).await?
             }
             AuthMethod::Password { password: own, .. } => own.clone().unwrap_or_default(),
             _ => String::new(),
@@ -76,14 +96,13 @@ pub async fn ftp_connect(
         other => other.to_string(),
     })?;
     tracing::info!("FTP session {} connected", stored.name);
-    let home = conn.home.clone();
-    state.ftp_manager.insert(id, conn);
-    Ok(FtpOpened { home })
+    Ok(conn)
 }
 
-/// Close an FTP session's connections, and stop its transfers.
+/// Cancel FTP login or close an open session and stop its transfers.
 #[tauri::command]
 pub async fn ftp_disconnect(state: State<'_, AppState>, connection_id: String) -> Result<(), String> {
+    state.ftp_connects.cancel(&connection_id);
     crate::ipc::sftp_commands::cancel_transfers_on(&state, &connection_id);
     if let Some(conn) = state.ftp_manager.remove(&connection_id) {
         conn.close().await;
@@ -182,4 +201,69 @@ async fn edit_session_options(
         .update_secret(&loc.vault_id, &loc.secret_id, SecretBox::new(Box::new(json)))
         .await
         .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod cancellation_tests {
+    use crate::ftp::{FtpConn, Params, Security};
+    use crate::ipc::connect_attempt::PendingConnections;
+    use std::time::Duration;
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::TcpListener;
+    use tokio::time::timeout;
+    use uuid::Uuid;
+
+    #[test]
+    fn closing_before_connect_prevents_start_and_a_new_attempt_can_retry() {
+        let pending = PendingConnections::default();
+        let old = Uuid::new_v4();
+        pending.reserve("ftp", old);
+        assert!(pending.cancel("ftp"));
+        assert!(pending.start("ftp", Some(old)).is_err());
+
+        let retry = Uuid::new_v4();
+        pending.reserve("ftp", retry);
+        assert!(pending.start("ftp", Some(old)).is_err());
+        let attempt = pending.start("ftp", Some(retry)).unwrap();
+        assert!(pending.cancel("ftp"));
+        assert!(attempt.complete(|| panic!("cancelled attempt registered")).is_err());
+    }
+
+    #[tokio::test]
+    async fn closing_ftp_and_ftps_tabs_drops_stalled_control_sockets() {
+        for security in [Security::None, Security::Explicit, Security::Implicit] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let params = Params {
+                host: "127.0.0.1".into(),
+                port: listener.local_addr().unwrap().port(),
+                username: "test".into(),
+                password: String::new(),
+                security,
+                trusted: Vec::new(),
+                wireguard: None,
+                tunnel: None,
+            };
+            let pending = PendingConnections::default();
+            let attempt = pending.start("ftp", None).unwrap();
+            let opening = attempt.run(async { FtpConn::open(params).await.map_err(|e| e.to_string()) });
+            let server = async {
+                let (socket, _) = listener.accept().await.unwrap();
+                let mut socket = BufReader::new(socket);
+                if security == Security::Implicit {
+                    assert_eq!(socket.read_u8().await.unwrap(), 22); // TLS handshake record
+                } else {
+                    socket.write_all(b"220 Ready\r\n").await.unwrap();
+                    let mut line = String::new();
+                    socket.read_line(&mut line).await.unwrap();
+                    assert_eq!(line, if security == Security::Explicit { "AUTH TLS\r\n" } else { "USER test\r\n" });
+                }
+                // Withhold the reply. Cancellation should close the socket
+                // without waiting for the server or the FTP reply timeout.
+                assert!(pending.cancel("ftp"));
+                socket.read_to_end(&mut Vec::new()).await.unwrap();
+            };
+            let (result, ()) = timeout(Duration::from_secs(5), async { tokio::join!(opening, server) }).await.unwrap();
+            assert!(matches!(result, Err(error) if error == "Connection cancelled"));
+        }
+    }
 }

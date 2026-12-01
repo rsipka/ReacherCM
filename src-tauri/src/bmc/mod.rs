@@ -88,11 +88,32 @@ fn first(v: &Value, key: &str) -> Option<String> {
     v[key].as_array().and_then(|a| a.first()).and_then(|m| m["@odata.id"].as_str()).filter(|p| client::valid_path(p)).map(str::to_owned)
 }
 
+/// A Redfish session may already exist when its discovery is cancelled.
+struct OpeningBmc {
+    client: Option<Redfish>,
+    tunnel: Option<crate::wireguard::manager::Hold>,
+}
+
+impl Drop for OpeningBmc {
+    fn drop(&mut self) {
+        if let Some(client) = self.client.take() {
+            let tunnel = self.tunnel.take();
+            tokio::spawn(async move {
+                client.logout().await;
+                drop(tunnel);
+            });
+        }
+    }
+}
+
 impl BmcConn {
     /// Log in and find the server, its BMC and its chassis.
     pub async fn open(mut params: Params) -> Result<Self, BmcError> {
-        let tunnel = params.tunnel.take();
-        let client = Redfish::new(&params)?;
+        let mut opening = OpeningBmc {
+            client: Some(Redfish::new(&params)?),
+            tunnel: params.tunnel.take(),
+        };
+        let client = opening.client.as_ref().expect("BMC login client");
         let root = client.login().await?;
         let systems = link(&root, "Systems").unwrap_or_else(|| "/redfish/v1/Systems".into());
         let system = client
@@ -117,14 +138,14 @@ impl BmcConn {
             },
         };
         Ok(Self {
-            client,
+            client: opening.client.take().expect("BMC login client"),
             vendor: vendor(&root),
             root,
             system,
             manager,
             chassis,
             known: Default::default(),
-            _tunnel: tunnel,
+            _tunnel: opening.tunnel.take(),
         })
     }
 

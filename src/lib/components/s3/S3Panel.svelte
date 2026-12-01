@@ -42,6 +42,11 @@
 		const params = tab.s3ConnectParams;
 		const owner = tab;
 		if (!params || !getTabs().includes(owner)) return;
+		const id = crypto.randomUUID();
+		const previousAttempt = owner.pendingConnectionId;
+		owner.pendingConnectionId = id;
+		const isCurrent = () => owner.pendingConnectionId === id && getTabs().includes(owner);
+		if (previousAttempt) void s3Disconnect(previousAttempt).catch(() => {});
 		stage = { kind: 'connecting' };
 		setTabLink(tab.id, 'reconnecting');
 		const old = tab.s3ConnectionId;
@@ -50,11 +55,10 @@
 			dropQueue(old);
 			await s3Disconnect(old).catch(() => {});
 		}
-		if (!getTabs().includes(owner)) return;
-		const id = crypto.randomUUID();
+		if (!isCurrent()) return;
 		try {
-			await s3Connect(id, params.sessionId, typed);
-			if (!getTabs().includes(owner)) {
+			await s3Connect(id, params.sessionId, typed, isCurrent);
+			if (!isCurrent()) {
 				await s3Disconnect(id).catch(() => {});
 				return;
 			}
@@ -63,7 +67,7 @@
 			secret = '';
 			stage = { kind: 'up' };
 		} catch (err) {
-			if (!getTabs().includes(owner)) return;
+			if (!isCurrent()) return;
 			setTabLink(tab.id, 'down');
 			const msg = String(err);
 			if (msg === S3_SECRET_NEEDED || msg.startsWith(S3_LOGIN_REFUSED)) {
@@ -75,6 +79,8 @@
 			} else {
 				stage = { kind: 'error', message: msg };
 			}
+		} finally {
+			if (owner.pendingConnectionId === id) owner.pendingConnectionId = undefined;
 		}
 	}
 

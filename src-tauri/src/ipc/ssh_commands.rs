@@ -364,6 +364,12 @@ pub(crate) fn wireguard_route<'a>(s: &'a crate::state::SessionConfig, host: &str
     s.alt_address(host, port).and_then(|a| a.via_wireguard.as_deref())
 }
 
+/// Reserve an attempt before either connect or disconnect can reach the backend.
+#[tauri::command]
+pub async fn ssh_prepare_connect(state: tauri::State<'_, AppState>, id: String) -> Result<(), String> {
+    state.ssh_manager.lock().await.reserve_connect(&id)
+}
+
 #[tauri::command]
 #[expect(clippy::too_many_arguments, reason = "a Tauri command takes each argument from the frontend's invoke by name")]
 pub async fn ssh_connect(
@@ -395,11 +401,12 @@ pub async fn ssh_connect(
     x11_desktop: Option<crate::ssh::x11_desktop::X11Desktop>,
     terminal: Option<crate::ssh::terminal::TerminalOptions>,
     wireguard: Option<String>,
+    prepared: Option<bool>,
 ) -> Result<String, String> {
-    // Boxed: Tauri builds a command's future on the main thread and passes it
-    // by value before spawning it, and the main thread's stack is small
-    // (1 MB on Windows). Only a pointer is left there this way.
-    Box::pin(async move {
+    let cancel = state.ssh_manager.lock().await.begin_connect(&id, prepared.unwrap_or(false))?;
+    let mut connlog = None;
+    // Keep the handshake future on the heap for Tauri's small main-thread stack.
+    let attempt = Box::pin(async {
         // Only the approvals of the person connecting count: a session synced
         // from a vault others can write to cannot approve its own commands.
         let mut ssh_options = ssh_options.map(|o| o.effective());
@@ -555,10 +562,10 @@ pub async fn ssh_connect(
         if jump_chain.as_ref().is_none_or(|c| c.is_empty()) {
             target_opts.wireguard = wireguard.clone();
         }
-        let connlog = target_opts.log.as_ref().map(|(level, verbose)| crate::ssh::connlog::ConnLog::new(level.as_deref(), verbose));
+        connlog = target_opts.log.as_ref().map(|(level, verbose)| crate::ssh::connlog::ConnLog::new(level.as_deref(), verbose));
         target_opts.connlog = connlog.clone();
         let span = connlog.as_ref().map_or_else(tracing::Span::none, |l| l.span());
-        let connected: Result<_, String> = tracing::Instrument::instrument(async {
+        tracing::Instrument::instrument(async {
         let conn = if let Some(chain) = jump_chain {
             if chain.is_empty() {
                 // No jump hosts, connect directly
@@ -628,36 +635,42 @@ pub async fn ssh_connect(
                 .map_err(|e| e.to_string())?
         };
         Ok(conn)
-        }, span).await;
-        let conn = match connected {
-            Ok(c) => c,
-            Err(e) => {
-                let Some(cl) = connlog else { return Err(e) };
-                crate::ssh::connlog::close(&cl);
-                let lines = cl.take();
-                return Err(if lines.is_empty() { e } else { format!("{e}\n\n{}", lines.join("\n")) });
-            }
-        };
+        }, span).await
+    });
+    let connected = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err("SSH connection cancelled".into()),
+        result = attempt => result,
+    };
 
-        // Register the finished connection under a brief lock, released immediately
-        // (before plugin hooks, which may themselves need the lock).
-        let info = state.ssh_manager.lock().await.register(conn);
+    // Finish under the same lock used to cancel so a cancellation racing
+    // the handshake either prevents registration or disconnects it.
+    let connected = state.ssh_manager.lock().await.finish_connect(&id, connected);
+    let info = match connected {
+        Ok(info) => info,
+        Err(e) => {
+            let Some(cl) = connlog else { return Err(e) };
+            crate::ssh::connlog::close(&cl);
+            let lines = cl.take();
+            return Err(if lines.is_empty() || cancel.is_cancelled() {
+                e
+            } else {
+                format!("{e}\n\n{}", lines.join("\n"))
+            });
+        }
+    };
+    let connection_id = info.id;
 
-        let connection_id = info.id.clone();
+    // Fire-and-forget: a slow or hung plugin hook must not block the IPC
+    // return. dispatch_hook applies a per-hook timeout internally.
+    let hook = hooks::session_connected(&connection_id, &host, &username);
+    let plugin_mgr = state.plugin_manager.clone();
+    tokio::spawn(async move {
+        let mut mgr = plugin_mgr.lock().await;
+        mgr.dispatch_hook(&hook, Some(&app)).await;
+    });
 
-        // Fire-and-forget: a slow or hung plugin hook must not block the IPC
-        // return. dispatch_hook applies a per-hook timeout internally.
-        let hook = hooks::session_connected(&connection_id, &host, &username);
-        let plugin_mgr = state.plugin_manager.clone();
-        let app_for_hook = app.clone();
-        tokio::spawn(async move {
-            let mut mgr = plugin_mgr.lock().await;
-            mgr.dispatch_hook(&hook, Some(&app_for_hook)).await;
-        });
-
-        Ok(connection_id)
-    })
-    .await
+    Ok(connection_id)
 }
 
 /// One address to check, as `ssh_probe_addresses` takes it.
@@ -798,6 +811,9 @@ pub async fn ssh_disconnect(
     connection_id: String,
 ) -> Result<(), String> {
     let mut manager = state.ssh_manager.lock().await;
+    if manager.cancel_connect(&connection_id) {
+        return Ok(());
+    }
     manager.disconnect(&connection_id).map_err(|e| e.to_string())?;
     drop(manager);
     // Transfers on this connection end with it, rather than being left

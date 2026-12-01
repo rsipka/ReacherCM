@@ -78,6 +78,8 @@ const SESSIONS = [
 	{ id: 's-ssh', name: 'Web server', host: '10.0.0.10', port: 22, username: 'root', folder_id: null, tags: [], auth_method: { type: 'Agent' } }
 ];
 let certTrusted = false;
+let holdNextConnect = false;
+let rejectLateConnect;
 
 const browser = await chromium.launch({ args: ['--disable-webgl', '--disable-3d-apis'] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 780 }, deviceScaleFactor: process.env.SHOT_DIR ? 2 : 1 });
@@ -108,6 +110,10 @@ await page.exposeBinding('__bridge', async (_src, { cmd, args }) => {
 		case 'session_create':
 			return { id: 's-new', name: args.name, host: args.host, port: args.port, username: args.username, kind: args.kind, folder_id: null, tags: [], auth_method: args.authMethod, mqtt: args.mqtt };
 		case 'mqtt_connect':
+			if (holdNextConnect) {
+				holdNextConnect = false;
+				return new Promise((_resolve, reject) => { rejectLateConnect = reject; });
+			}
 			if (!certTrusted) throw `MQTT_UNTRUSTED_CERT:${FP}`;
 			return { clientId: 'reachercm-1a2b3c4d', filters: ['home/#', '$SYS/#'] };
 		case 'mqtt_session_cert_trust':
@@ -326,6 +332,22 @@ try {
 	const last = calls.filter((c) => c.cmd === 'mqtt_connect').at(-1)?.args.id;
 	await page.locator('.tab.active .tab-close, .tab.active [aria-label*="Close"]').first().click().catch(() => {});
 	check('closing the tab disconnects', await until(() => calls.some((c) => c.cmd === 'mqtt_disconnect' && c.args.connectionId === last)));
+	holdNextConnect = true;
+	const broker = page.locator('.session-card', { hasText: 'Home broker' }).first();
+	await broker.hover();
+	await broker.locator('.connect-btn').click();
+	check('the new broker connection is still pending', await until(() => !!rejectLateConnect));
+	const pending = calls.findLast((c) => c.cmd === 'mqtt_connect').args;
+	check('the pending broker has a reservation', calls.some((c) =>
+		c.cmd === 'prepare_connection' && c.args.kind === 'mqtt' && c.args.id === pending.id && c.args.reservation === pending.reservation));
+	await page.getByRole('button', { name: 'Close tab Home broker', exact: true }).click();
+	check('closing during login cancels the pending broker', await until(() =>
+		calls.some((c) => c.cmd === 'mqtt_disconnect' && c.args.connectionId === pending.id)));
+	rejectLateConnect?.('MQTT_UNTRUSTED_CERT:' + FP);
+	await broker.hover();
+	await broker.locator('.connect-btn').click();
+	check('a fresh broker connection opens after cancellation', await until(async () => (await page.locator('.mqtt .bar').count()) === 1));
+
 } finally {
 	await browser.close();
 	vite.kill();

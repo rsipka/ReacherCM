@@ -1,7 +1,7 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { MouseAction, RdpStatus } from '#lib/ipc/rdp.js';
 import type { SecretRef } from '#lib/ipc/pwmanager.js';
-import { ensureSessionWireguard } from '#lib/state/wireguard.svelte.js';
+import { prepareDesktopConnect } from './desktop-connect.js';
 import type { ProxmoxConsole } from '#lib/ipc/proxmox.js';
 
 /**
@@ -59,7 +59,7 @@ export interface VvFile {
 
 export type SpiceStatus = RdpStatus;
 
-export async function spiceConnect(params: SpiceConnectParams, onFrame: (frame: ArrayBuffer) => void): Promise<void> {
+export async function spiceConnect(params: SpiceConnectParams, onFrame: (frame: ArrayBuffer) => void, isClosed: () => boolean): Promise<void> {
 	const onFrameChannel = new Channel<ArrayBuffer | Uint8Array | number[]>();
 	onFrameChannel.onmessage = (data) => {
 		if (data instanceof ArrayBuffer) {
@@ -72,8 +72,8 @@ export async function spiceConnect(params: SpiceConnectParams, onFrame: (frame: 
 		onFrame(copy);
 	};
 	const { sessionId, ...rest } = params;
-	await ensureSessionWireguard(sessionId, params.host, params.port);
-	await invoke('spice_connect', { params: rest, sessionId: sessionId ?? null, onFrame: onFrameChannel });
+	const reservation = await prepareDesktopConnect('spice', params, isClosed);
+	await invoke('spice_connect', { params: rest, sessionId: sessionId ?? null, reservation, onFrame: onFrameChannel });
 }
 
 export async function spiceDisconnect(id: string): Promise<void> {
