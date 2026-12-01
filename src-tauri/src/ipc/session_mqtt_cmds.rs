@@ -37,72 +37,79 @@ pub async fn mqtt_connect(
     id: String,
     session_id: String,
     password: Option<String>,
+    reservation: Option<uuid::Uuid>,
 ) -> Result<MqttOpened, String> {
-    let stored = stored_session(&state, &session_id).await?;
-    if stored.kind != crate::state::SessionKind::Mqtt {
-        return Err("Not an MQTT session".into());
-    }
-    let opts = stored.mqtt.clone().unwrap_or_default();
-    let typed = password.as_ref().is_some_and(|p| !p.is_empty());
-    let password = match password.filter(|p| !p.is_empty()) {
-        Some(p) => p,
-        None => match &stored.auth_method {
-            AuthMethod::Password { password_ref: Some(_), .. } => {
-                require_trusted_refs(&stored, None, &["password".to_string()])?;
-                let reason = crate::pwmanager::Reason::Connect(stored.name.clone());
-                let entry = desktop_ref(&stored)?;
-                crate::pwmanager::with_prompt(&app, reason, crate::pwmanager::resolve_to_string(&state, entry)).await?
-            }
-            AuthMethod::Password { password: own, .. } => own.clone().unwrap_or_default(),
-            _ => String::new(),
-        },
-    };
-    let username = stored.username.trim().to_string();
-    let client_id = opts.client_id.clone().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).unwrap_or_else(crate::mqtt::random_client_id);
-    let filters = opts.filters();
-    let client_auth = match (opts.client_cert.as_deref().map(str::trim), opts.client_key.as_deref().map(str::trim)) {
-        (Some(c), Some(k)) if !c.is_empty() && !k.is_empty() => Some((c.to_string(), k.to_string())),
-        _ => None,
-    };
-    let mut params = crate::mqtt::Params {
-        host: stored.host.clone(),
-        port: stored.port,
-        transport: crate::mqtt::Transport::parse(opts.transport.as_deref()),
-        ws_path: opts.ws_path.clone().filter(|p| !p.trim().is_empty()).unwrap_or_else(|| "/mqtt".into()),
-        client_id: client_id.clone(),
-        keep_alive: opts.keep_alive.filter(|k| *k > 0).unwrap_or(60),
-        username: Some(username.clone()).filter(|u| !u.is_empty()),
-        password: Some(password.clone()).filter(|p| !p.is_empty()),
-        client_auth,
-        trusted: opts.certs.clone(),
-        wireguard: None,
-        filters: filters.clone(),
-    };
-    // Through the session's WireGuard tunnel when the window turned it on.
-    if let Some(wg) = stored.wireguard_id.clone().filter(|w| !w.is_empty()) {
-        if crate::wireguard::manager::is_up(&wg).await {
-            params.wireguard = Some(wg);
+    let key = crate::ipc::connect_attempt::ConnectKind::Mqtt.key(&id);
+    let attempt = state.pending_connects.start(&key, reservation)?;
+    let (conn, opened) = attempt.run(async {
+        let stored = stored_session(&state, &session_id).await?;
+        if stored.kind != crate::state::SessionKind::Mqtt {
+            return Err("Not an MQTT session".into());
         }
-    }
-    let event = format!("mqtt-event-{id}");
-    let emitter = app.clone();
-    let emit: std::sync::Arc<dyn Fn(crate::mqtt::Event) + Send + Sync> = std::sync::Arc::new(move |e| {
-        let _ = emitter.emit(&event, e);
-    });
-    let conn = crate::mqtt::connect(params, emit).await.map_err(|e| match e {
-        crate::mqtt::MqttError::UntrustedCert(fp) => format!("{UNTRUSTED_CERT}{fp}"),
-        crate::mqtt::MqttError::LoginRefused(_) if !typed && password.is_empty() => PASSWORD_NEEDED.into(),
-        crate::mqtt::MqttError::LoginRefused(m) => format!("{LOGIN_REFUSED}{m}"),
-        other => other.to_string(),
-    })?;
-    tracing::info!("MQTT session {} connected", stored.name);
-    state.mqtt_manager.insert(id, conn);
-    Ok(MqttOpened { client_id, filters })
+        let opts = stored.mqtt.clone().unwrap_or_default();
+        let typed = password.as_ref().is_some_and(|p| !p.is_empty());
+        let password = match password.filter(|p| !p.is_empty()) {
+            Some(p) => p,
+            None => match &stored.auth_method {
+                AuthMethod::Password { password_ref: Some(_), .. } => {
+                    require_trusted_refs(&stored, None, &["password".to_string()])?;
+                    let reason = crate::pwmanager::Reason::Connect(stored.name.clone());
+                    let entry = desktop_ref(&stored)?;
+                    crate::pwmanager::with_prompt(&app, reason, crate::pwmanager::resolve_to_string(&state, entry)).await?
+                }
+                AuthMethod::Password { password: own, .. } => own.clone().unwrap_or_default(),
+                _ => String::new(),
+            },
+        };
+        let username = stored.username.trim().to_string();
+        let client_id = opts.client_id.clone().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).unwrap_or_else(crate::mqtt::random_client_id);
+        let filters = opts.filters();
+        let client_auth = match (opts.client_cert.as_deref().map(str::trim), opts.client_key.as_deref().map(str::trim)) {
+            (Some(c), Some(k)) if !c.is_empty() && !k.is_empty() => Some((c.to_string(), k.to_string())),
+            _ => None,
+        };
+        let mut params = crate::mqtt::Params {
+            host: stored.host.clone(),
+            port: stored.port,
+            transport: crate::mqtt::Transport::parse(opts.transport.as_deref()),
+            ws_path: opts.ws_path.clone().filter(|p| !p.trim().is_empty()).unwrap_or_else(|| "/mqtt".into()),
+            client_id: client_id.clone(),
+            keep_alive: opts.keep_alive.filter(|k| *k > 0).unwrap_or(60),
+            username: Some(username.clone()).filter(|u| !u.is_empty()),
+            password: Some(password.clone()).filter(|p| !p.is_empty()),
+            client_auth,
+            trusted: opts.certs.clone(),
+            wireguard: None,
+            filters: filters.clone(),
+        };
+        // Through the session's WireGuard tunnel when the window turned it on.
+        if let Some(wg) = stored.wireguard_id.clone().filter(|w| !w.is_empty()) {
+            if crate::wireguard::manager::is_up(&wg).await {
+                params.wireguard = Some(wg);
+            }
+        }
+        let event = format!("mqtt-event-{id}");
+        let emitter = app.clone();
+        let emit: std::sync::Arc<dyn Fn(crate::mqtt::Event) + Send + Sync> = std::sync::Arc::new(move |e| {
+            let _ = emitter.emit(&event, e);
+        });
+        let conn = crate::mqtt::connect(params, emit).await.map_err(|e| match e {
+            crate::mqtt::MqttError::UntrustedCert(fp) => format!("{UNTRUSTED_CERT}{fp}"),
+            crate::mqtt::MqttError::LoginRefused(_) if !typed && password.is_empty() => PASSWORD_NEEDED.into(),
+            crate::mqtt::MqttError::LoginRefused(m) => format!("{LOGIN_REFUSED}{m}"),
+            other => other.to_string(),
+        })?;
+        tracing::info!("MQTT session {} connected", stored.name);
+        Ok((conn, MqttOpened { client_id, filters }))
+    }).await?;
+    attempt.complete(|| state.mqtt_manager.insert(id, conn))?;
+    Ok(opened)
 }
 
 /// Close an MQTT session.
 #[tauri::command]
 pub async fn mqtt_disconnect(state: State<'_, AppState>, connection_id: String) -> Result<(), String> {
+    state.pending_connects.cancel(&crate::ipc::connect_attempt::ConnectKind::Mqtt.key(&connection_id));
     if let Some(conn) = state.mqtt_manager.remove(&connection_id) {
         conn.close().await;
     }

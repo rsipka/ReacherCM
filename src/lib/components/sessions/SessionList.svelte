@@ -1251,7 +1251,7 @@
 	 * Open a saved RDP session with its selected desktop client. The embedded
 	 * panel connects once it knows its size.
 	 */
-	async function openRdp(session: SessionConfig, password: string, remember: boolean, passwordRef?: SecretRef | null): Promise<void> {
+	async function openRdp(session: SessionConfig, password: string, remember: boolean, passwordRef?: SecretRef | null, signal?: AbortSignal): Promise<void> {
 		if (session.rdp_use_freerdp && !isMobile()) {
 			await freerdpLaunch(
 				{
@@ -1268,8 +1268,10 @@
 					program: getSettings().freerdpPath || null,
 				},
 				session.id,
-				(error) => addToast(error, 'error')
+				(error) => { if (!signal?.aborted) addToast(error, 'error'); },
+				signal
 			);
+			signal?.throwIfAborted();
 			addToast(t('freerdp.started', { name: session.name }), 'success');
 		} else {
 			const tab = createTab('rdp', `${session.username}@${session.host}`, undefined, session.name, session.detected_os ?? 'windows');
@@ -2063,13 +2065,18 @@
 				connecting = false;
 				return;
 			}
+			const attempt = new AbortController();
+			connectionAttempt = attempt;
 			try {
-				await openRdp(session, connectPassword, rememberPassword, rdpRef);
-				connectSession = undefined;
+				await openRdp(session, connectPassword, rememberPassword, rdpRef, attempt.signal);
+				if (connectionAttempt === attempt) connectSession = undefined;
 			} catch (err) {
-				connectError = String(err);
+				if (connectionAttempt === attempt) connectError = String(err);
 			} finally {
-				connecting = false;
+				if (connectionAttempt === attempt) {
+					connectionAttempt = undefined;
+					connecting = false;
+				}
 			}
 			return;
 		}

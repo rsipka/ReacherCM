@@ -497,6 +497,8 @@ pub fn run() {
             zmodem_cancel,
             ssh_zmodem_exec,
             ipc::connect_attempt::desktop_prepare_connect,
+            ipc::connect_attempt::prepare_connection,
+            ipc::connect_attempt::cancel_connection,
             rdp_connect,
             rdp_disconnect,
             rdp_mouse,
@@ -827,6 +829,7 @@ pub fn run() {
             // FreeRDP, started as its own program
             freerdp_find,
             freerdp_launch,
+            freerdp_finish_launch,
             // WinBox 4, started as its own program
             winbox_find,
             winbox_launch,
@@ -1170,6 +1173,8 @@ pub fn run() {
             zmodem_cancel,
             ssh_zmodem_exec,
             ipc::connect_attempt::desktop_prepare_connect,
+            ipc::connect_attempt::prepare_connection,
+            ipc::connect_attempt::cancel_connection,
             rdp_connect,
             rdp_disconnect,
             rdp_mouse,

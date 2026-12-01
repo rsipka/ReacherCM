@@ -93,24 +93,29 @@ pub async fn tunnel_start(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     tunnel_id: String,
+    reservation: Option<uuid::Uuid>,
 ) -> Result<(), String> {
-    let (config, starting) = state
-        .tunnel_manager
-        .lock()
-        .await
-        .reserve_start(&tunnel_id)
-        .map_err(|e| e.to_string())?;
-    let ssh = ssh_commands::open_saved_headless(&app, &state, &config.session_id, None).await?;
-    let listener = TunnelManager::bind(config.local_port)
-        .await
-        .map_err(|e| e.to_string())?;
-    state
-        .tunnel_manager
-        .lock()
-        .await
-        .start(&tunnel_id, listener, ssh)
-        .map_err(|e| e.to_string())?;
-    drop(starting);
+    let key = crate::ipc::connect_attempt::ConnectKind::Tunnel.key(&tunnel_id);
+    let attempt = state.pending_connects.start(&key, reservation)?;
+    let (config, starting, listener, ssh) = attempt.run(async {
+        let (config, starting) = state
+            .tunnel_manager
+            .lock()
+            .await
+            .reserve_start(&tunnel_id)
+            .map_err(|e| e.to_string())?;
+        let ssh = ssh_commands::open_saved_headless(&app, &state, &config.session_id, None).await?;
+        let listener = TunnelManager::bind(config.local_port)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok((config, starting, listener, ssh))
+    }).await?;
+    {
+        let mut manager = state.tunnel_manager.lock().await;
+        attempt.complete(|| manager.start(&tunnel_id, listener, ssh))?
+            .map_err(|e| e.to_string())?;
+        drop(starting);
+    }
     dispatch(
         &app,
         &state,
@@ -143,13 +148,15 @@ async fn stop(
     id: &str,
     remove: bool,
 ) -> Result<(), String> {
-    let was_running = state
-        .tunnel_manager
-        .lock()
-        .await
-        .stop(id, remove)
-        .await
-        .map_err(|err| err.to_string())?;
+    if !remove {
+        state.pending_connects.cancel(&crate::ipc::connect_attempt::ConnectKind::Tunnel.key(id));
+    }
+    let stopped = state.tunnel_manager.lock().await.stop(id, remove).await;
+    let was_running = match stopped {
+        // The cancelled start owns the guard until its handshake is dropped.
+        Err(crate::tunnel::manager::TunnelError::Starting) if !remove => false,
+        result => result.map_err(|err| err.to_string())?,
+    };
     if was_running {
         dispatch(app, state, hooks::tunnel_stopped(id));
     }

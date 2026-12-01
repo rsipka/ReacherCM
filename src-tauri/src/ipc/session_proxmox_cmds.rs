@@ -78,30 +78,35 @@ pub async fn proxmox_connect(
     session_id: String,
     password: Option<String>,
     otp: Option<String>,
+    reservation: Option<uuid::Uuid>,
 ) -> Result<Opened, String> {
-    let stored = stored_proxmox(&state, &session_id).await?;
-    let opts = stored.proxmox.clone().unwrap_or_default();
-    let client = client_for(&stored).map_err(err)?;
-    let (auth, user) = match opts.token() {
-        Some((token_id, secret)) => {
-            if !crate::proxmox::valid_token_id(token_id) {
-                return Err("The API token id looks like user@realm!name".into());
+    let key = crate::ipc::connect_attempt::ConnectKind::Proxmox.key(&id);
+    let attempt = state.pending_connects.start(&key, reservation)?;
+    let (conn, opened) = attempt.run(async {
+        let stored = stored_proxmox(&state, &session_id).await?;
+        let opts = stored.proxmox.clone().unwrap_or_default();
+        let client = client_for(&stored).map_err(err)?;
+        let (auth, user) = match opts.token() {
+            Some((token_id, secret)) => {
+                if !crate::proxmox::valid_token_id(token_id) {
+                    return Err("The API token id looks like user@realm!name".into());
+                }
+                (Auth::Token { header: client.product.token_header(token_id, secret) }, token_id.to_string())
             }
-            (Auth::Token { header: client.product.token_header(token_id, secret) }, token_id.to_string())
-        }
-        None => {
-            let password = password_for(&state, &app, &stored, password).await?;
-            let user = full_user(&stored.username, opts.realm());
-            let ticket = client.ticket_login(&UserLogin { user: user.clone(), password, otp }).await.map_err(err)?;
-            let user = ticket.user.clone();
-            (Auth::Ticket(ticket), user)
-        }
-    };
-    let conn = ProxmoxConn::open(client, session_id, auth, user).await.map_err(err)?;
-    tracing::info!("Proxmox session {} connected ({:?} {})", stored.name, conn.client.product, conn.version.as_deref().unwrap_or("?"));
-    let opened = conn.opened().await;
-    state.proxmox_manager.remove(&id);
-    state.proxmox_manager.insert(id, conn);
+            None => {
+                let password = password_for(&state, &app, &stored, password).await?;
+                let user = full_user(&stored.username, opts.realm());
+                let ticket = client.ticket_login(&UserLogin { user: user.clone(), password, otp }).await.map_err(err)?;
+                let user = ticket.user.clone();
+                (Auth::Ticket(ticket), user)
+            }
+        };
+        let conn = ProxmoxConn::open(client, session_id, auth, user).await.map_err(err)?;
+        tracing::info!("Proxmox session {} connected ({:?} {})", stored.name, conn.client.product, conn.version.as_deref().unwrap_or("?"));
+        let conn_info = conn.opened().await;
+        Ok((conn, conn_info))
+    }).await?;
+    attempt.complete(|| state.proxmox_manager.insert(id, conn))?;
     Ok(opened)
 }
 
@@ -138,6 +143,7 @@ pub async fn proxmox_console_login(
 
 #[tauri::command]
 pub async fn proxmox_disconnect(state: State<'_, AppState>, connection_id: String) -> Result<(), String> {
+    state.pending_connects.cancel(&crate::ipc::connect_attempt::ConnectKind::Proxmox.key(&connection_id));
     state.proxmox_manager.remove(&connection_id);
     Ok(())
 }

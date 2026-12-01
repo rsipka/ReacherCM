@@ -197,9 +197,14 @@ impl Redfish {
                 .get("Location")
                 .and_then(|v| v.to_str().ok())
                 .map(|l| self.local_path(l));
-            let body: Value = res.json().await.unwrap_or(Value::Null);
-            let location = location.or_else(|| body["@odata.id"].as_str().map(str::to_owned)).filter(|l| valid_path(l));
             if let Some(token) = token {
+                let location = match location.filter(|path| valid_path(path)) {
+                    Some(path) => Some(path),
+                    None => {
+                        let body: Value = res.json().await.unwrap_or(Value::Null);
+                        body["@odata.id"].as_str().filter(|path| valid_path(path)).map(str::to_owned)
+                    }
+                };
                 *self.auth.lock().await = Auth::Token { token, location };
                 return Ok(root);
             }

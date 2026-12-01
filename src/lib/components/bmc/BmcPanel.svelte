@@ -99,6 +99,11 @@
 		const p = params;
 		const owner = tab;
 		if (!p || !getTabs().includes(owner)) return;
+		const id = crypto.randomUUID();
+		const previousAttempt = owner.pendingConnectionId;
+		owner.pendingConnectionId = id;
+		const isCurrent = () => owner.pendingConnectionId === id && getTabs().includes(owner);
+		if (previousAttempt) void bmcDisconnect(previousAttempt).catch(() => {});
 		stage = { kind: 'connecting' };
 		setTabLink(tab.id, 'reconnecting');
 		const old = tab.bmcConnectionId;
@@ -106,11 +111,10 @@
 			setBmcConnection(tab.id, undefined);
 			await bmcDisconnect(old).catch(() => {});
 		}
-		if (!getTabs().includes(owner)) return;
-		const id = crypto.randomUUID();
+		if (!isCurrent()) return;
 		try {
-			const connection = await bmcConnect(id, p.sessionId, typed);
-			if (!getTabs().includes(owner)) {
+			const connection = await bmcConnect(id, p.sessionId, typed, isCurrent);
+			if (!isCurrent()) {
 				await bmcDisconnect(id).catch(() => {});
 				return;
 			}
@@ -123,7 +127,7 @@
 			overview = sensors = hardware = null;
 			await load(page, true);
 		} catch (err) {
-			if (!getTabs().includes(owner)) return;
+			if (!isCurrent()) return;
 			setTabLink(tab.id, 'down');
 			const msg = String(err);
 			if (msg === BMC_PASSWORD_NEEDED) {
@@ -140,6 +144,8 @@
 			} else {
 				stage = { kind: 'error', message: msg };
 			}
+		} finally {
+			if (owner.pendingConnectionId === id) owner.pendingConnectionId = undefined;
 		}
 	}
 

@@ -1,3 +1,4 @@
+import { reserveConnection } from './connect-attempt.js';
 import { invoke } from '@tauri-apps/api/core';
 
 /** Proxmox sessions: a Proxmox VE node or cluster over its API. See
@@ -156,8 +157,9 @@ export interface ProxmoxConsole {
 	serial?: string | null;
 }
 
-export function proxmoxConnect(id: string, sessionId: string, password?: string, otp?: string): Promise<ProxmoxOpened> {
-	return invoke('proxmox_connect', { id, sessionId, password: password || null, otp: otp || null });
+export async function proxmoxConnect(id: string, sessionId: string, password: string | undefined, otp: string | undefined, isCurrent: () => boolean): Promise<ProxmoxOpened> {
+	const reservation = await reserveConnection('proxmox', id, isCurrent);
+	return invoke('proxmox_connect', { id, sessionId, reservation, password: password || null, otp: otp || null });
 }
 
 export function proxmoxDisconnect(connectionId: string): Promise<void> {

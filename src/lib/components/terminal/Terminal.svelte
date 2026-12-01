@@ -176,6 +176,7 @@
 	let autoSince = 0;
 	let autoTimer: ReturnType<typeof setTimeout> | undefined;
 	let sshReconnectAttempt: AbortController | undefined;
+	let terminalConnectAttempt: AbortController | undefined;
 
 	function startAutoReconnect(): void {
 		if (!inTmux || autoReconnecting) return;
@@ -1257,25 +1258,30 @@
 		disconnected = false;
 		cleanEnd = false;
 		const newId = crypto.randomUUID();
+		const attempt = new AbortController();
+		terminalConnectAttempt = attempt;
 		const { host, port } = telnetConnectParams;
 		try {
 			unlistenData?.();
 			unlistenExit?.();
 			currentConnectionId = newId;
 			await setupEventListeners(term);
+			if (attempt.signal.aborted) return;
 			term.write(`\x1b[90m[${t('telnet.connecting', { host: `${host}:${port}` })}]\x1b[0m\r\n`);
-			await telnetConnect(newId, telnetConnectParams, term.cols, term.rows);
+			await telnetConnect(newId, telnetConnectParams, term.cols, term.rows, attempt.signal);
 			// The tab was closed while connecting: nothing would ever close this.
-			if (!terminal) {
+			if (attempt.signal.aborted) {
 				void telnetDisconnect(newId).catch(() => {});
 				return;
 			}
 			onReconnected?.(newId);
 		} catch (err) {
+			if (attempt.signal.aborted) return;
 			const reason = untrustedRefsFromError(err) ? t('pwmanager.untrusted_reopen') : String(err);
 			term.write(`\r\n\x1b[31m[${t('telnet.connect_failed')}: ${reason}]\x1b[0m\r\n`);
 			disconnected = true;
 		} finally {
+			terminalConnectAttempt = undefined;
 			reconnecting = false;
 		}
 	}
@@ -1290,6 +1296,8 @@
 		disconnected = false;
 		cleanEnd = false;
 		const newId = crypto.randomUUID();
+		const attempt = new AbortController();
+		terminalConnectAttempt = attempt;
 		const { port, options } = serialConnectParams;
 		try {
 			unlistenData?.();
@@ -1298,17 +1306,20 @@
 			if (currentConnectionId) await serialDisconnect(currentConnectionId).catch(() => {});
 			currentConnectionId = newId;
 			await setupEventListeners(term);
+			if (attempt.signal.aborted) return;
 			term.write(`\x1b[90m[${t('serial.opening', { port, settings: serialLabel(options) })}]\x1b[0m\r\n`);
-			await serialConnect(newId, serialConnectParams);
-			if (!terminal) {
+			await serialConnect(newId, serialConnectParams, attempt.signal);
+			if (attempt.signal.aborted) {
 				void serialDisconnect(newId).catch(() => {});
 				return;
 			}
 			onReconnected?.(newId);
 		} catch (err) {
+			if (attempt.signal.aborted) return;
 			term.write(`\r\n\x1b[31m[${t('serial.open_failed')}: ${String(err)}]\x1b[0m\r\n`);
 			disconnected = true;
 		} finally {
+			terminalConnectAttempt = undefined;
 			reconnecting = false;
 		}
 	}
@@ -1671,6 +1682,7 @@
 
 		return () => {
 			sshReconnectAttempt?.abort();
+			terminalConnectAttempt?.abort();
 			stopHandoff?.();
 			stopHandoff = undefined;
 			const bufferId = termType === 'ssh' && currentConnectionId ? currentConnectionId : ptyId;

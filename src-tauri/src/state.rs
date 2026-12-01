@@ -712,6 +712,9 @@ pub struct AppState {
     #[cfg(desktop)]
     pub serial_manager: Arc<tokio::sync::Mutex<SerialManager>>,
     pub(crate) desktop_connects: crate::ipc::connect_attempt::PendingConnections,
+    #[cfg(desktop)]
+    pub(crate) freerdp_handoffs: crate::ipc::freerdp_commands::LaunchHandoffs,
+    pub(crate) pending_connects: crate::ipc::connect_attempt::PendingConnections,
     pub(crate) ftp_connects: crate::ipc::connect_attempt::PendingConnections,
     pub rdp_manager: Arc<tokio::sync::Mutex<RdpManager>>,
     pub telnet_manager: Arc<tokio::sync::Mutex<crate::telnet::TelnetManager>>,
@@ -772,6 +775,9 @@ impl AppState {
             #[cfg(desktop)]
             serial_manager: Arc::new(tokio::sync::Mutex::new(SerialManager::new())),
             desktop_connects: Default::default(),
+            #[cfg(desktop)]
+            freerdp_handoffs: Default::default(),
+            pending_connects: Default::default(),
             ftp_connects: Default::default(),
             rdp_manager: Arc::new(tokio::sync::Mutex::new(RdpManager::new())),
             telnet_manager: Arc::new(tokio::sync::Mutex::new(crate::telnet::TelnetManager::new())),
