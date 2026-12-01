@@ -3040,6 +3040,7 @@
   "ssh.weak_kex": "{{host}} nepoužívá postkvantovou výměnu klíčů ({{kex}}): relaci lze teď zaznamenat a později dešifrovat. Pomůže aktualizace serveru.",
   "settings.password_managers": "Správci hesel",
   "pwmanager.intro": "Místo uložení hesla nebo heslové fráze relace v Reach ji nasměrujte na položku ve správci hesel. Passbolt, 1Password a Bitwarden jsou podporovány přes jejich nástroje pro příkazovou řádku, databáze KeePass se čtou přímo.",
+  "pwmanager.mobile_desktop_only": "Integrace s Passbolt, 1Password a Bitwarden jsou dostupné pouze v desktopové aplikaci. Relace, které je používají, vyžadují na mobilu jiné přihlašovací údaje.",
   "pwmanager.enable": "Používat správce hesel",
   "pwmanager.enable_desc": "Umožnit uloženým relacím a databázovým připojením brát heslo ze správce hesel.",
   "pwmanager.cli": "go-passbolt-cli",
