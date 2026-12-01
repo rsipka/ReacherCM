@@ -31,9 +31,9 @@
 // The bump step changes the version in package.json, package-lock.json,
 // src-tauri/Cargo.toml, src-tauri/Cargo.lock and src-tauri/tauri.conf.json,
 // sets the Windows (wix) and Android version numbers, adds the release to the
-// Linux metainfo, drafts .github/release-notes.md from the CHANGELOG entries
-// added since the last tag, and for a stable release dates the CHANGELOG
-// section. It commits that on release/vX.Y.Z and opens a pull request.
+// Linux metainfo, and drafts .github/release-notes.md from the unreleased
+// CHANGELOG entries. It files those entries under the release version, commits
+// the changes on release/vX.Y.Z and opens a pull request.
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
@@ -121,6 +121,14 @@ function replaceOnce(text, re, replacement, what) {
 	return text.replace(re, replacement);
 }
 
+function unreleasedChangelog(text) {
+	const heading = /^## Reacher CM \(unreleased(?:, ([^)]*))?\)$/m.exec(text);
+	if (!heading) throw new Error('could not find "## Reacher CM (unreleased...)" in CHANGELOG.md');
+	const body = text.slice(heading.index + heading[0].length);
+	const pending = body.split(/^#{1,3} /m, 1)[0].trim();
+	return { heading, pending };
+}
+
 export const edit = {
 	packageJson: (t, v) => replaceOnce(t, /^(  "version": ")[^"]+(")/m, `$1${v}$2`, 'version in package.json'),
 	packageLock: (t, v) => {
@@ -146,13 +154,13 @@ export const edit = {
 			`    </release>\n`;
 		return replaceOnce(t, /(<releases>\n)/, `$1${entry}`, '<releases> in the metainfo');
 	},
-	/** Stable only: the unreleased section gets the version and date, and a new empty one starts above it. */
 	changelog: (t, v, { date }) => {
-		const re = /^## Reacher CM \(unreleased(?:, ([^)]*))?\)$/m;
-		const m = re.exec(t);
-		if (!m) throw new Error('could not find "## Reacher CM (unreleased...)" in CHANGELOG.md');
-		const heading = `## Reacher CM v${v} (${date}${m[1] ? `, ${m[1]}` : ''})`;
-		return t.replace(re, `## Reacher CM (unreleased)\n\n${heading}`);
+		const { heading, pending } = unreleasedChangelog(t);
+		if (parseVersion(v).dev !== null) {
+			return pending ? t.replace(heading[0], `${heading[0]}\n\n### v${v} · ${date}`) : t;
+		}
+		const stableHeading = `## Reacher CM v${v} (${date}${heading[1] ? `, ${heading[1]}` : ''})`;
+		return t.replace(heading[0], `## Reacher CM (unreleased)\n\n${stableHeading}`);
 	},
 };
 
@@ -192,14 +200,10 @@ export function checkVersions(read) {
 	return { version, problems };
 }
 
-/** Titles of the CHANGELOG entries a diff adds (lines like "+- **Title** — ..."). */
-export function addedEntryTitles(diff) {
-	const titles = [];
-	for (const line of diff.split('\n')) {
-		const m = /^\+- \*\*(.+?)\*\*/.exec(line);
-		if (m) titles.push(m[1]);
-	}
-	return titles;
+/** Titles of entries before the first dev release or older release heading. */
+export function unreleasedEntryTitles(changelog) {
+	const { pending } = unreleasedChangelog(changelog);
+	return Array.from(pending.matchAll(/^- \*\*(.+?)\*\*/gm), (match) => match[1]);
 }
 
 export function draftNotes(version, previousTag, titles) {
@@ -368,11 +372,12 @@ async function bump(opts) {
 	for (const key of ['packageJson', 'packageLock', 'cargoToml', 'cargoLock', 'tauriConf', 'metainfo']) {
 		changes.set(FILES[key], edit[key](read(FILES[key]), version, ctx));
 	}
-	if (stable) changes.set(FILES.changelog, edit.changelog(read(FILES.changelog), version, ctx));
+	const changelog = read(FILES.changelog);
+	const releasedChangelog = edit.changelog(changelog, version, ctx);
+	if (releasedChangelog !== changelog) changes.set(FILES.changelog, releasedChangelog);
 
 	const previousTag = git(['describe', '--tags', '--abbrev=0', '--match', 'v*'], { allowFail: true });
-	const diff = previousTag ? git(['diff', `${previousTag}..HEAD`, '--', FILES.changelog]) : '';
-	changes.set(FILES.notes, draftNotes(version, previousTag, addedEntryTitles(diff)));
+	changes.set(FILES.notes, draftNotes(version, previousTag, unreleasedEntryTitles(changelog)));
 
 	// Same checks release.yml and the Rust metainfo test make.
 	const after = checkVersions((f) => changes.get(f) ?? read(f));
