@@ -120,6 +120,10 @@ impl Attempt<'_> {
         Ok(register())
     }
 
+    pub(crate) fn cancellation_token(&self) -> CancellationToken {
+        self.cancel.clone()
+    }
+
     pub(crate) fn check(&self) -> Result<(), String> {
         if self.cancel.is_cancelled() {
             Err(CANCELLED.into())

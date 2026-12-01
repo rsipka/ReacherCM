@@ -30,8 +30,16 @@ pub async fn serial_connect(
     let (name, options) = (params.port.clone(), params.options);
     let key = crate::ipc::connect_attempt::ConnectKind::Serial.key(&params.id);
     let attempt = state.pending_connects.start(&key, reservation)?;
+    let cancel = attempt.cancellation_token();
     let opened = attempt.run(async {
-        tauri::async_runtime::spawn_blocking(move || port::open(&name, &options))
+        // An OS call already in progress cannot be interrupted. A queued
+        // open can still be skipped before it touches the device.
+        tauri::async_runtime::spawn_blocking(move || {
+            if cancel.is_cancelled() {
+                return Err("Connection cancelled".into());
+            }
+            port::open(&name, &options)
+        })
             .await
             .map_err(|e| e.to_string())?
     }).await?;
