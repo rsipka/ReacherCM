@@ -569,7 +569,7 @@
   "rdp.send_keys": "Invia tasti",
   "rdp.capture_start": "Cattura scorciatoie",
   "rdp.capture_release": "Rilascia scorciatoie",
-  "rdp.capture_hint": "Invia le scorciatoie di sistema alla sessione remota. Ctrl+Alt+Invio esce dallo schermo intero.",
+  "rdp.capture_hint": "Invia le scorciatoie di sistema alla sessione remota. Ctrl+Alt+Invio rilascia le scorciatoie.",
   "rdp.capture_failed": "La cattura della tastiera non è disponibile. Puoi usare Invia tasti.",
   "rdp.capture_accessibility": "Autorizza Reacher CM in Impostazioni di Sistema → Privacy e sicurezza → Accessibilità, poi riprova.",
   "rdp.minimize": "Riduci a icona",

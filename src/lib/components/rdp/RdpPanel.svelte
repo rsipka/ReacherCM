@@ -117,6 +117,7 @@
 	}
 
 	let { id, params, protocol = 'rdp', active, railView }: Props = $props();
+	const onPhone = isMobile();
 	/** This view's name to the session's frame pump. */
 	const viewKey = $derived(railView === undefined ? '' : `${id}-${railView}`);
 
@@ -428,6 +429,7 @@
 	/** Pinned, the bar stays; otherwise it tucks itself away again. */
 	const barPinned = $derived(getSettings().rdpBarPinned);
 	let keysOpen = $state(false);
+	const canCaptureShortcuts = $derived(protocol === 'rdp' && railView === undefined && !seamless && !onPhone);
 	let captureToken = $state<string | null>(null);
 	let captureReady = $state(false);
 	let captureBusy = $state(false);
@@ -467,7 +469,7 @@
 		if (!release && scan === 0x1c &&
 			(capturedKeys.has(0x1d) || capturedKeys.has(0x9d)) &&
 			(capturedKeys.has(0x38) || capturedKeys.has(0xb8))) {
-			void setFullscreen(false);
+			onFullscreenShortcut();
 			return;
 		}
 		if (release) {
@@ -484,7 +486,7 @@
 			canvas?.focus();
 			return;
 		}
-		if (captureBusy || !fullscreen || !active || phase !== 'connected') return;
+		if (captureBusy || !canCaptureShortcuts || !active || phase !== 'connected') return;
 		keysOpen = false;
 		canvas?.focus();
 		if (document.activeElement !== canvas) return;
@@ -510,7 +512,6 @@
 		if (captureToken) releaseCapture();
 		else releaseAll();
 	}
-
 
 	function showBar(): void {
 		barShown = true;
@@ -573,7 +574,7 @@
 
 	async function setFullscreen(on: boolean): Promise<void> {
 		if (fullscreen === on) return;
-		if (!on) releaseCapture();
+		releaseCapture();
 		fullscreen = on;
 		lift(on);
 		try {
@@ -590,6 +591,11 @@
 		}
 		// The panel's size just changed; the observer sends the new size.
 		canvas?.focus();
+	}
+
+	function onFullscreenShortcut(): void {
+		if (captureToken && !fullscreen) releaseCapture();
+		else void setFullscreen(!fullscreen);
 	}
 
 	/** A click anywhere but the Keys menu closes it. */
@@ -891,7 +897,6 @@
 	 * focus is on the remote, so the keyboard is opened by a button, as in
 	 * Microsoft's own mobile client.
 	 */
-	const onPhone = isMobile();
 	/** The part of the panel the desktop is drawn in; the key bar sits under it. */
 	let screen: HTMLDivElement | undefined = $state();
 	let typeEl: HTMLTextAreaElement | undefined = $state();
@@ -1192,7 +1197,7 @@
 	function onKeyDown(e: KeyboardEvent): void {
 		if (e.ctrlKey && e.altKey && e.code === 'Enter') {
 			e.preventDefault();
-			void setFullscreen(!fullscreen);
+			if (!e.repeat) onFullscreenShortcut();
 			return;
 		}
 		if (phase !== 'connected') return;
@@ -1519,7 +1524,7 @@
 	});
 
 	$effect(() => {
-		if (!active || phase !== 'connected' || !fullscreen) releaseCapture();
+		if (!active || phase !== 'connected' || !canCaptureShortcuts) releaseCapture();
 	});
 
 	$effect(() => {
@@ -1532,6 +1537,26 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="rdp" class:fullscreen bind:this={host} onmousemove={onHostMove} onpointerdowncapture={onHostDown}>
+	{#snippet shortcutCaptureButton()}
+		<button
+			type="button"
+			class="fs-btn"
+			class:capture-active={captureReady}
+			aria-pressed={captureReady}
+			disabled={!active || phase !== 'connected' || captureBusy}
+			title={t('rdp.capture_hint')}
+			onmousedown={(event) => event.preventDefault()}
+			onclick={() => void toggleShortcutCapture()}
+		>
+			{t(captureReady ? 'rdp.capture_release' : 'rdp.capture_start')}
+		</button>
+	{/snippet}
+
+	{#if canCaptureShortcuts && !fullscreen && phase === 'connected'}
+		<div class="windowed-shortcuts">
+			{@render shortcutCaptureButton()}
+		</div>
+	{/if}
 	<!-- The desktop's area: sized and measured on its own, so a phone's key
 	     bar below it is never drawn over the remote (its taskbar included). -->
 	{#if remoteApp && railView === undefined && phase === 'connected' && railWindows.length}
@@ -1650,19 +1675,8 @@
 					</div>
 				{/if}
 			</div>
-			{#if protocol === 'rdp'}
-				<button
-					type="button"
-					class="fs-btn"
-					class:capture-active={captureReady}
-					aria-pressed={captureReady}
-					disabled={phase !== 'connected' || captureBusy}
-					title={t('rdp.capture_hint')}
-					onmousedown={(event) => event.preventDefault()}
-					onclick={() => void toggleShortcutCapture()}
-				>
-					{t(captureReady ? 'rdp.capture_release' : 'rdp.capture_start')}
-				</button>
+			{#if canCaptureShortcuts}
+				{@render shortcutCaptureButton()}
 			{/if}
 			<button type="button" class="fs-btn" title={t('rdp.minimize')} onclick={() => void minimizeWindow()}>{t('rdp.minimize')}</button>
 			<button type="button" class="fs-exit" onclick={() => setFullscreen(false)}>{t('rdp.exit_fullscreen')}</button>
@@ -1997,6 +2011,20 @@
 	.fs-icon.on {
 		opacity: 1;
 		background: var(--color-accent-fill);
+	}
+
+	.windowed-shortcuts {
+		flex: none;
+		display: flex;
+		justify-content: flex-end;
+		padding: 4px 8px;
+		background: var(--color-bg-secondary);
+		border-bottom: 1px solid var(--color-border);
+	}
+
+	.windowed-shortcuts .fs-btn:not(.capture-active) {
+		color: var(--color-text-primary);
+		background: var(--color-surface-hover);
 	}
 
 	.fs-btn.capture-active {

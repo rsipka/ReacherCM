@@ -569,7 +569,7 @@
   "rdp.send_keys": "Enviar teclas",
   "rdp.capture_start": "Capturar atajos",
   "rdp.capture_release": "Liberar atajos",
-  "rdp.capture_hint": "Envía los atajos del sistema a la sesión remota. Ctrl+Alt+Intro sale de pantalla completa.",
+  "rdp.capture_hint": "Envía los atajos del sistema a la sesión remota. Ctrl+Alt+Intro libera la captura.",
   "rdp.capture_failed": "La captura de teclado no está disponible. Puedes seguir usando Enviar teclas.",
   "rdp.capture_accessibility": "Autoriza a Reacher CM en Ajustes del Sistema → Privacidad y seguridad → Accesibilidad y vuelve a intentarlo.",
   "rdp.minimize": "Minimizar",

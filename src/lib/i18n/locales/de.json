@@ -569,7 +569,7 @@
   "rdp.send_keys": "Tasten senden",
   "rdp.capture_start": "Tastenkürzel erfassen",
   "rdp.capture_release": "Tastenkürzel freigeben",
-  "rdp.capture_hint": "Sendet Systemtastenkürzel an die Remotesitzung. Strg+Alt+Eingabe beendet den Vollbildmodus.",
+  "rdp.capture_hint": "Sendet Systemtastenkürzel an die Remotesitzung. Strg+Alt+Eingabe gibt die Tastenkürzel frei.",
   "rdp.capture_failed": "Tastenkürzel können nicht erfasst werden. Sie können weiterhin Tasten senden verwenden.",
   "rdp.capture_accessibility": "Erlauben Sie Reacher CM in den Systemeinstellungen → Datenschutz & Sicherheit → Bedienungshilfen und versuchen Sie es erneut.",
   "rdp.minimize": "Minimieren",
