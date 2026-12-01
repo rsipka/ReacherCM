@@ -419,8 +419,8 @@ fn temp_dir() -> std::path::PathBuf {
     dir
 }
 
-/// A stand-in CLI that passes the owner check whatever the umask: the
-/// Android emulator's shell creates files group and world writable.
+/// A stand-in CLI with explicit Unix permissions independent of the umask.
+#[cfg(desktop)]
 fn write_cli(path: &Path, bytes: &[u8]) {
     std::fs::write(path, bytes).unwrap();
     #[cfg(unix)]
@@ -442,6 +442,9 @@ fn a_configured_cli_path_must_be_an_absolute_file() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Executable validation runs on desktop. The Android emulator stages
+// fixtures beneath a shared shell directory that cannot pass this check.
+#[cfg(desktop)]
 #[test]
 fn the_cli_must_be_called_passbolt() {
     let dir = temp_dir();
@@ -514,7 +517,7 @@ fn a_cli_others_can_change_is_refused() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, desktop))]
 #[test]
 fn a_cli_others_can_change_is_refused() {
     use std::os::unix::fs::PermissionsExt;
