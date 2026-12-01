@@ -4,9 +4,11 @@
 
 use std::cell::RefCell;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{ipc::Channel, WebviewWindow};
 
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+mod key_routes;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -20,6 +22,13 @@ use linux as platform;
 use macos as platform;
 #[cfg(target_os = "windows")]
 use windows as platform;
+
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Protocol {
+    Rdp,
+    Vnc,
+}
 
 #[derive(Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -44,15 +53,20 @@ thread_local! {
     static CAPTURE: RefCell<Option<Capture>> = const { RefCell::new(None) };
 }
 
-pub fn start(window: &WebviewWindow, token: String, events: Channel<Event>) -> Result<(), String> {
+fn start(
+    window: &WebviewWindow,
+    protocol: Protocol,
+    token: String,
+    events: Channel<Event>,
+) -> Result<(), String> {
     if !window.is_focused().map_err(|e| e.to_string())? {
-        return Err("The RDP window must be focused.".into());
+        return Err("The remote desktop window must be focused.".into());
     }
     CAPTURE.with_borrow_mut(|current| {
         if current.is_some() {
             return Err("A window already has keyboard capture.".into());
         }
-        let grab = platform::Grab::start(window, &events)?;
+        let grab = platform::Grab::start(window, protocol, &events)?;
         *current = Some(Capture {
             window: window.label().to_owned(),
             token,
@@ -80,21 +94,29 @@ pub fn stop(window: &str, token: Option<&str>) {
 }
 
 #[tauri::command]
-pub async fn rdp_shortcut_capture(
+pub async fn desktop_shortcut_capture(
     window: WebviewWindow,
     state: tauri::State<'_, crate::state::AppState>,
     id: String,
+    protocol: Protocol,
     token: String,
     on_event: Channel<Event>,
 ) -> Result<(), String> {
-    if !state.rdp_manager.lock().await.running(&id) {
-        return Err("The RDP session is no longer connected.".into());
+    let running = match protocol {
+        Protocol::Rdp => state.rdp_manager.lock().await.running(&id),
+        Protocol::Vnc => state.vnc_manager.lock().await.running(&id),
+    };
+    if !running {
+        return Err("The remote desktop is no longer connected.".into());
     }
-    on_ui_thread(window, move |window| start(window, token, on_event)).await
+    on_ui_thread(window, move |window| {
+        start(window, protocol, token, on_event)
+    })
+    .await
 }
 
 #[tauri::command]
-pub async fn rdp_release_shortcuts(window: WebviewWindow, token: String) -> Result<(), String> {
+pub async fn desktop_release_shortcuts(window: WebviewWindow, token: String) -> Result<(), String> {
     on_ui_thread(window, move |window| {
         stop(window.label(), Some(&token));
         Ok(())

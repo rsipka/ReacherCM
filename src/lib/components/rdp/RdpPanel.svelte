@@ -30,6 +30,7 @@
 	import { currentMonitor, getCurrentWindow, type Monitor } from '@tauri-apps/api/window';
 	import { noteActivity } from '#lib/state/autolock.svelte.js';
 	import { addToast } from '#lib/state/toasts.svelte.js';
+	import { desktopReleaseShortcuts, desktopShortcutCapture, type DesktopCaptureEvent } from '#lib/ipc/desktop-shortcuts.js';
 	import {
 		FRAME_FULL,
 		FRAME_HEADER,
@@ -53,8 +54,6 @@
 		rdpMouse,
 		rdpResize,
 		rdpSyncLocks,
-		rdpShortcutCapture,
-		rdpReleaseShortcuts,
 		rdpWindowFullscreen,
 		rdpUnicode,
 		parseResolution,
@@ -66,7 +65,6 @@
 		railWindowsSync,
 		type RdpRailWindow,
 		type MouseAction,
-		type RdpCaptureEvent,
 		type RdpClipEvent,
 		type RdpConnectParams,
 		type RdpStatus,
@@ -430,7 +428,7 @@
 	/** Pinned, the bar stays; otherwise it tucks itself away again. */
 	const barPinned = $derived(getSettings().rdpBarPinned);
 	let keysOpen = $state(false);
-	const canCaptureShortcuts = $derived(protocol === 'rdp' && railView === undefined && !seamless && !onPhone);
+	const canCaptureShortcuts = $derived((protocol === 'rdp' || protocol === 'vnc') && railView === undefined && !seamless && !onPhone);
 	let captureToken = $state<string | null>(null);
 	let captureReady = $state(false);
 	let captureBusy = $state(false);
@@ -443,7 +441,7 @@
 		captureToken = null;
 		captureReady = false;
 		for (const scan of capturedKeys) {
-			sendInput(() => remote.key(scan & 0x7f, scan >= 0x80, true));
+			sendCapturedKey(scan, true);
 		}
 		capturedKeys.clear();
 		releaseAll();
@@ -451,13 +449,28 @@
 		// If focus changed while enabling, let the start finish before
 		// releasing its token. A late stop cannot release a newer grab.
 		void (captureRequest ?? Promise.resolve()).catch(() => {}).then(async () => {
-			await rdpReleaseShortcuts(token);
-		}).catch((err) => console.error('RDP shortcut release:', err)).finally(() => {
+			await desktopReleaseShortcuts(token);
+		}).catch((err) => console.error('Remote desktop shortcut release:', err)).finally(() => {
 			captureBusy = false;
 		});
 	}
 
-	function onCapturedKey(token: string, event: RdpCaptureEvent): void {
+	function sendCapturedKey(scan: number, release: boolean): void {
+		const scancode = scan & 0x7f;
+		const extended = scan >= 0x80;
+		if (isVnc()) {
+			const code = Object.keys(SCANCODES).find((code) => {
+				const [number, e0] = SCANCODES[code];
+				return number === scancode && e0 === extended;
+			});
+			const keysym = code && keysymForCode(code);
+			if (keysym) sendInput(() => vncKey(id, keysym, !release));
+		} else {
+			sendInput(() => remote.key(scancode, extended, release));
+		}
+	}
+
+	function onCapturedKey(token: string, event: DesktopCaptureEvent): void {
 		if (captureToken !== token) return;
 		if (event.type === 'released') {
 			releaseCapture();
@@ -476,9 +489,11 @@
 		if (release) {
 			if (!capturedKeys.delete(scan)) return;
 		} else {
+			// A VNC server repeats a held key itself, just as on the DOM path.
+			if (isVnc() && capturedKeys.has(scan)) return;
 			capturedKeys.add(scan);
 		}
-		sendInput(() => remote.key(scancode, extended, release));
+		sendCapturedKey(scan, release);
 	}
 
 	async function toggleShortcutCapture(): Promise<void> {
@@ -494,13 +509,13 @@
 		const token = crypto.randomUUID();
 		captureToken = token;
 		captureBusy = true;
-		captureRequest = rdpShortcutCapture(id, token, (event) => onCapturedKey(token, event));
+		captureRequest = desktopShortcutCapture(id, isVnc() ? 'vnc' : 'rdp', token, (event) => onCapturedKey(token, event));
 		try {
 			await captureRequest;
 			if (captureToken === token) captureReady = true;
 		} catch (err) {
 			if (captureToken !== token) return;
-			console.error('RDP shortcut capture:', err);
+			console.error('Remote desktop shortcut capture:', err);
 			addToast(t(err === 'macos_accessibility' ? 'rdp.capture_accessibility' : 'rdp.capture_failed'), 'error', 7000);
 			releaseCapture();
 		} finally {

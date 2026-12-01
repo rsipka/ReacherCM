@@ -49,8 +49,6 @@ pub mod options;
 pub mod remote_app;
 #[cfg(windows)]
 mod audio_session;
-#[cfg(desktop)]
-pub(crate) mod shortcut_capture;
 
 use std::collections::HashMap;
 use std::num::NonZeroU16;

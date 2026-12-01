@@ -3,6 +3,7 @@
 All notable changes to Reacher CM are documented here. Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach) with additional features, written with the help of AI coding tools; the entries from v0.9.1 down are Reach's own.
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
+- **Capture VNC shortcuts** — Choose *Capture shortcuts* in a windowed or full-screen VNC session to send Alt+Tab and other desktop shortcuts to the remote. Use *Release shortcuts* or Ctrl+Alt+Enter to return control to the local desktop.
 - Password-manager CLIs now check every directory leading to the executable before passing it secrets.
 - **Flatpak updates** — The selected update channel offers the matching Flatpak download for manual installation. Releases without a Flatpak are skipped.
 - Password Manager settings on Android and iOS show KeePass and explain that Passbolt, 1Password, and Bitwarden are desktop-only.
