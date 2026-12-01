@@ -5,7 +5,7 @@
 
 use crate::ipc::password_history as pwh;
 use crate::ipc::saved_credential_commands as creds;
-use crate::state::{AppState, AuthMethod, Folder, JumpHostConfig, SessionConfig};
+use crate::state::{AppState, AuthMethod, Folder, FolderSessionSort, JumpHostConfig, SessionConfig};
 use crate::vault::types::SecretCategory;
 use secrecy::SecretBox;
 use tauri::State;
@@ -1464,6 +1464,7 @@ async fn create_folder(
         tmux: None,
         icon: None,
         color: None,
+        session_sort: None,
     };
 
     let json = serde_json::to_string(&folder).map_err(|e| e.to_string())?;
@@ -1867,6 +1868,45 @@ pub async fn session_set_folder_tmux(
         .map_err(|e| e.to_string())?;
     tracing::info!("Folder {} tmux: {:?}", folder.id, folder.tmux);
     Ok(folder)
+}
+
+/// Save how a folder displays its own sessions in the folder's synced record.
+#[tauri::command]
+#[tracing::instrument(skip(state))]
+pub async fn session_set_folder_sort(
+    state: State<'_, AppState>,
+    folder_id: String,
+    sort: Option<FolderSessionSort>,
+) -> Result<(), String> {
+    let manager = state.vault_manager.lock().await;
+    if manager.is_locked() {
+        return Err("Vault is locked".to_string());
+    }
+    set_folder_sort(&manager, &folder_id, sort).await
+}
+
+async fn set_folder_sort(
+    manager: &crate::vault::VaultManager,
+    folder_id: &str,
+    sort: Option<FolderSessionSort>,
+) -> Result<(), String> {
+    let mut folder = read_folders(manager)
+        .await?
+        .into_iter()
+        .find(|folder| folder.id == folder_id)
+        .ok_or_else(|| format!("Folder not found: {folder_id}"))?;
+    if folder.session_sort == sort {
+        return Ok(());
+    }
+    let vault_id = find_folder_vault(manager, folder_id)
+        .await
+        .ok_or_else(|| format!("Folder not found: {folder_id}"))?;
+    folder.session_sort = sort;
+    let json = serde_json::to_vec(&folder).map_err(|e| e.to_string())?;
+    manager
+        .update_secret(&vault_id, folder_id, SecretBox::new(Box::new(json)))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// The longest icon or colour name a folder keeps; anything longer is not

@@ -4,6 +4,8 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+- **Saved folder sorting** — Choose Name, Host or Saved order from a folder’s Sort sessions menu. The choice syncs with the vault and applies to new sessions in that folder.
+
 ### v26.12.1-dev.1 · 2026-12-01
 
 - **Cancel pending connections** — Cancelling or closing a connecting tab now stops setup and dismisses prompts across terminal, transfer and remote desktop sessions, as well as databases, containers and SSH tunnels.

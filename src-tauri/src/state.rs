@@ -623,6 +623,14 @@ pub struct Snippet {
     pub tags: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FolderSessionSort {
+    Manual,
+    Name,
+    Host,
+}
+
 /// A folder used to organize sessions.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Folder {
@@ -648,6 +656,9 @@ pub struct Folder {
     /// theme's folder colour, or a logo's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// Sort the folder's own sessions. Unset follows the device's list sort.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_sort: Option<FolderSessionSort>,
 }
 
 /// Configuration for a port-forwarding tunnel.

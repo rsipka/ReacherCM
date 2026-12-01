@@ -432,6 +432,8 @@ export interface ProxySessionConfig {
   password_ref?: SecretRef | null;
 }
 
+export type FolderSessionSort = 'manual' | 'name' | 'host';
+
 export interface Folder {
   id: string;
   name: string;
@@ -445,6 +447,8 @@ export interface Folder {
   icon?: string | null;
   /** That icon's colour, by name (see data/folder-icons.ts). */
   color?: string | null;
+  /** Sort this folder's own sessions. Unset follows the session list sort. */
+  session_sort?: FolderSessionSort | null;
 }
 
 export async function sessionList(): Promise<SessionConfig[]> {
@@ -729,6 +733,10 @@ export async function sessionSetFolderCredential(folderId: string, credentialId:
 /** Set or clear a folder's icon and colour (null: the plain folder, the theme's colour). */
 export async function sessionSetFolderIcon(folderId: string, icon: string | null, color: string | null): Promise<Folder> {
   return invoke<Folder>('session_set_folder_icon', { folderId, icon, color });
+}
+
+export async function sessionSetFolderSort(folderId: string, sort: FolderSessionSort | null): Promise<void> {
+  return invoke<void>('session_set_folder_sort', { folderId, sort });
 }
 
 /** Rename a folder; what is inside stays put. */

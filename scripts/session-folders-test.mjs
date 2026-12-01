@@ -58,6 +58,33 @@ test('renders unambiguous breadcrumbs', () => {
 	assert.equal(folderPath('grandchild', folders), 'Root / Child / Grandchild');
 });
 
+test('applies saved sorting only to sessions directly inside each folder', () => {
+	const sorted = [
+		{ ...folder('name', 'Name'), session_sort: 'name' },
+		folder('child', 'Child', 'name'),
+		{ ...folder('host', 'Host'), session_sort: 'host' },
+		{ ...folder('manual', 'Manual'), session_sort: 'manual' },
+	];
+	const entries = [
+		session('web10', 'name'), session('web2', 'name'), session('web1', 'name'),
+		session('child-a', 'child'), session('child-b', 'child'),
+		{ ...session('host-a', 'host'), host: 'server2', port: 23 },
+		{ ...session('host-b', 'host'), host: 'server10' },
+		{ ...session('host-c', 'host'), host: 'server2', port: 22 },
+		{ ...session('manual-a', 'manual'), order: 2 },
+		{ ...session('manual-b', 'manual'), order: 1 },
+		session('manual-c', 'manual'), session('manual-d', 'manual'),
+		session('loose-a'), session('loose-b'),
+	];
+	const tree = buildFolderTree(sorted, entries, () => false, (list) => [...list].reverse());
+	const ids = (list) => list.map(({ id }) => id);
+	assert.deepEqual(ids(tree.roots[0].sessions), ['web1', 'web2', 'web10']);
+	assert.deepEqual(ids(tree.roots[0].children[0].sessions), ['child-b', 'child-a']);
+	assert.deepEqual(ids(tree.roots[1].sessions), ['host-c', 'host-a', 'host-b']);
+	assert.deepEqual(ids(tree.roots[2].sessions), ['manual-b', 'manual-a', 'manual-c', 'manual-d']);
+	assert.deepEqual(ids(tree.ungrouped), ['loose-b', 'loose-a']);
+});
+
 test('rejects moving a folder into itself, a descendant, or another vault', () => {
 	const shared = [...folders, folder('other', 'Other', null, 'vault')];
 	assert.equal(canMoveFolder('root', 'root', shared), false);

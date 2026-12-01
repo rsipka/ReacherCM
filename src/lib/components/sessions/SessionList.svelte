@@ -55,11 +55,11 @@
 	import FolderIconPicker from './FolderIconPicker.svelte';
 	import UntrustedRefsDialog from '#lib/components/pwmanager/UntrustedRefsDialog.svelte';
 	import { sessionUntrustedSecretRefs, sessionApproveSecretRefs, untrustedRefsFromError, type UntrustedRefs } from '#lib/ipc/sessions.js';
-	import type { SessionKind, JumpHostConfig } from '#lib/ipc/sessions.js';
+	import type { FolderSessionSort, SessionKind, JumpHostConfig } from '#lib/ipc/sessions.js';
 	import { webSessionOpen, webSessionUrl } from '#lib/ipc/sessions.js';
 	import { openUrl } from '@tauri-apps/plugin-opener';
 	import { sessionKind, sessionGet, sessionList, sessionDelete, sessionUpdate, sessionListFolders, sessionCreateFolder, sessionUpdateFolderParent, sessionDeleteFolder, sessionRenameFolder, sessionMoveToFolder, sessionSetFavorite, sessionSetOrder, sessionSetFolderCredential, sessionSetFolderTmux,
-		sessionSetFolderIcon, sessionBulkUndo, type BulkResult, type SessionConfig, type Folder } from '#lib/ipc/sessions.js';
+		sessionSetFolderIcon, sessionSetFolderSort, sessionBulkUndo, type BulkResult, type SessionConfig, type Folder } from '#lib/ipc/sessions.js';
 	import { setActivePage } from '#lib/state/navigation.svelte.js';
 	import * as share from '#lib/state/share.svelte.js';
 	import { DEFAULT_TELNET_OPTIONS } from '#lib/ipc/telnet.js';
@@ -92,7 +92,7 @@
 	import { positionMenu } from '#lib/utils/positionMenu.js';
 	import { hasNetworkAddress, openNetworkTools } from '#lib/state/net-tools.svelte.js';
 	import { longPress } from '#lib/utils/longPress.js';
-	import { buildFolderTree, byName, bySavedOrder, canMoveFolder, commonVault, folderPath, foldersInVault, moveStep, placeAt, vaultOf, type FolderTreeNode } from '#lib/sessions/folder-tree.js';
+	import { buildFolderTree, byHost, byName, bySavedOrder, canMoveFolder, commonVault, folderPath, foldersInVault, moveStep, placeAt, vaultOf, type FolderTreeNode } from '#lib/sessions/folder-tree.js';
 	import { canScanLinkCode, scanLinkCode } from '#lib/state/link-scan.js';
 	import { vaultState, checkState, initIdentity, importIdentity, linkDevice, ALL_VAULTS, loadVaultFilter, refreshVaults, type VaultFilter } from '#lib/state/vault.svelte.js';
 	import { tmuxFor } from '#lib/terminal/tmux.js';
@@ -364,9 +364,9 @@
 
 	function sortSessions(list: SessionConfig[]): SessionConfig[] {
 		if (sortKey === 'default') return bySavedOrder(list);
+		if (sortKey === 'host') return byHost(list);
 		const out = [...list];
 		if (sortKey === 'name') out.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-		else if (sortKey === 'host') out.sort((a, b) => a.host.localeCompare(b.host, undefined, { numeric: true }) || a.port - b.port);
 		else {
 			// Used here lately first, the rest after in their usual order.
 			const recent = recentSessionIds();
@@ -385,7 +385,7 @@
 	}
 
 	// Filter sessions by selected vault, the toolbar's filter, then by search query
-	let filteredSessions = $derived.by(() => {
+	let matchingSessions = $derived.by(() => {
 		const showUnsupported = getSettings().showUnsupportedSessions;
 		let result = sessions.filter(s => {
 			// Sessions this device cannot open show greyed out, unless
@@ -418,8 +418,9 @@
 				docsText(s).some(text => text.toLowerCase().includes(q))
 			);
 		}
-		return sortSessions(result);
+		return result;
 	});
+	let filteredSessions = $derived(sortSessions(matchingSessions));
 
 	/** "/pattern/flags" searches by regular expression (case-insensitive
 	 *  unless flags are given), over name, host, user, user@host:port and
@@ -593,7 +594,10 @@
 	/** Moving sessions in the list needs it to show them all in their saved
 	 *  order: with another sort, a search or a filter on, a step would jump
 	 *  over sessions not shown. */
-	let canReorder = $derived(sortKey === 'default' && !searchQuery.trim() && !filtering);
+	function canReorderIn(folderId: string | null | undefined): boolean {
+		const sort = folders.find(folder => folder.id === folderId)?.session_sort;
+		return (sort ? sort === 'manual' : sortKey === 'default') && !searchQuery.trim() && !filtering;
+	}
 
 	/** The sessions shown beside this one: its folder's own, or those
 	 *  outside any folder, in the order on screen. */
@@ -625,7 +629,7 @@
 	/** Move a session a step up (-1) or down (+1) among those beside it. */
 	async function moveSessionStep(session: SessionConfig, step: -1 | 1): Promise<void> {
 		closeContextMenu();
-		if (!canReorder) return;
+		if (!canReorderSession(session)) return;
 		const ids = siblingsOf(session.id).map(s => s.id);
 		const next = moveStep(ids, session.id, step);
 		if (next !== ids) await saveOrder(ids, next);
@@ -637,6 +641,8 @@
 		closeContextMenu();
 		try {
 			for (const id of foldersInside(folder)) {
+				const sort = folders.find(item => item.id === id)?.session_sort;
+				if (sort === 'name' || sort === 'host') continue;
 				const own = sessions.filter(s => s.folder_id === id);
 				if (own.length) await sessionSetOrder(byName(own).map(s => s.id));
 			}
@@ -646,6 +652,24 @@
 		}
 		sortKey = 'default';
 		await loadSessions();
+	}
+
+	const folderSortOptions = [
+		[null, 'folder.sort_follow_list'],
+		['manual', 'session.sort_default'],
+		['name', 'session.sort_name'],
+		['host', 'session.sort_host'],
+	] as const;
+
+	async function saveFolderSort(folder: Folder, sort: FolderSessionSort | null): Promise<void> {
+		closeContextMenu();
+		if ((folder.session_sort ?? null) === sort) return;
+		try {
+			await sessionSetFolderSort(folder.id, sort);
+			folders = await sessionListFolders();
+		} catch (err) {
+			addToast(String(err), 'error');
+		}
 	}
 
 	// ---- Editing the selected sessions at once (BulkEditor) -------------------
@@ -857,9 +881,14 @@
 	// sessions visible; outside search, empty folders stay visible in the
 	// selected vault so they can receive sessions or subfolders.
 	let shownFolders = $derived(selectedVaultId === ALL_VAULTS ? folders : foldersInVault(folders, selectedVaultId));
-	let folderTree = $derived.by(() => buildFolderTree(shownFolders, filteredSessions, () =>
-		!searchQuery.trim() && selectedVaultId !== ALL_VAULTS
+	let folderTree = $derived.by(() => buildFolderTree(
+		shownFolders, matchingSessions, () => !searchQuery.trim() && selectedVaultId !== ALL_VAULTS, sortSessions
 	));
+
+	function canReorderSession(session: SessionConfig): boolean {
+		const ungrouped = folderTree.ungrouped.some(item => item.id === session.id);
+		return canReorderIn(ungrouped ? null : session.folder_id);
+	}
 
 	function toggleFolder(folderId: string): void {
 		const next = new Set(collapsedFolders);
@@ -975,11 +1004,11 @@
 			dropTarget = undefined;
 			dropSlot = undefined;
 			const el = document.elementFromPoint(me.clientX, me.clientY);
-			const row = canReorder ? (el?.closest('[data-session-id]') as HTMLElement | null) : null;
+			const row = el?.closest<HTMLElement>('[data-session-id]');
 			if (row) {
 				const id = (row.closest('[data-folder-id]') as HTMLElement | null)?.dataset.folderId;
 				const group = id === undefined || id === '__ungrouped__' ? null : allowed.has(id) ? id : undefined;
-				if (group !== undefined) {
+				if (group !== undefined && canReorderIn(group)) {
 					const rect = row.getBoundingClientRect();
 					dropTarget = group;
 					dropSlot = { id: row.dataset.sessionId!, before: me.clientY < rect.top + rect.height / 2 };
@@ -1019,6 +1048,7 @@
 	/** Drop the dragged sessions just before or after a row, moving them
 	 *  into that row's folder first if they come from another. */
 	async function dropAt(session: SessionConfig, target: string | null, slot: { id: string; before: boolean }): Promise<void> {
+		if (!canReorderIn(target)) return;
 		const siblings = siblingsOf(slot.id).map(s => s.id);
 		const shown = filteredSessions.map(s => s.id);
 		// Several selected ones go in the order they are shown.
@@ -1058,7 +1088,7 @@
 	}
 
 	/** Which list a folder's menu shows: the main one, or one of its choices. */
-	let folderMenuPage = $state<'main' | 'move' | 'login' | 'tmux'>('main');
+	let folderMenuPage = $state<'main' | 'move' | 'login' | 'tmux' | 'sort'>('main');
 	/** Which list a session's menu shows: the main one, or Connect to (an
 	 *  address and a login for one connect). */
 	let sessionMenuPage = $state<'main' | 'connect'>('main');
@@ -3063,6 +3093,7 @@
 				{#if !(selected.has(contextMenu.session.id) && selected.size > 1)}
 					{@const sibs = siblingsOf(contextMenu.session.id)}
 					{@const at = sibs.findIndex(s => s.id === contextMenu?.session?.id)}
+					{@const canReorder = canReorderSession(contextMenu.session)}
 					{@const hint = canReorder ? undefined : t('session.reorder_hint')}
 					<div class="context-sep"></div>
 					<button class="context-item" disabled={!canReorder || at <= 0} title={hint} onclick={() => { if (contextMenu?.session) void moveSessionStep(contextMenu.session, -1); }} type="button">{t('session.move_up')}</button>
@@ -3109,7 +3140,11 @@
 					{@const credential = folder.credential_id ? savedCredentials.find(c => c.id === folder.credential_id) : undefined}
 					<button class="context-item" disabled={inside.length === 0} onclick={() => openAllIn(folder)} type="button">{t('folder.open_all', { count: String(inside.length) })}</button>
 					<button class="context-item" onclick={() => newSessionIn(folder)} type="button">{t('folder.new_session')}</button>
-					<button class="context-item" disabled={inside.length === 0 && !sessions.some(s => s.folder_id === folder.id)} onclick={() => void sortFolderByName(folder)} type="button">{t('folder.sort_by_name')}</button>
+					<button class="context-item context-sub" onclick={() => (folderMenuPage = 'sort')} type="button">
+						<span class="context-sub-label">{t('folder.sort_sessions')}</span>
+						<span class="context-sub-value">{t(folderSortOptions.find(([value]) => value === (folder.session_sort ?? null))?.[1] ?? 'folder.sort_follow_list')}</span>
+						<FaIcon icon={faChevronRight} size={9} />
+					</button>
 					<button class="context-item" onclick={() => contextNewFolder(folder.id)} type="button">{t('folder.new_subfolder')}</button>
 					<button class="context-item" onclick={() => startRename(folder)} type="button">{t('folder.rename')}<kbd class="context-kbd">F2</kbd></button>
 					<button class="context-item context-icon-item" onclick={() => pickFolderIcon(folder)} type="button"><span>{t('folder.icon')}</span><FolderIcon icon={folder.icon} color={folder.color} /></button>
@@ -3144,7 +3179,7 @@
 				{:else}
 					<button class="context-item context-back" onclick={() => (folderMenuPage = 'main')} type="button">
 						<FaIcon icon={faChevronLeft} size={9} />
-						<span>{folderMenuPage === 'move' ? t('session.move_to_folder') : folderMenuPage === 'login' ? t('credential.folder_menu') : t('tmux.folder_menu')}</span>
+						<span>{t({ move: 'session.move_to_folder', login: 'credential.folder_menu', tmux: 'tmux.folder_menu', sort: 'folder.sort_sessions' }[folderMenuPage])}</span>
 					</button>
 					<div class="context-sep"></div>
 					<div class="context-folders context-folders-tall">
@@ -3161,6 +3196,15 @@
 							{#each credentialsFor(savedCredentials, folder.vault_id) as c (c.id)}
 								<button class="context-item context-folder-item" class:context-current={folder.credential_id === c.id} onclick={() => void setFolderCredential(folder, c.id)} type="button">{c.name} ({c.username})</button>
 							{/each}
+						{:else if folderMenuPage === 'sort'}
+							{@const descendants = foldersInside(folder)}
+							{#each folderSortOptions as [value, label] (label)}
+								<button class="context-item context-folder-item" class:context-current={(folder.session_sort ?? null) === value} onclick={() => void saveFolderSort(folder, value)} type="button">{t(label)}</button>
+							{/each}
+							{#if folder.session_sort !== 'name' && folder.session_sort !== 'host'}
+								<div class="context-sep"></div>
+								<button class="context-item" disabled={!sessions.some(s => s.folder_id && descendants.has(s.folder_id))} onclick={() => void sortFolderByName(folder)} type="button">{t('folder.sort_by_name')}</button>
+							{/if}
 						{:else}
 							{#each [[null, 'tmux.folder_inherit'], [true, 'tmux.folder_on'], [false, 'tmux.folder_off']] as const as [value, label] (label)}
 								<button class="context-item context-folder-item" class:context-current={(folder.tmux ?? null) === value} onclick={() => void setFolderTmux(folder, value)} type="button">{t(label)}</button>
