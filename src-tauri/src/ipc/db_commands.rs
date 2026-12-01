@@ -198,6 +198,7 @@ pub async fn db_route_preview(state: State<'_, AppState>, session_id: String) ->
 #[tauri::command]
 pub async fn db_delete_connection(state: State<'_, AppState>, id: String) -> Result<(), String> {
     devops::require(Tool::Databases)?;
+    state.pending_connects.cancel(&crate::ipc::connect_attempt::ConnectKind::Db.key(&id));
     let live = state.db.lock().await.remove(&id);
     close(live).await;
     let mut vault = state.vault_manager.lock().await;
@@ -418,12 +419,15 @@ pub async fn db_connect(
     state: State<'_, AppState>,
     id: String,
     connection: Option<DbConnection>,
+    reservation: Option<uuid::Uuid>,
 ) -> Result<Connected, String> {
     // Boxed: Tauri builds a command's future on the main thread and passes it
     // by value before spawning it, and the main thread's stack is small
     // (1 MB on Windows). Only a pointer is left there this way.
-    Box::pin(async move {
-        devops::require(Tool::Databases)?;
+    devops::require(Tool::Databases)?;
+    let key = crate::ipc::connect_attempt::ConnectKind::Db.key(&id);
+    let attempt = state.pending_connects.start(&key, reservation)?;
+    let (live, described) = attempt.run(Box::pin(async {
         let (conn, origin) = match connection {
             Some(c) => (complete(&state, DbConnection { id: id.clone(), ..c }, true).await?, Origin::Form),
             None => {
@@ -439,16 +443,20 @@ pub async fn db_connect(
         let target = format!("{:?} {}@{}:{} via {:?}", conn.engine, conn.username, conn.host, conn.port, conn.route);
         let live = open_live(&app, &state, conn, origin).await.inspect_err(|e| tracing::warn!("db_connect {target}: {e}"))?;
         let described = describe_live(&live).await;
-        let old = state.db.lock().await.insert(id, live);
-        close(old).await;
-        described
-    })
-    .await
+        Ok((live, described))
+    })).await?;
+    let old = {
+        let mut manager = state.db.lock().await;
+        attempt.complete(|| manager.insert(id, live))?
+    };
+    close(old).await;
+    described
 }
 
 #[tauri::command]
 pub async fn db_disconnect(state: State<'_, AppState>, id: String) -> Result<(), String> {
     devops::require(Tool::Databases)?;
+    state.pending_connects.cancel(&crate::ipc::connect_attempt::ConnectKind::Db.key(&id));
     let live = state.db.lock().await.remove(&id);
     close(live).await;
     Ok(())

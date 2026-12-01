@@ -110,6 +110,19 @@ impl SkError {
     }
 }
 
+struct TouchNotice<'a> {
+    asker: &'a dyn super::prompt::Asker,
+    host: &'a str,
+    port: u16,
+    confirmed: bool,
+}
+
+impl Drop for TouchNotice<'_> {
+    fn drop(&mut self) {
+        self.asker.notify_complete(self.host, self.port, self.confirmed.then_some("User presence confirmed"));
+    }
+}
+
 /// An SSH signature blob over `data` from a security key, as sshsk_sign
 /// makes it, with the touch notice and the PIN retry of identity_sign.
 pub(crate) async fn sign(key: &PrivateKey, data: &[u8], provider: Option<&Provider>, batch_mode: bool, ui: Ui<'_>, label: &str) -> Result<Vec<u8>, String> {
@@ -126,27 +139,21 @@ pub(crate) async fn sign(key: &PrivateKey, data: &[u8], provider: Option<&Provid
     let fp = key.public_key().fingerprint(HashAlg::Sha256);
     let mut pin: Option<String> = None;
     loop {
-        let notice = flags & SSH_SK_USER_PRESENCE_REQD != 0 && !batch_mode;
-        if notice {
-            if let Some(a) = ui.app {
-                a.notify_start(ui.host, ui.port, &format!("Confirm user presence for key {type_name} {fp}"));
-            }
-        }
+        let mut notice = ui.app.filter(|_| flags & SSH_SK_USER_PRESENCE_REQD != 0 && !batch_mode).map(|asker| {
+            asker.notify_start(ui.host, ui.port, &format!("Confirm user presence for key {type_name} {fp}"));
+            TouchNotice { asker, host: ui.host, port: ui.port, confirmed: false }
+        });
         let (p, d, app, kh, pn) = (provider.clone(), data.to_vec(), application.clone(), key_handle.clone(), pin.clone());
         let r = tokio::task::spawn_blocking(move || sk_sign(&p, alg, &d, &app, &kh, flags, pn.as_deref()))
             .await
             .unwrap_or_else(|e| Err(SkError::Failed(e.to_string())));
+        if let Some(notice) = notice.as_mut() {
+            notice.confirmed = r.is_ok();
+        }
+        drop(notice);
         match r {
-            Ok(resp) => {
-                if let Some(a) = ui.app.filter(|_| notice) {
-                    a.notify_complete(ui.host, ui.port, Some("User presence confirmed"));
-                }
-                return encode(&type_name, alg, &resp);
-            }
+            Ok(resp) => return encode(&type_name, alg, &resp),
             Err(e) => {
-                if let Some(a) = ui.app.filter(|_| notice) {
-                    a.notify_complete(ui.host, ui.port, None);
-                }
                 match e {
                     SkError::PinRequired if pin.is_none() && !batch_mode => {
                         let text = format!("Enter PIN for {type_name} key {label}:");

@@ -95,7 +95,7 @@
 	import { getSettings, updateSetting } from '#lib/state/settings.svelte.js';
 	import { isMac, isMobile } from '#lib/platform.js';
 	import { isLockKey, localLocks, onLocksChange, type Locks } from '#lib/utils/lock-keys.js';
-	import { setTabLink, setDesktopUp, closeTab, getTabs } from '#lib/state/tabs.svelte.js';
+	import { setTabLink, setDesktopUp, closeTab, getTabs, isReleased } from '#lib/state/tabs.svelte.js';
 	import MobileKeyBar, { type BarKey } from '#lib/components/shared/MobileKeyBar.svelte';
 
 	interface Props {
@@ -114,6 +114,7 @@
 
 	let { id, params, protocol = 'rdp', active, railView }: Props = $props();
 	/** This view's name to the session's frame pump. */
+	const tabClosed = () => !isReleased(id) && !getTabs().some((tab) => tab.id === id);
 	const viewKey = $derived(railView === undefined ? '' : `${id}-${railView}`);
 
 	const isVnc = (): boolean => protocol === 'vnc';
@@ -1224,7 +1225,8 @@
 		if (isVnc() || isSpice() || graphicsPipeline || phase !== 'connecting') return false;
 		if (!/disconnect provider ultimatum/i.test(error)) return false;
 		graphicsPipeline = true;
-		rdpConnect({ ...(params as RdpConnectParams), ...connectSize, scale: rdpScale(), graphicsPipeline: true, olderGraphicsFormats: !getSettings().rdpNewGraphicsFormats }, paint).catch((err) => {
+		rdpConnect({ ...(params as RdpConnectParams), ...connectSize, scale: rdpScale(), graphicsPipeline: true, olderGraphicsFormats: !getSettings().rdpNewGraphicsFormats }, paint, tabClosed).catch((err) => {
+			if (tabClosed()) return;
 			phase = 'error';
 			message = String(err);
 		});
@@ -1330,29 +1332,33 @@
 			if (!onPhone) await listenForDrops().catch(() => {});
 		}
 
+		if (tabClosed()) return;
 		try {
 			initGl();
 			if (isVnc()) {
 				// A VNC desktop comes at the size its server has; the panel
 				// asks for its own size once connected, which some servers allow.
-				await vncConnect(params as VncConnectParams, paint);
+				await vncConnect(params as VncConnectParams, paint, tabClosed);
 			} else if (isSpice()) {
 				// A virtual machine comes at the size its guest has; the
 				// panel asks for its own once connected, which the guest's
 				// SPICE agent does.
-				await spiceConnect(params as SpiceConnectParams, paint);
+				await spiceConnect(params as SpiceConnectParams, paint, tabClosed);
 			} else {
 				graphicsPipeline = (params as RdpConnectParams).graphicsPipeline || getSettings().rdpGraphicsPipeline;
 				connectSize = size;
-				await rdpConnect({ ...(params as RdpConnectParams), ...size, scale: rdpScale(), graphicsPipeline, olderGraphicsFormats: !getSettings().rdpNewGraphicsFormats }, paint);
+				await rdpConnect({ ...(params as RdpConnectParams), ...size, scale: rdpScale(), graphicsPipeline, olderGraphicsFormats: !getSettings().rdpNewGraphicsFormats }, paint, tabClosed);
 			}
 		} catch (err) {
+			if (tabClosed()) return;
 			phase = 'error';
 			// Unapproved password manager entries are asked about from the
 			// session list, which this panel is not.
 			message = untrustedRefsFromError(err) ? t('pwmanager.untrusted_reopen') : String(err);
 			return;
 		}
+
+		if (tabClosed()) return;
 
 		// Ask the server to follow the panel when it is resized. Debounced:
 		// a drag fires this continuously and each one is a renegotiation.

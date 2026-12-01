@@ -20,10 +20,12 @@ pub async fn spice_connect(
     params: SpiceConnectParams,
     session_id: Option<String>,
     on_frame: Channel,
+    reservation: Option<uuid::Uuid>,
 ) -> Result<(), String> {
     // Boxed for the main thread's small stack, as `vnc_connect`.
-    Box::pin(async move {
-        let id = params.id.clone();
+    let id = params.id.clone();
+    let attempt = state.desktop_connects.start(&id, reservation)?;
+    attempt.run(Box::pin(async {
         let running = state.spice_manager.lock().await.running(&id);
         let mut params = params;
         // A Proxmox VM's SPICE console: its ticket, proxy and CA from the
@@ -42,7 +44,9 @@ pub async fn spice_connect(
             params.ca = t.ca;
             params.host_subject = t.host_subject;
             params.proxy = t.proxy;
-            state.spice_manager.lock().await.connect(app_handle, params, None, on_frame);
+            let mut manager = state.spice_manager.lock().await;
+            attempt.check()?;
+            manager.connect(app_handle, params, None, on_frame);
             return Ok(());
         }
         // The password manager entry and the SSH leg are checked and built
@@ -84,15 +88,21 @@ pub async fn spice_connect(
             })
         })
         .await?;
-        state.spice_manager.lock().await.connect(app_handle, params, forward, on_frame);
+        let mut manager = state.spice_manager.lock().await;
+        attempt.check()?;
+        manager.connect(app_handle, params, forward, on_frame);
         Ok(())
-    })
-    .await
+    })).await
 }
 
 #[tauri::command]
 pub async fn spice_disconnect(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    state.spice_manager.lock().await.disconnect(&id)
+    let mut manager = state.spice_manager.lock().await;
+    let cancelled = state.desktop_connects.cancel(&id);
+    match manager.disconnect(&id) {
+        Err(_) if cancelled => Ok(()),
+        result => result,
+    }
 }
 
 #[tauri::command]

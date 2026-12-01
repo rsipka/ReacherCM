@@ -329,13 +329,65 @@ fn check_exit(status: std::io::Result<ExitStatus>, x11_client: bool) -> Result<(
     Err(format!("FreeRDP exited with {status}. Check the server and certificate. For certificate prompts in a window, select the SDL client in Settings > Remote desktop."))
 }
 
+/// Keep cancellable launches owned by the app until the dialog receives
+/// the success response and hands the process off to the external client.
+pub(crate) type LaunchHandoffs = std::sync::Arc<
+    std::sync::Mutex<std::collections::HashMap<uuid::Uuid, tokio::sync::oneshot::Sender<()>>>,
+>;
+
+#[tauri::command]
+pub fn freerdp_finish_launch(
+    state: tauri::State<'_, crate::state::AppState>,
+    attempt_id: String,
+    reservation: uuid::Uuid,
+    accepted: bool,
+) {
+    if !accepted {
+        let key = crate::ipc::connect_attempt::ConnectKind::Freerdp.key(&attempt_id);
+        state.pending_connects.cancel_one(&key, reservation);
+    }
+    let handoff = state.freerdp_handoffs.lock().unwrap().remove(&reservation);
+    if accepted {
+        if let Some(handoff) = handoff {
+            let _ = handoff.send(());
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn freerdp_launch(
     state: tauri::State<'_, AppState>,
     app_handle: tauri::AppHandle,
+    params: FreerdpLaunchParams,
+    session_id: String,
+    on_failure: Channel<String>,
+    attempt_id: Option<String>,
+    reservation: Option<uuid::Uuid>,
+) -> Result<(), String> {
+    let id = attempt_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let key = crate::ipc::connect_attempt::ConnectKind::Freerdp.key(&id);
+    let attempt = state.pending_connects.start(&key, reservation)?;
+    attempt
+        .run(launch(
+            &state,
+            &app_handle,
+            params,
+            session_id,
+            on_failure,
+            &attempt,
+            reservation,
+        ))
+        .await
+}
+
+async fn launch(
+    state: &crate::state::AppState,
+    app_handle: &tauri::AppHandle,
     mut params: FreerdpLaunchParams,
     session_id: String,
     on_failure: Channel<String>,
+    attempt: &crate::ipc::connect_attempt::Attempt<'_>,
+    reservation: Option<uuid::Uuid>,
 ) -> Result<(), String> {
     let remote_app = params.rdp.as_ref().is_some_and(crate::rdp::options::RdpOptions::is_remote_app);
     let program = find_program(params.program.as_deref(), remote_app).ok_or_else(|| {
@@ -344,7 +396,7 @@ pub async fn freerdp_launch(
 
     let password = Zeroizing::new(if params.use_password_ref {
         let (stored, _) = stored_session_for_desktop(
-            &state,
+            state,
             Some(&session_id),
             SessionKind::Rdp,
             &params.host,
@@ -358,9 +410,9 @@ pub async fn freerdp_launch(
         }
         let reason = crate::pwmanager::Reason::Connect(stored.name.clone());
         crate::pwmanager::with_prompt(
-            &app_handle,
+            app_handle,
             reason,
-            crate::pwmanager::resolve_to_string(&state, desktop_ref(&stored)?),
+            crate::pwmanager::resolve_to_string(state, desktop_ref(&stored)?),
         )
         .await?
     } else {
@@ -392,16 +444,7 @@ pub async fn freerdp_launch(
     );
     // Use an anonymous pipe. The OS process arguments contain only the flag
     // requesting stdin, and FreeRDP's output can include connection arguments.
-    let mut child = Command::new(program)
-        .arg("/args-from:stdin")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|err| {
-            tracing::warn!(os_error = ?err.raw_os_error(), "Could not start FreeRDP");
-            format!("Could not start FreeRDP: {err}")
-        })?;
+    let mut child = spawn_client(program)?;
 
     let mut stdin = child
         .stdin
@@ -422,14 +465,52 @@ pub async fn freerdp_launch(
     match tokio::time::timeout(Duration::from_millis(300), child.wait()).await {
         Ok(status) => check_exit(status, x11_client),
         Err(_) => {
-            tauri::async_runtime::spawn(async move {
-                if let Err(error) = check_exit(child.wait().await, x11_client) {
-                    let _ = on_failure.send(error);
-                }
-            });
-            Ok(())
+            attempt.complete(|| {
+                let handoffs = state.freerdp_handoffs.clone();
+                let handoff = reservation.map(|reservation| {
+                    let (tx, rx) = tokio::sync::oneshot::channel();
+                    handoffs.lock().unwrap().insert(reservation, tx);
+                    (reservation, rx)
+                });
+                tauri::async_runtime::spawn(async move {
+                    if let Some(status) = wait_for_client(child, handoffs, handoff).await {
+                        if let Err(error) = check_exit(status, x11_client) {
+                            let _ = on_failure.send(error);
+                        }
+                    }
+                });
+            })
         }
     }
+}
+
+fn spawn_client(program: PathBuf) -> Result<tokio::process::Child, String> {
+    Command::new(program)
+        .arg("/args-from:stdin")
+        .kill_on_drop(true)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|err| {
+            tracing::warn!(os_error = ?err.raw_os_error(), "Could not start FreeRDP");
+            format!("Could not start FreeRDP: {err}")
+        })
+}
+
+async fn wait_for_client(
+    mut child: tokio::process::Child,
+    handoffs: LaunchHandoffs,
+    handoff: Option<(uuid::Uuid, tokio::sync::oneshot::Receiver<()>)>,
+) -> Option<std::io::Result<std::process::ExitStatus>> {
+    if let Some((reservation, rx)) = handoff {
+        let accepted = tokio::time::timeout(Duration::from_secs(30), rx).await;
+        handoffs.lock().unwrap().remove(&reservation);
+        if !matches!(accepted, Ok(Ok(()))) {
+            return None; // Kill on drop before ownership was handed off.
+        }
+    }
+    Some(child.wait().await)
 }
 
 #[cfg(test)]

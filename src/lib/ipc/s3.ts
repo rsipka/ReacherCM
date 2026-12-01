@@ -1,3 +1,4 @@
+import { reserveConnection } from './connect-attempt.js';
 import { invoke } from '@tauri-apps/api/core';
 import { ensureSessionWireguard } from '#lib/state/wireguard.svelte.js';
 
@@ -35,9 +36,10 @@ export const S3_PROVIDERS: { id: string; label: string; host: string; port: numb
 
 /** Connect a saved S3 session under `id`, for the file manager. Resolves
  *  to the folder it opens in (`/` lists the buckets). */
-export async function s3Connect(id: string, sessionId: string, secret?: string): Promise<{ home: string }> {
+export async function s3Connect(id: string, sessionId: string, secret: string | undefined, isCurrent: () => boolean): Promise<{ home: string }> {
 	await ensureSessionWireguard(sessionId);
-	return invoke('s3_connect', { id, sessionId, secret: secret || null });
+	const reservation = await reserveConnection('s3', id, isCurrent);
+	return invoke('s3_connect', { id, sessionId, reservation, secret: secret || null });
 }
 
 export async function s3Disconnect(connectionId: string): Promise<void> {

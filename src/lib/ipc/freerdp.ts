@@ -1,4 +1,5 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
+import { reserveConnection } from './connect-attempt.js';
 import type { RdpOptions } from './rdp';
 
 interface FreerdpLaunchParams {
@@ -19,11 +20,29 @@ export function freerdpFind(program: string): Promise<string | null> {
 	return invoke('freerdp_find', { program: program || null });
 }
 
-export function freerdpLaunch(
+export async function freerdpLaunch(
 	params: FreerdpLaunchParams,
 	sessionId: string,
-	onError: (error: string) => void
+	onError: (error: string) => void,
+	signal?: AbortSignal
 ): Promise<void> {
 	const onFailure = new Channel<string>(onError);
-	return invoke('freerdp_launch', { params, sessionId, onFailure });
+	const attemptId = crypto.randomUUID();
+	if (!signal) return invoke('freerdp_launch', { params, sessionId, onFailure, attemptId });
+
+	const reservation = await reserveConnection('freerdp', attemptId, () => !signal.aborted);
+	const finish = (accepted: boolean) => invoke<void>('freerdp_finish_launch', { attemptId, reservation, accepted });
+	const cancel = () => { void finish(false).catch(() => {}); };
+	if (signal.aborted) {
+		cancel();
+		signal.throwIfAborted();
+	}
+	signal.addEventListener('abort', cancel, { once: true });
+	try {
+		await invoke('freerdp_launch', { params, sessionId, onFailure, attemptId, reservation });
+		signal.throwIfAborted();
+		void finish(true).catch((err) => onError(String(err)));
+	} finally {
+		signal.removeEventListener('abort', cancel);
+	}
 }

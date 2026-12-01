@@ -99,11 +99,17 @@ export function isConnecting(id: string): boolean {
 	return !!connecting[id];
 }
 
+const connectionAttempts = new Map<string, AbortController>();
+
 /** Open a saved connection, or an unsaved one found on a server. */
 export async function openConnection(id: string, unsaved?: DbConnection): Promise<Connected | undefined> {
+	if (connectionAttempts.has(id)) return;
+	const attempt = new AbortController();
+	connectionAttempts.set(id, attempt);
 	connecting[id] = true;
 	try {
-		const info = await db.connect(id, unsaved);
+		const info = await db.connect(id, unsaved, attempt.signal);
+		if (attempt.signal.aborted) return;
 		if (unsaved) ephemeral[id] = { ...unsaved, id, hasPassword: !!unsaved.password };
 		open[id] = info;
 		expanded[nodeKey(id)] = true;
@@ -111,18 +117,27 @@ export async function openConnection(id: string, unsaved?: DbConnection): Promis
 		if (info.engine !== 'redis') expanded[nodeKey(id, info.defaultDatabase)] = true;
 		return info;
 	} catch (e) {
-		addToast(String(e), 'error', 6000);
+		if (!attempt.signal.aborted) addToast(String(e), 'error', 6000);
 		return undefined;
 	} finally {
-		connecting[id] = false;
+		if (!attempt.signal.aborted) {
+			connectionAttempts.delete(id);
+			connecting[id] = false;
+		}
 	}
 }
 
 export async function closeConnection(id: string): Promise<void> {
+	const attempt = connectionAttempts.get(id);
+	attempt?.abort();
 	try {
 		await db.disconnect(id);
 	} catch {
 		// Already gone
+	}
+	if (attempt && connectionAttempts.get(id) === attempt) {
+		connectionAttempts.delete(id);
+		connecting[id] = false;
 	}
 	forget(id);
 }

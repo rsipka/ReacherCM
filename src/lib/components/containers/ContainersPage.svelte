@@ -193,14 +193,19 @@
 		return () => { cancelled = true; };
 	});
 
+	let connectionAttempt: AbortController | undefined;
+
 	async function connect(id: string): Promise<void> {
 		const other = otherTabShowing('containers', id, tab?.id);
 		if (other) {
 			activateTab(other.id);
 			return;
 		}
+		connectionAttempt?.abort();
+		const attempt = new AbortController();
+		connectionAttempt = attempt;
 		// The host this tab showed before: no other tab has it, so it goes.
-		if (opened && opened.key !== id) ctrClose(opened.key).catch(() => {});
+		if (opened && opened.key !== id) ctrClose(opened.key, opened.reservation).catch(() => {});
 		nameTab(id);
 		hostId = id;
 		opened = null;
@@ -219,15 +224,21 @@
 		}
 		connecting = true;
 		try {
-			const o = await ctrOpen(id);
-			if (hostId !== id) return;
+			const o = await ctrOpen(id, attempt.signal);
+			if (attempt.signal.aborted) {
+				void ctrClose(o.key, o.reservation).catch(() => {});
+				return;
+			}
 			opened = o;
 			await refresh();
 			if (section === 'stacks' && projects.length === 0) section = 'containers';
 		} catch (e) {
-			if (hostId === id) connectError = String(e);
+			if (!attempt.signal.aborted) connectError = String(e);
 		} finally {
-			if (hostId === id) connecting = false;
+			if (connectionAttempt === attempt) {
+				connectionAttempt = undefined;
+				connecting = false;
+			}
 		}
 	}
 
@@ -240,7 +251,8 @@
 
 	// Closing the tab closes its host's connection.
 	onDestroy(() => {
-		if (opened) ctrClose(opened.key).catch(() => {});
+		connectionAttempt?.abort();
+		if (opened) ctrClose(opened.key, opened.reservation).catch(() => {});
 	});
 
 

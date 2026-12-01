@@ -19,6 +19,7 @@ pub async fn serial_connect(
     state: tauri::State<'_, AppState>,
     app_handle: tauri::AppHandle,
     params: SerialConnectParams,
+    reservation: Option<uuid::Uuid>,
 ) -> Result<(), String> {
     tracing::info!(
         "Serial {}: opening {} at {} baud",
@@ -27,10 +28,23 @@ pub async fn serial_connect(
         params.options.baud_rate
     );
     let (name, options) = (params.port.clone(), params.options);
-    let opened = tauri::async_runtime::spawn_blocking(move || port::open(&name, &options))
-        .await
-        .map_err(|e| e.to_string())??;
-    state.serial_manager.lock().await.start(app_handle, params, opened)
+    let key = crate::ipc::connect_attempt::ConnectKind::Serial.key(&params.id);
+    let attempt = state.pending_connects.start(&key, reservation)?;
+    let cancel = attempt.cancellation_token();
+    let opened = attempt.run(async {
+        // An OS call already in progress cannot be interrupted. A queued
+        // open can still be skipped before it touches the device.
+        tauri::async_runtime::spawn_blocking(move || {
+            if cancel.is_cancelled() {
+                return Err("Connection cancelled".into());
+            }
+            port::open(&name, &options)
+        })
+            .await
+            .map_err(|e| e.to_string())?
+    }).await?;
+    let mut manager = state.serial_manager.lock().await;
+    attempt.complete(|| manager.start(app_handle, params, opened))?
 }
 
 #[tauri::command]
@@ -55,6 +69,7 @@ pub async fn serial_break(state: tauri::State<'_, AppState>, id: String) -> Resu
 
 #[tauri::command]
 pub async fn serial_disconnect(state: tauri::State<'_, AppState>, id: String) -> Result<(), String> {
+    state.pending_connects.cancel(&crate::ipc::connect_attempt::ConnectKind::Serial.key(&id));
     let threads = state.serial_manager.lock().await.close(&id);
     // Returns once the port is free, so it can be opened again at once.
     tauri::async_runtime::spawn_blocking(move || {
