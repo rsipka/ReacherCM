@@ -1543,6 +1543,7 @@
 			class="fs-btn"
 			class:capture-active={captureReady}
 			aria-pressed={captureReady}
+			aria-keyshortcuts={captureReady ? 'Control+Alt+Enter' : undefined}
 			disabled={!active || phase !== 'connected' || captureBusy}
 			title={t('rdp.capture_hint')}
 			onmousedown={(event) => event.preventDefault()}
@@ -1550,6 +1551,9 @@
 		>
 			{t(captureReady ? 'rdp.capture_release' : 'rdp.capture_start')}
 		</button>
+		{#if captureReady}
+			<span class="capture-escape">{t('rdp.capture_escape')}</span>
+		{/if}
 	{/snippet}
 
 	{#if canCaptureShortcuts && !fullscreen && phase === 'connected'}
@@ -1966,9 +1970,13 @@
 		top: 0;
 		left: 50%;
 		transform: translate(-50%, -100%);
+		width: max-content;
+		max-width: calc(100% - 16px);
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: 12px;
+		justify-content: center;
+		gap: 4px 12px;
 		padding: 6px 14px;
 		font-size: 0.75rem;
 		color: #fff;
@@ -1986,7 +1994,17 @@
 	}
 
 	.fs-host {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 		opacity: 0.8;
+	}
+
+	.fs-bar .capture-escape {
+		flex-basis: 100%;
+		order: 1;
+		text-align: center;
 	}
 
 	.fs-icon,
@@ -2016,10 +2034,18 @@
 	.windowed-shortcuts {
 		flex: none;
 		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
 		justify-content: flex-end;
+		gap: 4px 8px;
 		padding: 4px 8px;
 		background: var(--color-bg-secondary);
 		border-bottom: 1px solid var(--color-border);
+	}
+
+	.windowed-shortcuts .capture-escape {
+		color: var(--color-text-secondary);
+		font-size: 0.75rem;
 	}
 
 	.windowed-shortcuts .fs-btn:not(.capture-active) {

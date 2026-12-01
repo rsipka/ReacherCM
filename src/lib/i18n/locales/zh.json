@@ -570,6 +570,7 @@
   "rdp.capture_start": "捕获快捷键",
   "rdp.capture_release": "释放快捷键",
   "rdp.capture_hint": "将系统快捷键发送到远程会话。按 Ctrl+Alt+Enter 释放快捷键捕获。",
+  "rdp.capture_escape": "按 Ctrl+Alt+Enter 释放快捷键捕获。",
   "rdp.capture_failed": "无法捕获键盘。仍可使用“发送按键”。",
   "rdp.capture_accessibility": "请在“系统设置 → 隐私与安全性 → 辅助功能”中允许 Reacher CM，然后重试。",
   "rdp.minimize": "最小化",
