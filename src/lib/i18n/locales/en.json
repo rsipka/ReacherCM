@@ -570,6 +570,7 @@
   "rdp.capture_start": "Capture shortcuts",
   "rdp.capture_release": "Release shortcuts",
   "rdp.capture_hint": "Send desktop shortcuts to the remote session. Ctrl+Alt+Enter releases capture.",
+  "rdp.capture_escape": "Ctrl+Alt+Enter releases capture.",
   "rdp.capture_failed": "Keyboard capture is unavailable. You can still use Send keys.",
   "rdp.capture_accessibility": "Allow Reacher CM in System Settings → Privacy & Security → Accessibility, then try again.",
   "rdp.minimize": "Minimise",

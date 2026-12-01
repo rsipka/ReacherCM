@@ -570,6 +570,7 @@
   "rdp.capture_start": "Capturer les raccourcis",
   "rdp.capture_release": "Libérer les raccourcis",
   "rdp.capture_hint": "Envoie les raccourcis système à la session distante. Ctrl+Alt+Entrée libère les raccourcis.",
+  "rdp.capture_escape": "Ctrl+Alt+Entrée libère les raccourcis.",
   "rdp.capture_failed": "La capture du clavier est indisponible. Vous pouvez toujours utiliser Envoyer des touches.",
   "rdp.capture_accessibility": "Autorisez Reacher CM dans Réglages Système → Confidentialité et sécurité → Accessibilité, puis réessayez.",
   "rdp.minimize": "Réduire",
