@@ -5,14 +5,14 @@ use std::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-const CANCELLED: &str = "Remote desktop connection cancelled";
+const CANCELLED: &str = "Connection cancelled";
 
-/// Tracks preparation before a desktop reaches its protocol manager. More
-/// than one panel can be attaching to the same tab while it is starting.
+/// Tracks connection setup before it reaches its protocol manager. A tab
+/// can have multiple reservations when a panel reattaches during setup.
 #[derive(Default)]
-pub(crate) struct PendingDesktops(Mutex<HashMap<String, HashMap<Uuid, CancellationToken>>>);
+pub(crate) struct PendingConnections(Mutex<HashMap<String, HashMap<Uuid, CancellationToken>>>);
 
-impl PendingDesktops {
+impl PendingConnections {
     pub(crate) fn reserve(&self, id: &str, key: Uuid) {
         self.0
             .lock()
@@ -44,10 +44,11 @@ impl PendingDesktops {
         })
     }
 
-    /// Called while holding the protocol manager lock, to serialize with
-    /// the final cancellation check and worker registration.
+    /// Serialize with registrations made by Attempt::complete. Managers
+    /// that register under their own lock also take that lock to cancel.
     pub(crate) fn cancel(&self, id: &str) -> bool {
-        let Some(attempts) = self.0.lock().unwrap().remove(id) else {
+        let mut pending = self.0.lock().unwrap();
+        let Some(attempts) = pending.remove(id) else {
             return false;
         };
         for cancel in attempts.into_values() {
@@ -58,7 +59,7 @@ impl PendingDesktops {
 }
 
 pub(crate) struct Attempt<'a> {
-    pending: &'a PendingDesktops,
+    pending: &'a PendingConnections,
     id: String,
     key: Uuid,
     cancel: CancellationToken,
@@ -74,6 +75,14 @@ impl Attempt<'_> {
             _ = self.cancel.cancelled() => Err(CANCELLED.into()),
             result = prepare => result,
         }
+    }
+
+    /// Register synchronously, before a competing cancellation can check
+    /// for the newly opened connection.
+    pub(crate) fn complete<T>(&self, register: impl FnOnce() -> T) -> Result<T, String> {
+        let _pending = self.pending.0.lock().unwrap();
+        self.check()?;
+        Ok(register())
     }
 
     pub(crate) fn check(&self) -> Result<(), String> {

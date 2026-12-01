@@ -39,6 +39,11 @@
 		const params = tab.ftpConnectParams;
 		const owner = tab;
 		if (!params || !getTabs().includes(owner)) return;
+		const id = crypto.randomUUID();
+		const previousAttempt = owner.ftpConnectingId;
+		owner.ftpConnectingId = id;
+		const isCurrent = () => owner.ftpConnectingId === id && getTabs().includes(owner);
+		if (previousAttempt) void ftpDisconnect(previousAttempt).catch(() => {});
 		stage = { kind: 'connecting' };
 		setTabLink(tab.id, 'reconnecting');
 		const old = tab.ftpConnectionId;
@@ -47,11 +52,10 @@
 			dropQueue(old);
 			await ftpDisconnect(old).catch(() => {});
 		}
-		if (!getTabs().includes(owner)) return;
-		const id = crypto.randomUUID();
 		try {
-			await ftpConnect(id, params.sessionId, typed);
-			if (!getTabs().includes(owner)) {
+			if (!isCurrent()) return;
+			await ftpConnect(id, params.sessionId, typed, isCurrent);
+			if (!isCurrent()) {
 				await ftpDisconnect(id).catch(() => {});
 				return;
 			}
@@ -60,13 +64,13 @@
 			password = '';
 			stage = { kind: 'up' };
 		} catch (err) {
-			if (!getTabs().includes(owner)) return;
+			if (!isCurrent()) return;
 			setTabLink(tab.id, 'down');
 			const msg = String(err);
 			if (msg === FTP_PASSWORD_NEEDED) {
 				stage = { kind: 'password', error: typed ? t('ftp.password_wrong') : undefined };
 				await tick();
-				passwordEl?.focus();
+				if (isCurrent()) passwordEl?.focus();
 			} else if (msg.startsWith(FTP_UNTRUSTED_CERT)) {
 				stage = { kind: 'cert', fingerprint: msg.slice(FTP_UNTRUSTED_CERT.length) };
 			} else if (typed && /\b530\b/.test(msg)) {
@@ -75,6 +79,8 @@
 			} else {
 				stage = { kind: 'error', message: msg };
 			}
+		} finally {
+			if (owner.ftpConnectingId === id) owner.ftpConnectingId = undefined;
 		}
 	}
 

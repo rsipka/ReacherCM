@@ -100,6 +100,8 @@ export interface Tab {
 	ftpConnectParams?: FtpConnectParams;
 	/** An FTP tab's open connection, kept apart like `telnetConnectionId`. */
 	ftpConnectionId?: string;
+	/** The pending FTP login, so closing the tab can stop it immediately. */
+	ftpConnectingId?: string;
 	/** What a server management (BMC) tab connects to; its panel connects it.
 	 *  Same shape as an FTP tab's: the backend takes the rest from the session. */
 	bmcConnectParams?: FtpConnectParams;
@@ -364,9 +366,13 @@ export function closeTab(id: string): void {
 		void vncDisconnect(id).catch(() => {});
 	} else if (tabs[index].type === 'spice') {
 		void spiceDisconnect(id).catch(() => {});
-	} else if (tabs[index].type === 'ftp' && tabs[index].ftpConnectionId) {
-		dropQueue(tabs[index].ftpConnectionId!);
-		void ftpDisconnect(tabs[index].ftpConnectionId!).catch(() => {});
+	} else if (tabs[index].type === 'ftp') {
+		const { ftpConnectingId, ftpConnectionId } = tabs[index];
+		if (ftpConnectingId) void ftpDisconnect(ftpConnectingId).catch(() => {});
+		if (ftpConnectionId) {
+			dropQueue(ftpConnectionId);
+			void ftpDisconnect(ftpConnectionId).catch(() => {});
+		}
 	} else if (tabs[index].type === 's3' && tabs[index].s3ConnectionId) {
 		dropQueue(tabs[index].s3ConnectionId!);
 		void s3Disconnect(tabs[index].s3ConnectionId!).catch(() => {});

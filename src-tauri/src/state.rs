@@ -711,7 +711,8 @@ pub struct AppState {
     pub tunnel_manager: Arc<tokio::sync::Mutex<TunnelManager>>,
     #[cfg(desktop)]
     pub serial_manager: Arc<tokio::sync::Mutex<SerialManager>>,
-    pub(crate) desktop_connects: crate::ipc::desktop_connect::PendingDesktops,
+    pub(crate) desktop_connects: crate::ipc::connect_attempt::PendingConnections,
+    pub(crate) ftp_connects: crate::ipc::connect_attempt::PendingConnections,
     pub rdp_manager: Arc<tokio::sync::Mutex<RdpManager>>,
     pub telnet_manager: Arc<tokio::sync::Mutex<crate::telnet::TelnetManager>>,
     /// Open FTP sessions; their ids are answered by the `sftp_*` commands.
@@ -771,6 +772,7 @@ impl AppState {
             #[cfg(desktop)]
             serial_manager: Arc::new(tokio::sync::Mutex::new(SerialManager::new())),
             desktop_connects: Default::default(),
+            ftp_connects: Default::default(),
             rdp_manager: Arc::new(tokio::sync::Mutex::new(RdpManager::new())),
             telnet_manager: Arc::new(tokio::sync::Mutex::new(crate::telnet::TelnetManager::new())),
             ftp_manager: Arc::new(crate::ftp::FtpManager::new()),
