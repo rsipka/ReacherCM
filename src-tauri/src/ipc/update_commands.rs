@@ -1,6 +1,5 @@
-//! Selects the update feed on desktop and mobile. Desktop downloads use
-//! Tauri's signed updater. Android links to the APK and iOS links to the
-//! unsigned IPA for LiveContainer or sideloading.
+//! Selects the update feed. Native desktop packages use Tauri's signed updater.
+//! Flatpak, Android and iOS offer downloads for installation outside the app.
 
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -48,8 +47,17 @@ impl UpdateChannel {
 
 #[cfg(desktop)]
 #[derive(Serialize)]
+#[serde(untagged)]
+pub enum DesktopUpdate {
+    Signed(SignedUpdate),
+    #[cfg(target_os = "linux")]
+    Download(AppUpdate),
+}
+
+#[cfg(desktop)]
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct DesktopUpdate {
+pub struct SignedUpdate {
     rid: tauri::ResourceId,
     current_version: String,
     version: String,
@@ -68,9 +76,13 @@ pub async fn app_update_check(
 
     #[cfg(target_os = "linux")]
     if std::path::Path::new("/.flatpak-info").is_file() {
-        return Err(
-            "Flatpak updates are installed manually from the Reacher CM releases page.".into(),
-        );
+        return check_download_update(
+            channel,
+            &webview.package_info().version.to_string(),
+            DownloadTarget::Flatpak,
+        )
+        .await
+        .map(|update| update.map(DesktopUpdate::Download));
     }
 
     let endpoints = channel
@@ -92,13 +104,13 @@ pub async fn app_update_check(
         .map_err(|e| e.to_string())?;
 
     match updater.check().await {
-        Ok(Some(update)) => Ok(Some(DesktopUpdate {
+        Ok(Some(update)) => Ok(Some(DesktopUpdate::Signed(SignedUpdate {
             current_version: update.current_version.clone(),
             version: update.version.clone(),
             body: update.body.clone(),
             raw_json: update.raw_json.clone(),
             rid: webview.resources_table().add(update),
-        })),
+        }))),
         Ok(None) => Ok(None),
         Err(Error::ReleaseNotFound) => {
             confirm_missing_desktop_feeds(&endpoints).await?;
@@ -134,16 +146,16 @@ async fn confirm_missing_desktop_feeds(endpoints: &[url::Url]) -> Result<(), Str
     Ok(())
 }
 
-#[cfg(any(mobile, test))]
+#[cfg(any(mobile, target_os = "linux", test))]
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct AppUpdate {
     pub version: String,
-    /// The mobile package download or the release page for other targets.
+    /// The package download or release page.
     pub url: String,
     pub notes: Option<String>,
 }
 
-#[cfg(any(mobile, test))]
+#[cfg(any(mobile, target_os = "linux", test))]
 #[derive(Deserialize)]
 struct Feed {
     version: String,
@@ -151,10 +163,14 @@ struct Feed {
     notes: Option<String>,
 }
 
-#[cfg(any(mobile, test))]
-enum MobileTarget<'a> {
-    Android(&'a str),
+#[cfg(any(mobile, target_os = "linux", test))]
+enum DownloadTarget {
+    #[cfg(any(mobile, test))]
+    Android(&'static str),
+    #[cfg(any(mobile, test))]
     Ios,
+    #[cfg(any(target_os = "linux", test))]
+    Flatpak,
 }
 
 /// The release's APK name for this CPU, as the release workflow names them.
@@ -167,13 +183,13 @@ fn apk_arch(arch: &str) -> Option<&'static str> {
     }
 }
 
-/// What to offer, given the installed version, the feed and the mobile platform.
-#[cfg(any(mobile, test))]
+/// Choose the package URL for this release and installation type.
+#[cfg(any(mobile, target_os = "linux", test))]
 fn decide(
     channel: UpdateChannel,
     current: &str,
     feed: &str,
-    target: MobileTarget<'_>,
+    target: DownloadTarget,
 ) -> Option<AppUpdate> {
     let feed: Feed = serde_json::from_str(feed).ok()?;
     let latest = semver::Version::parse(feed.version.trim().trim_start_matches('v')).ok()?;
@@ -182,13 +198,19 @@ fn decide(
         return None;
     }
     let url = match target {
-        MobileTarget::Ios => {
+        #[cfg(any(mobile, test))]
+        DownloadTarget::Ios => {
             format!("{RELEASES}/download/v{latest}/ReacherCM_{latest}_ios_arm64_unsigned.ipa")
         }
-        MobileTarget::Android(arch) => match apk_arch(arch) {
+        #[cfg(any(mobile, test))]
+        DownloadTarget::Android(arch) => match apk_arch(arch) {
             Some(a) => format!("{RELEASES}/download/v{latest}/ReacherCM_{latest}_android_{a}.apk"),
             None => format!("{RELEASES}/tag/v{latest}"),
         },
+        #[cfg(any(target_os = "linux", test))]
+        DownloadTarget::Flatpak => {
+            format!("{RELEASES}/download/v{latest}/ReacherCM_{latest}_amd64.flatpak")
+        }
     };
     Some(AppUpdate {
         version: latest.to_string(),
@@ -206,13 +228,22 @@ pub async fn app_update_check(
     let (target, current) = if cfg!(target_os = "ios") {
         // The iOS bundle config uses a numeric marketing version. The crate
         // version retains the Dev or Nightly suffix stamped before packaging.
-        (MobileTarget::Ios, env!("CARGO_PKG_VERSION").to_owned())
+        (DownloadTarget::Ios, env!("CARGO_PKG_VERSION").to_owned())
     } else {
         (
-            MobileTarget::Android(std::env::consts::ARCH),
+            DownloadTarget::Android(std::env::consts::ARCH),
             app.package_info().version.to_string(),
         )
     };
+    check_download_update(channel, &current, target).await
+}
+
+#[cfg(any(mobile, target_os = "linux"))]
+async fn check_download_update(
+    channel: UpdateChannel,
+    current: &str,
+    target: DownloadTarget,
+) -> Result<Option<AppUpdate>, String> {
     let client = crate::http::client_builder()
         .timeout(std::time::Duration::from_secs(20))
         .build()
@@ -232,16 +263,36 @@ pub async fn app_update_check(
             .text()
             .await
             .map_err(|e| e.to_string())?;
-        return Ok(decide(channel, &current, &body, target));
+        #[cfg(target_os = "linux")]
+        let is_flatpak = matches!(target, DownloadTarget::Flatpak);
+        let update = decide(channel, current, &body, target);
+        // Some historical releases and channels have no Flatpak asset.
+        #[cfg(target_os = "linux")]
+        if let Some(update) = &update {
+            if is_flatpak && !flatpak_asset_available(&client, &update.url).await? {
+                return Ok(None);
+            }
+        }
+        return Ok(update);
     }
     Ok(None)
+}
+
+#[cfg(any(target_os = "linux", test))]
+async fn flatpak_asset_available(client: &reqwest::Client, url: &str) -> Result<bool, String> {
+    let response = client.head(url).send().await.map_err(|e| e.to_string())?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(false);
+    }
+    response.error_for_status().map_err(|e| e.to_string())?;
+    Ok(true)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const ANDROID_ARM64: MobileTarget<'static> = MobileTarget::Android("aarch64");
+    const ANDROID_ARM64: DownloadTarget = DownloadTarget::Android("aarch64");
     const FEED_073: &str = r#"{"version":"0.7.3","notes":"VNC and logs","platforms":{}}"#;
 
     #[cfg(desktop)]
@@ -249,6 +300,7 @@ mod tests {
     async fn missing_desktop_feeds_are_distinct_from_outages() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint: url::Url = format!("http://{}/feed", listener.local_addr().unwrap())
             .parse()
@@ -313,11 +365,81 @@ mod tests {
             UpdateChannel::Release,
             "0.7.2",
             FEED_073,
-            MobileTarget::Android("arm")
+            DownloadTarget::Android("arm")
         )
         .unwrap()
         .url
         .ends_with("ReacherCM_0.7.3_android_armv7.apk"));
+    }
+
+    #[test]
+    fn flatpak_uses_the_bundle_for_the_selected_channel() {
+        let feed = r#"{"version":"v26.11.1-dev.14","notes":"Fixes"}"#;
+        let update = decide(
+            UpdateChannel::Prerelease,
+            "26.11.1-dev.13",
+            feed,
+            DownloadTarget::Flatpak,
+        )
+        .unwrap();
+        assert_eq!(
+            update.url,
+            "https://github.com/rsipka/ReacherCM/releases/download/v26.11.1-dev.14/ReacherCM_26.11.1-dev.14_amd64.flatpak"
+        );
+        assert_eq!(update.notes.as_deref(), Some("Fixes"));
+        assert_eq!(
+            decide(
+                UpdateChannel::Release,
+                "26.11.1-dev.13",
+                feed,
+                DownloadTarget::Flatpak
+            ),
+            None
+        );
+        assert_eq!(
+            decide(
+                UpdateChannel::Prerelease,
+                "26.11.1-dev.14",
+                feed,
+                DownloadTarget::Flatpak
+            ),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn flatpak_checks_for_an_asset_without_downloading_it() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/bundle.flatpak", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            for status in ["200 OK", "404 Not Found", "503 Service Unavailable"] {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = [0; 1024];
+                let bytes = stream.read(&mut request).await.unwrap();
+                assert!(request[..bytes].starts_with(b"HEAD /bundle.flatpak "));
+                stream
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+            }
+        });
+
+        let client = crate::http::client_builder().build().unwrap();
+        assert!(flatpak_asset_available(&client, &endpoint).await.unwrap());
+        assert!(!flatpak_asset_available(&client, &endpoint).await.unwrap());
+        assert!(flatpak_asset_available(&client, &endpoint)
+            .await
+            .unwrap_err()
+            .contains("503"));
+        server.await.unwrap();
     }
 
     #[test]
@@ -353,7 +475,13 @@ mod tests {
     fn ios_offers_the_ipa_for_the_selected_channel() {
         let current = "26.11.1-dev.13";
         let nightly = r#"{"version":"26.11.1-dev.14.nightly"}"#;
-        let offer = decide(UpdateChannel::Nightly, current, nightly, MobileTarget::Ios).unwrap();
+        let offer = decide(
+            UpdateChannel::Nightly,
+            current,
+            nightly,
+            DownloadTarget::Ios,
+        )
+        .unwrap();
         assert_eq!(
             offer.url,
             "https://github.com/rsipka/ReacherCM/releases/download/v26.11.1-dev.14.nightly/ReacherCM_26.11.1-dev.14.nightly_ios_arm64_unsigned.ipa"
@@ -362,14 +490,14 @@ mod tests {
             UpdateChannel::Prerelease,
             current,
             nightly,
-            MobileTarget::Ios
+            DownloadTarget::Ios
         )
         .is_none());
         assert!(decide(
             UpdateChannel::Nightly,
             &offer.version,
             nightly,
-            MobileTarget::Ios
+            DownloadTarget::Ios
         )
         .is_none());
     }
@@ -380,7 +508,7 @@ mod tests {
             UpdateChannel::Release,
             "0.7.2",
             FEED_073,
-            MobileTarget::Android("x86_64"),
+            DownloadTarget::Android("x86_64"),
         )
         .unwrap();
         assert_eq!(
