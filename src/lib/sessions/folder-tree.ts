@@ -50,6 +50,7 @@ export function buildFolderTree(
 	folders: Folder[],
 	sessions: SessionConfig[],
 	showEmpty: ShowEmpty = () => false,
+	sortList: (sessions: SessionConfig[]) => SessionConfig[] = (list) => list,
 ): FolderTree {
 	const folderMap = new Map(folders.map((folder) => [folder.id, folder]));
 	const nodes = new Map<string, FolderTreeNode>(
@@ -80,12 +81,19 @@ export function buildFolderTree(
 			.filter((child): child is FolderTreeNode => child !== null);
 		const totalSessions = node.sessions.length + children.reduce((sum, child) => sum + child.totalSessions, 0);
 		if (totalSessions === 0 && children.length === 0 && !showEmpty(node.folder)) return null;
-		return { ...node, children, depth, totalSessions };
+		let sessions: SessionConfig[];
+		switch (node.folder.session_sort) {
+			case 'manual': sessions = bySavedOrder(node.sessions); break;
+			case 'name': sessions = byName(node.sessions); break;
+			case 'host': sessions = byHost(node.sessions); break;
+			default: sessions = sortList(node.sessions);
+		}
+		return { ...node, sessions, children, depth, totalSessions };
 	}
 
 	return {
 		roots: roots.map((root) => finish(root, 0)).filter((root): root is FolderTreeNode => root !== null),
-		ungrouped,
+		ungrouped: sortList(ungrouped),
 	};
 }
 
@@ -155,4 +163,8 @@ export function moveStep(ids: string[], id: string, step: -1 | 1): string[] {
 /** Sessions by name, as people read numbers in them (web2 before web10). */
 export function byName<T extends { name: string }>(list: T[]): T[] {
 	return [...list].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+}
+
+export function byHost<T extends { host: string; port: number }>(list: T[]): T[] {
+	return [...list].sort((a, b) => a.host.localeCompare(b.host, undefined, { numeric: true }) || a.port - b.port);
 }

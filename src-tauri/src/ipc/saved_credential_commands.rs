@@ -955,6 +955,7 @@ mod tests {
             tmux: None,
             icon: None,
             color: None,
+            session_sort: None,
         }
     }
 

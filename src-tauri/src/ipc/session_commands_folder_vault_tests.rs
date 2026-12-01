@@ -2,7 +2,7 @@ use super::*;
 use crate::vault::types::VaultType;
 
 fn folder(id: &str, vault: Option<&str>) -> Folder {
-    Folder { id: id.into(), name: id.into(), parent_id: None, vault_id: vault.map(Into::into), credential_id: None, tmux: None, icon: None, color: None }
+    Folder { id: id.into(), name: id.into(), parent_id: None, vault_id: vault.map(Into::into), credential_id: None, tmux: None, icon: None, color: None, session_sort: None }
 }
 
 #[test]
