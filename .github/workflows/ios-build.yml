@@ -10,9 +10,11 @@ name: iOS build
 on:
   pull_request:
     branches: [main]
+    paths-ignore: ['CHANGELOG.md']
     types: [opened, synchronize, reopened, labeled]
   push:
     branches: [main]
+    paths-ignore: ['CHANGELOG.md']
   workflow_dispatch:
 
 permissions:
