@@ -36,7 +36,7 @@ fn builtin() -> &'static [Rule] {
         let rule = |re: &str, group: usize| Rule { re: Regex::new(re).expect("built-in pattern"), group };
         vec![
             // --password=x, --token x, -password x (the long options of most CLIs).
-            rule(r"(?i)(?:^|\s)--?(?:password|passwd|pass|pwd|token|secret|api-?key|access-?key|client-?secret)(?:=|\s+)(\S+)", 1),
+            rule(r#"(?i)(?:^|\s)--?(?:password|passwd|pass|pwd|token|secret|api-?key|access-?key|client-?secret)(?:=|\s+)("(?:\\.|[^"\\])*"|'[^']*'|\S+)"#, 1),
             // mysql -pSECRET (the password glued to -p), only for the MySQL tools,
             // where -p means password; elsewhere -p is mostly a harmless flag.
             rule(r"(?i)\b(?:mysql|mariadb|mysqldump|mysqladmin|mysqlimport)\b.*?\s-p([^\s-]\S*)", 1),
@@ -64,6 +64,63 @@ fn builtin() -> &'static [Rule] {
             rule(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}", 0),
         ]
     })
+}
+
+const KEY_BEGIN: &str = "-----BEGIN";
+const KEY_END: &str = "-----END";
+const KEY_LABEL: &str = "PRIVATE KEY-----";
+
+/// Detects the markers even on a line that is too long to retain for masking.
+#[derive(Default)]
+pub(crate) struct KeyMarkers {
+    begin: bool,
+    end: bool,
+    key: bool,
+    tail: String,
+}
+
+impl KeyMarkers {
+    pub(crate) fn scan(&mut self, text: &str) {
+        let joined = std::mem::take(&mut self.tail) + text;
+        self.begin |= joined.contains(KEY_BEGIN);
+        self.end |= joined.contains(KEY_END);
+        self.key |= joined.contains(KEY_LABEL);
+        let mut start = joined.len().saturating_sub(KEY_LABEL.len() - 1);
+        while !joined.is_char_boundary(start) {
+            start += 1;
+        }
+        self.tail.push_str(&joined[start..]);
+    }
+}
+
+/// Stateful output rules shared by encrypted history and text logs.
+#[derive(Default)]
+pub(crate) struct PrivateKeyBlock(bool);
+
+impl PrivateKeyBlock {
+    pub(crate) fn scrub(&mut self, scrubber: &Scrubber, line: &str) -> Option<(String, bool)> {
+        self.apply(line.contains(KEY_BEGIN), line.contains(KEY_END), line.contains(KEY_LABEL))
+            .map(|opening| if opening {
+                (format!("-----BEGIN PRIVATE KEY----- {MASK}"), true)
+            } else {
+                scrubber.scrub(line)
+            })
+    }
+
+    pub(crate) fn skip_long_line(&mut self, markers: KeyMarkers) -> bool {
+        self.apply(markers.begin, markers.end, markers.key).is_some()
+    }
+
+    fn apply(&mut self, begin: bool, end: bool, key: bool) -> Option<bool> {
+        if self.0 {
+            self.0 = !(end && key);
+            None
+        } else {
+            let opening = begin && key;
+            self.0 = opening && !end;
+            Some(opening)
+        }
+    }
 }
 
 /// Removes secrets from lines of one session.

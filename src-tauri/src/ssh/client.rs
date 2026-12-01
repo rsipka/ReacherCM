@@ -736,7 +736,7 @@ pub enum SshError {
 }
 
 /// What happens in the shell right after login.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct LoginOptions {
     /// Type the color and prompt init into the shell (Settings → Appearance).
     pub inject_colors: bool,
@@ -746,6 +746,7 @@ pub struct LoginOptions {
     /// Write the session to a text file (Settings → Terminal). `None` logs
     /// nothing, which is the default.
     pub log: Option<crate::ssh::session_log::SessionLogConfig>,
+    pub log_secrets: Vec<String>,
     /// Ask which tmux session to start in, once logged in (`ssh::tmux::Ask`).
     pub tmux_ask: Option<crate::ssh::tmux::Ask>,
     /// Terminal type, Backspace and encoding (`ssh::terminal`).
@@ -2788,7 +2789,7 @@ async fn into_active_connection(
     // is told at once: someone relying on a log must not find out later
     // that there is none.
     let log = login.log.as_ref().and_then(|cfg| {
-        match crate::ssh::session_log::SessionLog::open(cfg, &info.host, info.port) {
+        match crate::ssh::session_log::SessionLog::open(cfg, &info.host, info.port, login.log_secrets) {
             Ok(mut log) => {
                 tracing::info!("SSH '{}' logging to {}", info.id, log.path().display());
                 log.register(&info.id);

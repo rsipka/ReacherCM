@@ -20,7 +20,7 @@
 //! - Full-screen programs (the alternate screen: vim, less, top) are left
 //!   out entirely: their keys are not commands and their screens not a log.
 
-use crate::history::scrub::{is_secret_prompt, Scrubber, MASK};
+use crate::history::scrub::{is_secret_prompt, PrivateKeyBlock, Scrubber};
 
 /// A block of output is cut once it holds this much text.
 pub const BLOCK_BYTES: usize = 4096;
@@ -307,7 +307,7 @@ pub struct Capture {
     block_last: i64,
     block_redacted: bool,
     /// Between a private key's BEGIN and END lines.
-    in_private_key: bool,
+    private_key: PrivateKeyBlock,
 }
 
 impl Capture {
@@ -324,7 +324,7 @@ impl Capture {
             block_first: 0,
             block_last: 0,
             block_redacted: false,
-            in_private_key: false,
+            private_key: PrivateKeyBlock::default(),
         }
     }
 
@@ -490,16 +490,8 @@ impl Capture {
     }
 
     fn add_line(&mut self, events: &mut Vec<Event>, now: i64, line: &str) {
-        let (line, mut redacted) = if self.in_private_key {
-            if line.contains("-----END") && line.contains("PRIVATE KEY-----") {
-                self.in_private_key = false;
-            }
+        let Some((line, mut redacted)) = self.private_key.scrub(&self.scrub, line) else {
             return;
-        } else if line.contains("-----BEGIN") && line.contains("PRIVATE KEY-----") {
-            self.in_private_key = !line.contains("-----END");
-            (format!("-----BEGIN PRIVATE KEY----- {MASK}"), true)
-        } else {
-            self.scrub.scrub(line)
         };
         if self.block.is_empty() {
             self.block_first = now;

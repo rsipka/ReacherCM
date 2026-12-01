@@ -116,12 +116,12 @@ test('saved choices survive a restart and older journals adopt defaults', () => 
 	});
 	const saved = JSON.parse(JSON.stringify({ ...legacy, catalogVersion: 3, skipped: ['theme', 'theme', 'unknown'] }));
 	assert.deepEqual(readPreferenceJournal(saved), {
-		initialized: true, pending: {}, remote: { locale: 'cs' }, skipped: ['theme'], catalogVersion: PREFERENCE_CATALOG_VERSION, seed: [],
+		initialized: true, pending: {}, remote: { locale: 'cs' }, skipped: ['theme', 'sessionLogMaskSecrets'], catalogVersion: PREFERENCE_CATALOG_VERSION, seed: [],
 	});
 });
 
 test('desktop and mobile seed only settings they use, keeping existing server values', async () => {
-	const oldDefaults = PREFERENCE_KEYS.filter((key) => !LEGACY_PREFERENCE_KEYS.includes(key) && key !== 'mobileBarShow');
+	const oldDefaults = PREFERENCE_KEYS.filter((key) => !LEGACY_PREFERENCE_KEYS.includes(key) && key !== 'mobileBarShow' && key !== 'sessionLogMaskSecrets');
 	const local = { themeLight: 'local-light', fontSize: '16', uiZoom: '1.25', minimizeToTray: 'true',
 		mobileBarShow: 'auto', mobileBarKeys: '["esc"]', sessionLogFolder: '/example' };
 	const values = { themeLight: 'saved-light', fontSize: '18', mobileBarKeys: '["tab"]', uiZoom: '1.5' };
@@ -261,9 +261,25 @@ test('first opt-in only seeds missing values and preserves a value another devic
 
 test('an expanded journal keeps the newly supported log folder local by default', () => {
 	const previous = readPreferenceJournal({ catalogVersion: 2, skipped: ['theme'] });
-	assert.deepEqual(previous.skipped, ['theme', 'sessionLogFolder']);
+	assert.deepEqual(previous.skipped, ['theme', 'sessionLogFolder', 'sessionLogMaskSecrets']);
 	setPreferenceIncluded(previous, 'sessionLogFolder', true);
-	assert.deepEqual(readPreferenceJournal(previous).skipped, ['theme']);
+	assert.deepEqual(readPreferenceJournal(previous).skipped, ['theme', 'sessionLogMaskSecrets']);
+});
+
+test('text log masking can sync with the shared patterns after opting in', async () => {
+	const state = readPreferenceJournal({ initialized: true, catalogVersion: 4, skipped: ['theme'] });
+	assert.deepEqual(state.skipped, ['theme', 'sessionLogMaskSecrets']);
+	setPreferenceIncluded(state, 'sessionLogMaskSecrets', true);
+	const values = encodePreferences({ sessionLogMaskSecrets: true, historyPatterns: 'example-[0-9]+' });
+	state.pending = { historyPatterns: values.historyPatterns };
+	const supported = ['sessionLogMaskSecrets', 'historyPatterns'];
+	const incoming = await reconcilePreferences(state, async (patch) => {
+		if (patch) assert.deepEqual(patch.changes, values);
+		return { revision: patch ? 2 : 1, values: patch ? values : {}, supported, conflict: false };
+	}, () => values, () => true, () => {});
+	assert.deepEqual(incoming, values);
+	assert.deepEqual(decodePreferences(incoming), { sessionLogMaskSecrets: true, historyPatterns: 'example-[0-9]+' });
+	assert.deepEqual(readPreferenceJournal(state).skipped, ['theme']);
 });
 
 test('a missing log folder can be held back while other preference edits are sent', async () => {

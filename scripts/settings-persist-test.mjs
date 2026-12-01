@@ -70,6 +70,7 @@ const CHANGED = {
 	sessionLogName: '&H.log',
 	sessionLogAppend: false,
 	sessionLogHeader: false,
+	sessionLogMaskSecrets: true,
 	historyMode: 'output',
 	historyOutputDays: 7,
 	historyCommandDays: 30,

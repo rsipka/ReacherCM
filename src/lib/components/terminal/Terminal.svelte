@@ -23,10 +23,12 @@
 	import { noteLineEntered } from '#lib/state/explorer.svelte.js';
 	import { registerBufferReader, unregisterBufferReader } from '#lib/state/terminal-buffer.svelte.js';
 	import { terminalPalette } from '#lib/state/terminal-themes.svelte.js';
-	import { getSettings, updateSetting } from '#lib/state/settings.svelte.js';
+	import { getSettings, sessionMaskPatterns, updateSetting } from '#lib/state/settings.svelte.js';
 	import { validatedSessionLogConfig } from '#lib/state/log-folder.svelte.js';
 	import { historyStart, type HistoryMode } from '#lib/ipc/history.js';
 	import { setTabHistory, openHistoryPanel, openCommandPicker } from '#lib/state/history.svelte.js';
+	import MaskSelectionDialog from './MaskSelectionDialog.svelte';
+	import { canMaskSelection, MAX_MASK_SELECTION, type MaskSelection } from '#lib/terminal/mask-pattern.js';
 	import { countPasteLines, shouldWarnOnPaste } from '#lib/terminal/paste.js';
 	import { autoReconnectDelay, needsUser } from '#lib/terminal/tmux.js';
 	import { osc52Text } from '#lib/terminal/osc52.js';
@@ -131,7 +133,7 @@
 				},
 				level: mode === 'off' ? null : mode,
 				secrets,
-				patterns: s.historyPatterns.split('\n').map((p) => p.trim()).filter(Boolean),
+				patterns: sessionMaskPatterns(),
 				// SSH writes its own file log, asked for at connect.
 				log: ssh ? null : await validatedSessionLogConfig(sessionName ?? '')
 			});
@@ -432,8 +434,39 @@
 	// (#lib/terminal/mouse).
 	let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
 
+	let maskSelection = $state<MaskSelection | null>(null);
+
+	function readMaskSelection(term: Terminal): MaskSelection | null {
+		const range = term.getSelectionPosition();
+		if (!range) return null;
+		const cells = (range.end.y - range.start.y) * term.cols + range.end.x - range.start.x;
+		if (cells > MAX_MASK_SELECTION) return null;
+		const selected = term.getSelection();
+		if (!canMaskSelection(selected)) return null;
+
+		if (range.start.y === range.end.y) {
+			const buffer = term.buffer.active;
+			const line = buffer.getLine(range.start.y);
+			if (line && !line.isWrapped && !buffer.getLine(range.start.y + 1)?.isWrapped
+				&& line.translateToString(false, range.start.x, range.end.x) === selected) {
+				return {
+					selected,
+					before: line.translateToString(false, 0, range.start.x),
+					after: line.translateToString(true, range.end.x)
+				};
+			}
+		}
+		return { selected, before: '', after: '' };
+	}
+
+	function closeMaskSelection(): void {
+		maskSelection = null;
+		terminal?.focus();
+	}
+
 	function openMenu(term: Terminal, x: number, y: number): void {
 		const mod = isMac() ? '⌘' : 'Ctrl+';
+		const selection = readMaskSelection(term);
 		// Escape closes the menu; it is not for the shell as well.
 		term.blur();
 		menu = {
@@ -466,7 +499,11 @@
 					label: t('history.search_menu'),
 					hint: `${isMac() ? '⌘⇧' : 'Ctrl+Shift+'}H`,
 					action: () => openHistoryPanel({ text: term.getSelection().trim().slice(0, 200), sessionId, sessionName, tabId: ptyId })
-				}
+				},
+				...(selection ? [{
+					label: t('history.mask_selection'),
+					action: () => { maskSelection = selection; }
+				}] : [])
 			]
 		};
 	}
@@ -1955,6 +1992,10 @@
 
 {#if menu}
 	<DbMenu x={menu.x} y={menu.y} items={menu.items} onclose={closeMenu} />
+{/if}
+
+{#if maskSelection}
+	<MaskSelectionDialog selection={maskSelection} onclose={closeMaskSelection} />
 {/if}
 
 <Modal

@@ -6,7 +6,7 @@ fn at(y: i32, mo: u32, d: u32, h: u32, mi: u32, s: u32) -> chrono::DateTime<chro
 }
 
 fn cfg(folder: &Path, mode: LogMode, name: &str, append: bool, header: bool) -> SessionLogConfig {
-    SessionLogConfig { mode, folder: folder.display().to_string(), name: name.into(), session: String::new(), append, header }
+    SessionLogConfig { mode, folder: folder.display().to_string(), name: name.into(), session: String::new(), append, header, mask_secrets: false, patterns: Vec::new() }
 }
 
 /// Waits for the writer thread, which owns the file, to have written `want`.
@@ -110,10 +110,10 @@ fn literal_name_may_have_subfolders_but_not_escape() {
 #[test]
 fn relative_folder_is_refused_and_empty_values_use_defaults() {
     let now = at(2026, 1, 1, 0, 0, 0);
-    let rel = SessionLogConfig { mode: LogMode::All, folder: "logs".into(), name: "x".into(), session: String::new(), append: true, header: true };
+    let rel = SessionLogConfig { mode: LogMode::All, folder: "logs".into(), name: "x".into(), session: String::new(), append: true, header: true, mask_secrets: false, patterns: Vec::new() };
     assert!(resolve_path(&rel, "h", 22, &now).is_err());
 
-    let empty = SessionLogConfig { mode: LogMode::All, folder: String::new(), name: "  ".into(), session: String::new(), append: true, header: true };
+    let empty = SessionLogConfig { mode: LogMode::All, folder: String::new(), name: "  ".into(), session: String::new(), append: true, header: true, mask_secrets: false, patterns: Vec::new() };
     let p = resolve_path(&empty, "h", 22, &now).unwrap();
     assert!(p.starts_with(default_dir()));
     assert_eq!(p.file_name().unwrap(), "h-20260101-000000.log");
@@ -135,7 +135,7 @@ fn header_matches_putty_format() {
 #[test]
 fn printable_drops_control_sequences_even_when_split() {
     let dir = temp();
-    let mut log = SessionLog::open(&cfg(dir.path(), LogMode::Printable, "p.log", true, false), "h", 22).unwrap();
+    let mut log = SessionLog::open(&cfg(dir.path(), LogMode::Printable, "p.log", true, false), "h", 22, Vec::new()).unwrap();
     log.push("\x1b]0;user@box: ~\x07\x1b[01;32muser@box\x1b[00m:\x1b[01;34m~\x1b[00m$ ls\r\n");
     log.push("a\tb κόσμος\x1b[");
     log.push("2Kdone\x1b[?2004h\x07\x08\r\n");
@@ -150,7 +150,7 @@ fn printable_drops_control_sequences_even_when_split() {
 fn all_output_is_byte_for_byte() {
     let dir = temp();
     let raw = "\x1b[31mred\x1b[0m\r\n\x07κ";
-    let mut log = SessionLog::open(&cfg(dir.path(), LogMode::All, "a.log", true, false), "h", 22).unwrap();
+    let mut log = SessionLog::open(&cfg(dir.path(), LogMode::All, "a.log", true, false), "h", 22, Vec::new()).unwrap();
     log.push(raw);
     let path = log.path().to_path_buf();
     drop(log);
@@ -165,13 +165,13 @@ fn append_keeps_and_overwrite_replaces() {
     let path = dir.path().join("same.log");
     std::fs::write(&path, "earlier session\n").unwrap();
 
-    let mut log = SessionLog::open(&cfg(dir.path(), LogMode::All, "same.log", true, true), "h", 22).unwrap();
+    let mut log = SessionLog::open(&cfg(dir.path(), LogMode::All, "same.log", true, true), "h", 22, Vec::new()).unwrap();
     log.push("new\r\n");
     drop(log);
     let text = read_when(&path, |s| s.ends_with("new\r\n"));
     assert!(text.starts_with("earlier session\n=~=~=~=~=~=~=~=~=~=~=~= Reacher CM log "), "{text}");
 
-    let mut log = SessionLog::open(&cfg(dir.path(), LogMode::All, "same.log", false, false), "h", 22).unwrap();
+    let mut log = SessionLog::open(&cfg(dir.path(), LogMode::All, "same.log", false, false), "h", 22, Vec::new()).unwrap();
     log.push("only this");
     drop(log);
     assert_eq!(read_when(&path, |s| s == "only this"), "only this");
@@ -182,13 +182,13 @@ fn append_keeps_and_overwrite_replaces() {
 #[test]
 fn creates_folders_and_reports_failure() {
     let dir = temp();
-    let log = SessionLog::open(&cfg(&dir.path().join("a").join("b"), LogMode::All, "x.log", true, true), "h", 22).unwrap();
+    let log = SessionLog::open(&cfg(&dir.path().join("a").join("b"), LogMode::All, "x.log", true, true), "h", 22, Vec::new()).unwrap();
     assert!(log.path().exists());
     drop(log);
 
     let file = dir.path().join("not-a-folder");
     std::fs::write(&file, "x").unwrap();
-    assert!(SessionLog::open(&cfg(&file, LogMode::All, "x.log", true, true), "h", 22).is_err());
+    assert!(SessionLog::open(&cfg(&file, LogMode::All, "x.log", true, true), "h", 22, Vec::new()).is_err());
 }
 
 /// Logs hold whatever the server printed, so only their owner may read them.
@@ -198,7 +198,7 @@ fn new_logs_and_folders_are_private() {
     use std::os::unix::fs::PermissionsExt;
     let dir = temp();
     let sub = dir.path().join("logs");
-    let log = SessionLog::open(&cfg(&sub, LogMode::All, "x.log", true, true), "h", 22).unwrap();
+    let log = SessionLog::open(&cfg(&sub, LogMode::All, "x.log", true, true), "h", 22, Vec::new()).unwrap();
     assert_eq!(std::fs::metadata(log.path()).unwrap().permissions().mode() & 0o777, 0o600);
     assert_eq!(std::fs::metadata(&sub).unwrap().permissions().mode() & 0o777, 0o700);
 }
@@ -223,7 +223,7 @@ fn config_from_frontend() {
 fn pause_resume_and_stop_from_the_bar() {
     let dir = temp();
     let stream = format!("test-stream-{}", std::process::id());
-    let mut log = SessionLog::open(&cfg(dir.path(), LogMode::All, "p.log", true, true), "h", 22).unwrap();
+    let mut log = SessionLog::open(&cfg(dir.path(), LogMode::All, "p.log", true, true), "h", 22, Vec::new()).unwrap();
     log.register(&stream);
     let path = log.path().to_path_buf();
     assert_eq!(log_status(&stream), Some(LogStatus { path: path.display().to_string(), paused: false }));
@@ -255,9 +255,9 @@ fn pause_resume_and_stop_from_the_bar() {
 fn dropping_unregisters_only_itself() {
     let dir = temp();
     let stream = format!("test-drop-{}", std::process::id());
-    let mut old = SessionLog::open(&cfg(dir.path(), LogMode::All, "a.log", true, false), "h", 22).unwrap();
+    let mut old = SessionLog::open(&cfg(dir.path(), LogMode::All, "a.log", true, false), "h", 22, Vec::new()).unwrap();
     old.register(&stream);
-    let mut new = SessionLog::open(&cfg(dir.path(), LogMode::All, "b.log", true, false), "h", 22).unwrap();
+    let mut new = SessionLog::open(&cfg(dir.path(), LogMode::All, "b.log", true, false), "h", 22, Vec::new()).unwrap();
     new.register(&stream);
     drop(old);
     assert_eq!(log_status(&stream).unwrap().path, new.path().display().to_string());
@@ -282,4 +282,53 @@ fn session_name_placeholder() {
     let mut c = cfg(dir.path(), LogMode::Printable, "&S/&H.log", true, false);
     c.session = "../../etc".into();
     assert_eq!(resolve_path(&c, "h", 22, &now).unwrap(), dir.path().join("......etc").join("h.log"));
+}
+
+#[test]
+fn masked_logs_filter_split_output_before_it_reaches_the_file() {
+    let dir = temp();
+    for mode in [LogMode::Printable, LogMode::All] {
+        let mut cfg = cfg(dir.path(), mode, "masked.log", false, false);
+        cfg.mask_secrets = true;
+        cfg.patterns.push("CORP-[0-9]+".into());
+        let mut log = SessionLog::open(&cfg, "h", 22, vec!["known-example-secret".into()]).unwrap();
+        let path = log.path().to_owned();
+        log.push("ready\r\nDB_PASS");
+        let text = read_when(&path, |s| s.contains("ready"));
+        assert_eq!(text, "ready\r\n");
+        log.push("WORD=synthetic-\x1b[31m");
+        log.push("value\x1b[0m\r\nCORP-1234\n-----BEGIN OPEN");
+        log.push("SSH PRIVATE KEY-----\r\nkey-body\r\n-----END OPENSSH PRIVATE KEY-----\r\n");
+        log.push("done known-example-");
+        log.push("secret");
+        drop(log);
+        let text = read_when(&path, |s| s.ends_with(MASK));
+        assert_eq!(
+            text,
+            format!("ready\r\nDB_PASSWORD={MASK}\r\n{MASK}\n-----BEGIN PRIVATE KEY----- {MASK}\r\ndone {MASK}")
+        );
+    }
+}
+
+#[test]
+fn masked_logs_keep_private_key_state_across_pauses_and_long_lines() {
+    let dir = temp();
+    let mut cfg = cfg(dir.path(), LogMode::All, "paused.log", true, false);
+    cfg.mask_secrets = true;
+    let mut log = SessionLog::open(&cfg, "h", 22, Vec::new()).unwrap();
+    let path = log.path().to_owned();
+    let stream = "test-masked-pause";
+    log.register(stream);
+    log.push("prefix");
+    set_log_paused(stream, true).unwrap();
+    log.push("paused\n-----BEGIN PRIVATE KEY-----\n");
+    set_log_paused(stream, false).unwrap();
+    log.push("resumed-key-body\n-----END PRIVATE KEY-----\n");
+    log.push(&"x".repeat(MAX_MASKED_LINE));
+    log.push("-----BEG");
+    log.push("IN EC PRIVATE KEY-----\nlong-line-key-body\n-----END EC PRIVATE KEY-----\n");
+    log.push("done\nPASSWORD=final-value");
+    assert!(stop_log(stream));
+    let text = read_when(&path, |s| s.ends_with(&format!("PASSWORD={MASK}")));
+    assert_eq!(text, format!("{MASK}\ndone\nPASSWORD={MASK}"));
 }
