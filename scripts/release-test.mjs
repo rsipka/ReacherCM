@@ -6,7 +6,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
 	FILES,
-	addedEntryTitles,
+	unreleasedEntryTitles,
 	checkVersions,
 	compareVersions,
 	draftNotes,
@@ -113,9 +113,21 @@ test('a stable release dates the CHANGELOG section', () => {
 	assert.match(edit.changelog(read(FILES.changelog), '9.9.9', { date: '2026-11-18' }), /^## Reacher CM v9\.9\.9 \(2026-11-18/m);
 });
 
+test('a dev release files pending entries under its own heading', () => {
+	const pending = '# Changelog\n\n## Reacher CM (unreleased)\n\n- **New feature** — details\n\n';
+	const history = '### v0.9.2-dev.5 · 2026-11-17\n\n- **Earlier feature** — details\n\n## v0.9.1\n\n- **Upstream**\n';
+	const dev = edit.changelog(pending + history, '0.9.2-dev.6', { date: '2026-11-18' });
+	assert.equal(dev, pending.replace('- **New feature**', '### v0.9.2-dev.6 · 2026-11-18\n\n- **New feature**') + history);
+	assert.deepEqual(unreleasedEntryTitles(dev), []);
+	assert.equal(edit.changelog(dev, '0.9.2-dev.7', { date: '2026-11-19' }), dev);
+	const stable = edit.changelog(dev, '0.9.2', { date: '2026-11-19' });
+	assert.match(stable, /^## Reacher CM v0\.9\.2 \(2026-11-19\)\n\n### v0\.9\.2-dev\.6/m);
+	assert.deepEqual(unreleasedEntryTitles(stable), []);
+});
+
 test('release notes draft', () => {
-	const diff = '+- **Serial port sessions** — New\n- **Old** — x\n+text\n+- **tmux windows as tabs** — Each';
-	const titles = addedEntryTitles(diff);
+	const changelog = '# Changelog\n\n## Reacher CM (unreleased)\n\n- **Serial port sessions** — New\n- **tmux windows as tabs** — Each\n\n### v0.9.2-dev.4\n\n- **Old** — rewritten';
+	const titles = unreleasedEntryTitles(changelog);
 	assert.deepEqual(titles, ['Serial port sessions', 'tmux windows as tabs']);
 	const notes = draftNotes('0.9.2-dev.5', 'v0.9.2-dev.4', titles);
 	assert.match(notes, /^Reacher CM Dev 0\.9\.2-dev\.5/);

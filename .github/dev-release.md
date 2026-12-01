@@ -42,8 +42,11 @@ npm run release -- tag             # checks main, the full Build check, tags and
 `--direct` commits the bump to main and tags in one go, without a pull
 request. `tag --run-ci` starts the full Build check on main when the last
 green one is older than the code. `npm run release -- --help` lists all
-options. The release notes are drafted from the CHANGELOG entries added since
-the last tag; edit them when the script asks, or in the pull request.
+options. Add new changelog entries immediately under the Reacher CM unreleased
+heading. The script drafts release notes from those entries. A dev bump adds
+a dated subsection for them when there are entries. A stable bump dates the
+whole cycle, including its dev history, and starts a fresh unreleased section.
+Edit the release notes when the script asks or in the pull request.
 
 A stable release takes build number 999 for Windows and Android
 (`X.Y.Z.999`, `X*10000000 + Y*100000 + Z*1000 + 999`), so it installs over
@@ -62,7 +65,9 @@ that version's dev builds; release.yml checks this too.
    `X*10000000 + Y*100000 + Z*1000 + N` (26.11.2-dev.3 is `261102003`). Windows and
    Android refuse to install a build whose number did not go up. The workflow
    stops at once if any of these does not match the tag.
-3. Merge that to main. Pull requests check Linux only, so make sure the
+3. If there are unreleased changelog entries, add a dated level-three heading
+   for the dev version directly above them.
+4. Merge that to main. Pull requests check Linux only, so make sure the
    full Build check (Windows, macOS, Android) is green on main first: the
    night's run if nothing was merged since, otherwise Actions > Build check >
    Run workflow on main. Then tag main and push the tag:
