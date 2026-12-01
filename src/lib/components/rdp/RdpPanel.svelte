@@ -28,6 +28,7 @@
 	import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 	import { getCurrentWebview } from '@tauri-apps/api/webview';
 	import { currentMonitor, getCurrentWindow, type Monitor } from '@tauri-apps/api/window';
+	import { noteActivity } from '#lib/state/autolock.svelte.js';
 	import { addToast } from '#lib/state/toasts.svelte.js';
 	import {
 		FRAME_FULL,
@@ -52,6 +53,8 @@
 		rdpMouse,
 		rdpResize,
 		rdpSyncLocks,
+		rdpShortcutCapture,
+		rdpReleaseShortcuts,
 		rdpWindowFullscreen,
 		rdpUnicode,
 		parseResolution,
@@ -63,6 +66,7 @@
 		railWindowsSync,
 		type RdpRailWindow,
 		type MouseAction,
+		type RdpCaptureEvent,
 		type RdpClipEvent,
 		type RdpConnectParams,
 		type RdpStatus,
@@ -113,6 +117,7 @@
 	}
 
 	let { id, params, protocol = 'rdp', active, railView }: Props = $props();
+	const onPhone = isMobile();
 	/** This view's name to the session's frame pump. */
 	const tabClosed = () => !isReleased(id) && !getTabs().some((tab) => tab.id === id);
 	const viewKey = $derived(railView === undefined ? '' : `${id}-${railView}`);
@@ -425,6 +430,89 @@
 	/** Pinned, the bar stays; otherwise it tucks itself away again. */
 	const barPinned = $derived(getSettings().rdpBarPinned);
 	let keysOpen = $state(false);
+	const canCaptureShortcuts = $derived(protocol === 'rdp' && railView === undefined && !seamless && !onPhone);
+	let captureToken = $state<string | null>(null);
+	let captureReady = $state(false);
+	let captureBusy = $state(false);
+	let captureRequest: Promise<void> | null = null;
+	const capturedKeys = new Set<number>();
+
+	function releaseCapture(): void {
+		const token = captureToken;
+		if (!token) return;
+		captureToken = null;
+		captureReady = false;
+		for (const scan of capturedKeys) {
+			sendInput(() => remote.key(scan & 0x7f, scan >= 0x80, true));
+		}
+		capturedKeys.clear();
+		releaseAll();
+		captureBusy = true;
+		// If focus changed while enabling, let the start finish before
+		// releasing its token. A late stop cannot release a newer grab.
+		void (captureRequest ?? Promise.resolve()).catch(() => {}).then(async () => {
+			await rdpReleaseShortcuts(token);
+		}).catch((err) => console.error('RDP shortcut release:', err)).finally(() => {
+			captureBusy = false;
+		});
+	}
+
+	function onCapturedKey(token: string, event: RdpCaptureEvent): void {
+		if (captureToken !== token) return;
+		if (event.type === 'released') {
+			releaseCapture();
+			return;
+		}
+		if (phase !== 'connected') return;
+		noteActivity();
+		const { scancode, extended, release } = event;
+		const scan = scancode + (extended ? 0x80 : 0);
+		if (!release && scan === 0x1c &&
+			(capturedKeys.has(0x1d) || capturedKeys.has(0x9d)) &&
+			(capturedKeys.has(0x38) || capturedKeys.has(0xb8))) {
+			onFullscreenShortcut();
+			return;
+		}
+		if (release) {
+			if (!capturedKeys.delete(scan)) return;
+		} else {
+			capturedKeys.add(scan);
+		}
+		sendInput(() => remote.key(scancode, extended, release));
+	}
+
+	async function toggleShortcutCapture(): Promise<void> {
+		if (captureToken) {
+			releaseCapture();
+			canvas?.focus();
+			return;
+		}
+		if (captureBusy || !canCaptureShortcuts || !active || phase !== 'connected') return;
+		keysOpen = false;
+		canvas?.focus();
+		if (document.activeElement !== canvas) return;
+		const token = crypto.randomUUID();
+		captureToken = token;
+		captureBusy = true;
+		captureRequest = rdpShortcutCapture(id, token, (event) => onCapturedKey(token, event));
+		try {
+			await captureRequest;
+			if (captureToken === token) captureReady = true;
+		} catch (err) {
+			if (captureToken !== token) return;
+			console.error('RDP shortcut capture:', err);
+			addToast(t(err === 'macos_accessibility' ? 'rdp.capture_accessibility' : 'rdp.capture_failed'), 'error', 7000);
+			releaseCapture();
+		} finally {
+			captureRequest = null;
+			if (captureToken === token) captureBusy = false;
+		}
+	}
+
+	function onCanvasBlur(): void {
+		if (captureToken) releaseCapture();
+		else releaseAll();
+	}
 
 	function showBar(): void {
 		barShown = true;
@@ -457,6 +545,7 @@
 	}
 
 	async function minimizeWindow(): Promise<void> {
+		releaseCapture();
 		try {
 			await getCurrentWindow().minimize();
 		} catch (err) {
@@ -486,6 +575,7 @@
 
 	async function setFullscreen(on: boolean): Promise<void> {
 		if (fullscreen === on) return;
+		releaseCapture();
 		fullscreen = on;
 		lift(on);
 		try {
@@ -502,6 +592,11 @@
 		}
 		// The panel's size just changed; the observer sends the new size.
 		canvas?.focus();
+	}
+
+	function onFullscreenShortcut(): void {
+		if (captureToken && !fullscreen) releaseCapture();
+		else void setFullscreen(!fullscreen);
 	}
 
 	/** A click anywhere but the Keys menu closes it. */
@@ -803,7 +898,6 @@
 	 * focus is on the remote, so the keyboard is opened by a button, as in
 	 * Microsoft's own mobile client.
 	 */
-	const onPhone = isMobile();
 	/** The part of the panel the desktop is drawn in; the key bar sits under it. */
 	let screen: HTMLDivElement | undefined = $state();
 	let typeEl: HTMLTextAreaElement | undefined = $state();
@@ -1104,7 +1198,7 @@
 	function onKeyDown(e: KeyboardEvent): void {
 		if (e.ctrlKey && e.altKey && e.code === 'Enter') {
 			e.preventDefault();
-			void setFullscreen(!fullscreen);
+			if (!e.repeat) onFullscreenShortcut();
 			return;
 		}
 		if (phase !== 'connected') return;
@@ -1412,6 +1506,7 @@
 
 	onDestroy(() => {
 		if (railView !== undefined) void rdpViewDetach(id, viewKey).catch(() => {});
+		releaseCapture();
 		unregisterCapture?.();
 		unregisterKeys?.();
 		unlisten?.();
@@ -1435,6 +1530,10 @@
 	});
 
 	$effect(() => {
+		if (!active || phase !== 'connected' || !canCaptureShortcuts) releaseCapture();
+	});
+
+	$effect(() => {
 		if (active) canvas?.focus();
 		// A tab-switching key (Ctrl+Tab, Ctrl+1) leaves this tab with Ctrl
 		// still down here: the remote must not keep it held.
@@ -1444,6 +1543,30 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="rdp" class:fullscreen bind:this={host} onmousemove={onHostMove} onpointerdowncapture={onHostDown}>
+	{#snippet shortcutCaptureButton()}
+		<button
+			type="button"
+			class="fs-btn"
+			class:capture-active={captureReady}
+			aria-pressed={captureReady}
+			aria-keyshortcuts={captureReady ? 'Control+Alt+Enter' : undefined}
+			disabled={!active || phase !== 'connected' || captureBusy}
+			title={t('rdp.capture_hint')}
+			onmousedown={(event) => event.preventDefault()}
+			onclick={() => void toggleShortcutCapture()}
+		>
+			{t(captureReady ? 'rdp.capture_release' : 'rdp.capture_start')}
+		</button>
+		{#if captureReady}
+			<span class="capture-escape">{t('rdp.capture_escape')}</span>
+		{/if}
+	{/snippet}
+
+	{#if canCaptureShortcuts && !fullscreen && phase === 'connected'}
+		<div class="windowed-shortcuts">
+			{@render shortcutCaptureButton()}
+		</div>
+	{/if}
 	<!-- The desktop's area: sized and measured on its own, so a phone's key
 	     bar below it is never drawn over the remote (its taskbar included). -->
 	{#if remoteApp && railView === undefined && phase === 'connected' && railWindows.length}
@@ -1471,7 +1594,8 @@
 		onwheel={onWheel}
 		onkeydown={onKeyDown}
 		onkeyup={onKeyUp}
-		onblur={releaseAll}
+		onblur={onCanvasBlur}
+		data-rdp-shortcut-capture={captureToken ? 'true' : undefined}
 		onfocus={() => {
 			sendLocks(true);
 			if (phase === 'connected') void remote.clipboardSync().catch(() => {});
@@ -1534,7 +1658,7 @@
 	{/if}
 
 	{#if fullscreen && !onPhone}
-		<div class="fs-bar" class:shown={barShown || barPinned || keysOpen}>
+		<div class="fs-bar" class:shown={barShown || barPinned || keysOpen || captureReady}>
 			<button
 				type="button"
 				class="fs-icon"
@@ -1561,6 +1685,9 @@
 					</div>
 				{/if}
 			</div>
+			{#if canCaptureShortcuts}
+				{@render shortcutCaptureButton()}
+			{/if}
 			<button type="button" class="fs-btn" title={t('rdp.minimize')} onclick={() => void minimizeWindow()}>{t('rdp.minimize')}</button>
 			<button type="button" class="fs-exit" onclick={() => setFullscreen(false)}>{t('rdp.exit_fullscreen')}</button>
 		</div>
@@ -1849,9 +1976,13 @@
 		top: 0;
 		left: 50%;
 		transform: translate(-50%, -100%);
+		width: max-content;
+		max-width: calc(100% - 16px);
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: 12px;
+		justify-content: center;
+		gap: 4px 12px;
 		padding: 6px 14px;
 		font-size: 0.75rem;
 		color: #fff;
@@ -1869,7 +2000,17 @@
 	}
 
 	.fs-host {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 		opacity: 0.8;
+	}
+
+	.fs-bar .capture-escape {
+		flex-basis: 100%;
+		order: 1;
+		text-align: center;
 	}
 
 	.fs-icon,
@@ -1894,6 +2035,33 @@
 	.fs-icon.on {
 		opacity: 1;
 		background: var(--color-accent-fill);
+	}
+
+	.windowed-shortcuts {
+		flex: none;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 4px 8px;
+		padding: 4px 8px;
+		background: var(--color-bg-secondary);
+		border-bottom: 1px solid var(--color-border);
+	}
+
+	.windowed-shortcuts .capture-escape {
+		color: var(--color-text-secondary);
+		font-size: 0.75rem;
+	}
+
+	.windowed-shortcuts .fs-btn:not(.capture-active) {
+		color: var(--color-text-primary);
+		background: var(--color-surface-hover);
+	}
+
+	.fs-btn.capture-active {
+		background: var(--color-accent-fill);
+		color: white;
 	}
 
 	.fs-btn:disabled {

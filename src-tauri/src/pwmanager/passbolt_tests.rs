@@ -419,8 +419,8 @@ fn temp_dir() -> std::path::PathBuf {
     dir
 }
 
-/// A stand-in CLI that passes the owner check whatever the umask: the
-/// Android emulator's shell creates files group and world writable.
+/// A stand-in CLI with explicit Unix permissions independent of the umask.
+#[cfg(desktop)]
 fn write_cli(path: &Path, bytes: &[u8]) {
     std::fs::write(path, bytes).unwrap();
     #[cfg(unix)]
@@ -442,6 +442,9 @@ fn a_configured_cli_path_must_be_an_absolute_file() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Executable validation runs on desktop. The Android emulator stages
+// fixtures beneath a shared shell directory that cannot pass this check.
+#[cfg(desktop)]
 #[test]
 fn the_cli_must_be_called_passbolt() {
     let dir = temp_dir();
@@ -490,7 +493,9 @@ fn a_cli_others_can_change_is_refused() {
         assert!(ok, "icacls {} {args:?}", path.display());
     };
     let dir = temp_dir();
-    let bin = dir.join("passbolt.exe");
+    let child = dir.join("bin");
+    std::fs::create_dir(&child).unwrap();
+    let bin = child.join("passbolt.exe");
     write_cli(&bin, b"binary");
     assert!(resolve_binary(Some(bin.to_str().unwrap())).is_ok(), "in the user's own temp folder");
 
@@ -512,7 +517,7 @@ fn a_cli_others_can_change_is_refused() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, desktop))]
 #[test]
 fn a_cli_others_can_change_is_refused() {
     use std::os::unix::fs::PermissionsExt;
@@ -546,6 +551,29 @@ fn a_cli_others_can_change_is_refused() {
     let link = link_dir.join("passbolt");
     std::os::unix::fs::symlink(&bin, &link).unwrap();
     assert_eq!(resolve_binary(Some(link.to_str().unwrap())).unwrap(), std::fs::canonicalize(&bin).unwrap());
+    let nested = dir.join("nested");
+    std::fs::create_dir(&nested).unwrap();
+    let nested_bin = nested.join("passbolt");
+    write_cli(&nested_bin, b"binary");
+
+    let link_parent = link_dir.join("links");
+    std::fs::create_dir(&link_parent).unwrap();
+    let nested_link = link_parent.join("passbolt");
+    std::os::unix::fs::symlink(&nested_bin, &nested_link).unwrap();
+    let assert_unsafe_ancestor = |path: &Path| {
+        let error = resolve_binary(Some(path.to_str().unwrap())).unwrap_err();
+        assert!(error.contains("ancestor folder"), "{error}");
+    };
+
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+    assert_unsafe_ancestor(&nested_bin);
+    assert_unsafe_ancestor(&nested_link);
+
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o1777)).unwrap();
+    assert!(resolve_binary(Some(nested_link.to_str().unwrap())).is_ok());
+
+    std::fs::set_permissions(&link_dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+    assert_unsafe_ancestor(&nested_link);
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&link_dir);
 }
