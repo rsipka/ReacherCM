@@ -38,7 +38,7 @@ unsafe extern "C" {
     fn CFRunLoopGetMain() -> NativeRef;
     fn CFRunLoopAddSource(run_loop: NativeRef, source: NativeRef, mode: NativeRef);
     fn CFRunLoopSourceInvalidate(source: NativeRef);
-    fn CFRelease(value: NativeRef);
+    fn CFRelease(value: *const c_void);
 }
 
 const SESSION_TAP: u32 = 1;
