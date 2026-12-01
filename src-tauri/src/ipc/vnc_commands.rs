@@ -18,12 +18,14 @@ pub async fn vnc_connect(
     params: VncConnectParams,
     session_id: Option<String>,
     on_frame: Channel,
+    reservation: Option<uuid::Uuid>,
 ) -> Result<(), String> {
     // Boxed: Tauri builds a command's future on the main thread and passes it
     // by value before spawning it, and the main thread's stack is small
     // (1 MB on Windows). Only a pointer is left there this way.
-    Box::pin(async move {
-        let id = params.id.clone();
+    let id = params.id.clone();
+    let attempt = state.desktop_connects.start(&id, reservation)?;
+    attempt.run(Box::pin(async {
         // A panel re-created over a running session only re-attaches; no new
         // SSH login for that.
         let running = state.vnc_manager.lock().await.running(&id);
@@ -39,7 +41,9 @@ pub async fn vnc_connect(
             params.password = password;
             params.password_ref = None;
             params.username = String::new();
-            state.vnc_manager.lock().await.connect(app_handle, params, crate::vnc::Way::Proxmox(link), on_frame);
+            let mut manager = state.vnc_manager.lock().await;
+            attempt.check()?;
+            manager.connect(app_handle, params, crate::vnc::Way::Proxmox(link), on_frame);
             return Ok(());
         }
         // A password held by a password manager, fetched now; not for a panel
@@ -106,15 +110,21 @@ pub async fn vnc_connect(
             })
         })
         .await?;
-        state.vnc_manager.lock().await.connect(app_handle, params, crate::vnc::Way::Direct(forward), on_frame);
+        let mut manager = state.vnc_manager.lock().await;
+        attempt.check()?;
+        manager.connect(app_handle, params, crate::vnc::Way::Direct(forward), on_frame);
         Ok(())
-    })
-    .await
+    })).await
 }
 
 #[tauri::command]
 pub async fn vnc_disconnect(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    state.vnc_manager.lock().await.disconnect(&id)
+    let mut manager = state.vnc_manager.lock().await;
+    let cancelled = state.desktop_connects.cancel(&id);
+    match manager.disconnect(&id) {
+        Err(_) if cancelled => Ok(()),
+        result => result,
+    }
 }
 
 #[tauri::command]

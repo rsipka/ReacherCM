@@ -10,9 +10,16 @@ export const FTP_UNTRUSTED_CERT = 'FTP_UNTRUSTED_CERT:';
  *  address, login and trusted certificates are the stored session's;
  *  `password` is one typed in for this connect. Resolves to the folder
  *  the login starts in. */
-export async function ftpConnect(id: string, sessionId: string, password?: string): Promise<{ home: string }> {
+export async function ftpConnect(id: string, sessionId: string, password: string | undefined, isCurrent: () => boolean): Promise<{ home: string }> {
   await ensureSessionWireguard(sessionId);
-  return invoke('ftp_connect', { id, sessionId, password: password || null });
+  if (!isCurrent()) throw new DOMException('FTP connection cancelled', 'AbortError');
+  const reservation = crypto.randomUUID();
+  await invoke('ftp_prepare_connect', { id, reservation });
+  if (!isCurrent()) {
+    void ftpDisconnect(id).catch(() => {});
+    throw new DOMException('FTP connection cancelled', 'AbortError');
+  }
+  return invoke('ftp_connect', { id, sessionId, password: password || null, reservation });
 }
 
 export async function ftpDisconnect(connectionId: string): Promise<void> {

@@ -72,6 +72,7 @@
 	let error = $state<string | undefined>();
 	/** The connection being made, for its steps (ConnectSteps). */
 	let attemptId = $state<string | undefined>();
+	let connectionAttempt: AbortController | undefined;
 
 	let port = $derived(parseInt(portStr, 10) || (protocol === 'serial' ? 22 : parseInt(DEFAULT_PORT[protocol], 10)));
 
@@ -173,7 +174,9 @@
 		error = undefined;
 
 		const id = crypto.randomUUID();
+		const attempt = new AbortController();
 		attemptId = id;
+		connectionAttempt = attempt;
 
 		try {
 			const jumpChain: JumpHostConnectParams[] | undefined = jumpEnabled && jumpHost.trim()
@@ -213,7 +216,7 @@
 					password: proxyPassword || undefined,
 				} : undefined,
 			};
-			await sshConnect(connectParams);
+			await sshConnect(connectParams, attempt.signal);
 
 			const tab = createTab('ssh', `${username.trim()}@${host.trim()}`, id);
 			tab.sshConnectParams = connectParams;
@@ -243,16 +246,21 @@
 			error = undefined;
 			open = false;
 		} catch (err) {
-			error = String(err);
+			if (!attempt.signal.aborted) error = String(err);
 		} finally {
-			connecting = false;
+			if (connectionAttempt === attempt) {
+				connectionAttempt = undefined;
+				connecting = false;
+			}
 		}
 	}
 
 	function handleClose(): void {
-		if (!connecting) {
-			open = false;
-		}
+		connectionAttempt?.abort();
+		connectionAttempt = undefined;
+		attemptId = undefined;
+		connecting = false;
+		open = false;
 	}
 </script>
 
@@ -461,7 +469,7 @@
 	</form>
 
 	{#snippet actions()}
-		<Button variant="secondary" onclick={handleClose} disabled={connecting}>
+		<Button variant="secondary" onclick={handleClose}>
 			{t('common.cancel')}
 		</Button>
 		<Button variant="primary" onclick={handleConnect} disabled={!canConnect}>

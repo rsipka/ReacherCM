@@ -1,3 +1,4 @@
+import { reserveConnection } from './connect-attempt.js';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { ensureSessionWireguard } from '#lib/state/wireguard.svelte.js';
@@ -49,9 +50,10 @@ export function onMqttEvent(id: string, handler: (e: MqttEvent) => void): Promis
 }
 
 /** Connect a saved MQTT session under `id`. */
-export async function mqttConnect(id: string, sessionId: string, password?: string): Promise<{ clientId: string; filters: string[] }> {
+export async function mqttConnect(id: string, sessionId: string, password: string | undefined, isCurrent: () => boolean): Promise<{ clientId: string; filters: string[] }> {
 	await ensureSessionWireguard(sessionId);
-	return invoke('mqtt_connect', { id, sessionId, password: password || null });
+	const reservation = await reserveConnection('mqtt', id, isCurrent);
+	return invoke('mqtt_connect', { id, sessionId, reservation, password: password || null });
 }
 
 export async function mqttDisconnect(connectionId: string): Promise<void> {

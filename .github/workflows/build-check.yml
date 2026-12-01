@@ -18,12 +18,14 @@ name: Build check
 on:
   pull_request:
     branches: [main]
+    paths-ignore: ['CHANGELOG.md']
     # labeled: adding full-ci starts the full tier on the pull request.
     types: [opened, synchronize, reopened, labeled]
   # Also on main itself: a pull request can only restore build caches saved
   # on its own branch or on main, so this is what lets a new one start warm.
   push:
     branches: [main]
+    paths-ignore: ['CHANGELOG.md']
   schedule:
     # 01:17 UTC, about 2 AM in Prague.
     - cron: '17 1 * * *'

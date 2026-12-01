@@ -1,3 +1,4 @@
+import { connectWithSignal } from './connect-attempt.js';
 import { invoke } from '@tauri-apps/api/core';
 
 export interface TunnelConfig {
@@ -20,8 +21,8 @@ export async function tunnelCreate(
   return invoke<TunnelConfig>('tunnel_create', { tunnelType, localPort, remoteHost, remotePort, sessionId });
 }
 
-export async function tunnelStart(tunnelId: string): Promise<void> {
-  return invoke('tunnel_start', { tunnelId });
+export async function tunnelStart(tunnelId: string, signal?: AbortSignal): Promise<void> {
+  return connectWithSignal('tunnel', tunnelId, signal, (reservation) => invoke('tunnel_start', { tunnelId, reservation }));
 }
 
 export async function tunnelUpdate(

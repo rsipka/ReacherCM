@@ -483,23 +483,25 @@ impl Host {
 /// Open engines, keyed by the host they are on, and the log streams running.
 #[derive(Default)]
 pub struct ContainerManager {
-    hosts: HashMap<String, Arc<Host>>,
+    hosts: HashMap<String, (Arc<Host>, Option<uuid::Uuid>)>,
     streams: HashMap<String, JoinHandle<()>>,
 }
 
 impl ContainerManager {
     pub fn get(&self, key: &str) -> Result<Arc<Host>, String> {
-        self.hosts.get(key).cloned().ok_or_else(|| "Not connected to that host; open it again.".to_string())
+        self.hosts.get(key).map(|(host, _)| host.clone()).ok_or_else(|| "Not connected to that host; open it again.".to_string())
     }
 
-    pub fn insert(&mut self, key: String, host: Host) -> HostInfo {
+    pub fn insert(&mut self, key: String, host: Host, reservation: Option<uuid::Uuid>) -> HostInfo {
         let info = host.info.clone();
-        self.hosts.insert(key, Arc::new(host));
+        self.hosts.insert(key, (Arc::new(host), reservation));
         info
     }
 
-    pub fn close(&mut self, key: &str) {
-        self.hosts.remove(key);
+    pub fn close(&mut self, key: &str, reservation: Option<uuid::Uuid>) {
+        if reservation.is_none() || self.hosts.get(key).is_some_and(|(_, opened)| *opened == reservation) {
+            self.hosts.remove(key);
+        }
     }
 
     pub fn close_all(&mut self) {

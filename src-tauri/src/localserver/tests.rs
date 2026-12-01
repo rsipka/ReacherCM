@@ -375,7 +375,9 @@ async fn http_login_listing_range_and_upload() {
     let (dir, addr, cancel) = http_server(false, true).await;
     let r = http(addr, "GET /hello.txt HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n", b"").await;
     assert!(r.ends_with("hello world"), "{r}");
-    let r = http(addr, "PUT /x.txt HTTP/1.1\r\nHost: x\r\nContent-Length: 1\r\nConnection: close\r\n\r\n", b"x").await;
+    // With Expect, a client waits for 100 Continue before sending the
+    // body. The read-only server should reject the PUT immediately.
+    let r = http(addr, "PUT /x.txt HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\nContent-Length: 1\r\nConnection: close\r\n\r\n", b"").await;
     assert!(r.starts_with("HTTP/1.1 403"), "{r}");
     assert!(!dir.path().join("x.txt").exists());
     cancel.cancel();

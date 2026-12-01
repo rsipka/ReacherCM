@@ -329,13 +329,65 @@ fn check_exit(status: std::io::Result<ExitStatus>, x11_client: bool) -> Result<(
     Err(format!("FreeRDP exited with {status}. Check the server and certificate. For certificate prompts in a window, select the SDL client in Settings > Remote desktop."))
 }
 
+/// Keep cancellable launches owned by the app until the dialog receives
+/// the success response and hands the process off to the external client.
+pub(crate) type LaunchHandoffs = std::sync::Arc<
+    std::sync::Mutex<std::collections::HashMap<uuid::Uuid, tokio::sync::oneshot::Sender<()>>>,
+>;
+
+#[tauri::command]
+pub fn freerdp_finish_launch(
+    state: tauri::State<'_, crate::state::AppState>,
+    attempt_id: String,
+    reservation: uuid::Uuid,
+    accepted: bool,
+) {
+    if !accepted {
+        let key = crate::ipc::connect_attempt::ConnectKind::Freerdp.key(&attempt_id);
+        state.pending_connects.cancel_one(&key, reservation);
+    }
+    let handoff = state.freerdp_handoffs.lock().unwrap().remove(&reservation);
+    if accepted {
+        if let Some(handoff) = handoff {
+            let _ = handoff.send(());
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn freerdp_launch(
     state: tauri::State<'_, AppState>,
     app_handle: tauri::AppHandle,
+    params: FreerdpLaunchParams,
+    session_id: String,
+    on_failure: Channel<String>,
+    attempt_id: Option<String>,
+    reservation: Option<uuid::Uuid>,
+) -> Result<(), String> {
+    let id = attempt_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let key = crate::ipc::connect_attempt::ConnectKind::Freerdp.key(&id);
+    let attempt = state.pending_connects.start(&key, reservation)?;
+    attempt
+        .run(launch(
+            &state,
+            &app_handle,
+            params,
+            session_id,
+            on_failure,
+            &attempt,
+            reservation,
+        ))
+        .await
+}
+
+async fn launch(
+    state: &crate::state::AppState,
+    app_handle: &tauri::AppHandle,
     mut params: FreerdpLaunchParams,
     session_id: String,
     on_failure: Channel<String>,
+    attempt: &crate::ipc::connect_attempt::Attempt<'_>,
+    reservation: Option<uuid::Uuid>,
 ) -> Result<(), String> {
     let remote_app = params.rdp.as_ref().is_some_and(crate::rdp::options::RdpOptions::is_remote_app);
     let program = find_program(params.program.as_deref(), remote_app).ok_or_else(|| {
@@ -344,7 +396,7 @@ pub async fn freerdp_launch(
 
     let password = Zeroizing::new(if params.use_password_ref {
         let (stored, _) = stored_session_for_desktop(
-            &state,
+            state,
             Some(&session_id),
             SessionKind::Rdp,
             &params.host,
@@ -358,9 +410,9 @@ pub async fn freerdp_launch(
         }
         let reason = crate::pwmanager::Reason::Connect(stored.name.clone());
         crate::pwmanager::with_prompt(
-            &app_handle,
+            app_handle,
             reason,
-            crate::pwmanager::resolve_to_string(&state, desktop_ref(&stored)?),
+            crate::pwmanager::resolve_to_string(state, desktop_ref(&stored)?),
         )
         .await?
     } else {
@@ -392,16 +444,7 @@ pub async fn freerdp_launch(
     );
     // Use an anonymous pipe. The OS process arguments contain only the flag
     // requesting stdin, and FreeRDP's output can include connection arguments.
-    let mut child = Command::new(program)
-        .arg("/args-from:stdin")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|err| {
-            tracing::warn!(os_error = ?err.raw_os_error(), "Could not start FreeRDP");
-            format!("Could not start FreeRDP: {err}")
-        })?;
+    let mut child = spawn_client(program)?;
 
     let mut stdin = child
         .stdin
@@ -422,119 +465,54 @@ pub async fn freerdp_launch(
     match tokio::time::timeout(Duration::from_millis(300), child.wait()).await {
         Ok(status) => check_exit(status, x11_client),
         Err(_) => {
-            tauri::async_runtime::spawn(async move {
-                if let Err(error) = check_exit(child.wait().await, x11_client) {
-                    let _ = on_failure.send(error);
-                }
-            });
-            Ok(())
+            attempt.complete(|| {
+                let handoffs = state.freerdp_handoffs.clone();
+                let handoff = reservation.map(|reservation| {
+                    let (tx, rx) = tokio::sync::oneshot::channel();
+                    handoffs.lock().unwrap().insert(reservation, tx);
+                    (reservation, rx)
+                });
+                tauri::async_runtime::spawn(async move {
+                    if let Some(status) = wait_for_client(child, handoffs, handoff).await {
+                        if let Err(error) = check_exit(status, x11_client) {
+                            let _ = on_failure.send(error);
+                        }
+                    }
+                });
+            })
         }
     }
+}
+
+fn spawn_client(program: PathBuf) -> Result<tokio::process::Child, String> {
+    Command::new(program)
+        .arg("/args-from:stdin")
+        .kill_on_drop(true)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|err| {
+            tracing::warn!(os_error = ?err.raw_os_error(), "Could not start FreeRDP");
+            format!("Could not start FreeRDP: {err}")
+        })
+}
+
+async fn wait_for_client(
+    mut child: tokio::process::Child,
+    handoffs: LaunchHandoffs,
+    handoff: Option<(uuid::Uuid, tokio::sync::oneshot::Receiver<()>)>,
+) -> Option<std::io::Result<std::process::ExitStatus>> {
+    if let Some((reservation, rx)) = handoff {
+        let accepted = tokio::time::timeout(Duration::from_secs(30), rx).await;
+        handoffs.lock().unwrap().remove(&reservation);
+        if !matches!(accepted, Ok(Ok(()))) {
+            return None; // Kill on drop before ownership was handed off.
+        }
+    }
+    Some(child.wait().await)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn params() -> FreerdpLaunchParams {
-        serde_json::from_value(serde_json::json!({
-            "host": "::1",
-            "port": 3390,
-            "username": "Example User",
-            "domain": "EXAMPLE",
-            "usePasswordRef": false,
-            "clipboard": "text",
-            "graphicsPipeline": true
-        }))
-        .unwrap()
-    }
-
-    #[test]
-    fn prepares_one_argument_per_line_with_ipv6_and_clipboard_policy() {
-        let input = params().input("example secret", None).unwrap();
-        assert_eq!(
-            input.lines().collect::<Vec<_>>(),
-            [
-                "/v:[::1]:3390",
-                "/u:Example User",
-                "/dynamic-resolution",
-                "/d:EXAMPLE",
-                "/gfx",
-                "/clipboard:files-to:off",
-                "/p:example secret",
-            ],
-        );
-    }
-
-    #[test]
-    fn passes_session_rdp_settings() {
-        let mut session = params();
-        session.graphics_pipeline = false;
-        session.domain = None;
-        session.rdp = Some(crate::rdp::options::RdpOptions {
-            resolution: Some("1280x720".into()),
-            color_depth: Some(16),
-            keyboard_layout: Some(0x0405),
-            performance: Some("fast".into()),
-            admin: Some(true),
-            program: Some("notepad.exe".into()),
-            ..Default::default()
-        });
-        let input = session.input("example", None).unwrap();
-        let lines: Vec<_> = input.lines().collect();
-        assert_eq!(&lines[2..4], ["/size:1280x720", "/smart-sizing"]);
-        for arg in ["/bpp:16", "/kbd:layout:0x00000405", "-wallpaper", "/admin", "/shell:notepad.exe"] {
-            assert!(lines.contains(&arg), "{arg} missing");
-        }
-        assert!(!lines.contains(&"/dynamic-resolution"));
-
-        session.rdp.as_mut().unwrap().remote_app = Some(true);
-        session.rdp.as_mut().unwrap().app_args = Some("C:\\notes.txt".into());
-        let input = session.input("example", None).unwrap();
-        assert!(input.lines().any(|l| l == "/app:program:notepad.exe,cmd:C:\\notes.txt"));
-        assert!(!input.lines().any(|l| l.starts_with("/shell")));
-        session.rdp.as_mut().unwrap().app_args = Some("a,b".into());
-        assert!(session.input("example", None).is_err());
-
-        session.rdp.as_mut().unwrap().app_args = None;
-        session.rdp.as_mut().unwrap().program = Some("x\n/cert:ignore".into());
-        assert!(session.input("example", None).is_err());
-    }
-
-    #[test]
-    fn gateway_switch() {
-        let o = crate::rdp::options::RdpOptions { gateway: Some("gw.example.com".into()), gateway_detect: Some(true), ..Default::default() };
-        assert!(freerdp_option_args(&o).unwrap().contains("/gateway:g:gw.example.com:443,usage-method:detect,type:auto\n"));
-        let o = crate::rdp::options::RdpOptions { gateway_user: Some("a,b".into()), ..o };
-        assert!(freerdp_option_args(&o).is_err());
-        let mut session = params();
-        session.rdp = Some(crate::rdp::options::RdpOptions { gateway: Some("gw.example.com".into()), gateway_user: Some("u".into()), gateway_password: Some("p\n/cert:ignore".into()), ..Default::default() });
-        assert!(session.input("example", None).is_err());
-    }
-
-    #[test]
-    fn rejects_line_breaks_and_nul_in_connection_fields() {
-        assert!(params().input("example\r\n/cert:ignore", None).is_err());
-        assert!(params().input("example\0", None).is_err());
-        let mut session = params();
-        session.username = "user\n+drives".into();
-        assert!(session.input("example", None).is_err());
-    }
-
-    #[test]
-    fn x11_accepts_saved_sha256_certificates_and_disables_console_prompts() {
-        assert_eq!(x11_certificate_arg(None), "/cert:deny");
-        assert_eq!(x11_certificate_arg(Some("SHA256:YQ")), "/cert:deny");
-        let pin = format!(
-            "SHA256:{}",
-            base64::engine::general_purpose::STANDARD_NO_PAD.encode([0xca; 32])
-        );
-        let policy = x11_certificate_arg(Some(&pin));
-        assert_eq!(
-            policy,
-            format!("/cert:deny,fingerprint:sha256:{}", "ca".repeat(32))
-        );
-        let input = params().input("dummy", Some(&policy)).unwrap();
-        assert!(input.lines().any(|argument| argument == policy));
-    }
-}
+#[path = "freerdp_commands_tests.rs"]
+mod tests;

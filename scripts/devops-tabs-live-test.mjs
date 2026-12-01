@@ -103,6 +103,10 @@ const HOSTS = [
 	{ id: 'h1', name: 'docker-01', route: { kind: 'direct' }, engine: 'docker', environment: 'none', readOnly: false },
 	{ id: 'h2', name: 'docker-02', route: { kind: 'direct' }, engine: 'docker', environment: 'staging', readOnly: false }
 ];
+let holdNextHost = false;
+let finishLateHost;
+let holdNextDatabase = false;
+let finishLateDatabase;
 const calls = [];
 page.on('pageerror', (e) => console.log(`  page error: ${e.message}`));
 await page.exposeBinding('__bridge', async (_src, { cmd, args }) => {
@@ -127,8 +131,12 @@ await page.exposeBinding('__bridge', async (_src, { cmd, args }) => {
 			return { installed: true, version: '1.8.0', path: '/usr/bin/x', warning: null, localUnsupported: false, wsl: false };
 		case 'db_list_connections':
 			return [{ id: 'd1', name: 'pg-main', engine: 'postgres', host: '10.0.0.7', port: 5432, username: 'app', database: 'app', route: { kind: 'direct' }, tls: 'prefer', hasPassword: true }];
-		case 'db_connect':
-			return { engine: 'postgres', databases: ['app'], defaultDatabase: 'app', server: { version: '16.4', currentDatabase: 'app', currentUser: 'app' } };
+		case 'db_connect': {
+			const opened = { engine: 'postgres', databases: ['app'], defaultDatabase: 'app', server: { version: '16.4', currentDatabase: 'app', currentUser: 'app' } };
+			if (!holdNextDatabase) return opened;
+			holdNextDatabase = false;
+			return new Promise((resolve) => { finishLateDatabase = () => resolve(opened); });
+		}
 		case 'ctr_hosts':
 			return HOSTS;
 		case 'ctr_host_save': {
@@ -136,8 +144,12 @@ await page.exposeBinding('__bridge', async (_src, { cmd, args }) => {
 			HOSTS.push(saved);
 			return saved;
 		}
-		case 'ctr_open':
-			return { key: args.hostId, info: { engine: 'docker', version: '27.1', os: 'linux' }, readOnly: false };
+		case 'ctr_open': {
+			const opened = { key: args.hostId, info: { engine: 'docker', version: '27.1', os: 'linux' }, readOnly: false, reservation: args.reservation };
+			if (!holdNextHost) return opened;
+			holdNextHost = false;
+			return new Promise((resolve) => { finishLateHost = () => resolve(opened); });
+		}
 		case 'ansible_list_projects':
 			return [{ id: 'a1', name: 'site', path: '/home/user/site', description: '', createdAt: '', lastOpenedAt: '' }];
 		case 'ansible_open_project':
@@ -297,6 +309,21 @@ try {
 	check('closing a host tab closes its connection', await until(async () => calls.some((c) => c.cmd === 'ctr_close' && c.args.key === 'h2')));
 	check('only that one', !calls.some((c) => c.cmd === 'ctr_close' && c.args.key === 'h1'));
 
+	holdNextHost = true;
+	await items('containers').filter({ hasText: 'docker-02' }).click();
+	check('the new container login is pending', await until(() => !!finishLateHost));
+	const pendingHost = last('ctr_open')?.args;
+	await items('containers').filter({ hasText: 'docker-02' }).click({ button: 'right' });
+	await menuAction('Close tab').click();
+	check('closing cancels just that container login', await until(() =>
+		calls.some((c) => c.cmd === 'cancel_connection' && c.args.kind === 'containers' && c.args.reservation === pendingHost?.reservation)));
+	await items('containers').filter({ hasText: 'docker-02' }).click();
+	check('the replacement login has a fresh reservation', await until(() =>
+		last('ctr_open')?.args.hostId === 'h2' && last('ctr_open')?.args.reservation !== pendingHost?.reservation));
+	finishLateHost?.();
+	check('a late success cleans up only its own reservation', await until(() =>
+		calls.some((c) => c.cmd === 'ctr_close' && c.args.key === 'h2' && c.args.reservation === pendingHost?.reservation)));
+
 	console.log('\ndatabases');
 	await items('databases').filter({ hasText: 'pg-main' }).click({ button: 'right' });
 	await menuAction('Edit connection').click();
@@ -313,6 +340,22 @@ try {
 	await menuAction('Disconnect').click();
 	check('disconnect acts on that connection', await until(async () => last('db_disconnect')?.args.id === 'd1' && (await group().locator('.row.item.open[data-tool=databases]').count()) === 0));
 	await shot('tabs', { x: 0, y: 0, width: 1280, height: 120 });
+
+	holdNextDatabase = true;
+	await items('databases').filter({ hasText: 'pg-main' }).click({ button: 'right' });
+	await menuAction('Connect').click();
+	check('the new database login is pending', await until(() => !!finishLateDatabase));
+	const pendingDatabase = last('db_connect')?.args;
+	await items('databases').filter({ hasText: 'pg-main' }).click({ button: 'right' });
+	await menuAction('Cancel').click();
+	check('the database menu cancels the connection', await until(() =>
+		calls.some((c) => c.cmd === 'cancel_connection' && c.args.kind === 'db' && c.args.reservation === pendingDatabase?.reservation)));
+	finishLateDatabase?.();
+	await items('databases').filter({ hasText: 'pg-main' }).click({ button: 'right' });
+	await menuAction('Connect').click();
+	check('the database can connect again', await until(async () =>
+		last('db_connect')?.args.reservation !== pendingDatabase?.reservation &&
+		(await group().locator('.row.item.open[data-tool=databases]').count()) === 1));
 
 	console.log('\nprojects');
 	await items('ansible').filter({ hasText: 'site' }).click({ button: 'right' });
