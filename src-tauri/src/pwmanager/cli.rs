@@ -10,7 +10,7 @@
 //!   script (`.cmd`, `.ps1`, `.sh`) run through an interpreter is refused.
 //! - It is on this computer: a network path (`\\server\share\…`) is refused
 //!   before it is touched, since opening one sends the user's NTLM hash.
-//! - On Unix it and its folder are owned by the user or root and writable
+//! - On Unix it and its ancestor folders are owned by the user or root and writable
 //!   by no one else; on Windows only the user or the system can change them
 //!   (`super::winacl`). Whether it was set in Settings or found on PATH.
 //! - The child's environment starts empty: only [`CliSpec::inherited_env`]
@@ -85,63 +85,73 @@ pub(crate) fn check_cli_path_shape(spec: &CliSpec, path: &Path) -> Result<(), St
     Ok(())
 }
 
-/// The checks that look at the file: it exists and is a file, and neither
-/// it nor its folder can be changed by anyone but the user or the system
-/// (root on Unix; LocalSystem, Administrators or TrustedInstaller on
-/// Windows). Returns the path to run: on Unix the real file behind any
-/// symlink, so what runs is what was checked.
+/// Validate both the configured and resolved directory chains, then run
+/// the canonical file whose permissions were checked.
 pub(crate) fn check_cli_file(spec: &CliSpec, path: &Path) -> Result<PathBuf, String> {
     let name = spec.name;
     check_cli_path_shape(spec, path)?;
+    if path.components().any(|part| part == std::path::Component::ParentDir) {
+        return Err(format!("{name}: the CLI path must not contain parent directory components"));
+    }
     if !path.is_file() {
         return Err(format!("{name}: no CLI at {}. {}", path.display(), spec.install_hint));
     }
-    #[cfg(unix)]
-    {
-        let real = std::fs::canonicalize(path)
-            .map_err(|e| format!("{name}: the CLI at {} cannot be read: {}", path.display(), e.kind()))?;
-        check_unix_owner(name, &real, "the CLI")?;
-        for dir in [real.parent(), path.parent()].into_iter().flatten() {
-            check_unix_owner(name, dir, "the CLI's folder")?;
-        }
-        Ok(real)
-    }
+    let real = std::fs::canonicalize(path)
+        .map_err(|e| format!("{name}: the CLI at {} cannot be read: {}", path.display(), e.kind()))?;
     #[cfg(windows)]
     {
-        // A link (winget's Links folder) is checked with the file it leads
-        // to; the link itself is what runs, and its folder is checked too.
-        let real = std::fs::canonicalize(path)
-            .map_err(|e| format!("{name}: the CLI at {} cannot be read: {}", path.display(), e.kind()))?;
-        super::winacl::check_not_replaceable(name, &real, "the CLI")?;
-        for dir in [real.parent(), path.parent()].into_iter().flatten() {
-            super::winacl::check_not_replaceable(name, dir, "the CLI's folder")?;
+        use std::path::{Component, Prefix};
+        let local_disk = matches!(real.components().next(), Some(Component::Prefix(prefix))
+            if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)));
+        if !local_disk {
+            return Err(format!("{name}: the CLI must resolve to a local disk"));
         }
-        Ok(path.to_path_buf())
+        super::winacl::check_not_replaceable(name, &real, "the CLI", false)?;
     }
-    #[cfg(not(any(unix, windows)))]
-    Ok(path.to_path_buf())
+    #[cfg(unix)]
+    check_unix_owner(name, &real, "the CLI", None)?;
+
+    #[cfg(any(unix, windows))]
+    for candidate in [path, real.as_path()] {
+        for (_child, dir) in candidate.ancestors().zip(candidate.ancestors().skip(1)) {
+            #[cfg(unix)]
+            check_unix_owner(name, dir, "a CLI ancestor folder", Some(_child))?;
+            #[cfg(windows)]
+            super::winacl::check_not_replaceable(name, dir, "a CLI ancestor folder", dir.parent().is_none())?;
+        }
+    }
+    Ok(real)
 }
 
 /// Owned by the user running Reach or by root, and not writable by its group
 /// or by others: otherwise someone else could swap in their own program and
 /// be handed the secrets it gets.
 #[cfg(unix)]
-pub(crate) fn check_unix_owner(name: &str, path: &Path, what: &str) -> Result<(), String> {
+fn check_unix_owner(name: &str, path: &Path, what: &str, child: Option<&Path>) -> Result<(), String> {
     use std::os::unix::fs::MetadataExt;
-    let meta = std::fs::metadata(path)
-        .map_err(|e| format!("{name}: {what} at {} cannot be read: {}", path.display(), e.kind()))?;
+    let read_error = |e: std::io::Error| {
+        format!("{name}: {what} at {} cannot be read: {}", path.display(), e.kind())
+    };
+    let meta = std::fs::metadata(path).map_err(read_error)?;
     // SAFETY: geteuid has no preconditions and cannot fail.
     let me = unsafe { libc::geteuid() };
     if meta.uid() != me && meta.uid() != 0 {
         return Err(format!("{name}: {what} at {} belongs to another user", path.display()));
     }
-    if !writable_only_by_trusted(meta.mode(), || group_holds_only(meta.gid(), me)) {
-        return Err(format!(
-            "{name}: {what} at {} can be changed by other users (group or world writable)",
-            path.display()
-        ));
+    if writable_only_by_trusted(meta.mode(), || group_holds_only(meta.gid(), me)) {
+        return Ok(());
     }
-    Ok(())
+    // A trusted sticky directory protects existing entries owned by
+    // the user or root. Inspect the entry itself, including links.
+    if meta.mode() & 0o1000 != 0 {
+        if let Some(child) = child {
+            let uid = std::fs::symlink_metadata(child).map_err(read_error)?.uid();
+            if uid == me || uid == 0 {
+                return Ok(());
+            }
+        }
+    }
+    Err(format!("{name}: {what} at {} can be changed by other users (group or world writable)", path.display()))
 }
 
 /// Nobody but the owner, root or members of a group that holds only the
