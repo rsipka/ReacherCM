@@ -6,7 +6,7 @@ use objc2::MainThreadMarker;
 use objc2_app_kit::NSApplication;
 use tauri::{ipc::Channel, WebviewWindow};
 
-use super::Event;
+use super::{key_routes::KeyRoutes, Event, Protocol};
 
 type NativeRef = *mut c_void;
 type TapCallback = unsafe extern "C" fn(NativeRef, u32, NativeRef, NativeRef) -> NativeRef;
@@ -64,7 +64,11 @@ pub(super) struct Grab {
 }
 
 impl Grab {
-    pub(super) fn start(window: &WebviewWindow, events: &Channel<Event>) -> Result<Self, String> {
+    pub(super) fn start(
+        window: &WebviewWindow,
+        protocol: Protocol,
+        events: &Channel<Event>,
+    ) -> Result<Self, String> {
         let window = window.ns_window().map_err(|e| e.to_string())? as usize;
         let mask = (1 << KEY_DOWN) | (1 << KEY_UP) | (1 << FLAGS_CHANGED);
         // The active session tap can suppress macOS shortcuts before the app
@@ -87,7 +91,9 @@ impl Grab {
                 CFRelease(tap);
                 return Err("Could not create the keyboard event source.".into());
             }
-            TARGET.with_borrow_mut(|target| *target = Some(Target::new(window, events.clone())));
+            TARGET.with_borrow_mut(|target| {
+                *target = Some(Target::new(window, protocol, events.clone()))
+            });
             CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
             CGEventTapEnable(tap, true);
             Ok(Self { tap, source })
@@ -152,7 +158,7 @@ unsafe extern "C" fn keyboard(
             }
             _ => return false,
         };
-        target.key(key, release)
+        target.forward(key, release)
     });
     if handled {
         ptr::null_mut()
@@ -182,16 +188,18 @@ struct Target {
     command_down: u8,
     command_sent: u8,
     switching: bool,
+    vnc_routes: Option<KeyRoutes>,
 }
 
 impl Target {
-    fn new(window: usize, events: Channel<Event>) -> Self {
+    fn new(window: usize, protocol: Protocol, events: Channel<Event>) -> Self {
         Self {
             window,
             events,
             command_down: 0,
             command_sent: 0,
             switching: false,
+            vnc_routes: (protocol == Protocol::Vnc).then(KeyRoutes::default),
         }
     }
 
@@ -203,6 +211,20 @@ impl Target {
                 release,
             })
             .is_ok()
+    }
+
+    fn forward(&mut self, key: usize, release: bool) -> bool {
+        // Command shortcuts need the tap. Ordinary VNC typing, including
+        // characters produced with Option, keeps its normal WebView path.
+        if let Some(routes) = &mut self.vnc_routes {
+            if !routes.native(key, release, |_| {
+                matches!(key, LEFT_COMMAND | RIGHT_COMMAND)
+                    || self.command_down != 0 && modifier_mask(key).is_none()
+            }) {
+                return false;
+            }
+        }
+        self.key(key, release)
     }
 
     fn key(&mut self, key: usize, release: bool) -> bool {

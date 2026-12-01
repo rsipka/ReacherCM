@@ -5,7 +5,11 @@ use tauri::{ipc::Channel, WebviewWindow};
 pub(super) struct Grab(Seat);
 
 impl Grab {
-    pub(super) fn start(window: &WebviewWindow, _: &Channel<super::Event>) -> Result<Self, String> {
+    pub(super) fn start(
+        window: &WebviewWindow,
+        _: super::Protocol,
+        _: &Channel<super::Event>,
+    ) -> Result<Self, String> {
         let window = window.gtk_window().map_err(|e| e.to_string())?;
         let surface = window.window().ok_or("The RDP window is not mapped.")?;
         let seat = surface

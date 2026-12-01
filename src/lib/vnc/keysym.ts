@@ -36,6 +36,17 @@ const KEYPAD: Record<string, number> = {
 	'.': 0xffae, ',': 0xffac, '+': 0xffab, '-': 0xffad, '*': 0xffaa, '/': 0xffaf,
 };
 
+/** US key positions used when a native shortcut has no browser character. */
+const POSITIONAL: Record<string, string> = {
+	Space: ' ', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']',
+	Backslash: '\\', IntlBackslash: '\\', Semicolon: ';', Quote: "'", Backquote: '`',
+	Comma: ',', Period: '.', Slash: '/',
+};
+
+const KEYPAD_CODES: Record<string, string> = {
+	NumpadAdd: '+', NumpadSubtract: '-', NumpadMultiply: '*', NumpadDivide: '/', NumpadDecimal: '.',
+};
+
 /** The keysym for one character. */
 export function keysymForChar(ch: string): number | null {
 	const cp = ch.codePointAt(0);
@@ -44,11 +55,14 @@ export function keysymForChar(ch: string): number | null {
 	return 0x01000000 + cp;
 }
 
-/** The keysym for a key by its position alone: the phone key bar's keys. */
+/** The keysym for a key by its position alone, for the key bar and native shortcuts. */
 export function keysymForCode(code: string): number | null {
 	if (code in MODIFIERS) return MODIFIERS[code];
 	if (code in NAMED) return NAMED[code];
-	if (code === 'Space') return 0x20;
+	if (code in POSITIONAL) return keysymForChar(POSITIONAL[code]);
+	if (code in KEYPAD_CODES) return KEYPAD[KEYPAD_CODES[code]];
+	const keypadDigit = /^Numpad([0-9])$/.exec(code);
+	if (keypadDigit) return KEYPAD[keypadDigit[1]];
 	if (code === 'NumpadEnter') return 0xff8d;
 	const letter = /^Key([A-Z])$/.exec(code);
 	if (letter) return letter[1].toLowerCase().charCodeAt(0);

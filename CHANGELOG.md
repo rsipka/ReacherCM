@@ -3,6 +3,7 @@
 All notable changes to Reacher CM are documented here. Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach) with additional features, written with the help of AI coding tools; the entries from v0.9.1 down are Reach's own.
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
+- **Capture VNC shortcuts** — Choose *Capture shortcuts* in a windowed or full-screen VNC session to send Alt+Tab and other desktop shortcuts to the remote. Use *Release shortcuts* or Ctrl+Alt+Enter to return control to the local desktop.
 - **DevOps context menus** — Right-click or long-press Databases, Containers, and Ansible in the Sessions sidebar to open the workspace or add an entry. Saved connections, hosts, and projects have their own menus for opening, disconnecting, or managing them.
 - **Capture RDP shortcuts** — Choose *Capture shortcuts* in a windowed or full-screen session to send Alt+Tab and other desktop shortcuts to the remote session on Wayland, X11, Windows, and macOS. Command+Tab switches remote windows on macOS, where capture requires Accessibility permission. Use *Release shortcuts* or Ctrl+Alt+Enter to return control to the local desktop.
 - **Edit SSH tunnels** — Use the pencil in Tunnels to change the SSH session, forwarding type, local port, or destination of an existing tunnel. Stop an active tunnel before saving, then start it again to use the new settings.

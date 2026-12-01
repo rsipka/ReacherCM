@@ -24,6 +24,8 @@ pub mod devops_store;
 pub mod k8s;
 pub mod logfiles;
 mod local_paths;
+#[cfg(desktop)]
+mod shortcut_capture;
 pub mod dragout;
 pub mod hardening;
 pub mod history;
@@ -518,8 +520,8 @@ pub fn run() {
             rdp_clipboard_pick_files,
             rdp_clipboard_save_received,
             rdp_window_fullscreen,
-            rdp::shortcut_capture::rdp_shortcut_capture,
-            rdp::shortcut_capture::rdp_release_shortcuts,
+            shortcut_capture::desktop_shortcut_capture,
+            shortcut_capture::desktop_release_shortcuts,
             vnc_connect,
             vnc_disconnect,
             vnc_disconnect_all,
@@ -2136,7 +2138,7 @@ pub fn run() {
         .on_window_event(|window, event| {
             #[cfg(desktop)]
             if matches!(event, tauri::WindowEvent::Focused(false) | tauri::WindowEvent::Destroyed) {
-                rdp::shortcut_capture::stop(window.label(), None);
+                shortcut_capture::stop(window.label(), None);
             }
             // What was dropped on the window, as the OS gave it: the RDP
             // clipboard sends only files that really were dropped.
