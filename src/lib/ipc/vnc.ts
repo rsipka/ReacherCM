@@ -1,7 +1,7 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { MouseAction, RdpStatus } from '#lib/ipc/rdp.js';
 import type { SecretRef } from '#lib/ipc/pwmanager.js';
-import { ensureSessionWireguard } from '#lib/state/wireguard.svelte.js';
+import { prepareDesktopConnect } from './desktop-connect.js';
 import type { ProxmoxConsole } from '#lib/ipc/proxmox.js';
 
 /**
@@ -62,7 +62,7 @@ export async function vncTrustCert(sessionId: string, fingerprint: string): Prom
 	await invoke('vnc_session_cert_trust', { sessionId, fingerprint });
 }
 
-export async function vncConnect(params: VncConnectParams, onFrame: (frame: ArrayBuffer) => void): Promise<void> {
+export async function vncConnect(params: VncConnectParams, onFrame: (frame: ArrayBuffer) => void, isClosed: () => boolean): Promise<void> {
 	const onFrameChannel = new Channel<ArrayBuffer | Uint8Array | number[]>();
 	onFrameChannel.onmessage = (data) => {
 		if (data instanceof ArrayBuffer) {
@@ -75,8 +75,8 @@ export async function vncConnect(params: VncConnectParams, onFrame: (frame: Arra
 		onFrame(copy);
 	};
 	const { sessionId, bmcSessionId: _bmc, ...rest } = params;
-	await ensureSessionWireguard(sessionId, params.host, params.port);
-	await invoke('vnc_connect', { params: rest, sessionId: sessionId ?? null, onFrame: onFrameChannel });
+	const reservation = await prepareDesktopConnect('vnc', params, isClosed);
+	await invoke('vnc_connect', { params: rest, sessionId: sessionId ?? null, reservation, onFrame: onFrameChannel });
 }
 
 export async function vncDisconnect(id: string): Promise<void> {

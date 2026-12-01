@@ -54,7 +54,8 @@ pub async fn ctr_host_save(state: State<'_, AppState>, mut host: ContainerHost) 
 #[tauri::command]
 pub async fn ctr_host_delete(state: State<'_, AppState>, id: String) -> Result<(), String> {
     devops::require(Tool::Containers)?;
-    state.containers.lock().await.close(&id);
+    state.pending_connects.cancel(&crate::ipc::connect_attempt::ConnectKind::Containers.key(&id));
+    state.containers.lock().await.close(&id, None);
     let mut vault = state.vault_manager.lock().await;
     let mut store = state.devops_store.lock().await;
     store.ensure_loaded(&mut vault).await?;
@@ -70,31 +71,38 @@ pub struct Opened {
     pub key: String,
     pub info: HostInfo,
     pub read_only: bool,
+    pub reservation: Option<uuid::Uuid>,
 }
 
 /// Connect to a saved host. Its route, engine and read-only setting come
 /// from the vault, never from the page. Reconnecting replaces the previous
 /// connection to the same host.
 #[tauri::command]
-pub async fn ctr_open(app: tauri::AppHandle, state: State<'_, AppState>, host_id: String) -> Result<Opened, String> {
+pub async fn ctr_open(app: tauri::AppHandle, state: State<'_, AppState>, host_id: String, reservation: Option<uuid::Uuid>) -> Result<Opened, String> {
     devops::require(Tool::Containers)?;
-    let saved = {
-        let mut vault = state.vault_manager.lock().await;
-        let mut store = state.devops_store.lock().await;
-        store.ensure_loaded(&mut vault).await?;
-        store.host(&host_id).cloned().ok_or("That host is no longer saved")?
-    };
-    let ssh = crate::ipc::db_commands::ssh_for_route(&app, &state, &saved.route).await?;
-    let mut host = container::open(saved.engine, ssh).await?;
-    host.read_only = saved.read_only;
-    let read_only = saved.read_only;
-    let info = state.containers.lock().await.insert(host_id.clone(), host);
-    {
-        let mut vault = state.vault_manager.lock().await;
-        let mut store = state.devops_store.lock().await;
-        let _ = store.save_host(ContainerHost { last_used_at: now_ms(), ..saved }, &mut vault).await;
-    }
-    Ok(Opened { key: host_id, info, read_only })
+    let key = crate::ipc::connect_attempt::ConnectKind::Containers.key(&host_id);
+    let attempt = state.pending_connects.start(&key, reservation)?;
+    let (host, read_only) = attempt.run(async {
+        let saved = {
+            let mut vault = state.vault_manager.lock().await;
+            let mut store = state.devops_store.lock().await;
+            store.ensure_loaded(&mut vault).await?;
+            store.host(&host_id).cloned().ok_or("That host is no longer saved")?
+        };
+        let ssh = crate::ipc::db_commands::ssh_for_route(&app, &state, &saved.route).await?;
+        let mut host = container::open(saved.engine, ssh).await?;
+        host.read_only = saved.read_only;
+        let read_only = saved.read_only;
+        {
+            let mut vault = state.vault_manager.lock().await;
+            let mut store = state.devops_store.lock().await;
+            let _ = store.save_host(ContainerHost { last_used_at: now_ms(), ..saved }, &mut vault).await;
+        }
+        Ok((host, read_only))
+    }).await?;
+    let mut manager = state.containers.lock().await;
+    let info = attempt.complete(|| manager.insert(host_id.clone(), host, reservation))?;
+    Ok(Opened { key: host_id, info, read_only, reservation })
 }
 
 /// Containers on a terminal tab's own server, without saving anything.
@@ -105,13 +113,13 @@ pub async fn ctr_open_live(app: tauri::AppHandle, state: State<'_, AppState>, co
     let ssh = crate::ipc::db_commands::ssh_for_route(&app, &state, &route).await?;
     let host = container::open(engine, ssh).await?;
     let key = format!("live:{}:{connection_id}", engine.cli());
-    let info = state.containers.lock().await.insert(key.clone(), host);
-    Ok(Opened { key, info, read_only: false })
+    let info = state.containers.lock().await.insert(key.clone(), host, None);
+    Ok(Opened { key, info, read_only: false, reservation: None })
 }
 
 #[tauri::command]
-pub async fn ctr_close(state: State<'_, AppState>, key: String) -> Result<(), String> {
-    state.containers.lock().await.close(&key);
+pub async fn ctr_close(state: State<'_, AppState>, key: String, reservation: Option<uuid::Uuid>) -> Result<(), String> {
+    state.containers.lock().await.close(&key, reservation);
     Ok(())
 }
 

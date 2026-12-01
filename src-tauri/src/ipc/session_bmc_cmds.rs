@@ -38,56 +38,71 @@ pub async fn bmc_connect(
     id: String,
     session_id: String,
     password: Option<String>,
+    reservation: Option<uuid::Uuid>,
 ) -> Result<Opened, String> {
-    let stored = stored_session(&state, &session_id).await?;
-    if stored.kind != crate::state::SessionKind::Bmc {
-        return Err("Not a server management session".into());
+    let key = crate::ipc::connect_attempt::ConnectKind::Bmc.key(&id);
+    let attempt = state.pending_connects.start(&key, reservation)?;
+    let (conn, opened) = attempt.run(async {
+        let stored = stored_session(&state, &session_id).await?;
+        if stored.kind != crate::state::SessionKind::Bmc {
+            return Err("Not a server management session".into());
+        }
+        let password = match password.filter(|p| !p.is_empty()) {
+            Some(p) => p,
+            None => match &stored.auth_method {
+                AuthMethod::Password { password_ref: Some(_), .. } => {
+                    require_trusted_refs(&stored, None, &["password".to_string()])?;
+                    let reason = crate::pwmanager::Reason::Connect(stored.name.clone());
+                    let entry = desktop_ref(&stored)?;
+                    crate::pwmanager::with_prompt(&app, reason, crate::pwmanager::resolve_to_string(&state, entry)).await?
+                }
+                AuthMethod::Password { password: own, .. } => own.clone().unwrap_or_default(),
+                _ => String::new(),
+            },
+        };
+        if password.is_empty() {
+            return Err(PASSWORD_NEEDED.into());
+        }
+        let params = crate::bmc::Params {
+            host: stored.host.clone(),
+            port: stored.port,
+            username: stored.username.clone(),
+            password,
+            trusted: stored.bmc.as_ref().map(|b| b.certs.clone()).unwrap_or_default(),
+            socks: None,
+            tunnel: None,
+        };
+        // Through the session's WireGuard tunnel (the webview turned it on), by
+        // a local SOCKS5 proxy into it; kept on while the session is open.
+        let mut params = params;
+        if let Some((port, wg)) = crate::ipc::wireguard_commands::session_socks(&state, Some(&session_id), &stored.host, stored.port).await? {
+            params.tunnel = Some(crate::wireguard::manager::hold(&wg).await.ok_or(WG_OFF)?);
+            params.socks = Some(port);
+        }
+        let conn = BmcConn::open(params).await.map_err(err)?;
+        tracing::info!("Server management session {} connected ({})", stored.name, conn.vendor);
+        let conn_info = conn.opened();
+        Ok((conn, conn_info))
+    }).await?;
+    let mut conn = Some(conn);
+    let registered = attempt.complete(|| {
+        let old = state.bmc_manager.remove(&id);
+        state.bmc_manager.insert(id, conn.take().expect("new BMC connection"));
+        old
+    });
+    if let Some(conn) = conn {
+        conn.client.logout().await;
     }
-    let password = match password.filter(|p| !p.is_empty()) {
-        Some(p) => p,
-        None => match &stored.auth_method {
-            AuthMethod::Password { password_ref: Some(_), .. } => {
-                require_trusted_refs(&stored, None, &["password".to_string()])?;
-                let reason = crate::pwmanager::Reason::Connect(stored.name.clone());
-                let entry = desktop_ref(&stored)?;
-                crate::pwmanager::with_prompt(&app, reason, crate::pwmanager::resolve_to_string(&state, entry)).await?
-            }
-            AuthMethod::Password { password: own, .. } => own.clone().unwrap_or_default(),
-            _ => String::new(),
-        },
-    };
-    if password.is_empty() {
-        return Err(PASSWORD_NEEDED.into());
-    }
-    let params = crate::bmc::Params {
-        host: stored.host.clone(),
-        port: stored.port,
-        username: stored.username.clone(),
-        password,
-        trusted: stored.bmc.as_ref().map(|b| b.certs.clone()).unwrap_or_default(),
-        socks: None,
-        tunnel: None,
-    };
-    // Through the session's WireGuard tunnel (the webview turned it on), by
-    // a local SOCKS5 proxy into it; kept on while the session is open.
-    let mut params = params;
-    if let Some((port, wg)) = crate::ipc::wireguard_commands::session_socks(&state, Some(&session_id), &stored.host, stored.port).await? {
-        params.tunnel = Some(crate::wireguard::manager::hold(&wg).await.ok_or(WG_OFF)?);
-        params.socks = Some(port);
-    }
-    let conn = BmcConn::open(params).await.map_err(err)?;
-    tracing::info!("Server management session {} connected ({})", stored.name, conn.vendor);
-    let opened = conn.opened();
-    if let Some(old) = state.bmc_manager.remove(&id) {
+    if let Some(old) = registered? {
         old.client.logout().await;
     }
-    state.bmc_manager.insert(id, conn);
     Ok(opened)
 }
 
 /// Log out of the BMC, which frees its login slot.
 #[tauri::command]
 pub async fn bmc_disconnect(state: State<'_, AppState>, connection_id: String) -> Result<(), String> {
+    state.pending_connects.cancel(&crate::ipc::connect_attempt::ConnectKind::Bmc.key(&connection_id));
     if let Some(conn) = state.bmc_manager.remove(&connection_id) {
         conn.client.logout().await;
     }

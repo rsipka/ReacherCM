@@ -54,8 +54,8 @@
 	</div>
 
 	<div class="tunnel-actions">
-		{#if running}
-			<button class="action-btn stop-btn" onclick={onstop} disabled={busy} title={t('tunnel.stop_tunnel')} aria-label={t('tunnel.stop_tunnel')}>
+		{#if running || starting}
+			<button class="action-btn stop-btn" onclick={onstop} disabled={busy} title={t(starting ? 'common.cancel' : 'tunnel.stop_tunnel')} aria-label={t(starting ? 'common.cancel' : 'tunnel.stop_tunnel')}>
 				<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
 					<rect x="6" y="6" width="12" height="12" rx="1" />
 				</svg>

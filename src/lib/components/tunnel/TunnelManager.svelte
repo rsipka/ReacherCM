@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { SvelteSet } from 'svelte/reactivity';
+	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import { faPen } from '@fortawesome/free-solid-svg-icons';
 	import { tunnelCreate, tunnelUpdate, tunnelStart, tunnelStop, tunnelRemove, tunnelList, type TunnelConfig } from '#lib/ipc/tunnel.js';
 	import { sessionList, sessionKind, sessionApproveSecretRefs, untrustedRefsFromError, type UntrustedRefs } from '#lib/ipc/sessions.js';
@@ -31,6 +31,7 @@
 	let formRemotePort = $state('80');
 	let saving = $state(false);
 	const busy = new SvelteSet<string>();
+	const starts = new SvelteMap<string, AbortController>();
 	let editingId = $derived(formMode?.tunnelId);
 	let editingTunnel = $derived(tunnels.find((tunnel) => tunnel.id === editingId));
 	let canSave = $derived(
@@ -75,7 +76,7 @@
 		void loadTunnels();
 		void loadSessions();
 		const timer = window.setInterval(() => {
-			if (busy.size || tunnels.some((tunnel) => tunnel.status !== 'stopped')) void loadTunnels();
+			if (busy.size || starts.size || tunnels.some((tunnel) => tunnel.status !== 'stopped')) void loadTunnels();
 		}, 2000);
 		const reload = () => void loadSessions();
 		window.addEventListener('reach:sessions-changed', reload);
@@ -138,12 +139,15 @@
 	}
 
 	async function handleStart(tunnel: TunnelConfig): Promise<void> {
-		if (busy.has(tunnel.id) || approval) return;
-		busy.add(tunnel.id);
+		if (busy.has(tunnel.id) || starts.has(tunnel.id) || approval) return;
+		const attempt = new AbortController();
+		starts.set(tunnel.id, attempt);
 		try {
-			await tunnelStart(tunnel.id);
+			await tunnelStart(tunnel.id, attempt.signal);
+			if (attempt.signal.aborted) return;
 			addToast(t('tunnel.started_toast', { port: tunnel.local_port }), 'success');
 		} catch (err) {
+			if (attempt.signal.aborted) return;
 			const asked = untrustedRefsFromError(err);
 			if (asked && !approval) {
 				approvalError = undefined;
@@ -152,7 +156,7 @@
 				addToast(t('toast.tunnel_start_failed', { error: String(err) }), 'error');
 			}
 		} finally {
-			busy.delete(tunnel.id);
+			starts.delete(tunnel.id);
 			void loadTunnels();
 		}
 	}
@@ -176,6 +180,7 @@
 
 	async function handleStop(tunnel: TunnelConfig, remove = false): Promise<void> {
 		if (busy.has(tunnel.id)) return;
+		if (!remove) starts.get(tunnel.id)?.abort();
 		busy.add(tunnel.id);
 		try {
 			if (remove) {
@@ -286,7 +291,7 @@
 				{#each tunnels as tunnel (tunnel.id)}
 					<div class="tunnel-row">
 						<TunnelCard
-							{tunnel}
+							tunnel={starts.has(tunnel.id) ? { ...tunnel, status: 'starting' } : tunnel}
 							sessionLabel={sessions.find((session) => session.id === tunnel.session_id)?.label ?? t('tunnel.ssh_session_unavailable')}
 							busy={busy.has(tunnel.id) || (saving && editingId === tunnel.id)}
 							onstart={() => handleStart(tunnel)}
@@ -295,7 +300,7 @@
 						<button
 							class="row-action"
 							onclick={() => openTunnelForm(tunnel)}
-							disabled={saving || busy.has(tunnel.id)}
+							disabled={saving || busy.has(tunnel.id) || starts.has(tunnel.id)}
 							title={t('tunnel.edit_tunnel')}
 							aria-label={t('tunnel.edit_tunnel')}
 						>
@@ -304,7 +309,7 @@
 						<button
 							class="row-action delete-btn"
 							onclick={() => handleStop(tunnel, true)}
-							disabled={busy.has(tunnel.id) || tunnel.status === 'starting' || editingId === tunnel.id}
+							disabled={busy.has(tunnel.id) || starts.has(tunnel.id) || tunnel.status === 'starting' || editingId === tunnel.id}
 							title={t('tunnel.remove')}
 							aria-label={t('tunnel.remove')}
 						>

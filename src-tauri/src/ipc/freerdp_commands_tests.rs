@@ -1,5 +1,29 @@
 use super::*;
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn cancellation_reaps_a_process_waiting_for_handoff() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("fake-rdp-client");
+    std::fs::write(&program, "#!/bin/sh\nexec sleep 60\n").unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let child = spawn_client(program).unwrap();
+    let proc_dir = PathBuf::from(format!("/proc/{}", child.id().unwrap()));
+    let reservation = uuid::Uuid::new_v4();
+    let handoffs = LaunchHandoffs::default();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    handoffs.lock().unwrap().insert(reservation, tx);
+    handoffs.lock().unwrap().remove(&reservation);
+
+    assert!(wait_for_client(child, handoffs, Some((reservation, rx))).await.is_none());
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while proc_dir.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.unwrap();
+}
+
 fn params() -> FreerdpLaunchParams {
     serde_json::from_value(serde_json::json!({
         "host": "::1",

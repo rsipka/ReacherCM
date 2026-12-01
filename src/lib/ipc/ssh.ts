@@ -204,11 +204,22 @@ export function sessionLogStop(stream: string): Promise<boolean> {
   return invoke<boolean>('session_log_stop', { stream });
 }
 
-export async function sshConnect(params: SshConnectParams): Promise<string> {
+export async function sshConnect(params: SshConnectParams, signal?: AbortSignal): Promise<string> {
+  signal?.throwIfAborted();
   // Without the tunnel when the person chose to connect straight.
   const wireguard = params.wireguard && (await ensureWireguard(params.wireguard)) ? params.wireguard : null;
-  return invoke<string>('ssh_connect', {
+  signal?.throwIfAborted();
+  const cancel = () => { void sshDisconnect(params.id).catch(() => {}); };
+  if (signal) {
+    await invoke('ssh_prepare_connect', { id: params.id });
+    if (signal.aborted) {
+      cancel();
+      signal.throwIfAborted();
+    }
+  }
+  const connection = invoke<string>('ssh_connect', {
     id: params.id,
+    prepared: !!signal,
     host: params.host,
     port: params.port,
     username: params.username,
@@ -235,6 +246,18 @@ export async function sshConnect(params: SshConnectParams): Promise<string> {
     terminal: params.terminal ?? null,
     wireguard,
   });
+  signal?.addEventListener('abort', cancel, { once: true });
+  try {
+    const id = await connection;
+    if (signal?.aborted) {
+      // The connect may have completed before the disconnect reached native code.
+      cancel();
+      signal.throwIfAborted();
+    }
+    return id;
+  } finally {
+    signal?.removeEventListener('abort', cancel);
+  }
 }
 
 /** Which addresses answer from here: a plain TCP connect to each, all at

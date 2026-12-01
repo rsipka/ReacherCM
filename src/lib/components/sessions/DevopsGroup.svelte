@@ -314,7 +314,7 @@
 				const items: MenuItem[] = [
 					{ label: open ? label : t('db.connect'), disabled: connecting, action: openItemAction }
 				];
-				if (open) items.push({ label: t('db.disconnect'), action: () => void dbState.closeConnection(item.id) });
+				if (open || connecting) items.push({ label: t(connecting ? 'common.cancel' : 'db.disconnect'), action: () => void dbState.closeConnection(item.id) });
 				showMenu(e, [
 					...items,
 					{ separator: true, label: '' },

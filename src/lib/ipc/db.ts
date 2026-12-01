@@ -1,3 +1,4 @@
+import { connectWithSignal } from './connect-attempt.js';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { SecretRef } from './pwmanager';
@@ -299,8 +300,9 @@ export const saveConnection = (connection: DbConnection, keepPassword: boolean) 
 export const deleteConnection = (id: string) => invoke<void>('db_delete_connection', { id });
 export const testConnection = (connection: DbConnection, keepPassword: boolean) =>
 	explainRouteChanged(explainUntrustedRefs(invoke<ServerInfo>('db_test_connection', { connection, keepPassword })));
-export const connect = (id: string, connection?: DbConnection) =>
-	explainRouteChanged(explainUntrustedRefs(invoke<Connected>('db_connect', { id, connection: connection ?? null })));
+export const connect = (id: string, connection?: DbConnection, signal?: AbortSignal) =>
+	explainRouteChanged(explainUntrustedRefs(connectWithSignal('db', id, signal, (reservation) =>
+		invoke<Connected>('db_connect', { id, connection: connection ?? null, reservation }))));
 export const disconnect = (id: string) => invoke<void>('db_disconnect', { id });
 
 // --- Tree

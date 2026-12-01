@@ -1,3 +1,4 @@
+import { connectWithSignal } from './connect-attempt.js';
 import { invoke } from '@tauri-apps/api/core';
 import type { SecretRef } from './pwmanager';
 import { ensureWireguard } from '#lib/state/wireguard.svelte.js';
@@ -36,10 +37,11 @@ export interface TelnetConnectParams {
 }
 
 /** Connect; output then arrives as `telnet-data-{id}` until `telnet-exit-{id}`. */
-export async function telnetConnect(id: string, params: TelnetConnectParams, cols: number, rows: number): Promise<void> {
+export async function telnetConnect(id: string, params: TelnetConnectParams, cols: number, rows: number, signal?: AbortSignal): Promise<void> {
 	// Without the tunnel when the person chose to connect straight.
 	const wireguard = params.wireguard && (await ensureWireguard(params.wireguard)) ? params.wireguard : null;
-	return invoke('telnet_connect', {
+	return connectWithSignal('telnet', id, signal, (reservation) => invoke('telnet_connect', {
+		reservation,
 		params: {
 			id,
 			host: params.host,
@@ -54,7 +56,7 @@ export async function telnetConnect(id: string, params: TelnetConnectParams, col
 			proxmox: params.proxmox ?? null,
 		},
 		sessionId: params.sessionId ?? null,
-	});
+	}));
 }
 
 export async function telnetSend(id: string, data: number[]): Promise<void> {

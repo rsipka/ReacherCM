@@ -128,7 +128,9 @@
 		const redis = c.engine === 'redis';
 		const isSaved = saved.some((s) => s.id === c.id);
 		const items: MenuItem[] = [];
-		if (!open) items.push({ label: t('db.connect'), action: () => toggleConnection(c) });
+		const connecting = st.isConnecting(c.id);
+		if (connecting) items.push({ label: t('common.cancel'), action: () => st.closeConnection(c.id) });
+		else if (!open) items.push({ label: t('db.connect'), action: () => toggleConnection(c) });
 		if (open && !redis) {
 			const db = st.getOpen(c.id)!.defaultDatabase;
 			items.push({ label: t('db.new_query'), action: () => st.openQuery(c.id, db, null) });
@@ -137,7 +139,7 @@
 		if (open && redis) items.push({ label: t('db.open_keys'), action: () => st.openRedis(c.id) });
 		if (open) {
 			items.push({ label: t('db.refresh'), action: () => refreshConnection(c.id) });
-			items.push({ label: t('db.disconnect'), action: () => st.closeConnection(c.id) });
+			if (!connecting) items.push({ label: t('db.disconnect'), action: () => st.closeConnection(c.id) });
 		}
 		if (isSaved) {
 			items.push({ separator: true, label: '' });

@@ -1,3 +1,4 @@
+import { connectWithSignal } from './connect-attempt.js';
 import { invoke } from '@tauri-apps/api/core';
 
 /** A serial session's settings (see src-tauri/src/serial/options.rs). The
@@ -56,8 +57,9 @@ export async function serialListPorts(): Promise<SerialPortInfo[]> {
 }
 
 /** Open the port; output then arrives as `serial-data-{id}` until `serial-exit-{id}`. */
-export async function serialConnect(id: string, params: SerialConnectParams): Promise<void> {
-	return invoke('serial_connect', { params: { id, port: params.port, options: params.options } });
+export async function serialConnect(id: string, params: SerialConnectParams, signal?: AbortSignal): Promise<void> {
+	return connectWithSignal('serial', id, signal, (reservation) => invoke('serial_connect', {
+		reservation, params: { id, port: params.port, options: params.options } }));
 }
 
 export async function serialSend(id: string, data: number[]): Promise<void> {
