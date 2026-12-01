@@ -4,6 +4,8 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+### v26.12.1-dev.1 · 2026-12-01
+
 - **Cancel pending connections** — Cancelling or closing a connecting tab now stops setup and dismisses prompts across terminal, transfer and remote desktop sessions, as well as databases, containers and SSH tunnels.
 - **Capture remote desktop shortcuts** — Send Alt+Tab and other system shortcuts to windowed or full-screen RDP and VNC sessions. Ctrl+Alt+Enter returns control locally. On macOS, capture uses Accessibility permission and supports Command+Tab.
 - **Mask secrets in terminal logs** — Settings → Sessions → Session logging can hide recognized passwords, tokens, private keys and custom *Also mask* patterns in new text logs. Masking is off by default. Right-click a single-line selection to test and add a rule.
