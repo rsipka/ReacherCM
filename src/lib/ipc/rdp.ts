@@ -290,6 +290,19 @@ export async function rdpClipboardCancel(id: string): Promise<void> {
 	await invoke('rdp_clipboard_cancel', { id });
 }
 
+export type RdpCaptureEvent =
+	| { type: 'key'; scancode: number; extended: boolean; release: boolean }
+	| { type: 'released' };
+
+export function rdpShortcutCapture(id: string, token: string, handle: (event: RdpCaptureEvent) => void): Promise<void> {
+	const onEvent = new Channel<RdpCaptureEvent>(handle);
+	return invoke('rdp_shortcut_capture', { id, token, onEvent });
+}
+
+export function rdpReleaseShortcuts(token: string): Promise<void> {
+	return invoke('rdp_release_shortcuts', { token });
+}
+
 /** The app window goes full screen, or comes back, for a desktop. */
 export async function rdpWindowFullscreen(on: boolean): Promise<void> {
 	await invoke('rdp_window_fullscreen', { on });

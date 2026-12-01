@@ -343,6 +343,8 @@ windows-core = "0.62"
 webview2-com = "0.39"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# Tauri's GTK3 window, for keyboard-only grabs on Wayland and X11.
+gtk = "0.18"
 xattr = "1"
 # Switching WebKitGTK's WebRTC on for session sharing (`enable_webrtc` in
 # lib.rs). The exact version and feature wry already builds.
@@ -375,7 +377,7 @@ objc2 = "0.6"
 # already builds.
 block2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSDistributedNotificationCenter", "NSNotification", "NSString", "NSOperation", "NSProcessInfo", "block2"] }
-objc2-app-kit = { version = "0.3", features = ["NSWorkspace", "block2"] }
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSWindow", "NSWorkspace", "block2"] }
 # Touch ID for vault unlock (Settings > Security).
 objc2-local-authentication = { version = "0.3", features = ["LAContext", "LAError", "block2"] }
 # Touch ID-protected SSH passphrases use the Data Protection Keychain.

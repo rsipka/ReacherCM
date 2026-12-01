@@ -521,6 +521,8 @@ pub fn run() {
             rdp_clipboard_pick_files,
             rdp_clipboard_save_received,
             rdp_window_fullscreen,
+            rdp::shortcut_capture::rdp_shortcut_capture,
+            rdp::shortcut_capture::rdp_release_shortcuts,
             vnc_connect,
             vnc_disconnect,
             vnc_disconnect_all,
@@ -2143,6 +2145,10 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            #[cfg(desktop)]
+            if matches!(event, tauri::WindowEvent::Focused(false) | tauri::WindowEvent::Destroyed) {
+                rdp::shortcut_capture::stop(window.label(), None);
+            }
             // What was dropped on the window, as the OS gave it: the RDP
             // clipboard sends only files that really were dropped.
             if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {

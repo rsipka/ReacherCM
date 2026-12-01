@@ -16,7 +16,7 @@ const settings = getSettings();
 let lastActivity = Date.now();
 let started = false;
 
-function noteActivity(): void {
+export function noteActivity(): void {
 	lastActivity = Date.now();
 }
 
