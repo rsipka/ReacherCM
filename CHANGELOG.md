@@ -4,6 +4,8 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+### v26.12.1-dev.2 · 2026-12-03
+
 - **Many open tabs** — Tabs shrink together as more open, then the tab bar scrolls instead of running past the window. Scroll with the mouse wheel or the arrows at either end, and pick any tab from the list button. The active tab is always scrolled into view.
 - **Reconnect from the keyboard** — When a terminal's connection is lost, the Reconnect card takes the keyboard: Enter reconnects, and Escape stops an automatic tmux reconnect. Before, keys went to the dead terminal.
 - **Dialogs take the keyboard** — Confirmation dialogs (host key, quit or update with open sessions, web certificate, address picker, personal login, untrusted password-manager references, What's new) focus their main button, so Enter confirms and Escape cancels; the address picker also moves with the arrow keys. A changed host key or certificate is never accepted by Enter. The VNC certificate question works the same way. Closing a dialog gives the keyboard back.
