@@ -60,6 +60,7 @@
 	import { cssFontFamily } from '#lib/utils/font.js';
 	import { cursorOptions } from '#lib/terminal/cursor.js';
 	import { scrollbackLines } from '#lib/terminal/scrollback.js';
+	import { attachTouch } from '#lib/terminal/touch.js';
 	import { LineClock, gutterTime, numberWidth } from '#lib/terminal/gutter.js';
 	import { Highlighter } from '#lib/terminal/highlighter.js';
 	import { highlightColors, highlightKinds, parseCustomRules } from '#lib/terminal/highlight.js';
@@ -704,6 +705,7 @@
 	let unlistenMoved: UnlistenFn | undefined;
 	let unlistenResized: UnlistenFn | undefined;
 	let unlistenSelectEnd: (() => void) | undefined;
+	let detachTouch: (() => void) | undefined;
 	// The last middle click, and whether a paste has answered it.
 	let middleClickAt = -Infinity;
 	let middlePasted = false;
@@ -1669,6 +1671,19 @@
 				if (e.touches.length < 2) pinchFrom = 0;
 			}, { passive: true });
 
+			// One finger, on a phone or tablet: drag to scroll (xterm's own
+			// scroll area does not follow a finger), hold to select a word
+			// and drag to stretch it, lift to get Copy and Paste
+			// (#lib/terminal/touch).
+			if (onPhone) {
+				detachTouch = attachTouch(term, termEl, {
+					onMenu: (x, y) => {
+						if (getSettings().terminalCopyOnSelect) void copySelection(term, true);
+						openMenu(term, x, y);
+					}
+				});
+			}
+
 			// Listen for menu-bar Copy/Paste events (Rust emits these when the
 			// user clicks Edit > Copy / Paste since the menu items have no
 			// keyboard accelerators — Cmd+C / Cmd+V are handled by xterm's
@@ -1732,6 +1747,7 @@
 			unlistenMoved?.();
 			unlistenResized?.();
 			unlistenSelectEnd?.();
+			detachTouch?.();
 			disposeWebkitInputFix?.();
 			disposeWebkitInputFix = undefined;
 			clearTimeout(rearmTimer);
@@ -1936,7 +1952,7 @@
 				{/each}
 			</div>
 		{/if}
-		<div bind:this={containerEl} class="terminal-container" class:bell-flash={flashing}></div>
+		<div bind:this={containerEl} class="terminal-container" class:touch={onPhone} class:bell-flash={flashing}></div>
 	</div>
 	{#if showKeyBar && !disconnected}
 		<MobileKeyBar bind:ctrl={barCtrl} bind:alt={barAlt} zoom onkey={onBarKey} />
@@ -2166,6 +2182,13 @@
 		/* Room between the text and the sidebar and window edges, as a terminal
 		   app gives it; the fit addon takes the padding off the grid it sizes. */
 		padding: 8px 12px;
+	}
+
+	/* A finger on the terminal is ours (#lib/terminal/touch): no page pan,
+	   no iOS text magnifier or callout during a hold. */
+	.terminal-container.touch {
+		touch-action: none;
+		-webkit-touch-callout: none;
 	}
 
 	/* A phone keeps every column it can. */
