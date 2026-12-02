@@ -29,6 +29,7 @@
     "paste:test": "node scripts/paste-test.mjs",
     "android-manifest:test": "node scripts/android-manifest-test.mjs",
     "mouse:test": "node scripts/mouse-test.mjs",
+    "touch:test": "node scripts/terminal-touch-live-test.mjs",
     "selection-sync:test": "node scripts/selection-sync-test.mjs",
     "cursor:test": "node scripts/cursor-test.mjs",
     "jump-chain:test": "node --import ./scripts/resolve-lib.mjs scripts/jump-chain-test.mjs",

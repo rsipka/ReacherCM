@@ -49,7 +49,7 @@
 </script>
 
 {#if current}
-	<Modal open={true} onclose={() => answer(false)} zIndex={1100} title={t('web.cert_title')} maxWidth="520px">
+	<Modal open={true} onclose={() => answer(false)} zIndex={1100} guarded={!!current?.changed} title={t('web.cert_title')} maxWidth="520px">
 		<div class="body">
 			<p class="msg">{t('web.cert_body', { host: current.host, session: current.sessionName })}</p>
 			{#if current.changed}

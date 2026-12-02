@@ -56,6 +56,7 @@
 		open={true}
 		onclose={() => respond(false)}
 		zIndex={1000}
+		guarded={current.changed}
 		title={current.changed ? t('hostkey.changed_title') : t('hostkey.unknown_title')}
 		maxWidth="540px"
 	>

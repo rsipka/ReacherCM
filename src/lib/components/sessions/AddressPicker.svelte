@@ -53,13 +53,27 @@
 		if (p === null) return { cls: 'down', text: t('session.address_no_answer') };
 		return { cls: 'up', text: t('session.address_answers', { ms: String(p) }) };
 	}
+
+	function moveFocus(e: KeyboardEvent): void {
+		if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+		const all = Array.from((e.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('button.addr'));
+		const at = all.indexOf(document.activeElement as HTMLButtonElement);
+		const next = all[(at + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length];
+		if (!next) return;
+		e.preventDefault();
+		next.focus();
+	}
 </script>
 
 <Modal open={true} onclose={oncancel} title={t('session.connect_to', { name: session.name })} maxWidth="420px">
-	<div class="picker">
+	<!-- The last used address (else the first) has the keyboard, so Enter
+	     connects to it; the arrow keys move between them. -->
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div class="picker" onkeydown={moveFocus}>
 		{#each addresses as a, i (a.index)}
 			{@const st = status(a, i)}
-			<button class="addr" type="button" onclick={() => onpick(a)}>
+			<!-- svelte-ignore a11y_autofocus -->
+			<button class="addr" type="button" autofocus={last ? addressKey(a) === last : i === 0} onclick={() => onpick(a)}>
 				<span class="dot {st.cls}" title={st.text}></span>
 				<span class="main">
 					<span class="name">{a.label || addressText(a, session.port)}</span>

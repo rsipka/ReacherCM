@@ -60,6 +60,7 @@
 	import { cssFontFamily } from '#lib/utils/font.js';
 	import { cursorOptions } from '#lib/terminal/cursor.js';
 	import { scrollbackLines } from '#lib/terminal/scrollback.js';
+	import { attachTouch } from '#lib/terminal/touch.js';
 	import { LineClock, gutterTime, numberWidth } from '#lib/terminal/gutter.js';
 	import { Highlighter } from '#lib/terminal/highlighter.js';
 	import { highlightColors, highlightKinds, parseCustomRules } from '#lib/terminal/highlight.js';
@@ -704,6 +705,7 @@
 	let unlistenMoved: UnlistenFn | undefined;
 	let unlistenResized: UnlistenFn | undefined;
 	let unlistenSelectEnd: (() => void) | undefined;
+	let detachTouch: (() => void) | undefined;
 	// The last middle click, and whether a paste has answered it.
 	let middleClickAt = -Infinity;
 	let middlePasted = false;
@@ -1669,6 +1671,19 @@
 				if (e.touches.length < 2) pinchFrom = 0;
 			}, { passive: true });
 
+			// One finger, on a phone or tablet: drag to scroll (xterm's own
+			// scroll area does not follow a finger), hold to select a word
+			// and drag to stretch it, lift to get Copy and Paste
+			// (#lib/terminal/touch).
+			if (onPhone) {
+				detachTouch = attachTouch(term, termEl, {
+					onMenu: (x, y) => {
+						if (getSettings().terminalCopyOnSelect) void copySelection(term, true);
+						openMenu(term, x, y);
+					}
+				});
+			}
+
 			// Listen for menu-bar Copy/Paste events (Rust emits these when the
 			// user clicks Edit > Copy / Paste since the menu items have no
 			// keyboard accelerators — Cmd+C / Cmd+V are handled by xterm's
@@ -1732,6 +1747,7 @@
 			unlistenMoved?.();
 			unlistenResized?.();
 			unlistenSelectEnd?.();
+			detachTouch?.();
 			disposeWebkitInputFix?.();
 			disposeWebkitInputFix = undefined;
 			clearTimeout(rearmTimer);
@@ -1872,6 +1888,42 @@
 		});
 	});
 
+	// While the "Connection lost" card is up in the pane that has the
+	// keyboard, it takes the keyboard: Enter reconnects (or retries now,
+	// while reconnecting by itself) and Escape stops reconnecting by itself.
+	// The terminal kept the keyboard before, so Enter went to the dead
+	// session and nothing happened. Runs after the focus effect above, so a
+	// tab switch or a click back into the window lands here too. Keys typed
+	// into another field (a dialog, the sidebar search) are left alone.
+	let reconnectBtn = $state<HTMLButtonElement | undefined>();
+	let rootEl = $state<HTMLDivElement | undefined>();
+	$effect(() => {
+		if (!disconnected || !remote || !shown || !active) return;
+		terminal?.blur();
+		const btn = reconnectBtn;
+		requestAnimationFrame(() => queueMicrotask(() => btn?.focus({ preventScroll: true })));
+		const onKey = (e: KeyboardEvent) => {
+			if (e.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+			if (e.key !== 'Enter' && e.key !== 'Escape') return;
+			const target = e.target;
+			const ours = target === document.body || (target instanceof Node && !!rootEl?.contains(target));
+			if (!ours) return;
+			// A focused button (Cancel, Close tab) answers Enter itself.
+			if (e.key === 'Enter' && target instanceof HTMLButtonElement) return;
+			if (e.key === 'Escape' && !autoReconnecting) return;
+			e.preventDefault();
+			e.stopPropagation();
+			if (e.key === 'Escape') stopAutoReconnect();
+			else if (!reconnecting) void (autoReconnecting ? autoReconnectNow() : handleReconnect());
+		};
+		window.addEventListener('keydown', onKey, true);
+		return () => {
+			window.removeEventListener('keydown', onKey, true);
+			// Back up: the terminal takes the keyboard again.
+			if (!disconnected && active) untrack(() => terminal?.focus());
+		};
+	});
+
 	// The tab shows whether this SSH or Telnet session is still connected.
 	$effect(() => {
 		if (!remote) return;
@@ -1912,6 +1964,7 @@
 </script>
 
 <div
+	bind:this={rootEl}
 	class="terminal-wrapper"
 	style:display={shown ? 'flex' : 'none'}
 	style:--term-bg={palette.background}
@@ -1936,7 +1989,7 @@
 				{/each}
 			</div>
 		{/if}
-		<div bind:this={containerEl} class="terminal-container" class:bell-flash={flashing}></div>
+		<div bind:this={containerEl} class="terminal-container" class:touch={onPhone} class:bell-flash={flashing}></div>
 	</div>
 	{#if showKeyBar && !disconnected}
 		<MobileKeyBar bind:ctrl={barCtrl} bind:alt={barAlt} zoom onkey={onBarKey} />
@@ -1966,7 +2019,7 @@
 				{#if autoReconnecting}
 					<span class="reconnect-auto">{t('tmux.auto_reconnecting')}</span>
 				{/if}
-				<button class="reconnect-btn" onclick={() => (autoReconnecting ? autoReconnectNow() : handleReconnect())} disabled={reconnecting}>
+				<button bind:this={reconnectBtn} class="reconnect-btn" onclick={() => (autoReconnecting ? autoReconnectNow() : handleReconnect())} disabled={reconnecting}>
 					{reconnecting ? t('terminal.reconnecting') : t('terminal.reconnect')}
 				</button>
 				{#if autoReconnecting}
@@ -2166,6 +2219,13 @@
 		/* Room between the text and the sidebar and window edges, as a terminal
 		   app gives it; the fit addon takes the padding off the grid it sizes. */
 		padding: 8px 12px;
+	}
+
+	/* A finger on the terminal is ours (#lib/terminal/touch): no page pan,
+	   no iOS text magnifier or callout during a hold. */
+	.terminal-container.touch {
+		touch-action: none;
+		-webkit-touch-callout: none;
 	}
 
 	/* A phone keeps every column it can. */

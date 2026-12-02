@@ -211,6 +211,15 @@
 	let certDeclined = $state(false);
 
 	/** Trust the certificate for the saved session, and connect again. */
+	// The certificate question takes the keyboard from the (not yet
+	// connected) screen: Enter trusts, Escape declines.
+	let trustBtn = $state<HTMLButtonElement | undefined>();
+	$effect(() => {
+		const btn = trustBtn;
+		if (!btn || !active) return;
+		requestAnimationFrame(() => btn.focus({ preventScroll: true }));
+	});
+
 	async function trustCert(fingerprint: string): Promise<void> {
 		const sessionId = (params as VncConnectParams).sessionId;
 		if (!sessionId) return;
@@ -1725,7 +1734,7 @@
 				<button type="button" class="clip-btn" onclick={cancelTransfer}>{t('rdp.clip_cancel')}</button>
 			{:else if heldCopy}
 				<span class="clip-text">{t('rdp.clip_held', { count: heldCopy.files, size: formatBytes(heldCopy.total) })}</span>
-				<button type="button" class="clip-btn primary" onclick={downloadHeld}>{t('rdp.clip_download')}</button>
+				<button bind:this={trustBtn} type="button" class="clip-btn primary" onclick={downloadHeld}>{t('rdp.clip_download')}</button>
 				<button type="button" class="clip-btn" onclick={() => (heldCopy = null)}>{t('rdp.clip_ignore')}</button>
 			{:else if toSave}
 				<span class="clip-text">{t('rdp.save_prompt', { count: toSave })}</span>
@@ -1744,7 +1753,12 @@
 				<span>{ended ? t('terminal.session_ended') : t('rdp.closed')}</span>
 				{#if message}<small>{message}</small>{/if}
 			{:else if untrustedCert && !certDeclined && (params as VncConnectParams).sessionId}
-				<div class="cert-ask">
+				<!-- svelte-ignore a11y_no_static_element_interactions -->
+				<div class="cert-ask" onkeydown={(e) => {
+					if (e.key !== 'Escape') return;
+					e.preventDefault();
+					certDeclined = true;
+				}}>
 					<span>{t('ftp.cert_untrusted')}</span>
 					<small>{untrustedCert}</small>
 					<span class="cert-hint">{t('ftp.cert_hint')}</span>
