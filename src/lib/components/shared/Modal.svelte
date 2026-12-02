@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { tick, type Snippet } from 'svelte';
 	import { t } from '#lib/state/i18n.svelte.js';
 
 	interface Props {
@@ -19,6 +19,9 @@
 		/** Fill the whole screen on a phone, as a page of its own rather
 		 *  than a box over the app. */
 		fullOnPhone?: boolean;
+		/** Never give the keyboard to a danger button on opening (a changed
+		 *  host key or certificate), so a stray Enter cannot accept it. */
+		guarded?: boolean;
 		children: Snippet;
 		actions?: Snippet;
 	}
@@ -32,6 +35,7 @@
 		padded = true,
 		zIndex = 100,
 		fullOnPhone = false,
+		guarded = false,
 		children,
 		actions
 	}: Props = $props();
@@ -52,6 +56,50 @@
 		};
 	});
 
+	let modalEl = $state<HTMLDivElement | undefined>();
+
+	/*
+	 * The dialog takes the keyboard when it opens. Before, whatever had it
+	 * kept it: a terminal took Enter to the shell while the dialog stayed
+	 * open. A dialog that focused something of its own (autofocus) keeps
+	 * that. One with text fields only takes focus itself, so a phone does
+	 * not pop its keyboard up. Otherwise its main button gets it and Enter
+	 * presses it: the primary one, else a danger one (unless guarded),
+	 * else the dialog itself. On closing, the keyboard goes back where it
+	 * was.
+	 */
+	$effect(() => {
+		if (!open) return;
+		const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		let cancelled = false;
+		void tick().then(() =>
+			requestAnimationFrame(() => {
+				const el = modalEl;
+				if (cancelled || !el || el.contains(document.activeElement)) return;
+				before?.blur();
+				(defaultFocus(el) ?? el).focus({ preventScroll: true });
+			})
+		);
+		return () => {
+			cancelled = true;
+			const now = document.activeElement;
+			if (before?.isConnected && (!now || now === document.body || !now.isConnected)) {
+				before.focus({ preventScroll: true });
+			}
+		};
+	});
+
+	function defaultFocus(el: HTMLElement): HTMLElement | null {
+		const text = el.querySelector(
+			'textarea, select, [contenteditable="true"], input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="hidden"])'
+		);
+		if (text) return null;
+		const footer = el.querySelector('.modal-actions');
+		if (!footer) return null;
+		const pick = (sel: string) => Array.from(footer.querySelectorAll<HTMLButtonElement>(sel)).filter((b) => !b.disabled).at(-1) ?? null;
+		return pick('.btn-primary') ?? (guarded ? null : pick('.btn-danger'));
+	}
+
 	/*
 	 * 🔴 NO CLICK-OUTSIDE DISMISSAL, DELIBERATELY. It used to live here as
 	 * `if (e.target === e.currentTarget) onclose()` on the backdrop, and it
@@ -68,7 +116,7 @@
 
 {#if open}
 	<div class="backdrop glass" style:z-index={zIndex}>
-		<div class="modal" class:full-on-phone={fullOnPhone} role="dialog" aria-modal="true" aria-label={title || t('common.close_dialog')} style:max-width={maxWidth} style:height={height}>
+		<div bind:this={modalEl} tabindex="-1" class="modal" class:full-on-phone={fullOnPhone} role="dialog" aria-modal="true" aria-label={title || t('common.close_dialog')} style:max-width={maxWidth} style:height={height}>
 			{#if title}
 				<header class="modal-header">
 					<h2 class="modal-title">{title}</h2>
@@ -104,6 +152,10 @@
 		align-items: center;
 		justify-content: center;
 		animation: fadeIn var(--duration-default) var(--ease-default);
+	}
+
+	.modal:focus {
+		outline: none;
 	}
 
 	.modal {
