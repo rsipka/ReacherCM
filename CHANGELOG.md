@@ -4,6 +4,7 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+- **Many open tabs** — Tabs shrink together as more open, then the tab bar scrolls instead of running past the window. Scroll with the mouse wheel or the arrows at either end, and pick any tab from the list button. The active tab is always scrolled into view.
 - **Saved folder sorting** — Choose Name, Host or Saved order from a folder’s Sort sessions menu. The choice syncs with the vault and applies to new sessions in that folder.
 
 ### v26.12.1-dev.1 · 2026-12-01
