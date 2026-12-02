@@ -1872,6 +1872,42 @@
 		});
 	});
 
+	// While the "Connection lost" card is up in the pane that has the
+	// keyboard, it takes the keyboard: Enter reconnects (or retries now,
+	// while reconnecting by itself) and Escape stops reconnecting by itself.
+	// The terminal kept the keyboard before, so Enter went to the dead
+	// session and nothing happened. Runs after the focus effect above, so a
+	// tab switch or a click back into the window lands here too. Keys typed
+	// into another field (a dialog, the sidebar search) are left alone.
+	let reconnectBtn = $state<HTMLButtonElement | undefined>();
+	let rootEl = $state<HTMLDivElement | undefined>();
+	$effect(() => {
+		if (!disconnected || !remote || !shown || !active) return;
+		terminal?.blur();
+		const btn = reconnectBtn;
+		requestAnimationFrame(() => queueMicrotask(() => btn?.focus({ preventScroll: true })));
+		const onKey = (e: KeyboardEvent) => {
+			if (e.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+			if (e.key !== 'Enter' && e.key !== 'Escape') return;
+			const target = e.target;
+			const ours = target === document.body || (target instanceof Node && !!rootEl?.contains(target));
+			if (!ours) return;
+			// A focused button (Cancel, Close tab) answers Enter itself.
+			if (e.key === 'Enter' && target instanceof HTMLButtonElement) return;
+			if (e.key === 'Escape' && !autoReconnecting) return;
+			e.preventDefault();
+			e.stopPropagation();
+			if (e.key === 'Escape') stopAutoReconnect();
+			else if (!reconnecting) void (autoReconnecting ? autoReconnectNow() : handleReconnect());
+		};
+		window.addEventListener('keydown', onKey, true);
+		return () => {
+			window.removeEventListener('keydown', onKey, true);
+			// Back up: the terminal takes the keyboard again.
+			if (!disconnected && active) untrack(() => terminal?.focus());
+		};
+	});
+
 	// The tab shows whether this SSH or Telnet session is still connected.
 	$effect(() => {
 		if (!remote) return;
@@ -1912,6 +1948,7 @@
 </script>
 
 <div
+	bind:this={rootEl}
 	class="terminal-wrapper"
 	style:display={shown ? 'flex' : 'none'}
 	style:--term-bg={palette.background}
@@ -1966,7 +2003,7 @@
 				{#if autoReconnecting}
 					<span class="reconnect-auto">{t('tmux.auto_reconnecting')}</span>
 				{/if}
-				<button class="reconnect-btn" onclick={() => (autoReconnecting ? autoReconnectNow() : handleReconnect())} disabled={reconnecting}>
+				<button bind:this={reconnectBtn} class="reconnect-btn" onclick={() => (autoReconnecting ? autoReconnectNow() : handleReconnect())} disabled={reconnecting}>
 					{reconnecting ? t('terminal.reconnecting') : t('terminal.reconnect')}
 				</button>
 				{#if autoReconnecting}
