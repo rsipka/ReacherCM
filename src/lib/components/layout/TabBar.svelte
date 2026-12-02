@@ -548,6 +548,93 @@
 		];
 	}
 
+	// Many tabs, Firefox style: they shrink to their min width (CSS), then the
+	// strip scrolls. Arrows and the tab list show only while it overflows.
+	let strip = $state<HTMLDivElement | null>(null);
+	let canLeft = $state(false);
+	let canRight = $state(false);
+	let listMenu = $state<{ x: number; y: number } | null>(null);
+	let overflowing = $derived(canLeft || canRight);
+
+	function measure(): void {
+		if (!strip) return;
+		const max = strip.scrollWidth - strip.clientWidth;
+		canLeft = strip.scrollLeft > 1;
+		canRight = strip.scrollLeft < max - 1;
+	}
+
+	$effect(() => {
+		const el = strip;
+		if (!el) return;
+		const ro = new ResizeObserver(measure);
+		ro.observe(el);
+		// Tabs added, closed, renamed or folded change the width, not the box.
+		const mo = new MutationObserver(measure);
+		mo.observe(el, { childList: true, subtree: true, characterData: true });
+		// A mouse wheel scrolls up and down; over the tabs that means sideways.
+		const wheel = (e: WheelEvent) => {
+			if (el.scrollWidth <= el.clientWidth) return;
+			if (Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return; // a touchpad's own sideways swipe
+			e.preventDefault();
+			const step = e.deltaMode === 1 ? e.deltaY * 30 : e.deltaMode === 2 ? e.deltaY * el.clientWidth : e.deltaY;
+			el.scrollLeft += step;
+		};
+		el.addEventListener('wheel', wheel, { passive: false });
+		measure();
+		return () => {
+			ro.disconnect();
+			mo.disconnect();
+			el.removeEventListener('wheel', wheel);
+		};
+	});
+
+	/** Scroll the strip just enough to show a tab (not scrollIntoView, which
+	 *  would also shift the clipped window shell around it). */
+	function reveal(id: string | undefined, smooth = true): void {
+		if (!strip || !id) return;
+		const el = strip.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(id)}"]`);
+		if (!el) return;
+		const pad = 24;
+		const left = el.offsetLeft; // the strip is the tabs' offset parent
+		const right = left + el.offsetWidth;
+		let to = strip.scrollLeft;
+		if (left - pad < to) to = left - pad;
+		else if (right + pad > to + strip.clientWidth) to = right + pad - strip.clientWidth;
+		if (to !== strip.scrollLeft) strip.scrollTo({ left: Math.max(0, to), behavior: smooth ? 'smooth' : 'auto' });
+	}
+
+	// The active tab is kept in view: opened, picked from the list or a shortcut.
+	$effect(() => {
+		const id = activeTab?.id;
+		void tabs.length;
+		// After the DOM has the new tab and the strip its new width.
+		requestAnimationFrame(() => reveal(id));
+	});
+
+	function scrollBy(dir: -1 | 1): void {
+		if (!strip) return;
+		strip.scrollBy({ left: dir * Math.max(120, strip.clientWidth * 0.7), behavior: 'smooth' });
+	}
+
+	function listItems(): MenuItem[] {
+		return tabs.map((tab) => {
+			const g = tab.groupId ? groups.find((x) => x.id === tab.groupId) : undefined;
+			return {
+				label: (tab.sessionName || tab.title) + (tab.tmuxWindow?.name ? ` · ${tab.tmuxWindow.name}` : ''),
+				checked: tab.id === activeTab?.id,
+				iconColor: g ? groupColor(g.color) : undefined,
+				icon: g ? GROUP_DOT_ICON : undefined,
+				action: () => activateTab(tab.id)
+			};
+		});
+	}
+
+	function openList(e: MouseEvent): void {
+		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		listMenu = { x: r.left, y: r.bottom + 4 };
+	}
+
+	const GROUP_DOT_ICON = 'M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8z';
 
 	// SVG icon paths
 	const terminalIcon = 'M4 17l6-5-6-5M12 19h8';
@@ -561,7 +648,12 @@
 	     here; they are tabs now, opened from the Sessions list (see
 	     #lib/state/navigation). -->
 	<div class="tabs-lead" class:floating></div>
-	<div class="tabs-scroll">
+	{#if overflowing}
+		<button class="scroll-btn" disabled={!canLeft} onclick={() => scrollBy(-1)} title={t('tabs.scroll_left')} aria-label={t('tabs.scroll_left')}>
+			<svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M15 6l-6 6 6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+		</button>
+	{/if}
+	<div class="tabs-scroll" bind:this={strip} onscroll={measure}>
 		{#each tabs as tab, i (tab.id)}
 			{#if startsGroup(i)}
 				{@const g = groups.find((x) => x.id === tab.groupId)}
@@ -702,6 +794,14 @@
 			{/if}
 		{/each}
 	</div>
+	{#if overflowing}
+		<button class="scroll-btn" disabled={!canRight} onclick={() => scrollBy(1)} title={t('tabs.scroll_right')} aria-label={t('tabs.scroll_right')}>
+			<svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 6l6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+		</button>
+		<button class="new-tab-btn list-btn" onclick={openList} title={t('tabs.list_all')} aria-label={t('tabs.list_all')} aria-haspopup="menu">
+			<svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+		</button>
+	{/if}
 
 	{#if !mobile && !floating}
 		<button
@@ -726,6 +826,9 @@
 
 {#if menu}
 	<DbMenu x={menu.x} y={menu.y} items={menuItems(menu.id)} onclose={() => (menu = null)} />
+{/if}
+{#if listMenu}
+	<DbMenu x={listMenu.x} y={listMenu.y} items={listItems()} onclose={() => (listMenu = null)} />
 {/if}
 {#if layoutMenu}
 	<DbMenu x={layoutMenu.x} y={layoutMenu.y} items={layoutItems()} onclose={() => (layoutMenu = null)} />
@@ -1043,6 +1146,7 @@
 	/* Scrolls its tabs: without min-width 0 it grew to fit them instead and
 	   made the whole window wider than a phone's screen. */
 	.tabs-scroll {
+		position: relative;
 		display: flex;
 		flex: 1;
 		min-width: 0;
@@ -1059,7 +1163,10 @@
 		display: flex;
 		align-items: center;
 		gap: 6px;
-		min-width: 120px;
+		/* Firefox style: full width while there is room, then all shrink
+		   together to min-width, and only then does the strip scroll. */
+		flex: 0 1 200px;
+		min-width: 100px;
 		max-width: 200px;
 		padding: 0 8px 0 12px;
 		border: none;
@@ -1071,7 +1178,6 @@
 		font-size: 0.8125rem;
 		cursor: pointer;
 		white-space: nowrap;
-		flex-shrink: 0;
 		transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
 	}
 
@@ -1264,6 +1370,40 @@
 	.new-tab-btn:hover {
 		background-color: var(--color-bg-secondary);
 		color: var(--color-text-primary);
+	}
+
+	/* Shown only while the tabs overflow: scroll a page of them either way. */
+	.scroll-btn {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 22px;
+		flex-shrink: 0;
+		border: none;
+		background: transparent;
+		color: var(--color-text-secondary);
+		cursor: pointer;
+	}
+
+	.scroll-btn:hover:not(:disabled) {
+		background-color: var(--color-surface-hover);
+		color: var(--color-text-primary);
+	}
+
+	.scroll-btn:disabled {
+		opacity: 0.35;
+		cursor: default;
+	}
+
+	.list-btn {
+		border-left: none;
+	}
+
+	/* A finger swipes the strip; the arrows would only take its room. */
+	@media (pointer: coarse) {
+		.scroll-btn {
+			display: none;
+		}
 	}
 
 	/* 120px per tab overflows a phone at three tabs. Let them compress; the
