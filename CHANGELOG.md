@@ -5,6 +5,7 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
 - **Reconnect from the keyboard** — When a terminal's connection is lost, the Reconnect card takes the keyboard: Enter reconnects, and Escape stops an automatic tmux reconnect. Before, keys went to the dead terminal.
+- **Dialogs take the keyboard** — Confirmation dialogs (host key, quit or update with open sessions, web certificate, address picker, personal login, untrusted password-manager references, What's new) focus their main button, so Enter confirms and Escape cancels; the address picker also moves with the arrow keys. A changed host key or certificate is never accepted by Enter. The VNC certificate question works the same way. Closing a dialog gives the keyboard back.
 - **Saved folder sorting** — Choose Name, Host or Saved order from a folder’s Sort sessions menu. The choice syncs with the vault and applies to new sessions in that folder.
 
 ### v26.12.1-dev.1 · 2026-12-01
