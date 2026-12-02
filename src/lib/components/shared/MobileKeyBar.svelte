@@ -29,7 +29,11 @@
 	 *
 	 * The buttons never take focus. Taking it would close the phone keyboard
 	 * the user is typing on, so every press is handled on pointerdown with
-	 * the default (focus) prevented.
+	 * the default (focus) prevented. That alone is not enough on iOS, which
+	 * focuses a tapped button with a tabindex from the tap that follows the
+	 * lifted finger, whatever pointerdown said: so the lift's tap is cancelled
+	 * too (touchend), and should a key take focus all the same, it goes back
+	 * to where the user was typing.
 	 */
 	import type { Snippet } from 'svelte';
 	import { t } from '#lib/state/i18n.svelte.js';
@@ -70,9 +74,48 @@
 		e.preventDefault();
 		action();
 	}
+
+	/** Where the user was typing when a finger came down on the bar. */
+	let typingIn: HTMLElement | null = null;
+
+	function isTypingField(el: Element | null): el is HTMLElement {
+		return el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement || (el instanceof HTMLElement && el.isContentEditable);
+	}
+
+	function onBarPointerDown(): void {
+		const active = document.activeElement;
+		typingIn = isTypingField(active) ? active : null;
+	}
+
+	function onBarTouchEnd(e: TouchEvent): void {
+		// No tap, so no focus and no closed keyboard. A lift after the bar
+		// was scrolled is not cancelable, and taps nothing anyway.
+		if (e.cancelable) e.preventDefault();
+		keepTyping();
+	}
+
+	let barEl: HTMLDivElement | undefined = $state();
+
+	/** Give focus back to the field it was in, if a key took it. Focus that
+	 *  went elsewhere (the RDP keyboard button closing the keyboard on
+	 *  purpose) is left there. */
+	function keepTyping(): void {
+		const field = typingIn;
+		if (field?.isConnected && barEl?.contains(document.activeElement)) field.focus({ preventScroll: true });
+	}
 </script>
 
-<div class="key-bar" role="toolbar" aria-label={t('keys.extra')}>
+<!-- svelte-ignore a11y_interactive_supports_focus -->
+<div
+	bind:this={barEl}
+	class="key-bar"
+	role="toolbar"
+	aria-label={t('keys.extra')}
+	onpointerdowncapture={onBarPointerDown}
+	ontouchend={onBarTouchEnd}
+	onmousedown={(e) => e.preventDefault()}
+	onfocusin={keepTyping}
+>
 	{#if leading}
 		{@render leading()}
 		<span class="divider" aria-hidden="true"></span>
