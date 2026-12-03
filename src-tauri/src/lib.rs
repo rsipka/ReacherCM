@@ -104,6 +104,7 @@ use ipc::editor_detect::*;
 use ipc::dragout_commands::*;
 use ipc::webview_commands::*;
 use ipc::ssh_commands::*;
+use ipc::pq_server_commands::*;
 use ipc::sshconfig_commands::*;
 use ipc::import_commands::*;
 use ipc::x11server_commands::*;
@@ -640,6 +641,11 @@ pub fn run() {
             ssh_resize,
             ssh_list_connections,
             ssh_connection_algorithms,
+            ssh_pq_server_check,
+            ssh_pq_server_apply,
+            ssh_pq_server_verify,
+            ssh_pq_server_revert,
+            ssh_pq_server_keep,
             ssh_detect_os,
             ssh_tmux_kill,
             ssh_tmux_chosen,
@@ -1326,6 +1332,11 @@ pub fn run() {
             ssh_resize,
             ssh_list_connections,
             ssh_connection_algorithms,
+            ssh_pq_server_check,
+            ssh_pq_server_apply,
+            ssh_pq_server_verify,
+            ssh_pq_server_revert,
+            ssh_pq_server_keep,
             ssh_detect_os,
             ssh_tmux_kill,
             ssh_tmux_chosen,

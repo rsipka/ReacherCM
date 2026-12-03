@@ -1,6 +1,7 @@
 # Vendored from crates.io russh 0.65.4 (Apache-2.0, see LICENSE) so Reach can
 # speak every algorithm an OpenSSH ssh_config may name. Additions, none of
-# them in Preferred::DEFAULT (Reach decides when to offer them):
+# them in Preferred::DEFAULT (Reach decides when to offer them) except
+# sntrup761, offered after ML-KEM as OpenSSH does:
 # - MACs in src/mac/: hmac-md5, hmac-md5-96, hmac-sha1-96, hmac-ripemd160,
 #   hmac-ripemd160@openssh.com, their -etm@openssh.com forms, and
 #   umac-64/umac-128 (and -etm) @openssh.com, UMAC being RFC 4418 ported from
@@ -8,6 +9,8 @@
 # - Key exchange sntrup761x25519-sha512 (and @openssh.com), src/kex/
 #   hybrid_sntrup.rs, with sntrup761 ported from OpenSSH's sntrup761.c
 #   (src/kex/sntrup761.rs).
+# - Key exchange mlkem768nistp256-sha256 and mlkem1024nistp384-sha384
+#   (draft-ietf-sshm-mlkem-hybrid-kex), src/kex/hybrid_mlkem_nist.rs.
 # - Channel::send_break: RFC 4335 "break" requests from the client (ssh's ~B).
 # - OpenSSH client extensions, src/client/openssh_ext.rs: proving announced
 #   host keys (hostkeys-prove-00@openssh.com, for UpdateHostKeys),

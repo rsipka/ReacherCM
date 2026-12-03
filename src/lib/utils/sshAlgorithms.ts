@@ -2,8 +2,8 @@
  * The SSH algorithms choice in the session editor, as ssh_config lines.
  *
  * The lines in the session's SSH options stay the one source of truth: the
- * choice reads them (Default when no algorithm line is set, Compatible when
- * they are exactly the old-device set, Custom otherwise) and writes them
+ * choice reads them (Default when no algorithm line is set, Post-quantum only
+ * or Compatible when they are exactly that set, Custom otherwise) and writes them
  * back. Lists are read the way OpenSSH reads them ("+", "-", "^" or plain),
  * as apply.rs `assemble` does.
  */
@@ -21,7 +21,7 @@ export interface CatalogGroup {
 	algorithms: CatalogEntry[];
 }
 
-export type AlgorithmMode = 'default' | 'compatible' | 'custom';
+export type AlgorithmMode = 'default' | 'pq' | 'compatible' | 'custom';
 
 /** Keywords this choice writes, by their lower-case spelling. */
 const ALGO_KEYWORDS: Record<string, string> = {
@@ -46,6 +46,17 @@ export const COMPATIBLE_LINES: string[] = [
 	'Ciphers +aes128-cbc,aes192-cbc,aes256-cbc,3des-cbc',
 	'MACs +hmac-sha1,hmac-sha1-96,hmac-md5',
 	'PubkeyAcceptedAlgorithms +ssh-rsa'
+];
+
+/**
+ * Post-quantum key exchange only: ML-KEM-768 or sntrup761, each joined with
+ * X25519. A server without either (OpenSSH before 8.5, most appliances)
+ * refuses the connection rather than falling back to a classical one. The
+ * other groups keep Reach's defaults, which are all current.
+ */
+export const PQ_ONLY_LINES: string[] = [
+	// pqc.ts PQ_KEX_OFFERED, spelled out so this file stays import-free for its tests.
+	'KexAlgorithms mlkem768x25519-sha256,mlkem768nistp256-sha256,mlkem1024nistp384-sha384,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com'
 ];
 
 /** A line's keyword (as written) and value; `null` for a blank line or comment. */
@@ -74,9 +85,12 @@ function norm(line: string): string {
 export function algorithmMode(lines: string[]): AlgorithmMode {
 	const algo = lines.filter((l) => algorithmKeyword(l));
 	if (algo.length === 0) return 'default';
-	const want = COMPATIBLE_LINES.map(norm).sort();
 	const have = algo.map(norm).sort();
-	return want.length === have.length && want.every((w, i) => w === have[i]) ? 'compatible' : 'custom';
+	const same = (set: string[]) => {
+		const want = set.map(norm).sort();
+		return want.length === have.length && want.every((w, i) => w === have[i]);
+	};
+	return same(COMPATIBLE_LINES) ? 'compatible' : same(PQ_ONLY_LINES) ? 'pq' : 'custom';
 }
 
 /** The lines without any algorithm line. */

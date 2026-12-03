@@ -1,6 +1,7 @@
 <script lang="ts">
 	/**
-	 * SSH algorithms (Default, Compatible with old devices, Custom) and the
+	 * SSH algorithms (Default, Post-quantum only, Compatible with old devices,
+	 * Custom) and the
 	 * agent and X11 forwarding switches, as a few clicks over the session's
 	 * ssh_config lines. The lines stay the truth: this reads them and writes
 	 * them back, and picking a weaker setting here is its approval.
@@ -8,6 +9,7 @@
 	import { t } from '#lib/state/i18n.svelte.js';
 	import {
 		COMPATIBLE_LINES,
+		PQ_ONLY_LINES,
 		algorithmMode,
 		enabledIn,
 		flagOn,
@@ -19,6 +21,7 @@
 		type AlgorithmMode,
 		type CatalogGroup
 	} from '#lib/utils/sshAlgorithms.js';
+	import { isDraftKex, isPqKex } from '#lib/utils/pqc.js';
 
 	interface Props {
 		/** The session's ssh_config text, one line each. */
@@ -45,6 +48,7 @@
 		if (next === was) return;
 		if (next === 'default') onchange(withoutAlgorithmLines(lines));
 		else if (next === 'compatible') onchange([...withoutAlgorithmLines(lines), ...COMPATIBLE_LINES]);
+		else if (next === 'pq') onchange([...withoutAlgorithmLines(lines), ...PQ_ONLY_LINES]);
 		// Custom starts from what is in force now.
 	}
 
@@ -67,7 +71,7 @@
 <div class="algos">
 	<span class="label">{t('sshalg.title')}</span>
 	<div class="seg" role="radiogroup" aria-label={t('sshalg.title')}>
-		{#each [['default', 'sshalg.mode_default'], ['compatible', 'sshalg.mode_compatible'], ['custom', 'sshalg.mode_custom']] as [m, key] (m)}
+		{#each [['default', 'sshalg.mode_default'], ['pq', 'sshalg.mode_pq'], ['compatible', 'sshalg.mode_compatible'], ['custom', 'sshalg.mode_custom']] as [m, key] (m)}
 			<button
 				type="button"
 				class="seg-btn"
@@ -81,9 +85,11 @@
 			</button>
 		{/each}
 	</div>
-	<p class="hint" class:warn={mode !== 'default'}>
+	<p class="hint" class:warn={mode !== 'default'} class:pq={mode === 'pq'}>
 		{#if mode === 'default'}
 			{t('sshalg.hint_default')}
+		{:else if mode === 'pq'}
+			{t('sshalg.hint_pq')}
 		{:else if mode === 'compatible'}
 			{t('sshalg.hint_compatible')}
 		{:else}
@@ -110,6 +116,8 @@
 							/>
 							<code>{a.name}</code>
 							{#if a.weak}<span class="weak">{t('sshalg.legacy')}</span>{/if}
+							{#if group.keyword === 'KexAlgorithms' && isPqKex(a.name)}<span class="pq-tag" title={t('pqc.tag_hint')}>{t('pqc.tag')}</span>{/if}
+							{#if group.keyword === 'KexAlgorithms' && isDraftKex(a.name)}<span class="draft-tag" title={t('pqc.draft_hint')}>{t('pqc.draft_tag')}</span>{/if}
 						</label>
 					{/each}
 				</div>
@@ -197,6 +205,11 @@
 		color: var(--color-warning);
 	}
 
+	/* Stricter, not weaker: no warning colour. */
+	.hint.warn.pq {
+		color: var(--color-text-secondary);
+	}
+
 	.group {
 		margin: 0;
 		padding: 6px 8px;
@@ -241,6 +254,25 @@
 		font-size: 0.625rem;
 		color: var(--color-warning);
 		border: 1px solid color-mix(in srgb, var(--color-warning) 45%, var(--color-border));
+	}
+
+	.pq-tag {
+		flex-shrink: 0;
+		padding: 0 5px;
+		border-radius: 999px;
+		font-size: 0.625rem;
+		color: var(--color-success);
+		border: 1px solid color-mix(in srgb, var(--color-success) 45%, var(--color-border));
+	}
+
+	.draft-tag {
+		flex-shrink: 0;
+		padding: 0 5px;
+		border-radius: 999px;
+		font-size: 0.625rem;
+		color: var(--color-text-secondary);
+		border: 1px dashed var(--color-border-strong, var(--color-border));
+		cursor: help;
 	}
 
 	.switch {

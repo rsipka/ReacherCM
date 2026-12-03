@@ -15,6 +15,7 @@ pub mod keystore;
 pub mod sealed;
 pub mod netdiag;
 pub mod pkcs11;
+pub mod pq_server;
 #[cfg(test)]
 mod pk_live_tests;
 pub mod prompt;

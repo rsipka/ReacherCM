@@ -6,6 +6,7 @@
 
 import {
 	COMPATIBLE_LINES,
+	PQ_ONLY_LINES,
 	algorithmMode,
 	assemble,
 	enabledIn,
@@ -30,6 +31,11 @@ const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const kex = {
 	keyword: 'KexAlgorithms',
 	algorithms: [
+		{ name: 'mlkem768x25519-sha256', default: true, weak: null },
+		{ name: 'mlkem768nistp256-sha256', default: false, weak: null },
+		{ name: 'mlkem1024nistp384-sha384', default: false, weak: null },
+		{ name: 'sntrup761x25519-sha512', default: true, weak: null },
+		{ name: 'sntrup761x25519-sha512@openssh.com', default: true, weak: null },
 		{ name: 'curve25519-sha256', default: true, weak: null },
 		{ name: 'diffie-hellman-group14-sha256', default: true, weak: null },
 		{ name: 'diffie-hellman-group-exchange-sha1', default: false, weak: 'sha1' },
@@ -69,13 +75,25 @@ console.log('lists');
 check('assemble +', eq(assemble('+c', ['a', 'b'], ['a', 'b', 'c']), ['a', 'b', 'c']));
 check('assemble - with a pattern', eq(assemble('-a*', ['ab', 'b'], ['ab', 'b']), ['b']));
 check('assemble ^', eq(assemble('^c', ['a'], ['a', 'c']), ['c', 'a']));
-check('defaults without a line', eq(enabledIn([], kex), ['curve25519-sha256', 'diffie-hellman-group14-sha256']));
+const KEX_DEFAULTS = ['mlkem768x25519-sha256', 'sntrup761x25519-sha512', 'sntrup761x25519-sha512@openssh.com', 'curve25519-sha256', 'diffie-hellman-group14-sha256'];
+check('defaults without a line', eq(enabledIn([], kex), KEX_DEFAULTS));
+
+console.log('post-quantum only');
+const PQ = ['mlkem768x25519-sha256', 'mlkem768nistp256-sha256', 'mlkem1024nistp384-sha384', 'sntrup761x25519-sha512', 'sntrup761x25519-sha512@openssh.com'];
+check('pq only offers the hybrids alone', eq(enabledIn(PQ_ONLY_LINES, kex), PQ), JSON.stringify(enabledIn(PQ_ONLY_LINES, kex)));
+check('pq only is read back as pq', algorithmMode(PQ_ONLY_LINES) === 'pq');
+check('pq only read with other spacing', algorithmMode(['kexalgorithms=' + PQ.join(', ')]) === 'pq');
+check('pq only plus a cipher line is custom', algorithmMode([...PQ_ONLY_LINES, 'Ciphers aes256-ctr']) === 'custom');
+check('pq only keeps other lines', eq(withoutAlgorithmLines(['Compression yes', ...PQ_ONLY_LINES]), ['Compression yes']));
+check('pq only approves nothing weak', eq(syncAccepted([], PQ_ONLY_LINES, catalog), []));
+check('one hybrid alone is custom', algorithmMode(['KexAlgorithms mlkem768x25519-sha256']) === 'custom');
+check('compatible still compatible', algorithmMode(COMPATIBLE_LINES) === 'compatible');
 check('compatible offers group1', enabledIn(COMPATIBLE_LINES, kex).includes('diffie-hellman-group1-sha1'));
 
 console.log('writing');
-let l = setEnabled([], kex, ['curve25519-sha256', 'diffie-hellman-group14-sha256', 'diffie-hellman-group1-sha1']);
+let l = setEnabled([], kex, [...KEX_DEFAULTS, 'diffie-hellman-group1-sha1']);
 check('defaults plus one is written as +', eq(l, ['KexAlgorithms +diffie-hellman-group1-sha1']), JSON.stringify(l));
-l = setEnabled(l, kex, ['curve25519-sha256', 'diffie-hellman-group14-sha256']);
+l = setEnabled(l, kex, KEX_DEFAULTS);
 check('back to the defaults removes the line', eq(l, []), JSON.stringify(l));
 l = setEnabled(['Compression yes'], kex, ['diffie-hellman-group1-sha1', 'curve25519-sha256']);
 check('without a default: a plain list in engine order', eq(l, ['Compression yes', 'KexAlgorithms curve25519-sha256,diffie-hellman-group1-sha1']), JSON.stringify(l));

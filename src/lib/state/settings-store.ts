@@ -68,6 +68,9 @@ export interface Settings {
 	compactLayout: boolean;
 	/** The bar over each terminal: always, when the pointer is over it, or never. */
 	terminalBar: 'always' | 'hover' | 'hidden';
+	/** Post-quantum key exchange on SSH tabs: a mark when it is in use, also
+	 *  a warning when it is not, or nothing. See #lib/utils/pqc. */
+	sshPqStatus: 'show' | 'warn' | 'off';
 	/** Which end of the top bar holds Settings, mute, notifications and the
 	 *  other app buttons. Kept on this device: a Mac's traffic lights and a
 	 *  PC's window buttons sit at opposite ends. */
@@ -316,6 +319,7 @@ export const defaults: Settings = {
 	uiZoom: 1,
 	compactLayout: false,
 	terminalBar: 'always',
+	sshPqStatus: 'show',
 	titlebarButtons: 'right',
 	mobileBarKeys: null,
 	mobileBarShow: 'auto',
@@ -439,6 +443,7 @@ export function readStoredSettings(parsed: Partial<Settings>): Settings {
 		: null;
 	settings.mobileBarShow = parsed.mobileBarShow === 'always' || parsed.mobileBarShow === 'never' ? parsed.mobileBarShow : defaults.mobileBarShow;
 	settings.titlebarButtons = parsed.titlebarButtons === 'left' ? 'left' : defaults.titlebarButtons;
+	settings.sshPqStatus = parsed.sshPqStatus === 'warn' || parsed.sshPqStatus === 'off' ? parsed.sshPqStatus : defaults.sshPqStatus;
 	settings.terminalBar = parsed.terminalBar === 'hover' || parsed.terminalBar === 'hidden' ? parsed.terminalBar : defaults.terminalBar;
 	settings.doubleClickToOpen = parsed.doubleClickToOpen ?? defaults.doubleClickToOpen;
 	settings.showUnsupportedSessions = parsed.showUnsupportedSessions !== false;
