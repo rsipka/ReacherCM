@@ -1,0 +1,61 @@
+name: Nightly Release
+
+# Builds main as a Nightly pre-release (vX.Y.Z-dev.N.nightly) once a day when
+# main has changed and its full Build check is green, for the Nightly update
+# channel (Settings → About). The version is stamped on a commit of its own
+# on top of main, which only the tag points to; main is never changed. The
+# builds themselves are release.yml's, started on that tag. See
+# .github/dev-release.md.
+
+on:
+  schedule:
+    # 03:47 UTC, after the 01:17 UTC full Build check has had time to finish.
+    - cron: '47 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  # Push the nightly tag and delete old nightly releases.
+  contents: write
+  # Start release.yml on the tag, and read Build check runs.
+  actions: write
+
+concurrency:
+  group: nightly-release
+  cancel-in-progress: false
+
+jobs:
+  nightly:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+
+      # Keep the newest eight published nightlies (the current one and the
+      # previous seven); older ones go with their tags. Drafts are left for
+      # a person to look at.
+      - name: Remove old nightly releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '[.[] | select(.draft == false and (.tag_name | endswith(".nightly")))] | sort_by(.created_at) | reverse | .[8:] | .[].tag_name' |
+          while read -r tag; do
+            echo "Removing $tag"
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
+          done
+
+      - name: Tag and start the nightly build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node scripts/release.mjs nightly --yes | tee nightly.log
+          { echo '### Nightly'; echo; cat nightly.log; } >> "$GITHUB_STEP_SUMMARY"
