@@ -87,3 +87,28 @@ mod tests {
         assert!(check(r"(?<=EXAMPLE_FIELD=).+").is_err());
     }
 }
+
+/// The shell history on the server of an open SSH connection, for the
+/// command picker: newest first, each once, secrets left out. Read fresh
+/// each time and never stored ([`crate::history::server`]). Empty when the
+/// server has none the app can read (a router, Windows).
+#[tauri::command]
+pub async fn history_server_commands(
+    state: tauri::State<'_, crate::state::AppState>,
+    connection_id: String,
+    patterns: Vec<String>,
+) -> Result<Vec<crate::history::server::ServerCommand>, String> {
+    let handle = {
+        let manager = state.ssh_manager.lock().await;
+        manager.get_handle(&connection_id).map_err(|e| e.to_string())?
+    };
+    let (out, _, _) = crate::ssh::client::exec_on_connection_with_exit_code_timeout(
+        &handle,
+        &crate::history::server::script(),
+        std::time::Duration::from_secs(8),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    let (scrubber, _) = crate::history::scrub::Scrubber::new(Vec::new(), &patterns);
+    Ok(crate::history::server::parse(&out, &scrubber))
+}
