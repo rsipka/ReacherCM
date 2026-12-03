@@ -165,6 +165,9 @@ export interface Settings {
 	historyMaxMb: number;
 	/** The user's own patterns to mask before saving, one regex per line. */
 	historyPatterns: string;
+	/** This device sends and receives Session history through the Reacher CM
+	 *  account (end-to-end encrypted). Device-only, desktop only. */
+	historySync: boolean;
 	/** Remote desktop: paint through WebGL (the GPU) rather than the 2D canvas. */
 	rdpHardwareRendering: boolean;
 	freerdpPath: string;
@@ -344,6 +347,7 @@ export const defaults: Settings = {
 	historyCommandDays: 365,
 	historyMaxMb: 2048,
 	historyPatterns: '',
+	historySync: false,
 	rdpHardwareRendering: true,
 	freerdpPath: '',
 	rdpGraphicsPipeline: false,
@@ -467,6 +471,7 @@ export function readStoredSettings(parsed: Partial<Settings>): Settings {
 	settings.historyCommandDays = parsed.historyCommandDays ?? defaults.historyCommandDays;
 	settings.historyMaxMb = parsed.historyMaxMb ?? defaults.historyMaxMb;
 	settings.historyPatterns = parsed.historyPatterns ?? defaults.historyPatterns;
+	settings.historySync = parsed.historySync === true;
 	settings.rdpHardwareRendering = parsed.rdpHardwareRendering ?? defaults.rdpHardwareRendering;
 	settings.freerdpPath = typeof parsed.freerdpPath === 'string' ? parsed.freerdpPath : defaults.freerdpPath;
 	settings.rdpGraphicsPipeline = parsed.rdpGraphicsPipeline ?? defaults.rdpGraphicsPipeline;

@@ -76,6 +76,7 @@ const CHANGED = {
 	historyCommandDays: 30,
 	historyMaxMb: 100,
 	historyPatterns: 'secret=\\S+',
+	historySync: true,
 	rdpHardwareRendering: false,
 	rdpGraphicsPipeline: true,
 	rdpNewGraphicsFormats: false,

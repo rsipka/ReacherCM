@@ -2041,6 +2041,18 @@ impl VaultManager {
         }))
     }
 
+    /// The personal vault on a Reacher CM account, for terminal history sync:
+    /// None when it syncs elsewhere or the account is suspended.
+    #[cfg(desktop)]
+    pub(crate) fn history_sync_target(&self) -> Result<Option<sync_engine::Target>, VaultError> {
+        let Some(target) = self.personal_restore_target()? else { return Ok(None) };
+        let suspended = self
+            .vaults
+            .get(&target.vault_id)
+            .is_some_and(|vault| self.account_vault_suspended(&target.vault_id, vault));
+        Ok((!suspended).then_some(target))
+    }
+
     /// How each synced vault's sync stands, from its local file.
     pub async fn sync_statuses(&self) -> Vec<SyncStatus> {
         let mut out = Vec::new();

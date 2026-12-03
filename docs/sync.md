@@ -49,6 +49,10 @@ Under **Settings → Sync → Preferences**, turn on **Sync preferences** if you
 
 **Show local values in the Sync portal** separately shares selected local values with the account for display. Turning it off clears those reported values the next time the device checks in. A cloud beside a setting indicates that the setting is synced with the account.
 
+### Sync terminal history
+
+On a desktop, **Settings → Sessions → Sync history with your account** exchanges Session history with your other desktops. It is off by default and is chosen per device. Personal data must sync with a Reacher CM account. Each command and output block is encrypted with a key derived from Personal data before it leaves the device, so the server stores only ciphertext. The first sync offers this device's existing history; what the server already holds is not sent again. Deleting history on one device deletes it on the others. Phones and tablets do not sync history yet.
+
 ## Share a vault with an organization
 
 1. Use **Manage organizations** to create or join an organization on the Sync server. In the app, refresh **Organization vaults**, then select **Create vault** or **Open vault**.

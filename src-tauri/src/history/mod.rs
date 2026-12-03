@@ -21,9 +21,10 @@ pub mod capture;
 pub mod scrub;
 pub mod store;
 #[cfg(desktop)]
+pub mod sync;
+#[cfg(desktop)]
 mod sync_cipher;
 #[cfg(desktop)]
-#[allow(dead_code)] // Used when the history sync worker is connected.
 mod sync_remote;
 
 use std::collections::{hash_map::Entry, HashMap, VecDeque};
