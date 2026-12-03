@@ -4876,6 +4876,7 @@
   "sshkeys.type": "Τύπος",
   "sshkeys.type_ed25519": "προτείνεται, λειτουργεί με OpenSSH 6.5 και νεότερο",
   "sshkeys.type_rsa": "για παλαιότερες συσκευές χωρίς Ed25519",
+  "sshkeys.type_p384": "για συστήματα που δέχονται μόνο καμπύλες NIST (FIPS)",
   "sshkeys.passphrase_hint": "Κρυπτογραφεί το ίδιο το κλειδί, επιπλέον του θησαυροφυλακίου",
   "sshkeys.passphrase_repeat": "Επανάληψη φράσης πρόσβασης",
   "sshkeys.passphrase_mismatch": "Οι φράσεις πρόσβασης δεν ταιριάζουν.",

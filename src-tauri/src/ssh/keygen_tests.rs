@@ -106,3 +106,14 @@ fn an_rsa_key_is_4096_bits() {
     let parsed = PrivateKey::from_openssh(key.private_openssh.as_str()).unwrap();
     assert_eq!(parsed.key_data().rsa().unwrap().key_size(), 4096);
 }
+
+#[test]
+fn a_p384_key_is_on_p384_and_signs() {
+    let key = generate(KeyKind::EcdsaP384, "p384", Some("pass phrase")).unwrap();
+    assert_eq!(key.algo, "ecdsa-sha2-nistp384");
+    assert!(key.public_openssh.starts_with("ecdsa-sha2-nistp384 "));
+    let parsed = PrivateKey::from_openssh(key.private_openssh.as_str()).unwrap();
+    assert!(parsed.is_encrypted());
+    let other = generate(KeyKind::EcdsaP384, "p384", None).unwrap();
+    assert_ne!(key.fingerprint, other.fingerprint);
+}

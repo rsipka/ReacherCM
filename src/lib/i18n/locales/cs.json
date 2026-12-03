@@ -4876,6 +4876,7 @@
   "sshkeys.type": "Typ",
   "sshkeys.type_ed25519": "doporučeno, funguje s OpenSSH 6.5 a novějším",
   "sshkeys.type_rsa": "pro starší zařízení bez Ed25519",
+  "sshkeys.type_p384": "pro systémy, které přijímají jen křivky NIST (FIPS)",
   "sshkeys.passphrase_hint": "Zašifruje samotný klíč, navíc k trezoru",
   "sshkeys.passphrase_repeat": "Heslová fráze znovu",
   "sshkeys.passphrase_mismatch": "Heslové fráze se neshodují.",

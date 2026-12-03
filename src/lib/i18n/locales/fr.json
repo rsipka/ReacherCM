@@ -4876,6 +4876,7 @@
   "sshkeys.type": "Type",
   "sshkeys.type_ed25519": "recommandé, fonctionne avec OpenSSH 6.5 et plus récent",
   "sshkeys.type_rsa": "pour les anciens appareils sans Ed25519",
+  "sshkeys.type_p384": "pour les systèmes qui n'acceptent que les courbes NIST (FIPS)",
   "sshkeys.passphrase_hint": "Chiffre la clé elle-même, en plus du coffre",
   "sshkeys.passphrase_repeat": "Répéter la phrase secrète",
   "sshkeys.passphrase_mismatch": "Les phrases secrètes ne correspondent pas.",

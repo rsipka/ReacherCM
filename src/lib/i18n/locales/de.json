@@ -4876,6 +4876,7 @@
   "sshkeys.type": "Typ",
   "sshkeys.type_ed25519": "empfohlen, funktioniert mit OpenSSH 6.5 und neuer",
   "sshkeys.type_rsa": "für ältere Geräte ohne Ed25519",
+  "sshkeys.type_p384": "für Systeme, die nur NIST-Kurven akzeptieren (FIPS)",
   "sshkeys.passphrase_hint": "Verschlüsselt den Schlüssel selbst, zusätzlich zum Tresor",
   "sshkeys.passphrase_repeat": "Passphrase wiederholen",
   "sshkeys.passphrase_mismatch": "Die Passphrasen stimmen nicht überein.",

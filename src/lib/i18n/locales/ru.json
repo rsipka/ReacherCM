@@ -4876,6 +4876,7 @@
   "sshkeys.type": "Тип",
   "sshkeys.type_ed25519": "рекомендуется, работает с OpenSSH 6.5 и новее",
   "sshkeys.type_rsa": "для старых устройств без Ed25519",
+  "sshkeys.type_p384": "для систем, которые принимают только кривые NIST (FIPS)",
   "sshkeys.passphrase_hint": "Шифрует сам ключ, вдобавок к хранилищу",
   "sshkeys.passphrase_repeat": "Повторите парольную фразу",
   "sshkeys.passphrase_mismatch": "Парольные фразы не совпадают.",

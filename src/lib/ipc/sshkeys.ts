@@ -48,7 +48,7 @@ export async function sshKeyDevices(): Promise<KeyDevice[]> {
 export async function sshKeyForgetDevice(deviceId: string): Promise<void> {
 	return invoke('ssh_key_forget_device', { deviceId });
 }
-export type KeyKind = 'ed25519' | 'rsa4096';
+export type KeyKind = 'ed25519' | 'p384' | 'rsa4096';
 
 /**
  * Import a key from pasted text or from a file. A file is read in Rust, so

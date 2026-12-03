@@ -9,6 +9,9 @@
 //!
 //! - Ed25519: the private key is a 32-byte seed straight from the OS, 256
 //!   bits of entropy for a key of about 128-bit strength.
+//! - ECDSA P-384: the secret scalar is drawn from the same source (rejection
+//!   sampled to the curve order), about 192-bit strength. For systems that
+//!   only accept NIST curves (FIPS mode).
 //! - RSA: `rsa` draws its prime candidates from the same source; 4096 bits,
 //!   e = 65537, about 140-bit strength.
 //!
@@ -19,17 +22,19 @@
 
 use russh::keys::ssh_key::{
     rand_core::{TryCryptoRng, TryRng, UnwrapErr},
-    Algorithm, HashAlg, LineEnding, PrivateKey,
+    Algorithm, EcdsaCurve, HashAlg, LineEnding, PrivateKey,
 };
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-/// The kinds of key offered. Deliberately short: no DSA (broken), no ECDSA
-/// (nothing Ed25519 does not do better here).
+/// The kinds of key offered. Deliberately short: no DSA (broken); of the
+/// ECDSA curves only P-384, for systems that require NIST curves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum KeyKind {
     Ed25519,
+    #[serde(rename = "p384")]
+    EcdsaP384,
     Rsa4096,
 }
 
@@ -37,6 +42,7 @@ impl KeyKind {
     fn algorithm(self) -> Algorithm {
         match self {
             KeyKind::Ed25519 => Algorithm::Ed25519,
+            KeyKind::EcdsaP384 => Algorithm::Ecdsa { curve: EcdsaCurve::NistP384 },
             KeyKind::Rsa4096 => Algorithm::Rsa { hash: None },
         }
     }
@@ -139,6 +145,9 @@ fn self_test(key: &PrivateKey, kind: KeyKind) -> Result<(), String> {
         if bits != 4096 {
             return Err(format!("The new RSA key has {bits} bits instead of 4096."));
         }
+    }
+    if kind == KeyKind::EcdsaP384 && key.algorithm() != kind.algorithm() {
+        return Err("The new key is not on the P-384 curve.".into());
     }
     Ok(())
 }

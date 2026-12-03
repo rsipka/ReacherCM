@@ -4876,6 +4876,7 @@
   "sshkeys.type": "Тип",
   "sshkeys.type_ed25519": "препоръчително, работи с OpenSSH 6.5 и по-нов",
   "sshkeys.type_rsa": "за по-стари устройства без Ed25519",
+  "sshkeys.type_p384": "за системи, които приемат само криви NIST (FIPS)",
   "sshkeys.passphrase_hint": "Криптира самия ключ, освен трезора",
   "sshkeys.passphrase_repeat": "Повторете паролата за ключа",
   "sshkeys.passphrase_mismatch": "Паролите не съвпадат.",

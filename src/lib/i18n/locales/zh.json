@@ -4876,6 +4876,7 @@
   "sshkeys.type": "类型",
   "sshkeys.type_ed25519": "推荐，适用于 OpenSSH 6.5 及更高版本",
   "sshkeys.type_rsa": "用于不支持 Ed25519 的旧设备",
+  "sshkeys.type_p384": "用于只接受 NIST 曲线的系统（FIPS）",
   "sshkeys.passphrase_hint": "在保险库之外再加密密钥本身",
   "sshkeys.passphrase_repeat": "再次输入口令",
   "sshkeys.passphrase_mismatch": "两次输入的口令不一致。",

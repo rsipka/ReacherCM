@@ -103,6 +103,7 @@
 			<fieldset class="choice" disabled={busy}>
 				<legend class="field-label">{t('sshkeys.type')}</legend>
 				<label class="radio"><input type="radio" bind:group={kind} value="ed25519" /> <span><b>Ed25519</b> · {t('sshkeys.type_ed25519')}</span></label>
+				<label class="radio"><input type="radio" bind:group={kind} value="p384" /> <span><b>ECDSA P-384</b> · {t('sshkeys.type_p384')}</span></label>
 				<label class="radio"><input type="radio" bind:group={kind} value="rsa4096" /> <span><b>RSA 4096</b> · {t('sshkeys.type_rsa')}</span></label>
 			</fieldset>
 
