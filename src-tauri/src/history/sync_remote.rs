@@ -50,8 +50,8 @@ pub(super) struct Remote {
     cipher: Cipher,
 }
 
-// The background worker will own this adapter only while the current
-// account, vault and device-level history opt-in still match.
+// Built for each sync cycle, so it always matches the current account,
+// personal vault and this device's opt-in.
 impl Remote {
     pub(super) fn new(target: AccountTarget, vault_key: &RecordKey) -> Result<Self, String> {
         if target.organization.is_some()

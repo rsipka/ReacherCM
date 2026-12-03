@@ -586,6 +586,8 @@ pub fn run() {
             history_transcript,
             history_forget,
             history_configure,
+            history_sync_configure,
+            history_sync_status,
             history_stats,
             app_update_check,
             ctr_open,
@@ -595,6 +597,7 @@ pub fn run() {
             ctr_host_delete,
             ctr_close,
             ctr_containers,
+            ctr_image_updates,
             ctr_images,
             ctr_volumes,
             ctr_networks,
@@ -1280,6 +1283,7 @@ pub fn run() {
             ctr_host_delete,
             ctr_close,
             ctr_containers,
+            ctr_image_updates,
             ctr_images,
             ctr_volumes,
             ctr_networks,
@@ -2077,6 +2081,9 @@ pub fn run() {
                         for vault_id in changed {
                             let _ = tauri::Emitter::emit(&handle, "vault-synced", vault_id);
                         }
+                        // Terminal history, if this device opted in.
+                        #[cfg(desktop)]
+                        history::sync::run(&handle, &vaults).await;
                         let _ = tauri::Emitter::emit(&handle, "vault-sync-status", ());
                     }
                 });

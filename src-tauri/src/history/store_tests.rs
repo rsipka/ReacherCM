@@ -335,3 +335,66 @@ async fn sealed_history_pages_and_cursors_survive_reopen() {
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].device, "laptop-a");
 }
+
+#[cfg(desktop)]
+#[tokio::test]
+async fn outgoing_changes_clear_on_ack_and_skip_what_the_relay_sent() {
+    use super::sync::{HistoryCursor, OutgoingChange, Sent};
+
+    const SCOPE: &str = "https://example.com/personal-vault";
+    let a = open(&tempdir("outbox-a")).await;
+    let b = open(&tempdir("outbox-b")).await;
+    let run = a.new_run(&meta("example.com"), "laptop-a", 1).await.unwrap();
+    a.add(&run, &cmd(2, "echo one")).await.unwrap();
+    a.add(&run, &Event::Output { first: 3, last: 4, text: "one".into(), redacted: false }).await.unwrap();
+
+    // A new stream offers every command; output stays on this device.
+    a.history_bootstrap(SCOPE).await.unwrap();
+    let out = a.history_outgoing().await.unwrap();
+    assert_eq!(out.len(), 1);
+    let zero = HistoryCursor::default();
+    let first = HistoryCursor { revision: 2, anchor: "a".repeat(32) };
+
+    // The exit arrives while the batch is in flight: the command stays pending.
+    a.add(&run, &Event::Exit { code: 0 }).await.unwrap();
+    let sent: Vec<Sent> = out.iter().map(|o| o.sent()).collect();
+    a.history_ack(SCOPE, &zero, &first, &sent).await.unwrap();
+    assert_eq!(a.history_cursor(SCOPE).await.unwrap(), first);
+    let again = a.history_outgoing().await.unwrap();
+    assert_eq!(again.len(), 1);
+    let OutgoingChange::Entry(entry) = &again[0].change else { panic!("expected the command") };
+    assert!(serde_json::to_string(entry).unwrap().contains("\"exit\":0"));
+    // A stale cursor is refused and changes nothing.
+    assert!(a.history_ack(SCOPE, &zero, &first, &[again[0].sent()]).await.is_err());
+    a.history_skip(&[again[0].sent()]).await.unwrap();
+    assert!(a.history_outgoing().await.unwrap().is_empty());
+    // Bootstrapping a known stream again changes nothing.
+    a.history_bootstrap(SCOPE).await.unwrap();
+    assert!(a.history_outgoing().await.unwrap().is_empty());
+
+    // What arrives from the relay is not sent back, and neither is a copy
+    // this side already had.
+    let entries: Vec<_> = out.into_iter().filter_map(|o| match o.change {
+        OutgoingChange::Entry(e) => Some(*e),
+        OutgoingChange::Deletion(_) => None,
+    }).collect();
+    b.history_bootstrap(SCOPE).await.unwrap();
+    b.merge_history_page(SCOPE, &zero, &first, &entries, &[]).await.unwrap();
+    assert!(b.history_outgoing().await.unwrap().is_empty());
+
+    // A local deletion is offered; a remote one is not.
+    let hits = b.search(&Query { text: "echo one".into(), ..Default::default() }).await.unwrap();
+    b.forget(&Forget::Command { id: hits[0].id.clone() }).await.unwrap();
+    let out = b.history_outgoing().await.unwrap();
+    assert_eq!(out.len(), 1);
+    let OutgoingChange::Deletion(deletion) = &out[0].change else { panic!("expected a deletion") };
+    let second = HistoryCursor { revision: 3, anchor: "b".repeat(32) };
+    let deletion = super::sync::Deletion { kind: deletion.kind, sync_id: deletion.sync_id.clone() };
+    a.merge_history_page(SCOPE, &first, &second, &[], &[deletion]).await.unwrap();
+    assert!(a.history_outgoing().await.unwrap().is_empty());
+
+    // A new account's stream gets this device's history again: here only
+    // the deletion, as output is not synced.
+    a.history_bootstrap("https://example.com/other-vault").await.unwrap();
+    assert_eq!(a.history_outgoing().await.unwrap().len(), 1);
+}

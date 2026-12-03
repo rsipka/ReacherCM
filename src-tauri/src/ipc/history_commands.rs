@@ -65,6 +65,19 @@ pub fn history_configure(retention: Retention) {
     crate::history::configure(retention);
 }
 
+/// This device's opt-in to terminal history sync through the account.
+#[cfg(desktop)]
+#[tauri::command]
+pub fn history_sync_configure(enabled: bool) {
+    crate::history::sync::set_enabled(enabled);
+}
+
+#[cfg(desktop)]
+#[tauri::command]
+pub fn history_sync_status() -> crate::history::sync::Status {
+    crate::history::sync::current_status()
+}
+
 #[tauri::command]
 pub async fn history_stats(app: tauri::AppHandle) -> Result<Stats, String> {
     crate::history::with_store(&app, async |s| s.stats().await).await

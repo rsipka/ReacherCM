@@ -3,7 +3,7 @@
  * indicator) and the search panel's state. The data itself is in the
  * backend's encrypted file; see src-tauri/src/history.
  */
-import { historyConfigure, historyPause, type TapStatus } from '#lib/ipc/history.js';
+import { historyConfigure, historyPause, historySyncConfigure, type TapStatus } from '#lib/ipc/history.js';
 import { sessionLogPause, sessionLogStatus, sessionLogStop } from '#lib/ipc/ssh.js';
 import { getSettings } from '#lib/state/settings.svelte.js';
 import { getTerminalInput } from '#lib/state/snippets.svelte.js';
@@ -110,10 +110,12 @@ export function historyPanel(): HistoryPanelOpen | null {
 	return panel;
 }
 
-/** Hands the retention settings to the backend; at start and on change. */
+/** Hands the retention and sync settings to the backend; at start and on
+ *  change (it reads them, so an $effect calling it reruns on a change). */
 export function pushHistoryRetention(): void {
 	const s = getSettings();
 	void historyConfigure({ outputDays: s.historyOutputDays, commandDays: s.historyCommandDays, maxMb: s.historyMaxMb }).catch(() => {});
+	if (!isMobile()) void historySyncConfigure(s.historySync).catch(() => {});
 }
 
 /** Opens the search on a tab's session, pasting back into that tab. */

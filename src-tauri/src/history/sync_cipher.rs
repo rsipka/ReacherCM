@@ -39,9 +39,6 @@ pub(super) struct Cipher {
     ids: Zeroizing<[u8; 32]>,
 }
 
-// The sync worker will pass the unlocked personal vault key and the
-// personal vault identifier once history sync has been enabled for it.
-#[allow(dead_code)]
 impl Cipher {
     /// Derive separate keys for payloads and opaque routing IDs. The
     /// namespace is the same on every device enrolled for this vault.

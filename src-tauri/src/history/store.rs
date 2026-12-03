@@ -248,6 +248,21 @@ async fn migrate(conn: &Connection) -> Result<(), String> {
         .await
         .map_err(err)?;
     }
+    if version < 5 {
+        // What still has to go to the account's history relay. A number, not
+        // a flag: a change made while a batch is in flight bumps it, so the
+        // acknowledgment of the older copy leaves the record pending.
+        tx.execute_batch(
+            "ALTER TABLE commands ADD COLUMN pending INTEGER NOT NULL DEFAULT 1;
+            ALTER TABLE output ADD COLUMN pending INTEGER NOT NULL DEFAULT 1;
+            ALTER TABLE history_deletions ADD COLUMN pending INTEGER NOT NULL DEFAULT 1;
+            CREATE INDEX commands_pending ON commands(pending) WHERE pending > 0;
+            CREATE INDEX output_pending ON output(pending) WHERE pending > 0;
+            PRAGMA user_version = 5;",
+        )
+        .await
+        .map_err(err)?;
+    }
     tx.commit().await.map_err(err)
 }
 
@@ -392,7 +407,7 @@ impl Store {
             Event::Exit { code } => {
                 self.conn
                     .execute(
-                        "UPDATE commands SET exit = ?1 WHERE id = (SELECT MAX(id) FROM commands WHERE run = ?2)
+                        "UPDATE commands SET exit = ?1, pending = pending + 1 WHERE id = (SELECT MAX(id) FROM commands WHERE run = ?2)
                          AND exit IS NULL AND EXISTS (SELECT 1 FROM runs WHERE id = ?2 AND sync_id = ?3)",
                         libsql::params![*code, run.id, run.sync_id.as_str()],
                     )

@@ -24,6 +24,7 @@
 		ctrHosts,
 		ctrOpen,
 		ctrContainers,
+		ctrImageUpdates,
 		ctrProjects,
 		ctrImages,
 		ctrVolumes,
@@ -36,6 +37,7 @@
 		type ContainerRow,
 		type Project,
 		type ImageRow,
+		type ImageUpdate,
 		type VolumeRow,
 		type NetworkRow,
 		type Opened,
@@ -90,6 +92,17 @@
 	let volumes = $state<VolumeRow[]>([]);
 	let networks = $state<NetworkRow[]>([]);
 	let listError = $state('');
+	let checkingImages = $state(false);
+	let imageUpdates = $state<Record<string, ImageUpdate>>({});
+	let imageCheckError = $state('');
+	let updateCounts = $derived.by(() => {
+		const counts = { available: 0, current: 0, pinned: 0, noRegistryDigest: 0, unavailable: 0 };
+		for (const c of containers) {
+			const update = imageUpdates[c.id];
+			if (update) counts[update.status] += 1;
+		}
+		return counts;
+	});
 
 	let query = $state('');
 	let problemsOnly = $state(false);
@@ -211,6 +224,9 @@
 		opened = null;
 		connectError = '';
 		listError = '';
+		checkingImages = false;
+		imageUpdates = {};
+		imageCheckError = '';
 		selectedId = '';
 		containers = [];
 		projects = [];
@@ -281,6 +297,22 @@
 			listError = String(e);
 		} finally {
 			refreshing = false;
+		}
+	}
+
+	async function checkImages(): Promise<void> {
+		const connection = opened;
+		if (!connection || checkingImages) return;
+		checkingImages = true;
+		imageUpdates = {};
+		imageCheckError = '';
+		try {
+			const updates = await ctrImageUpdates(connection.key);
+			if (opened === connection) imageUpdates = updates;
+		} catch (e) {
+			if (opened === connection) imageCheckError = String(e);
+		} finally {
+			if (opened === connection) checkingImages = false;
 		}
 	}
 
@@ -523,6 +555,32 @@
 			{/each}
 		</nav>
 
+		{#if opened.info.engine === 'docker' && (section === 'stacks' || section === 'containers')}
+			<div class="image-check">
+				<button type="button" class="act" disabled={checkingImages || containers.length === 0} onclick={checkImages}>
+					{t(checkingImages ? 'ctr.image_check_running' : 'ctr.image_check')}
+				</button>
+				<div class="image-check-result" role="status">
+					{#if imageCheckError}
+						<span class="image-check-error">{imageCheckError}</span>
+					{:else}
+						{#if updateCounts.available > 0}
+							<span class="image-update">{t('ctr.image_update_count', { count: updateCounts.available })}</span>
+						{/if}
+						{#if updateCounts.current > 0}
+							<span>{t('ctr.image_current_count', { count: updateCounts.current })}</span>
+						{/if}
+						{#if updateCounts.unavailable > 0}
+							<span>{t('ctr.image_unavailable_count', { count: updateCounts.unavailable })}</span>
+						{/if}
+						{#if updateCounts.pinned + updateCounts.noRegistryDigest > 0}
+							<span>{t('ctr.image_skipped_count', { count: updateCounts.pinned + updateCounts.noRegistryDigest })}</span>
+						{/if}
+					{/if}
+				</div>
+			</div>
+		{/if}
+
 		{#if listError}
 			<div class="list-error">{listError}</div>
 		{/if}
@@ -546,6 +604,9 @@
 									<span class="stack-name">{p.name}</span>
 								</button>
 								<StatusPill status={st} />
+								{#if containers.some((c) => c.project === p.name && imageUpdates[c.id]?.status === 'available')}
+									<span class="image-update">{t('ctr.image_update_available')}</span>
+								{/if}
 								<span class="grow"></span>
 								{#if working[`stack:${p.name}`]}
 									<span class="muted">{t('ctr.working')}</span>
@@ -662,6 +723,7 @@
 </div>
 
 {#snippet containerRow(c: ContainerRow)}
+	{@const update = imageUpdates[c.id]}
 	{@const st = containerStatus(c.state, c.status)}
 	{@const running = c.state === 'running'}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -676,6 +738,13 @@
 		<button type="button" class="row-main" onclick={() => (selectedId = c.id === selectedId && !narrow ? '' : c.id)}>
 			<span class="row-name">{c.service ?? c.name}</span>
 			<span class="row-sub mono">{c.image}</span>
+			{#if update}
+				<span
+					class="image-status"
+					class:image-update={update.status === 'available'}
+					title={update.status === 'unavailable' ? update.error : undefined}
+				>{t(`ctr.image_update_${update.status}`)}</span>
+			{/if}
 		</button>
 		<StatusPill status={st} />
 		<span class="row-ports mono" title={c.ports.join('\n')}>{c.ports[0] ?? ''}{c.ports.length > 1 ? ` +${c.ports.length - 1}` : ''}</span>
@@ -943,6 +1012,32 @@
 		font-size: 0.6875rem;
 	}
 
+	.image-check,
+	.image-check-result {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 8px 12px;
+		font-size: var(--text-xs);
+		color: var(--color-text-secondary);
+	}
+	.image-check {
+		padding: 6px 12px;
+		border-bottom: 1px solid var(--color-border);
+	}
+	.image-check-error {
+		color: var(--color-danger);
+		overflow-wrap: anywhere;
+	}
+	.image-status {
+		font-size: var(--text-xs);
+		color: var(--color-text-secondary);
+	}
+	.image-update {
+		font-size: var(--text-xs);
+		color: var(--color-warning);
+		font-weight: 600;
+	}
 	.list-error {
 		padding: 6px 12px;
 		font-size: var(--text-xs);
