@@ -23,9 +23,19 @@
       "versions": [
         {
           "version": "26.12.1",
+          "buildVersion": "3",
+          "marketingVersion": "26.12.1-dev.3",
+          "date": "2026-12-03T22:13:10.037Z",
+          "localizedDescription": "Reacher CM Dev 26.12.1-dev.3, a pre-release built from the fork's main.\n\nNew since v26.12.1-dev.2:\n\n- Post-quantum SSH\n- SSH keys\n- Authorized keys on a server\n- Session history on phones and tablets\n- Terminal history sync\n- Command history beside the cursor\n- Server history in the command picker\n- Nightly builds\n- Terminal multiplexer setting easier to find\n- Docker image update checks\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
+          "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.12.1-dev.3/ReacherCM_26.12.1-dev.3_ios_arm64_unsigned.ipa",
+          "size": 36733396,
+          "minOSVersion": "15.0"
+        },
+        {
+          "version": "26.12.1",
           "buildVersion": "2",
           "marketingVersion": "26.12.1-dev.2",
-          "date": "2026-12-03T00:48:07.064Z",
+          "date": "2026-12-03T00:48:09.000Z",
           "localizedDescription": "Reacher CM Dev 26.12.1-dev.2, a pre-release built from the fork's main.\n\nNew since v26.12.1-dev.1:\n\n- Many open tabs\n- Reconnect from the keyboard\n- Dialogs take the keyboard\n- Phone terminal touch\n- Saved folder sorting\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
           "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.12.1-dev.2/ReacherCM_26.12.1-dev.2_ios_arm64_unsigned.ipa",
           "size": 36184610,
@@ -110,23 +120,13 @@
           "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.11.1-dev.8/ReacherCM_26.11.1-dev.8_ios_arm64_unsigned.ipa",
           "size": 31932357,
           "minOSVersion": "15.0"
-        },
-        {
-          "version": "26.11.1",
-          "buildVersion": "7",
-          "marketingVersion": "26.11.1-dev.7",
-          "date": "2026-11-21T12:27:37.000Z",
-          "localizedDescription": "Reacher CM Dev 26.11.1-dev.7, a pre-release built from the fork's main.\n\nNew since v26.11.1-dev.6:\n\n- Session types grouped in the session editor\n- Right-click menus in the full-pane file manager\n- ZMODEM: buttons, folders\n- Tunnels through saved SSH sessions\n- GNOME Remote Login over RDP\n- FreeRDP on X11\n- SSH key passphrases with Windows Hello and macOS Touch ID\n- FreeRDP for saved RDP sessions\n- Forward lock key presses in RDP sessions\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
-          "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.11.1-dev.7/ReacherCM_26.11.1-dev.7_ios_arm64_unsigned.ipa",
-          "size": 31488228,
-          "minOSVersion": "15.0"
         }
       ],
       "version": "26.12.1",
-      "versionDate": "2026-12-03T00:48:07.064Z",
-      "versionDescription": "Reacher CM Dev 26.12.1-dev.2, a pre-release built from the fork's main.\n\nNew since v26.12.1-dev.1:\n\n- Many open tabs\n- Reconnect from the keyboard\n- Dialogs take the keyboard\n- Phone terminal touch\n- Saved folder sorting\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
-      "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.12.1-dev.2/ReacherCM_26.12.1-dev.2_ios_arm64_unsigned.ipa",
-      "size": 36184610,
+      "versionDate": "2026-12-03T22:13:10.037Z",
+      "versionDescription": "Reacher CM Dev 26.12.1-dev.3, a pre-release built from the fork's main.\n\nNew since v26.12.1-dev.2:\n\n- Post-quantum SSH\n- SSH keys\n- Authorized keys on a server\n- Session history on phones and tablets\n- Terminal history sync\n- Command history beside the cursor\n- Server history in the command picker\n- Nightly builds\n- Terminal multiplexer setting easier to find\n- Docker image update checks\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
+      "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.12.1-dev.3/ReacherCM_26.12.1-dev.3_ios_arm64_unsigned.ipa",
+      "size": 36733396,
       "appPermissions": {
         "entitlements": [],
         "privacy": {
