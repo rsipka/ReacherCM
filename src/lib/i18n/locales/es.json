@@ -2998,6 +2998,8 @@
   "pqc.tag_off": "No PQ",
   "pqc.tag_long": "poscuántico",
   "pqc.tag_hint": "Intercambio de claves híbrido poscuántico",
+  "pqc.draft_tag": "borrador",
+  "pqc.draft_hint": "De un borrador del IETF (draft-ietf-sshm-mlkem-hybrid-kex). Ninguna versión de OpenSSH lo admite todavía, así que los servidores OpenSSH no lo usarán; solo servidores con otro software SSH.",
   "pqc.not_pq": "no poscuántico",
   "pqc.bar_on": "Intercambio de claves poscuántico: {{kex}}. El tráfico grabado hoy sigue protegido frente a futuros ordenadores cuánticos. La clave del host y tu inicio de sesión no son poscuánticos; ningún servidor SSH lo ofrece todavía.",
   "pqc.bar_off": "No poscuántico: intercambio de claves {{kex}}. El servidor necesita OpenSSH 8.5 o posterior (ML-KEM desde 9.9).",

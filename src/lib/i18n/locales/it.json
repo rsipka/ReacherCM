@@ -2998,6 +2998,8 @@
   "pqc.tag_off": "Non PQ",
   "pqc.tag_long": "post-quantistico",
   "pqc.tag_hint": "Scambio di chiavi ibrido post-quantistico",
+  "pqc.draft_tag": "bozza",
+  "pqc.draft_hint": "Da una bozza IETF (draft-ietf-sshm-mlkem-hybrid-kex). Nessuna versione di OpenSSH lo supporta ancora, quindi i server OpenSSH non lo useranno; solo server con altro software SSH.",
   "pqc.not_pq": "non post-quantistico",
   "pqc.bar_on": "Scambio di chiavi post-quantistico: {{kex}}. Il traffico registrato oggi resta protetto dai futuri computer quantistici. La chiave host e il tuo accesso non sono post-quantistici; nessun server SSH lo offre ancora.",
   "pqc.bar_off": "Non post-quantistico: scambio di chiavi {{kex}}. Il server richiede OpenSSH 8.5 o successivo (ML-KEM dalla 9.9).",

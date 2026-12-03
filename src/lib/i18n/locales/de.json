@@ -2998,6 +2998,8 @@
   "pqc.tag_off": "Kein PQ",
   "pqc.tag_long": "Post-Quanten",
   "pqc.tag_hint": "Hybrider Post-Quanten-Schlüsselaustausch",
+  "pqc.draft_tag": "Entwurf",
+  "pqc.draft_hint": "Aus einem IETF-Entwurf (draft-ietf-sshm-mlkem-hybrid-kex). Noch keine OpenSSH-Version unterstützt ihn, daher nutzen OpenSSH-Server ihn nicht; nur Server mit anderer SSH-Software.",
   "pqc.not_pq": "nicht Post-Quanten",
   "pqc.bar_on": "Post-Quanten-Schlüsselaustausch: {{kex}}. Heute aufgezeichneter Verkehr bleibt auch vor künftigen Quantencomputern sicher. Host-Schlüssel und Ihre Anmeldung sind nicht post-quanten-sicher; das bietet noch kein SSH-Server.",
   "pqc.bar_off": "Nicht Post-Quanten: Schlüsselaustausch {{kex}}. Der Server braucht OpenSSH 8.5 oder neuer (ML-KEM ab 9.9).",

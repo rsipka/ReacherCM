@@ -21,7 +21,7 @@
 		type AlgorithmMode,
 		type CatalogGroup
 	} from '#lib/utils/sshAlgorithms.js';
-	import { isPqKex } from '#lib/utils/pqc.js';
+	import { isDraftKex, isPqKex } from '#lib/utils/pqc.js';
 
 	interface Props {
 		/** The session's ssh_config text, one line each. */
@@ -117,6 +117,7 @@
 							<code>{a.name}</code>
 							{#if a.weak}<span class="weak">{t('sshalg.legacy')}</span>{/if}
 							{#if group.keyword === 'KexAlgorithms' && isPqKex(a.name)}<span class="pq-tag" title={t('pqc.tag_hint')}>{t('pqc.tag')}</span>{/if}
+							{#if group.keyword === 'KexAlgorithms' && isDraftKex(a.name)}<span class="draft-tag" title={t('pqc.draft_hint')}>{t('pqc.draft_tag')}</span>{/if}
 						</label>
 					{/each}
 				</div>
@@ -262,6 +263,16 @@
 		font-size: 0.625rem;
 		color: var(--color-success);
 		border: 1px solid color-mix(in srgb, var(--color-success) 45%, var(--color-border));
+	}
+
+	.draft-tag {
+		flex-shrink: 0;
+		padding: 0 5px;
+		border-radius: 999px;
+		font-size: 0.625rem;
+		color: var(--color-text-secondary);
+		border: 1px dashed var(--color-border-strong, var(--color-border));
+		cursor: help;
 	}
 
 	.switch {

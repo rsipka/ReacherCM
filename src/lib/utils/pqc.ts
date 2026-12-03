@@ -23,6 +23,14 @@ export const PQ_KEX: readonly string[] = [
  *  hybrids (draft-ietf-sshm-mlkem-hybrid-kex) are not in the defaults. */
 export const PQ_KEX_OFFERED: readonly string[] = PQ_KEX;
 
+/** From draft-ietf-sshm-mlkem-hybrid-kex and in no OpenSSH release yet: the
+ *  session editor marks them so nobody expects an OpenSSH server to have them. */
+export const PQ_KEX_DRAFT: readonly string[] = ['mlkem768nistp256-sha256', 'mlkem1024nistp384-sha384'];
+
+export function isDraftKex(name: string): boolean {
+	return PQ_KEX_DRAFT.includes(name);
+}
+
 /** Whether a negotiated key exchange is post-quantum. */
 export function isPqKex(name: string | null | undefined): boolean {
 	return !!name && PQ_KEX.includes(name.trim().toLowerCase());

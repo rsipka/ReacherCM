@@ -2973,6 +2973,8 @@
   "pqc.tag_off": "Není PQ",
   "pqc.tag_long": "postkvantové",
   "pqc.tag_hint": "Postkvantová hybridní výměna klíčů",
+  "pqc.draft_tag": "návrh",
+  "pqc.draft_hint": "Z návrhu IETF (draft-ietf-sshm-mlkem-hybrid-kex). Žádná verze OpenSSH ho zatím nepodporuje, takže ho servery s OpenSSH nepoužijí; jen servery s jiným SSH softwarem.",
   "pqc.not_pq": "není postkvantové",
   "pqc.bar_on": "Postkvantová výměna klíčů: {{kex}}. Provoz zaznamenaný dnes zůstane chráněný i před budoucími kvantovými počítači. Klíč serveru a vaše přihlášení postkvantové nejsou; to zatím žádný SSH server nenabízí.",
   "pqc.bar_off": "Není postkvantové: výměna klíčů {{kex}}. Server potřebuje OpenSSH 8.5 nebo novější (ML-KEM od 9.9).",

@@ -5,7 +5,7 @@
  * Run: node scripts/pqc-test.mjs
  */
 
-import { isPqKex, pqMark, PQ_KEX_OFFERED } from '../src/lib/utils/pqc.ts';
+import { isDraftKex, isPqKex, pqMark, PQ_KEX_OFFERED } from '../src/lib/utils/pqc.ts';
 import { PQ_ONLY_LINES } from '../src/lib/utils/sshAlgorithms.ts';
 
 let failures = 0;
@@ -23,6 +23,7 @@ check('sntrup @openssh.com name too', isPqKex('sntrup761x25519-sha512@openssh.co
 check('curve25519 is not', !isPqKex('curve25519-sha256'));
 check('nothing known is not', !isPqKex(null) && !isPqKex(''));
 check('NIST ML-KEM hybrids are', isPqKex('mlkem768nistp256-sha256') && isPqKex('mlkem1024nistp384-sha384'));
+check('draft hybrids are marked, OpenSSH ones not', isDraftKex('mlkem1024nistp384-sha384') && !isDraftKex('mlkem768x25519-sha256'));
 check('a look-alike is not', !isPqKex('mlkem768x25519-sha256-fake'));
 
 check('show: pq mark', pqMark('mlkem768x25519-sha256', 'show') === 'pq');

@@ -2998,6 +2998,8 @@
   "pqc.tag_off": "Non PQ",
   "pqc.tag_long": "post-quantique",
   "pqc.tag_hint": "Échange de clés hybride post-quantique",
+  "pqc.draft_tag": "brouillon",
+  "pqc.draft_hint": "Issu d'un brouillon de l'IETF (draft-ietf-sshm-mlkem-hybrid-kex). Aucune version d'OpenSSH ne le prend encore en charge : les serveurs OpenSSH ne l'utiliseront pas, seuls d'autres logiciels SSH le peuvent.",
   "pqc.not_pq": "non post-quantique",
   "pqc.bar_on": "Échange de clés post-quantique : {{kex}}. Le trafic enregistré aujourd'hui reste protégé face aux futurs ordinateurs quantiques. La clé d'hôte et votre connexion ne sont pas post-quantiques ; aucun serveur SSH ne le propose encore.",
   "pqc.bar_off": "Non post-quantique : échange de clés {{kex}}. Le serveur doit avoir OpenSSH 8.5 ou plus récent (ML-KEM dès 9.9).",
