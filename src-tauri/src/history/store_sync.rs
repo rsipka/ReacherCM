@@ -1,8 +1,5 @@
 //! Logical history records. Callers must seal these records before transport.
 
-// Only the desktop sync worker sends records.
-#![cfg_attr(mobile, allow(dead_code))]
-
 use libsql::Transaction;
 use serde::{Deserialize, Serialize};
 
@@ -95,7 +92,6 @@ enum Content {
     },
 }
 
-#[cfg(desktop)]
 impl Entry {
     pub(in crate::history) fn routing(&self) -> (RecordKind, &str) {
         (self.content.kind(), &self.run.sync_id)

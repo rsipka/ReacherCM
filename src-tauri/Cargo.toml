@@ -85,7 +85,10 @@ secrecy = { version = "0.10", features = ["serde"] }
 # Local files, and the remote connection to Turso. libsql's own TLS (hyper-
 # rustls 0.25, with rustls-webpki 0.102 and its advisories) is left out;
 # src/vault/turso_tls.rs connects instead, over the four crates below.
-libsql = { version = "0.9", default-features = false, features = ["core", "remote"] }
+# "encryption": session history's file is encrypted page by page (SQLite3
+# Multiple Ciphers, built with CMake; libsql-ffi cross-builds it for Android
+# and iOS too).
+libsql = { version = "0.9", default-features = false, features = ["core", "remote", "encryption"] }
 hyper-014 = { package = "hyper", version = "0.14", features = ["client", "http1", "tcp"] }
 tower-04 = { package = "tower", version = "0.4" }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
@@ -250,9 +253,6 @@ serde-saphyr = { version = "2.1.1", features = ["serialize"] }
 # phone builds them: Android and iOS have no PTY, serial port, autostart,
 # self-update or drag-out, and the code using them is behind cfg(desktop).
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-# Session history: its file is encrypted page by page (SQLite3 Multiple
-# Ciphers), built with CMake; desktop only until the mobile builds are tried.
-libsql = { version = "0.9", default-features = false, features = ["core", "encryption"] }
 # The local clipboard for RDP: text, pictures and file lists. The phones have
 # no file clipboard and use the plugin.
 arboard = { version = "3.6", default-features = false, features = ["image-data"] }
