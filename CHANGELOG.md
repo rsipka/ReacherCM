@@ -5,6 +5,7 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
 - **Terminal history sync** — Desktops can exchange the commands in Session history through the Reacher CM account (output stays on each device): turn on *Sync history with your account* in Settings → Sessions; like other settings, the switch itself follows to your other desktops when it is among your synced preferences. Commands are encrypted with the personal data key before they leave the device; the first sync offers existing history, and deletions follow to the other devices. The setting shows when it last synced or why it is waiting. Needs a Sync server with the terminal history relay.
+- **Nightly builds** — The Nightly update channel now gets builds: once a day, when main has changed and its full build check passed, a signed *Reacher CM Nightly* pre-release is published for every platform and offered only to installs set to Nightly in Settings → About. Nightlies share dev numbers with Dev releases, so each one updates to the next Dev or stable release. The newest eight are kept.
 - **Terminal multiplexer setting easier to find** — In the session editor, *tmux on the server* is now called *Terminal multiplexer*, and its *Program* choice (tmux, Byobu or Zellij) is always shown, also while the multiplexer is off or follows the folder. In all 10 languages.
 
 ### v26.12.1-dev.2 · 2026-12-03
@@ -44,6 +45,7 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 ### v26.11.1-dev.12 · 2026-11-28
 
 - **Sync setup on mobile** — Sign in from the app and approve vault access on a trusted device using a six-digit code. Change each vault's provider, migrate from Turso to Reacher CM Sync and remove unused Turso settings.
+- **Restore vaults from the Sync portal** — After you pick an earlier snapshot of a personal or shared vault in the Sync portal, confirm it on an unlocked device with *Review portal restore* (Settings → Sync & Backup, or the vault sync status for shared vaults you own). The restore is re-encrypted and published as a new revision, and conflicting unsynced edits are kept as copies. Requires an updated Sync server.
 - **Preferences in the Sync portal** — View or edit account preferences in the portal and opt in to sharing selected local values there. Cloud icons identify synced settings in the app. Portal features require an updated Sync server.
 - **S3 storage sessions** — Browse and manage buckets and objects, transfer large files, edit text and create expiring share links on Amazon S3 and compatible services. Supports certificate pinning and WireGuard.
 - **MQTT broker sessions** — Explore brokers, subscribe and publish from desktop or mobile over TCP, TLS or WebSocket.
