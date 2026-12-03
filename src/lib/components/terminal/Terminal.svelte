@@ -26,7 +26,8 @@
 	import { getSettings, sessionMaskPatterns, updateSetting } from '#lib/state/settings.svelte.js';
 	import { validatedSessionLogConfig } from '#lib/state/log-folder.svelte.js';
 	import { historyStart, type HistoryMode } from '#lib/ipc/history.js';
-	import { setTabHistory, openHistoryPanel, openCommandPicker } from '#lib/state/history.svelte.js';
+	import { setTabHistory, openHistoryPanel, openCommandPicker, commandPickerEnabled } from '#lib/state/history.svelte.js';
+	import { PromptTracker, isTerminalReport } from '#lib/terminal/prompt-line.js';
 	import MaskSelectionDialog from './MaskSelectionDialog.svelte';
 	import { canMaskSelection, MAX_MASK_SELECTION, type MaskSelection } from '#lib/terminal/mask-pattern.js';
 	import { countPasteLines, shouldWarnOnPaste } from '#lib/terminal/paste.js';
@@ -406,6 +407,8 @@
 	}
 	let fitAddon: FitAddon | undefined = $state();
 	let snippetInput: TerminalInput | undefined;
+	/** Where the command being typed starts, for the command picker. */
+	let promptTracker: PromptTracker | undefined;
 
 	// Pending multiline paste awaiting user confirmation (guards against
 	// accidentally executing pasted multi-line commands). Whether it asks
@@ -491,11 +494,15 @@
 						]
 					: []),
 				{ label: '', separator: true },
-				{
-					label: t('history.picker_menu'),
-					hint: actionLabel('terminal.commandPicker'),
-					action: () => openCommandPicker({ text: findText(term), sessionId, sessionName, tabId: ptyId })
-				},
+				...(commandPickerEnabled()
+					? [
+							{
+								label: t('history.picker_menu'),
+								hint: actionLabel('terminal.commandPicker'),
+								action: () => openCommandPicker({ text: findText(term), sessionId, sessionName, tabId: ptyId })
+							}
+						]
+					: []),
 				{
 					label: t('history.search_menu'),
 					hint: `${isMac() ? '⌘⇧' : 'Ctrl+Shift+'}H`,
@@ -724,14 +731,11 @@
 
 	let ghostEl: HTMLDivElement | undefined;
 
-	function showGhostDecoration(term: Terminal, ghost: string): void {
-		clearGhostDecoration();
-		if (!term.element) return;
-
-		const cursorX = term.buffer.active.cursorX;
-		const cursorY = term.buffer.active.cursorY - term.buffer.active.viewportY;
-
-		// Get exact cell dimensions and canvas padding from xterm internals
+	/** A cell's size and where the cells start inside the terminal element. */
+	function cellBox(term: Terminal): { cellW: number; cellH: number; left: number; top: number } | null {
+		const screen = term.element?.querySelector('.xterm-screen') as HTMLElement | null;
+		if (!screen) return null;
+		// Exact cell dimensions and canvas padding from xterm internals.
 		let cellW: number, cellH: number, padLeft = 0, padTop = 0;
 		try {
 			const dims = (term as any)._core._renderService.dimensions;
@@ -740,20 +744,48 @@
 			padLeft = dims.css.canvas.left ?? 0;
 			padTop = dims.css.canvas.top ?? 0;
 		} catch {
-			const screen = term.element.querySelector('.xterm-screen');
-			if (!screen) return;
 			cellW = screen.clientWidth / term.cols;
 			cellH = screen.clientHeight / term.rows;
 		}
+		if (!cellW || !cellH) return null;
+		return { cellW, cellH, left: screen.offsetLeft + padLeft, top: screen.offsetTop + padTop };
+	}
 
-		const screen = term.element.querySelector('.xterm-screen') as HTMLElement;
-		if (!screen) return;
+	/** Where the typed command starts on the page, or the cursor when that
+	 *  is not known or scrolled out of view. */
+	function cursorAnchor(term: Terminal): { x: number; top: number; bottom: number } | null {
+		const box = cellBox(term);
+		if (!term.element || !box) return null;
+		const buf = term.buffer.active;
+		// Rows counted from the top of what is on screen (scrolled back or not).
+		let row = buf.baseY + buf.cursorY - buf.viewportY;
+		let col = buf.cursorX;
+		const start = promptTracker?.startCell();
+		if (start && start.row - buf.viewportY >= 0 && start.row - buf.viewportY < term.rows) {
+			row = start.row - buf.viewportY;
+			col = start.col;
+		}
+		if (row < 0 || row >= term.rows) return null;
+		const r = term.element.getBoundingClientRect();
+		const top = r.top + box.top + row * box.cellH;
+		return { x: r.left + box.left + col * box.cellW, top, bottom: top + box.cellH };
+	}
+
+	function showGhostDecoration(term: Terminal, ghost: string): void {
+		clearGhostDecoration();
+		if (!term.element) return;
+
+		const cursorX = term.buffer.active.cursorX;
+		const cursorY = term.buffer.active.cursorY - term.buffer.active.viewportY;
+		const box = cellBox(term);
+		if (!box) return;
+		const { cellW, cellH } = box;
 
 		const el = document.createElement('div');
 		el.textContent = ghost;
 		el.style.position = 'absolute';
-		el.style.left = `${screen.offsetLeft + padLeft + cursorX * cellW}px`;
-		el.style.top = `${screen.offsetTop + padTop + cursorY * cellH}px`;
+		el.style.left = `${box.left + cursorX * cellW}px`;
+		el.style.top = `${box.top + cursorY * cellH}px`;
 		el.style.height = `${cellH}px`;
 		el.style.lineHeight = `${cellH}px`;
 		el.style.fontSize = `${term.options.fontSize ?? 14}px`;
@@ -844,6 +876,12 @@
 		term.loadAddon(serializer);
 		// OSC 52: the server copies to this computer's clipboard (tmux copy
 		// mode, vim). Writes only, and only when Settings allow it.
+		// OSC 133;B: the shell's prompt ends here, so the command typed
+		// next starts here (#lib/terminal/prompt-line). Left for others too.
+		term.parser.registerOscHandler(133, (data) => {
+			if (data === 'B' || data.startsWith('B;')) promptTracker?.promptEnd();
+			return false;
+		});
 		term.parser.registerOscHandler(52, (data) => {
 			const text = osc52Text(data);
 			if (text === null) return true;
@@ -1097,6 +1135,7 @@
 
 		term.onData((data: string) => {
 			data = applyBarModifiers(data);
+			if (!isTerminalReport(data)) promptTracker?.key(data);
 			// Track input buffer for snippet autocomplete
 			if (data === '\r' || data === '\n') {
 				inputBuffer = '';
@@ -1166,7 +1205,7 @@
 			}
 
 			// Pick an earlier command to paste, from this session.
-			if (matchesAction(event, 'terminal.commandPicker')) {
+			if (commandPickerEnabled() && matchesAction(event, 'terminal.commandPicker')) {
 				event.preventDefault();
 				openCommandPicker({ text: findText(term), sessionId, sessionName, tabId: ptyId });
 				return false;
@@ -1705,10 +1744,22 @@
 
 			// Where a snippet types in: this terminal's own channel, and whether
 			// its shell takes a bracketed paste (#lib/terminal/snippet).
+			promptTracker?.dispose();
+			promptTracker = new PromptTracker(
+				() => {
+					const buf = term.buffer.active;
+					return { type: buf.type, cursorRow: buf.baseY + buf.cursorY, cursorX: buf.cursorX, getLine: (row) => buf.getLine(row) };
+				},
+				() => term.registerMarker(0)
+			);
 			snippetInput = {
 				bracketed: () => term.modes.bracketedPasteMode,
 				send: sendData,
-				type: typed
+				type: typed,
+				typedLine: () => promptTracker?.typed() ?? null,
+				appCursor: () => term.modes.applicationCursorKeysMode,
+				anchor: () => cursorAnchor(term),
+				connectionId: () => (termType === 'ssh' ? (currentConnectionId ?? null) : null)
 			};
 			registerTerminalInput(ptyId, snippetInput);
 
@@ -1740,6 +1791,8 @@
 			const bufferId = termType === 'ssh' && currentConnectionId ? currentConnectionId : ptyId;
 			unregisterBufferReader(bufferId);
 			if (snippetInput) unregisterTerminalInput(ptyId, snippetInput);
+			promptTracker?.dispose();
+			promptTracker = undefined;
 			unlistenData?.();
 			unlistenExit?.();
 			unlistenMenuCopy?.();

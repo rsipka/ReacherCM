@@ -22,7 +22,7 @@
 		getBroadcastTargets, isTerminalTab, toggleBroadcastTarget, broadcastToAll, stopBroadcast
 	} from '#lib/state/broadcast.svelte.js';
 	import { BROADCAST_ICON } from '#lib/terminal/broadcast.js';
-	import { openTabHistory, openTabCommandPicker } from '#lib/state/history.svelte.js';
+	import { openTabHistory, openTabCommandPicker, commandPickerEnabled } from '#lib/state/history.svelte.js';
 	import { addToast } from '#lib/state/toasts.svelte.js';
 	import { requestSessionAction } from '#lib/state/palette.svelte.js';
 	import { writeText } from '@tauri-apps/plugin-clipboard-manager';
@@ -271,7 +271,7 @@
 		if (tab && !isDesktopTab(tab) && tab.type !== 'ftp' && tab.type !== 'bmc' && tab.type !== 'proxmox' && tab.type !== 'mqtt' && tab.type !== 's3') {
 			items.push(
 				{ label: '', separator: true },
-				{ label: t('history.picker_menu'), hint: actionLabel('terminal.commandPicker'), action: () => openTabCommandPicker(tab) },
+				...(commandPickerEnabled() ? [{ label: t('history.picker_menu'), hint: actionLabel('terminal.commandPicker'), action: () => openTabCommandPicker(tab) }] : []),
 				{ label: t('history.search_menu'), hint: `${mod}H`, action: () => openTabHistory(tab) }
 			);
 		}
