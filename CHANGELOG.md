@@ -43,6 +43,7 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 ### v26.11.1-dev.12 · 2026-11-28
 
 - **Sync setup on mobile** — Sign in from the app and approve vault access on a trusted device using a six-digit code. Change each vault's provider, migrate from Turso to Reacher CM Sync and remove unused Turso settings.
+- **Restore vaults from the Sync portal** — After you pick an earlier snapshot of a personal or shared vault in the Sync portal, confirm it on an unlocked device with *Review portal restore* (Settings → Sync & Backup, or the vault sync status for shared vaults you own). The restore is re-encrypted and published as a new revision, and conflicting unsynced edits are kept as copies. Requires an updated Sync server.
 - **Preferences in the Sync portal** — View or edit account preferences in the portal and opt in to sharing selected local values there. Cloud icons identify synced settings in the app. Portal features require an updated Sync server.
 - **S3 storage sessions** — Browse and manage buckets and objects, transfer large files, edit text and create expiring share links on Amazon S3 and compatible services. Supports certificate pinning and WireGuard.
 - **MQTT broker sessions** — Explore brokers, subscribe and publish from desktop or mobile over TCP, TLS or WebSocket.
