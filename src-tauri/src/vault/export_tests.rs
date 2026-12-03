@@ -23,6 +23,7 @@ fn an_imported_key_survives_a_backup() {
         private_key: ED25519.to_string(),
         passphrase: Some("hunter2".into()),
         public_key: Some("ssh-ed25519 AAAA test@host".into()),
+        origin: None,
     };
 
     // What the vault stores for one imported key.

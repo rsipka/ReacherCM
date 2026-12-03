@@ -103,6 +103,18 @@ export function historySearch(query: HistoryQuery): Promise<HistoryHit[]> {
 	return invoke<HistoryHit[]>('history_search', { query });
 }
 
+/** A command from the server's own shell history (Atuin, fish, zsh, bash). */
+export interface ServerCommand {
+	text: string;
+	source: 'atuin' | 'fish' | 'zsh' | 'bash';
+}
+
+/** The server's shell history over an open SSH connection, newest first,
+ *  secrets left out; read fresh, never stored. */
+export function historyServerCommands(connectionId: string, patterns: string[]): Promise<ServerCommand[]> {
+	return invoke<ServerCommand[]>('history_server_commands', { connectionId, patterns });
+}
+
 export function historyTranscript(run: string): Promise<HistoryHit[]> {
 	return invoke<HistoryHit[]>('history_transcript', { run });
 }
@@ -113,6 +125,22 @@ export function historyForget(what: HistoryForget): Promise<void> {
 
 export function historyConfigure(retention: HistoryRetention): Promise<void> {
 	return invoke('history_configure', { retention });
+}
+
+export interface HistorySyncStatus {
+	/** When the last sync finished, in ms. */
+	lastSync: number | null;
+	/** 'needs_account' when the personal vault is not on a Reacher CM account. */
+	error: string | null;
+}
+
+/** Desktop only: this device's opt-in to history sync through the account. */
+export function historySyncConfigure(enabled: boolean): Promise<void> {
+	return invoke('history_sync_configure', { enabled });
+}
+
+export function historySyncStatus(): Promise<HistorySyncStatus> {
+	return invoke<HistorySyncStatus>('history_sync_status');
 }
 
 export function historyStats(): Promise<HistoryStats> {

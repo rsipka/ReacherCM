@@ -10,7 +10,7 @@
 	 */
 	import { tick } from 'svelte';
 	import { isPaletteOpen, closePalette, requestSessionAction, requestTerminalFocus } from '#lib/state/palette.svelte.js';
-	import { openHistoryPanel, openTabCommandPicker } from '#lib/state/history.svelte.js';
+	import { openHistoryPanel, openTabCommandPicker, commandPickerEnabled } from '#lib/state/history.svelte.js';
 	import {
 		getTabs,
 		getActiveTab,
@@ -233,7 +233,7 @@
 			},
 			// The tab in front, as its own menu in the tab bar has it (#160).
 			...activeTabActions(),
-			...(canPasteSnippet()
+			...(canPasteSnippet() && commandPickerEnabled()
 				? [
 						{
 							id: 'action:command-picker',

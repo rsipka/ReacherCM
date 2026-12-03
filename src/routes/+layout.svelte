@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { sshKeyDevices } from '#lib/ipc/sshkeys.js';
 	import { pushHistoryRetention } from '#lib/state/history.svelte.js';
 	import { applyTheme, themeFor, loadInstalledThemes } from '#lib/state/theme.svelte.js';
 	import { loadCustomTerminalThemes } from '#lib/state/terminal-themes.svelte.js';
@@ -198,6 +199,9 @@
 			mcp.restore();
 			// Same reason: the switch and the ICE list live in the vault.
 			share.load();
+			// Announce this device (its public key) in the synced vault, so
+			// SSH keys can be shared with it from another device.
+			void sshKeyDevices().catch(() => {});
 		}
 	});
 

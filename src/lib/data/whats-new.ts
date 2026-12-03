@@ -32,6 +32,7 @@ export interface NewFeature {
 }
 
 export const NEW_FEATURES: NewFeature[] = [
+	{ id: 'ssh-keys', since: '26.12.1', surface: { kind: 'sidebar', section: 'sshkeys' } },
 	{ id: 'local-servers', since: '26.11.1', surface: { kind: 'sidebar', section: 'servers' } },
 	{ id: 'network-tools', since: '26.11.1', surface: { kind: 'sidebar', section: 'network' } },
 	{ id: 'x11-server', since: '0.7.5', surface: { kind: 'settings', tab: 'sessions' } },

@@ -25,12 +25,13 @@
 		getBroadcastTargets, isTerminalTab, toggleBroadcastTarget, broadcastToAll, stopBroadcast
 	} from '#lib/state/broadcast.svelte.js';
 	import { BROADCAST_ICON } from '#lib/terminal/broadcast.js';
-	import { openTabHistory, openTabCommandPicker } from '#lib/state/history.svelte.js';
+	import { openTabHistory, openTabCommandPicker, commandPickerEnabled } from '#lib/state/history.svelte.js';
 	import { addToast } from '#lib/state/toasts.svelte.js';
 	import { requestSessionAction } from '#lib/state/palette.svelte.js';
 	import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 	import DbMenu, { type MenuItem } from '#lib/components/db/DbMenu.svelte';
 	import Modal from '#lib/components/shared/Modal.svelte';
+	import AuthorizedKeysDialog from '#lib/components/vault/AuthorizedKeysDialog.svelte';
 	import LayoutsDialog from './LayoutsDialog.svelte';
 	import { getLayouts, openLayout } from '#lib/state/layouts.svelte.js';
 	import Button from '#lib/components/shared/Button.svelte';
@@ -273,7 +274,7 @@
 		if (tab && !isDesktopTab(tab) && tab.type !== 'ftp' && tab.type !== 'bmc' && tab.type !== 'proxmox' && tab.type !== 'mqtt' && tab.type !== 's3') {
 			items.push(
 				{ label: '', separator: true },
-				{ label: t('history.picker_menu'), hint: actionLabel('terminal.commandPicker'), action: () => openTabCommandPicker(tab) },
+				...(commandPickerEnabled() ? [{ label: t('history.picker_menu'), hint: actionLabel('terminal.commandPicker'), action: () => openTabCommandPicker(tab) }] : []),
 				{ label: t('history.search_menu'), hint: `${mod}H`, action: () => openTabHistory(tab) }
 			);
 		}
@@ -362,6 +363,10 @@
 			for (const combo of KEY_COMBOS.filter((c) => TAB_MENU_COMBOS.includes(c.id))) {
 				items.push({ label: t('rdp.send_combo', { keys: combo.label }), disabled: !keysReady, action: () => sendKeys(tab.id, combo) });
 			}
+		}
+		// The keys this server accepts, read over the open connection.
+		if (tab.type === 'ssh' && tab.connectionId) {
+			items.push({ label: t('sshkeys.authorized_menu'), disabled: tab.link === 'down', action: () => (authorizedFor = tab) });
 		}
 		const sessionId = tab.sessionId;
 		// The session list is in the main window.
@@ -460,6 +465,8 @@
 		const tab = id ? tabs.find((x) => x.id === id) : undefined;
 		return tab?.type === 'ssh' && tab.connectionId ? tab : null;
 	});
+	/** The SSH tab whose authorized_keys are being shown. */
+	let authorizedFor = $state<Tab | null>(null);
 
 	async function killTmux(tab: Tab): Promise<void> {
 		const name = tmuxOf(tab);
@@ -931,6 +938,15 @@
 
 {#if pqServerTab}
 	<PqServerDialog tab={pqServerTab} onclose={closePqServer} />
+{/if}
+
+{#if authorizedFor?.connectionId}
+	<AuthorizedKeysDialog
+		connectionId={authorizedFor.connectionId}
+		label={authorizedFor.sessionName || authorizedFor.title}
+		sessionKeyId={authorizedFor.sshConnectParams?.keyId}
+		onclose={() => (authorizedFor = null)}
+	/>
 {/if}
 
 <Modal open={confirmKill !== null} onclose={() => (confirmKill = null)} title={t('tmux.kill')} maxWidth="420px">

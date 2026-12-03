@@ -160,6 +160,13 @@ export interface Settings {
 	 *  searchable history, unless their session chooses otherwise. Off
 	 *  unless turned on, like the file log. */
 	historyMode: 'off' | 'commands' | 'output';
+	/** The command picker (Ctrl+Shift+R): opens beside the terminal cursor,
+	 *  in the middle of the window, or not at all. Desktop only; phones
+	 *  always open it in the middle. */
+	commandPicker: 'cursor' | 'center' | 'off';
+	/** The command picker also lists the SSH server's own shell history
+	 *  (Atuin, fish, zsh, bash), read when it opens and never stored. */
+	commandPickerServer: boolean;
 	/** Output older than this many days is deleted (0: kept). */
 	historyOutputDays: number;
 	/** Commands older than this many days are deleted (0: kept). */
@@ -168,6 +175,9 @@ export interface Settings {
 	historyMaxMb: number;
 	/** The user's own patterns to mask before saving, one regex per line. */
 	historyPatterns: string;
+	/** This device sends and receives Session history through the Reacher CM
+	 *  account (end-to-end encrypted). Device-only, desktop only. */
+	historySync: boolean;
 	/** Remote desktop: paint through WebGL (the GPU) rather than the 2D canvas. */
 	rdpHardwareRendering: boolean;
 	freerdpPath: string;
@@ -344,10 +354,13 @@ export const defaults: Settings = {
 	sessionLogHeader: true,
 	sessionLogMaskSecrets: false,
 	historyMode: 'off',
+	commandPicker: 'cursor',
+	commandPickerServer: true,
 	historyOutputDays: 90,
 	historyCommandDays: 365,
 	historyMaxMb: 2048,
 	historyPatterns: '',
+	historySync: false,
 	rdpHardwareRendering: true,
 	freerdpPath: '',
 	rdpGraphicsPipeline: false,
@@ -468,10 +481,13 @@ export function readStoredSettings(parsed: Partial<Settings>): Settings {
 	settings.sessionLogHeader = parsed.sessionLogHeader ?? defaults.sessionLogHeader;
 	settings.sessionLogMaskSecrets = parsed.sessionLogMaskSecrets ?? defaults.sessionLogMaskSecrets;
 	settings.historyMode = parsed.historyMode ?? defaults.historyMode;
+	settings.commandPicker = parsed.commandPicker ?? defaults.commandPicker;
+	settings.commandPickerServer = parsed.commandPickerServer ?? defaults.commandPickerServer;
 	settings.historyOutputDays = parsed.historyOutputDays ?? defaults.historyOutputDays;
 	settings.historyCommandDays = parsed.historyCommandDays ?? defaults.historyCommandDays;
 	settings.historyMaxMb = parsed.historyMaxMb ?? defaults.historyMaxMb;
 	settings.historyPatterns = parsed.historyPatterns ?? defaults.historyPatterns;
+	settings.historySync = parsed.historySync === true;
 	settings.rdpHardwareRendering = parsed.rdpHardwareRendering ?? defaults.rdpHardwareRendering;
 	settings.freerdpPath = typeof parsed.freerdpPath === 'string' ? parsed.freerdpPath : defaults.freerdpPath;
 	settings.rdpGraphicsPipeline = parsed.rdpGraphicsPipeline ?? defaults.rdpGraphicsPipeline;

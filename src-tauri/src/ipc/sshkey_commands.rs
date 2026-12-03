@@ -5,6 +5,10 @@
 //! `__ssh_keys__` vault — encrypted at rest, and carried to every machine by
 //! the same personal sync that already carries sessions.
 //!
+//! Keys generated here are made in Rust from the OS random source
+//! (`ssh::keygen`). Where a key is kept, and which devices can open it, is
+//! `sshkey_store`.
+//!
 //! `ssh_key_list` deliberately returns no key material. The only path that
 //! hands out a private key is [`resolve`], which is called by `ssh_connect`
 //! while building a handshake and never reaches the frontend.
@@ -12,9 +16,8 @@
 use crate::ipc::personal_login_commands::DEFAULT_KEY;
 use crate::ssh::keystore::{self, StoredKeyInfo, StoredKeyMaterial};
 use crate::state::AppState;
+use crate::ssh::keygen::{self, KeyKind};
 use crate::vault::manager::SSH_KEYS_VAULT;
-use crate::vault::types::SecretCategory;
-use secrecy::{ExposeSecret, SecretBox};
 use tauri::State;
 use uuid::Uuid;
 
@@ -44,17 +47,196 @@ async fn ensure_vault(manager: &mut crate::vault::VaultManager) -> Result<String
     Ok(vault.id)
 }
 
-async fn read_material(
-    manager: &crate::vault::VaultManager,
-    vault_id: &str,
-    id: &str,
-) -> Result<StoredKeyMaterial, String> {
-    let plaintext = manager
-        .read_secret(vault_id, id)
+
+#[path = "sshkey_store.rs"]
+mod store;
+pub use store::{DeviceView, SCOPE_ALL, SCOPE_DEVICE, SCOPE_SELECTED};
+
+/// Make a new key pair and keep it.
+///
+/// The private key is made in Rust from the operating system's random source
+/// (see `ssh::keygen`) and never leaves it: the answer carries the name,
+/// type, fingerprint and public key, like an import. `scope` says which
+/// devices get the key: `all` (synced), `device` (this one only) or
+/// `selected` (sealed for `devices`, see `ssh::sealed`).
+#[tauri::command]
+#[tracing::instrument(skip(passphrase, state))]
+#[allow(clippy::too_many_arguments)]
+pub async fn ssh_key_generate(
+    state: State<'_, AppState>,
+    name: String,
+    kind: KeyKind,
+    comment: Option<String>,
+    passphrase: Option<String>,
+    save_passphrase: Option<bool>,
+    scope: Option<String>,
+    devices: Option<Vec<String>>,
+) -> Result<StoredKeyInfo, String> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("Give the key a name so you can recognise it later.".into());
+    }
+    let scope = scope.unwrap_or_else(|| SCOPE_ALL.to_string());
+    if ![SCOPE_ALL, SCOPE_DEVICE, SCOPE_SELECTED].contains(&scope.as_str()) {
+        return Err(format!("Unknown key scope: {scope}"));
+    }
+    if state.vault_manager.lock().await.is_locked() {
+        return Err("Vault is locked. Set a master password first.".into());
+    }
+    let passphrase = passphrase.filter(|p| !p.is_empty());
+    let id = Uuid::new_v4().to_string();
+    // The comment a server shows next to the key, and how this app knows a
+    // line in authorized_keys is one of its own.
+    let comment = comment
+        .map(|c| c.trim().to_string())
+        .filter(|c| !c.is_empty())
+        .unwrap_or_else(|| default_comment(&id, &name));
+
+    // RSA prime search takes seconds; keep it off the async runtime.
+    let pass_for_gen = passphrase.clone();
+    let generated = tokio::task::spawn_blocking(move || keygen::generate(kind, &comment, pass_for_gen.as_deref()))
         .await
-        .map_err(|_| "That key is not in the vault.".to_string())?;
-    serde_json::from_slice(plaintext.expose_secret())
-        .map_err(|e| format!("The stored key could not be read: {}", e))
+        .map_err(|e| format!("Key generation stopped: {e}"))??;
+
+    let mut manager = state.vault_manager.lock().await;
+    if manager.is_locked() {
+        return Err("Vault is locked.".into());
+    }
+    // A repeated key means a broken random source. It cannot happen with a
+    // working one, so if it does, nothing is saved.
+    if store::find_all(&mut manager)
+        .await
+        .iter()
+        .any(|f| f.info().fingerprint.as_deref() == Some(generated.fingerprint.as_str()))
+    {
+        return Err("The new key matches a key you already have, which means the random source is not working. Nothing was saved.".into());
+    }
+    let material = StoredKeyMaterial {
+        private_key: generated.private_openssh.to_string(),
+        passphrase: passphrase.filter(|_| save_passphrase.unwrap_or(false)),
+        public_key: Some(generated.public_openssh.clone()),
+        origin: Some(keystore::ORIGIN_GENERATED.to_string()),
+    };
+    let info = store::save_new(&mut manager, &id, &name, &scope, &devices.unwrap_or_default(), &material).await?;
+    tracing::info!("Generated {} key '{}' ({}), scope {}", generated.algo, name, id, scope);
+    Ok(info)
+}
+
+/// `reachercm:<first 8 of the id> <name>`: short, recognisable on a server,
+/// and enough for this app to tell its own lines from others later.
+pub(crate) fn default_comment(id: &str, name: &str) -> String {
+    let short: String = id.chars().filter(|c| c.is_ascii_hexdigit()).take(8).collect();
+    let name: String = name.chars().map(|c| if c.is_whitespace() || c.is_control() { '-' } else { c }).collect();
+    format!("reachercm:{short} {name}")
+}
+
+/// Change which devices get a key: all (synced), this device only, or
+/// selected devices (`devices`). Moving away from "all" removes the synced
+/// copy; a device that synced it before may still hold an old copy in a
+/// backup, which is why the window suggests rotating when that matters.
+#[tauri::command]
+#[tracing::instrument(skip(state))]
+pub async fn ssh_key_set_scope(
+    state: State<'_, AppState>,
+    id: String,
+    scope: String,
+    devices: Option<Vec<String>>,
+) -> Result<StoredKeyInfo, String> {
+    let mut manager = state.vault_manager.lock().await;
+    if manager.is_locked() {
+        return Err("Vault is locked.".into());
+    }
+    let found = store::find(&mut manager, &id).await.ok_or("That key is not in the vault.")?;
+    let devices = devices.unwrap_or_default();
+    if found.scope == scope && scope != SCOPE_SELECTED {
+        return Ok(found.info());
+    }
+    let info = store::move_to(&mut manager, &found, &scope, &devices).await?;
+    tracing::info!("Key {} now {} ({} devices)", id, scope, devices.len());
+    Ok(info)
+}
+
+/// The devices keys can be sealed for: every device of this person that
+/// opened Reacher CM since this existed. Publishes this device's record too.
+#[tauri::command]
+#[tracing::instrument(skip(state))]
+pub async fn ssh_key_devices(state: State<'_, AppState>) -> Result<Vec<DeviceView>, String> {
+    let mut manager = state.vault_manager.lock().await;
+    if manager.is_locked() {
+        return Ok(Vec::new());
+    }
+    store::publish_device(&mut manager).await?;
+    let current = manager.device_id().map(str::to_string);
+    Ok(store::view(store::devices(&manager).await, current.as_deref()))
+}
+
+/// Stop offering keys to a device (one that was sold, lost or reinstalled).
+#[tauri::command]
+#[tracing::instrument(skip(state))]
+pub async fn ssh_key_forget_device(state: State<'_, AppState>, device_id: String) -> Result<(), String> {
+    let mut manager = state.vault_manager.lock().await;
+    if manager.is_locked() {
+        return Err("Vault is locked.".into());
+    }
+    store::forget_device(&mut manager, &device_id).await
+}
+
+/// Write a key to a file: the public half, or the private half (OpenSSH
+/// format). A private key leaves the vault only here, and only encrypted:
+/// `passphrase` is required for it, so a copy on disk is never in the clear.
+#[tauri::command]
+#[tracing::instrument(skip(passphrase, state))]
+pub async fn ssh_key_export(
+    state: State<'_, AppState>,
+    id: String,
+    path: String,
+    private: bool,
+    passphrase: Option<String>,
+) -> Result<(), String> {
+    let mut manager = state.vault_manager.lock().await;
+    if manager.is_locked() {
+        return Err("Vault is locked.".into());
+    }
+    let found = store::find(&mut manager, &id).await.ok_or("That key is not in the vault.")?;
+    drop(manager);
+    let path = crate::ssh::client::expand_tilde(path.trim());
+    let text = if private {
+        let material = found.material()?;
+        let pass = passphrase.filter(|p| !p.is_empty()).ok_or("Choose a passphrase for the exported private key.")?;
+        let key = crate::ssh::client::decode_key(&material.private_key, material.passphrase.as_deref())
+            .map_err(|_| "Unlock the key first: save its passphrase, then export.".to_string())?;
+        let mut rng = keygen::os_rng();
+        let encrypted = key.encrypt(&mut rng, pass).map_err(|e| format!("Could not encrypt the key: {e}"))?;
+        encrypted
+            .to_openssh(russh::keys::ssh_key::LineEnding::LF)
+            .map_err(|e| e.to_string())?
+            .to_string()
+    } else {
+        let public = found.info().public_key.ok_or("This key has no public half to export.")?;
+        format!("{}\n", public.trim())
+    };
+    write_private_file(&path, &text, private).map_err(|e| format!("Could not write {}: {}", path.display(), e))
+}
+
+/// Write `text` to `path`; a private key file gets owner-only permissions,
+/// as OpenSSH insists on.
+fn write_private_file(path: &std::path::Path, text: &str, private: bool) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(text.as_bytes())?;
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
 }
 
 /// Import a private key, from pasted text or from a file on this machine.
@@ -66,6 +248,7 @@ async fn read_material(
 /// here rather than at connect time on a server three hops away.
 #[tauri::command]
 #[tracing::instrument(skip(private_key, passphrase, state))]
+#[allow(clippy::too_many_arguments)]
 pub async fn ssh_key_import(
     state: State<'_, AppState>,
     name: String,
@@ -73,6 +256,8 @@ pub async fn ssh_key_import(
     path: Option<String>,
     passphrase: Option<String>,
     public_key: Option<String>,
+    scope: Option<String>,
+    devices: Option<Vec<String>>,
 ) -> Result<StoredKeyInfo, String> {
     let name = name.trim().to_string();
     if name.is_empty() {
@@ -122,7 +307,6 @@ pub async fn ssh_key_import(
     if manager.is_locked() {
         return Err("Vault is locked. Set a master password first.".into());
     }
-    let vault_id = ensure_vault(&mut manager).await?;
 
     // A public key given alongside must be this key's. One that is not is
     // what a server would be told to trust while Reach logs in with another,
@@ -144,77 +328,30 @@ pub async fn ssh_key_import(
         private_key,
         passphrase,
         public_key: public_key.or(facts.public_key),
+        origin: Some(keystore::ORIGIN_IMPORTED.to_string()),
     };
-    let bytes = serde_json::to_vec(&material).map_err(|e| e.to_string())?;
-    manager
-        .create_secret_with_id(
-            &vault_id,
-            &id,
-            &name,
-            SecretCategory::SshKey,
-            SecretBox::new(Box::new(bytes)),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-
-    tracing::info!("Imported SSH key '{}' ({})", name, id);
-    let created_at = now_timestamp();
-    Ok(keystore::describe(&id, &name, created_at, &material))
+    let info = store::save_new(&mut manager, &id, &name, scope.as_deref().unwrap_or(SCOPE_ALL), &devices.unwrap_or_default(), &material).await?;
+    tracing::info!("Imported SSH key '{}' ({}), scope {}", name, id, info.scope);
+    Ok(info)
 }
 
-/// Every imported key, with no key material in the answer.
+/// Every stored key, with no key material in the answer.
 #[tauri::command]
 #[tracing::instrument(skip(state))]
 pub async fn ssh_key_list(state: State<'_, AppState>) -> Result<Vec<StoredKeyInfo>, String> {
-    let manager = state.vault_manager.lock().await;
+    let mut manager = state.vault_manager.lock().await;
     if manager.is_locked() {
         return Ok(Vec::new());
     }
-    let Some(vault_id) = manager.get_vault_id_by_name(SSH_KEYS_VAULT) else {
-        return Ok(Vec::new());
-    };
-
-    // The keys vault shares storage with the other internal vaults when
-    // personal sync is on, so ask for the key category rather than assuming
-    // everything here is a key.
-    let category = SecretCategory::SshKey.to_string();
-    let secrets = manager
-        .read_secrets_in(&vault_id, &[category.as_str()])
-        .await
-        .map_err(|e| e.to_string())?;
-
-    let mut keys = Vec::new();
-    for (meta, plaintext) in secrets {
-        let material = plaintext
-            .map_err(|_| "That key is not in the vault.".to_string())
-            .and_then(|p| {
-                serde_json::from_slice::<StoredKeyMaterial>(p.expose_secret())
-                    .map_err(|e| format!("The stored key could not be read: {}", e))
-            });
-        match material {
-            Ok(material) => {
-                keys.push(keystore::describe(&meta.id, &meta.name, meta.created_at, &material))
-            }
-            Err(e) => tracing::warn!("Skipping unreadable key {}: {}", meta.id, e),
-        }
-    }
+    let mut keys: Vec<StoredKeyInfo> = store::find_all(&mut manager).await.iter().map(|f| f.info()).collect();
     keys.sort_by_cached_key(|k| k.name.to_lowercase());
     Ok(keys)
 }
 
-/// Every imported key with its material, by id, for unlocking at start.
-/// Never sent to the window.
+/// Every key this device can open, with its material, by id, for unlocking
+/// at start. Never sent to the window.
 pub(crate) async fn all_materials(manager: &crate::vault::VaultManager) -> Vec<(String, String, StoredKeyMaterial)> {
-    let Some(vault_id) = manager.get_vault_id_by_name(SSH_KEYS_VAULT) else { return Vec::new() };
-    let category = SecretCategory::SshKey.to_string();
-    let Ok(secrets) = manager.read_secrets_in(&vault_id, &[category.as_str()]).await else { return Vec::new() };
-    secrets
-        .into_iter()
-        .filter_map(|(meta, plaintext)| {
-            let material = serde_json::from_slice::<StoredKeyMaterial>(plaintext.ok()?.expose_secret()).ok()?;
-            Some((meta.id, meta.name, material))
-        })
-        .collect()
+    store::openable(manager).await
 }
 
 /// Rename a key, or save/replace/clear the passphrase stored with it.
@@ -231,42 +368,23 @@ pub async fn ssh_key_update(
     if manager.is_locked() {
         return Err("Vault is locked.".into());
     }
-    let vault_id = ensure_vault(&mut manager).await?;
-    let mut material = read_material(&manager, &vault_id, &id).await?;
-
-    if clear_passphrase.unwrap_or(false) {
-        material.passphrase = None;
-    } else if let Some(pass) = passphrase.filter(|p| !p.is_empty()) {
-        keystore::verify_passphrase(&material.private_key, Some(&pass))?;
-        material.passphrase = Some(pass);
-    }
-
-    let bytes = serde_json::to_vec(&material).map_err(|e| e.to_string())?;
-    manager
-        .update_secret(&vault_id, &id, SecretBox::new(Box::new(bytes)))
-        .await
-        .map_err(|e| e.to_string())?;
-
-    // The name lives on the secret row, not in the payload.
-    let name = match name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()) {
-        Some(n) => {
-            manager
-                .rename_secret(&vault_id, &id, &n)
-                .await
-                .map_err(|e| e.to_string())?;
-            n
+    let found = store::find(&mut manager, &id).await.ok_or("That key is not in the vault.")?;
+    let wants_material = clear_passphrase.unwrap_or(false) || passphrase.as_deref().is_some_and(|p| !p.is_empty());
+    if wants_material {
+        let mut material = found.material()?.clone();
+        if clear_passphrase.unwrap_or(false) {
+            material.passphrase = None;
+        } else if let Some(pass) = passphrase.filter(|p| !p.is_empty()) {
+            keystore::verify_passphrase(&material.private_key, Some(&pass))?;
+            material.passphrase = Some(pass);
         }
-        None => manager
-            .list_secrets(&vault_id)
-            .await
-            .map_err(|e| e.to_string())?
-            .into_iter()
-            .find(|m| m.id == id)
-            .map(|m| m.name)
-            .unwrap_or_default(),
-    };
-
-    Ok(keystore::describe(&id, &name, now_timestamp(), &material))
+        store::rewrite(&mut manager, &found, &material).await?;
+    }
+    // The name lives on the secret row, not in the payload.
+    if let Some(n) = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()) {
+        manager.rename_secret(&found.vault_id, &id, &n).await.map_err(|e| e.to_string())?;
+    }
+    store::find(&mut manager, &id).await.map(|f| f.info()).ok_or_else(|| "That key is not in the vault.".to_string())
 }
 
 /// Forget a key. Sessions that referenced it fall back to asking, rather than
@@ -274,36 +392,30 @@ pub async fn ssh_key_update(
 #[tauri::command]
 #[tracing::instrument(skip(state))]
 pub async fn ssh_key_delete(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    let manager = state.vault_manager.lock().await;
+    let mut manager = state.vault_manager.lock().await;
     if manager.is_locked() {
         return Err("Vault is locked.".into());
     }
-    let Some(vault_id) = manager.get_vault_id_by_name(SSH_KEYS_VAULT) else {
+    let Some(found) = store::find(&mut manager, &id).await else {
         return Ok(());
     };
-    let _ = manager.delete_secret(&vault_id, &id).await;
-    tracing::info!("Deleted imported SSH key {}", id);
+    let _ = manager.delete_secret(&found.vault_id, &id).await;
+    tracing::info!("Deleted SSH key {}", id);
     Ok(())
 }
 
-/// The public half of an imported key, for pasting into `authorized_keys`.
+/// The public half of a stored key, for pasting into `authorized_keys`.
 #[tauri::command]
 #[tracing::instrument(skip(state))]
 pub async fn ssh_key_public(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<Option<String>, String> {
-    let manager = state.vault_manager.lock().await;
+    let mut manager = state.vault_manager.lock().await;
     if manager.is_locked() {
         return Err("Vault is locked.".into());
     }
-    let Some(vault_id) = manager.get_vault_id_by_name(SSH_KEYS_VAULT) else {
-        return Ok(None);
-    };
-    let material = read_material(&manager, &vault_id, &id).await?;
-    Ok(material
-        .public_key
-        .or_else(|| keystore::inspect(&material.private_key).ok().and_then(|f| f.public_key)))
+    Ok(store::find(&mut manager, &id).await.and_then(|f| f.info().public_key))
 }
 
 /// Key material for a handshake. Called by `ssh_connect`, never exposed as a
@@ -316,28 +428,21 @@ pub(crate) async fn resolve(
     state: &AppState,
     id: &str,
 ) -> Result<keystore::ResolvedKey, String> {
-    let manager = state.vault_manager.lock().await;
+    let mut manager = state.vault_manager.lock().await;
     if manager.is_locked() {
         return Err("Vault is locked — unlock it to use an imported key.".into());
     }
     // "My default key": the imported key this person picked as theirs.
-    let default_id;
     let id = if id == DEFAULT_KEY {
-        default_id = crate::ipc::settings_commands::read_setting_by_key(&manager, DEFAULT_KEY_SETTING)
+        crate::ipc::settings_commands::read_setting_by_key(&manager, DEFAULT_KEY_SETTING)
             .await
             .filter(|k| !k.trim().is_empty())
-            .ok_or_else(|| NO_DEFAULT_KEY.to_string())?;
-        default_id.as_str()
+            .ok_or_else(|| NO_DEFAULT_KEY.to_string())?
     } else {
-        id
+        id.to_string()
     };
-    let vault_id = manager
-        .get_vault_id_by_name(SSH_KEYS_VAULT)
-        .ok_or_else(|| MISSING_KEY.to_string())?;
-    let material = read_material(&manager, &vault_id, id)
-        .await
-        .map_err(|_| MISSING_KEY.to_string())?;
-    Ok((&material).into())
+    let found = store::find(&mut manager, &id).await.ok_or_else(|| MISSING_KEY.to_string())?;
+    Ok(found.material()?.into())
 }
 
 /// The setting naming the imported key a session set to "My default key"
@@ -352,3 +457,25 @@ pub const NO_DEFAULT_KEY: &str =
 /// connect dialog matches on it, so keep the two in step.
 pub const MISSING_KEY: &str =
     "This session uses an imported key that is not on this machine. Import the key here, or edit the session to use a key file.";
+
+/// Read the `authorized_keys` files of the user an open SSH connection is
+/// logged in as. Read-only: nothing on the server changes.
+#[tauri::command]
+#[tracing::instrument(skip(state))]
+pub async fn ssh_authorized_keys_read(
+    state: State<'_, AppState>,
+    connection_id: String,
+) -> Result<crate::ssh::authorized_keys::Report, String> {
+    let handle = {
+        let manager = state.ssh_manager.lock().await;
+        manager.get_handle(&connection_id).map_err(|e| e.to_string())?
+    };
+    let (out, _err, _code) = crate::ssh::client::exec_on_connection_with_exit_code_timeout(
+        &handle,
+        &crate::ssh::authorized_keys::probe_command(),
+        std::time::Duration::from_secs(15),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(crate::ssh::authorized_keys::parse_report(&out))
+}

@@ -583,9 +583,12 @@ pub fn run() {
             history_pause,
             history_status,
             history_search,
+            history_server_commands,
             history_transcript,
             history_forget,
             history_configure,
+            history_sync_configure,
+            history_sync_status,
             history_stats,
             app_update_check,
             ctr_open,
@@ -595,6 +598,7 @@ pub fn run() {
             ctr_host_delete,
             ctr_close,
             ctr_containers,
+            ctr_image_updates,
             ctr_images,
             ctr_volumes,
             ctr_networks,
@@ -666,6 +670,12 @@ pub fn run() {
             ssh_key_update,
             ssh_key_delete,
             ssh_key_public,
+            ssh_key_generate,
+            ssh_key_set_scope,
+            ssh_key_export,
+            ssh_key_devices,
+            ssh_key_forget_device,
+            ssh_authorized_keys_read,
             // SFTP commands
             sftp_list_dir,
             sftp_upload,
@@ -1266,6 +1276,7 @@ pub fn run() {
             history_pause,
             history_status,
             history_search,
+            history_server_commands,
             history_transcript,
             history_forget,
             history_configure,
@@ -1278,6 +1289,7 @@ pub fn run() {
             ctr_host_delete,
             ctr_close,
             ctr_containers,
+            ctr_image_updates,
             ctr_images,
             ctr_volumes,
             ctr_networks,
@@ -1349,6 +1361,12 @@ pub fn run() {
             ssh_key_update,
             ssh_key_delete,
             ssh_key_public,
+            ssh_key_generate,
+            ssh_key_set_scope,
+            ssh_key_export,
+            ssh_key_devices,
+            ssh_key_forget_device,
+            ssh_authorized_keys_read,
             // SFTP commands
             sftp_list_dir,
             sftp_upload,
@@ -2074,6 +2092,9 @@ pub fn run() {
                         for vault_id in changed {
                             let _ = tauri::Emitter::emit(&handle, "vault-synced", vault_id);
                         }
+                        // Terminal history, if this device opted in.
+                        #[cfg(desktop)]
+                        history::sync::run(&handle, &vaults).await;
                         let _ = tauri::Emitter::emit(&handle, "vault-sync-status", ());
                     }
                 });

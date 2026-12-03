@@ -18,7 +18,7 @@
 	import { stepUiZoom, UI_ZOOM_STEPS } from '#lib/state/ui-zoom.js';
 	import { actionLabel } from '#lib/state/shortcuts.svelte.js';
 	import { sessionLogDefaultDir } from '#lib/ipc/ssh.js';
-	import { historyForget, historyStats, type HistoryStats } from '#lib/ipc/history.js';
+	import { historyForget, historyStats, historySyncStatus, type HistoryStats, type HistorySyncStatus } from '#lib/ipc/history.js';
 	import { open as pickFolder } from '@tauri-apps/plugin-dialog';
 	import { fontsListInstalled, type InstalledFont } from '#lib/ipc/fonts.js';
 	import { freerdpFind } from '#lib/ipc/freerdp.js';
@@ -178,6 +178,27 @@
 	let historyInfo = $state<HistoryStats | null>(null);
 	/** Forgetting everything takes a second click. */
 	let forgetArmed = $state(false);
+	/** How history sync through the account stands, while it is on. */
+	let historySync = $state<HistorySyncStatus | null>(null);
+	let historySyncText = $derived.by(() => {
+		if (!historySync) return '';
+		if (historySync.error === 'needs_account') return t('history.sync_needs_account');
+		if (historySync.error) return t('history.sync_failed', { error: historySync.error });
+		if (historySync.lastSync) return t('history.sync_last', { time: new Date(historySync.lastSync).toLocaleString() });
+		return t('history.sync_waiting');
+	});
+
+	// Refreshed while the page is open with sync on.
+	$effect(() => {
+		if (part !== 'history' || isMobile() || !settings.historySync) {
+			historySync = null;
+			return;
+		}
+		const load = () => historySyncStatus().then((s) => (historySync = s)).catch(() => {});
+		load();
+		const timer = setInterval(load, 5000);
+		return () => clearInterval(timer);
+	});
 
 	async function forgetAllHistory(): Promise<void> {
 		if (!forgetArmed) {
@@ -1010,6 +1031,44 @@
 		</div>
 	</div>
 
+	{#if !isMobile()}
+		<div class="setting-row">
+			<div class="setting-info">
+				<span class="setting-label">{t('history.settings_picker')}</span>
+				<span class="setting-description">{t('history.settings_picker_desc')}</span>
+			</div>
+			<div class="setting-control">
+				<select
+					class="log-field"
+					aria-label={t('history.settings_picker')}
+					value={settings.commandPicker}
+					onchange={(e) => updateSetting('commandPicker', e.currentTarget.value as 'cursor' | 'center' | 'off')}
+				>
+					<option value="cursor">{t('history.picker_at_cursor')}</option>
+					<option value="center">{t('history.picker_at_center')}</option>
+					<option value="off">{t('history.picker_off')}</option>
+				</select>
+			</div>
+		</div>
+
+		{#if settings.commandPicker !== 'off'}
+			<div class="setting-row">
+				<div class="setting-info">
+					<span class="setting-label">{t('history.settings_picker_server')}</span>
+					<span class="setting-description">{t('history.settings_picker_server_desc')}</span>
+				</div>
+				<div class="setting-control">
+					<Toggle
+						hideLabel
+						checked={settings.commandPickerServer}
+						label={t('history.settings_picker_server')}
+						onchange={(v) => updateSetting('commandPickerServer', v)}
+					/>
+				</div>
+			</div>
+		{/if}
+	{/if}
+
 	<div class="setting-row">
 		<div class="setting-info">
 			<span class="setting-label">{t('history.settings_keep')}</span>
@@ -1051,6 +1110,26 @@
 			></textarea>
 		</div>
 	</div>
+
+	{#if !isMobile()}
+	<div class="setting-row">
+		<div class="setting-info">
+			<span class="setting-label">{t('history.settings_sync')}</span>
+			<span class="setting-description">{t('history.settings_sync_desc')}</span>
+			{#if historySyncText}
+				<span class="setting-description" role="status">{historySyncText}</span>
+			{/if}
+		</div>
+		<div class="setting-control">
+			<Toggle
+				hideLabel
+				checked={settings.historySync}
+				label={t('history.settings_sync')}
+				onchange={(v) => updateSetting('historySync', v)}
+			/>
+		</div>
+	</div>
+	{/if}
 
 	<div class="setting-row">
 		<div class="setting-info">

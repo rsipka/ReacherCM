@@ -1349,6 +1349,10 @@ impl VaultManager {
     /// Ensure internal vaults exist, are open, and can be read.
     async fn ensure_internal_vaults(&mut self) -> Result<(), VaultError> {
         self.open_internal_vaults().await?;
+        // Keys kept on this device only: opened with the rest when this
+        // device has them, so a session using one connects without a
+        // detour through the key list first.
+        let _ = self.existing_device_vault().await;
         self.restore_vault_keys().await;
         if self.personal_sync_url.is_some() && self.personal_sync_token.is_some() {
             self.restore_copied_ids().await;
@@ -2039,6 +2043,18 @@ impl VaultManager {
         Ok(self.sync_targets(Some(&id))?.into_iter().find(|target| {
             matches!(&target.backend, sync_engine::Backend::Account(account) if account.organization.is_none())
         }))
+    }
+
+    /// The personal vault on a Reacher CM account, for terminal history sync:
+    /// None when it syncs elsewhere or the account is suspended.
+    #[cfg(desktop)]
+    pub(crate) fn history_sync_target(&self) -> Result<Option<sync_engine::Target>, VaultError> {
+        let Some(target) = self.personal_restore_target()? else { return Ok(None) };
+        let suspended = self
+            .vaults
+            .get(&target.vault_id)
+            .is_some_and(|vault| self.account_vault_suspended(&target.vault_id, vault));
+        Ok((!suspended).then_some(target))
     }
 
     /// How each synced vault's sync stands, from its local file.
@@ -4070,3 +4086,7 @@ mod account_sync;
 mod organization_sync;
 pub use organization_sync::{Organization, OrganizationVaultGrant, SharedOrganizationVault};
 pub(super) use organization_sync::valid_organization_vault_name;
+
+#[path = "manager_device_vault.rs"]
+mod device_vault;
+pub use device_vault::DEVICE_VAULT;

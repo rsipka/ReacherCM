@@ -3,10 +3,12 @@
  * indicator) and the search panel's state. The data itself is in the
  * backend's encrypted file; see src-tauri/src/history.
  */
-import { historyConfigure, historyPause, type TapStatus } from '#lib/ipc/history.js';
+import { historyConfigure, historyPause, historySyncConfigure, type TapStatus } from '#lib/ipc/history.js';
 import { sessionLogPause, sessionLogStatus, sessionLogStop } from '#lib/ipc/ssh.js';
 import { getSettings } from '#lib/state/settings.svelte.js';
 import { getTerminalInput } from '#lib/state/snippets.svelte.js';
+import { eraseKeys } from '#lib/terminal/prompt-line.js';
+import { isMobile } from '#lib/platform.js';
 
 /** A tab's file log: where it writes (null until known) and whether it is paused. */
 export interface TabLog {
@@ -83,6 +85,17 @@ export interface HistoryPanelOpen {
 	tabId?: string | null;
 }
 
+/** Whether the command picker may open at all (Settings > Sessions > History);
+ *  on phones always. */
+export function commandPickerEnabled(): boolean {
+	return isMobile() || getSettings().commandPicker !== 'off';
+}
+
+/** Whether it opens beside the terminal cursor rather than in the middle. */
+export function commandPickerAtCursor(): boolean {
+	return !isMobile() && getSettings().commandPicker === 'cursor';
+}
+
 let panel = $state<HistoryPanelOpen | null>(null);
 
 export function openHistoryPanel(opts: HistoryPanelOpen = {}): void {
@@ -97,10 +110,12 @@ export function historyPanel(): HistoryPanelOpen | null {
 	return panel;
 }
 
-/** Hands the retention settings to the backend; at start and on change. */
+/** Hands the retention and sync settings to the backend; at start and on
+ *  change (it reads them, so an $effect calling it reruns on a change). */
 export function pushHistoryRetention(): void {
 	const s = getSettings();
 	void historyConfigure({ outputDays: s.historyOutputDays, commandDays: s.historyCommandDays, maxMb: s.historyMaxMb }).catch(() => {});
+	if (!isMobile()) void historySyncConfigure(s.historySync).catch(() => {});
 }
 
 /** Opens the search on a tab's session, pasting back into that tab. */
@@ -113,6 +128,7 @@ export function openTabHistory(tab: { id: string; sessionId?: string | null; ses
 let picker = $state<HistoryPanelOpen | null>(null);
 
 export function openCommandPicker(opts: HistoryPanelOpen = {}): void {
+	if (!commandPickerEnabled()) return;
 	picker = { ...opts };
 }
 
@@ -132,13 +148,17 @@ export function openTabCommandPicker(tab: { id: string; sessionId?: string | nul
 /**
  * Types a command from history into a tab as one pasted line (bracketed
  * when the shell asks for it). With `run` Enter follows; without, the
- * line waits for the user. False when the tab has no terminal to type into.
+ * line waits for the user. With `replace`, what was already typed at the
+ * prompt is erased first, so the command takes its place. False when the
+ * tab has no terminal to type into.
  */
-export function pasteHistoryCommand(tabId: string | null | undefined, command: string, run = false): boolean {
+export function pasteHistoryCommand(tabId: string | null | undefined, command: string, run = false, replace = false): boolean {
 	const input = tabId ? getTerminalInput(tabId) : undefined;
 	if (!input) return false;
 	const line = command.replace(/[\r\n]+/g, ' ');
-	const body = (input.bracketed() ? `\x1b[200~${line}\x1b[201~` : line) + (run ? '\r' : '');
+	const typed = replace ? input.typedLine?.() : null;
+	const erase = typed ? eraseKeys(typed, input.appCursor?.() ?? false) : '';
+	const body = erase + (input.bracketed() ? `\x1b[200~${line}\x1b[201~` : line) + (run ? '\r' : '');
 	input.send(Array.from(new TextEncoder().encode(body)));
 	return true;
 }

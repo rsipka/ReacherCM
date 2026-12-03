@@ -27,7 +27,14 @@ pub struct StoredKeyMaterial {
     /// `.pub` file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub public_key: Option<String>,
+    /// How the key came to be: `generated` here or `imported`. Absent on
+    /// keys stored before this was recorded (all of them imported).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
 }
+
+pub const ORIGIN_GENERATED: &str = "generated";
+pub const ORIGIN_IMPORTED: &str = "imported";
 
 /// What a person sees in a list of keys. Never any key material.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -47,6 +54,15 @@ pub struct StoredKeyInfo {
     pub has_passphrase: bool,
     pub public_key: Option<String>,
     pub created_at: i64,
+    /// `generated` or `imported` (keys from before this was kept: imported).
+    pub origin: String,
+    /// Which devices hold it: `all` (synced), `device` (this one only) or
+    /// `selected` (sealed for `devices`).
+    pub scope: String,
+    /// For `selected`: the device ids it is sealed for.
+    pub devices: Vec<String>,
+    /// Whether this device can use it (false for a key sealed for others).
+    pub available: bool,
 }
 
 /// Everything a handshake needs from a stored key.
@@ -163,6 +179,10 @@ pub fn describe(id: &str, name: &str, created_at: i64, material: &StoredKeyMater
             .and_then(|f| f.public_key.clone())
             .or_else(|| material.public_key.clone()),
         created_at,
+        origin: material.origin.clone().unwrap_or_else(|| ORIGIN_IMPORTED.to_string()),
+        scope: "all".to_string(),
+        devices: Vec::new(),
+        available: true,
     }
 }
 
@@ -245,6 +265,7 @@ mod tests {
             private_key: ED25519.to_string(),
             passphrase: None,
             public_key: None,
+            origin: None,
         };
         let info = describe("id1", "laptop", 0, &bare);
         assert!(!info.has_passphrase);
@@ -258,6 +279,7 @@ mod tests {
             private_key: ED25519_ENCRYPTED.to_string(),
             passphrase: Some(PASSPHRASE.into()),
             public_key: None,
+            origin: None,
         };
         let info = describe("id2", "work", 0, &saved);
         assert!(info.has_passphrase);
@@ -272,6 +294,7 @@ mod tests {
             private_key: ED25519.to_string(),
             passphrase: Some(PASSPHRASE.into()),
             public_key: Some("ssh-ed25519 AAAA test".into()),
+            origin: None,
         };
         let bytes = serde_json::to_vec(&material).unwrap();
         let back: StoredKeyMaterial = serde_json::from_slice(&bytes).unwrap();
@@ -288,7 +311,7 @@ mod tests {
         let other = inspect(ED25519_ENCRYPTED).unwrap().public_key.unwrap();
         let own = inspect(ED25519).unwrap().public_key.unwrap();
         assert!(!same_public_key(&own, &other));
-        let material = StoredKeyMaterial { private_key: ED25519.to_string(), passphrase: None, public_key: Some(other) };
+        let material = StoredKeyMaterial { private_key: ED25519.to_string(), passphrase: None, public_key: Some(other), origin: None };
         let shown = describe("id", "laptop", 0, &material).public_key.unwrap();
         assert!(same_public_key(&shown, &own), "showed {shown}");
     }
@@ -310,7 +333,7 @@ mod tests {
         let facts = inspect(&messy).unwrap();
         assert_eq!(facts.fingerprint, inspect(ED25519).unwrap().fingerprint);
         verify_passphrase(&messy, None).expect("opens");
-        let material = StoredKeyMaterial { private_key: messy.clone(), passphrase: None, public_key: None };
+        let material = StoredKeyMaterial { private_key: messy.clone(), passphrase: None, public_key: None, origin: None };
         let back: StoredKeyMaterial = serde_json::from_slice(&serde_json::to_vec(&material).unwrap()).unwrap();
         assert_eq!(back.private_key, messy);
     }
