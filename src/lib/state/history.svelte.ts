@@ -4,7 +4,6 @@
  * backend's encrypted file; see src-tauri/src/history.
  */
 import { historyConfigure, historyPause, historySyncConfigure, type TapStatus } from '#lib/ipc/history.js';
-import { isMobile } from '#lib/platform.js';
 import { sessionLogPause, sessionLogStatus, sessionLogStop } from '#lib/ipc/ssh.js';
 import { getSettings } from '#lib/state/settings.svelte.js';
 import { getTerminalInput } from '#lib/state/snippets.svelte.js';
