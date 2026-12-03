@@ -9,6 +9,8 @@
 # - Key exchange sntrup761x25519-sha512 (and @openssh.com), src/kex/
 #   hybrid_sntrup.rs, with sntrup761 ported from OpenSSH's sntrup761.c
 #   (src/kex/sntrup761.rs).
+# - Key exchange mlkem768nistp256-sha256 and mlkem1024nistp384-sha384
+#   (draft-ietf-sshm-mlkem-hybrid-kex), src/kex/hybrid_mlkem_nist.rs.
 # - Channel::send_break: RFC 4335 "break" requests from the client (ssh's ~B).
 # - OpenSSH client extensions, src/client/openssh_ext.rs: proving announced
 #   host keys (hostkeys-prove-00@openssh.com, for UpdateHostKeys),

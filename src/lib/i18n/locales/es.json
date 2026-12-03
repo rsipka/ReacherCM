@@ -2993,7 +2993,7 @@
   "sshalg.forward_x11": "Reenvío X11",
   "sshalg.forward_x11_hint": "Permite que los programas del servidor abran ventanas en este equipo.",
   "sshalg.mode_pq": "Poscuántico",
-  "sshalg.hint_pq": "Solo intercambio de claves poscuántico (ML-KEM o sntrup761, cada uno combinado con X25519). Los servidores anteriores a OpenSSH 8.5 y la mayoría de los equipos de red rechazarán la conexión. Las claves de host y el inicio de sesión no cambian: ningún servidor SSH firma de forma poscuántica todavía.",
+  "sshalg.hint_pq": "Solo intercambio de claves poscuántico (ML-KEM o sntrup761, cada uno combinado con X25519 o una curva NIST). Los servidores anteriores a OpenSSH 8.5 y la mayoría de los equipos de red rechazarán la conexión. Las claves de host y el inicio de sesión no cambian: ningún servidor SSH firma de forma poscuántica todavía.",
   "pqc.tag": "PQ",
   "pqc.tag_off": "No PQ",
   "pqc.tag_long": "poscuántico",

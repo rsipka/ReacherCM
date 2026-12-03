@@ -2993,7 +2993,7 @@
   "sshalg.forward_x11": "X11 转发",
   "sshalg.forward_x11_hint": "允许服务器上的程序在本机打开窗口。",
   "sshalg.mode_pq": "后量子",
-  "sshalg.hint_pq": "仅使用后量子密钥交换（ML-KEM 或 sntrup761，均与 X25519 组合）。OpenSSH 8.5 之前的服务器和大多数网络设备会拒绝连接。主机密钥和登录方式不变：目前还没有 SSH 服务器支持后量子签名。",
+  "sshalg.hint_pq": "仅使用后量子密钥交换（ML-KEM 或 sntrup761，均与 X25519 或 NIST 曲线组合）。OpenSSH 8.5 之前的服务器和大多数网络设备会拒绝连接。主机密钥和登录方式不变：目前还没有 SSH 服务器支持后量子签名。",
   "pqc.tag": "PQ",
   "pqc.tag_off": "非 PQ",
   "pqc.tag_long": "后量子",

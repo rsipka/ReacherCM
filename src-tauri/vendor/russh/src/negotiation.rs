@@ -746,14 +746,14 @@ mod tests {
 
     /// Regression test for #733: a client that optimistically guesses a kex
     /// algorithm russh does not implement (Reach: was `sntrup761x25519-sha512`,
-    /// which Reach's russh now speaks; `mlkem1024nistp384-sha384`) — while
+    /// which Reach's russh now speaks; `curve448-sha512`) — while
     /// listing russh's own first choice (`mlkem768x25519-sha256`) second —
     /// must have its guessed packet ignored, not consumed as the negotiated key.
     #[test]
     fn wrong_guess_for_unknown_kex_is_ignored() {
         let buf = build_kexinit(
             &[
-                "mlkem1024nistp384-sha384",
+                "curve448-sha512",
                 "mlkem768x25519-sha256",
                 "curve25519-sha256",
             ],

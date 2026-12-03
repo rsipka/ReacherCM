@@ -2993,7 +2993,7 @@
   "sshalg.forward_x11": "Transfert X11",
   "sshalg.forward_x11_hint": "Permet aux programmes du serveur d'ouvrir des fenêtres sur cet ordinateur.",
   "sshalg.mode_pq": "Post-quantique",
-  "sshalg.hint_pq": "Échange de clés post-quantique uniquement (ML-KEM ou sntrup761, chacun combiné à X25519). Les serveurs antérieurs à OpenSSH 8.5 et la plupart des équipements réseau refuseront la connexion. Les clés d'hôte et la connexion restent inchangées : aucun serveur SSH ne signe encore en post-quantique.",
+  "sshalg.hint_pq": "Échange de clés post-quantique uniquement (ML-KEM ou sntrup761, chacun combiné à X25519 ou à une courbe NIST). Les serveurs antérieurs à OpenSSH 8.5 et la plupart des équipements réseau refuseront la connexion. Les clés d'hôte et la connexion restent inchangées : aucun serveur SSH ne signe encore en post-quantique.",
   "pqc.tag": "PQ",
   "pqc.tag_off": "Non PQ",
   "pqc.tag_long": "post-quantique",

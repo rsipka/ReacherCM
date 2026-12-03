@@ -32,6 +32,8 @@ const kex = {
 	keyword: 'KexAlgorithms',
 	algorithms: [
 		{ name: 'mlkem768x25519-sha256', default: true, weak: null },
+		{ name: 'mlkem768nistp256-sha256', default: false, weak: null },
+		{ name: 'mlkem1024nistp384-sha384', default: false, weak: null },
 		{ name: 'sntrup761x25519-sha512', default: true, weak: null },
 		{ name: 'sntrup761x25519-sha512@openssh.com', default: true, weak: null },
 		{ name: 'curve25519-sha256', default: true, weak: null },
@@ -77,7 +79,7 @@ const KEX_DEFAULTS = ['mlkem768x25519-sha256', 'sntrup761x25519-sha512', 'sntrup
 check('defaults without a line', eq(enabledIn([], kex), KEX_DEFAULTS));
 
 console.log('post-quantum only');
-const PQ = ['mlkem768x25519-sha256', 'sntrup761x25519-sha512', 'sntrup761x25519-sha512@openssh.com'];
+const PQ = ['mlkem768x25519-sha256', 'mlkem768nistp256-sha256', 'mlkem1024nistp384-sha384', 'sntrup761x25519-sha512', 'sntrup761x25519-sha512@openssh.com'];
 check('pq only offers the hybrids alone', eq(enabledIn(PQ_ONLY_LINES, kex), PQ), JSON.stringify(enabledIn(PQ_ONLY_LINES, kex)));
 check('pq only is read back as pq', algorithmMode(PQ_ONLY_LINES) === 'pq');
 check('pq only read with other spacing', algorithmMode(['kexalgorithms=' + PQ.join(', ')]) === 'pq');

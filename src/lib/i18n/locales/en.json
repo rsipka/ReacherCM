@@ -2993,7 +2993,7 @@
   "sshalg.forward_x11": "X11 forwarding",
   "sshalg.forward_x11_hint": "Lets programs on the server open windows on this computer.",
   "sshalg.mode_pq": "Post-quantum",
-  "sshalg.hint_pq": "Only post-quantum key exchange (ML-KEM or sntrup761, each combined with X25519). Servers before OpenSSH 8.5 and most network devices will refuse to connect. Host keys and login stay as they are: no SSH server signs post-quantum yet.",
+  "sshalg.hint_pq": "Only post-quantum key exchange (ML-KEM or sntrup761, each combined with X25519 or a NIST curve). Servers before OpenSSH 8.5 and most network devices will refuse to connect. Host keys and login stay as they are: no SSH server signs post-quantum yet.",
   "pqc.tag": "PQ",
   "pqc.tag_off": "Not PQ",
   "pqc.tag_long": "post-quantum",

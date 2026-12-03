@@ -56,7 +56,7 @@ export const COMPATIBLE_LINES: string[] = [
  */
 export const PQ_ONLY_LINES: string[] = [
 	// pqc.ts PQ_KEX_OFFERED, spelled out so this file stays import-free for its tests.
-	'KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com'
+	'KexAlgorithms mlkem768x25519-sha256,mlkem768nistp256-sha256,mlkem1024nistp384-sha384,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com'
 ];
 
 /** A line's keyword (as written) and value; `null` for a blank line or comment. */

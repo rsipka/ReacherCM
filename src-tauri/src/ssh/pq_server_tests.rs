@@ -155,3 +155,14 @@ fn live_apply_verify_revert() {
     assert_eq!(step.code, "test", "{step:?}");
     assert!(!std::path::Path::new(DROP_IN).exists());
 }
+
+#[test]
+fn nist_hybrids_only_when_the_server_lists_them() {
+    let out = UBUNTU_2404.replace(
+        "@@SUPPORTED diffie-hellman-group14-sha256 curve25519-sha256 sntrup761x25519-sha512@openssh.com ",
+        "@@SUPPORTED mlkem1024nistp384-sha384 curve25519-sha256 sntrup761x25519-sha512@openssh.com",
+    );
+    let r = parse_check(&out);
+    assert_eq!(r.proposed_kex.as_deref(), Some("mlkem1024nistp384-sha384,sntrup761x25519-sha512@openssh.com"));
+    assert!(is_pq("mlkem768nistp256-sha256"));
+}

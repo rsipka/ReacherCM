@@ -2993,7 +2993,7 @@
   "sshalg.forward_x11": "X11-Weiterleitung",
   "sshalg.forward_x11_hint": "Programme auf dem Server können Fenster auf diesem Computer öffnen.",
   "sshalg.mode_pq": "Post-Quanten",
-  "sshalg.hint_pq": "Nur Post-Quanten-Schlüsselaustausch (ML-KEM oder sntrup761, jeweils mit X25519). Server vor OpenSSH 8.5 und die meisten Netzwerkgeräte lehnen die Verbindung ab. Host-Schlüssel und Anmeldung bleiben wie sie sind: noch kein SSH-Server signiert post-quanten-sicher.",
+  "sshalg.hint_pq": "Nur Post-Quanten-Schlüsselaustausch (ML-KEM oder sntrup761, jeweils mit X25519 oder einer NIST-Kurve). Server vor OpenSSH 8.5 und die meisten Netzwerkgeräte lehnen die Verbindung ab. Host-Schlüssel und Anmeldung bleiben wie sie sind: noch kein SSH-Server signiert post-quanten-sicher.",
   "pqc.tag": "PQ",
   "pqc.tag_off": "Kein PQ",
   "pqc.tag_long": "Post-Quanten",

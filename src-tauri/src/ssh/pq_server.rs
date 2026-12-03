@@ -34,9 +34,12 @@ pub const BACKUP: &str = "/etc/ssh/sshd_config.d/00-reachercm-pq.conf.reachercm-
 
 /// The post-quantum hybrids, in the order OpenSSH prefers them. A server
 /// gets the ones its OpenSSH knows: ML-KEM from 9.9, sntrup761 under its
-/// standard name from 9.9 and its `@openssh.com` name from 8.5.
+/// standard name from 9.9 and its `@openssh.com` name from 8.5. The NIST
+/// ML-KEM hybrids only where `ssh -Q kex` lists them (not OpenSSH so far).
 pub const PQ_KEX: &[&str] = &[
     "mlkem768x25519-sha256",
+    "mlkem768nistp256-sha256",
+    "mlkem1024nistp384-sha384",
     "sntrup761x25519-sha512",
     "sntrup761x25519-sha512@openssh.com",
 ];

@@ -2968,7 +2968,7 @@
   "sshalg.forward_x11": "Přeposílání X11",
   "sshalg.forward_x11_hint": "Programy na serveru mohou otevírat okna na tomto počítači.",
   "sshalg.mode_pq": "Postkvantové",
-  "sshalg.hint_pq": "Jen postkvantová výměna klíčů (ML-KEM nebo sntrup761, vždy spolu s X25519). Servery s OpenSSH starším než 8.5 a většina síťových zařízení připojení odmítnou. Klíče serveru a přihlášení zůstávají, jak jsou: žádný SSH server zatím postkvantově nepodepisuje.",
+  "sshalg.hint_pq": "Jen postkvantová výměna klíčů (ML-KEM nebo sntrup761, vždy spolu s X25519 nebo křivkou NIST). Servery s OpenSSH starším než 8.5 a většina síťových zařízení připojení odmítnou. Klíče serveru a přihlášení zůstávají, jak jsou: žádný SSH server zatím postkvantově nepodepisuje.",
   "pqc.tag": "PQ",
   "pqc.tag_off": "Není PQ",
   "pqc.tag_long": "postkvantové",

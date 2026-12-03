@@ -130,6 +130,8 @@ pub mod supported {
         use kex::*;
         vec![
             ("mlkem768x25519-sha256", MLKEM768X25519_SHA256),
+            ("mlkem768nistp256-sha256", MLKEM768NISTP256_SHA256),
+            ("mlkem1024nistp384-sha384", MLKEM1024NISTP384_SHA384),
             ("sntrup761x25519-sha512", SNTRUP761X25519_SHA512),
             ("sntrup761x25519-sha512@openssh.com", SNTRUP761X25519_SHA512_OPENSSH),
             ("curve25519-sha256", CURVE25519),
