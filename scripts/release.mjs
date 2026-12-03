@@ -16,6 +16,14 @@
 //   npm run release -- 26.11.5-dev.1      any version
 //   npm run release -- tag                after the release PR is merged: tag main
 //                                         and push the tag, which starts the builds
+//   npm run release -- nightly            nightly.yml's step: stamp main's commit as
+//                                         YY.M.N-dev.K.nightly on a commit of its own
+//                                         (never on main), tag it and start release.yml
+//
+// Nightly builds take the next dev number, shared with dev releases: after
+// 26.12.1-dev.2, the nightly is 26.12.1-dev.3.nightly and the next dev release
+// skips to dev.4. So every build has its own Windows and Android number, and
+// a nightly updates to the next dev or stable release.
 //
 // Options:
 //   --direct           commit the bump straight to main, push it and tag it
@@ -36,10 +44,10 @@
 // the changes on release/vX.Y.Z and opens a pull request.
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -61,18 +69,19 @@ const RELEASE_ONLY = new Set(Object.values(FILES));
 // build of the same version and under the next version's dev builds.
 export const STABLE_BUILD = 999;
 
-const VERSION_RE = /^(\d+)\.(\d+)\.(\d+)(?:-dev\.([1-9]\d*))?$/;
+const VERSION_RE = /^(\d+)\.(\d+)\.(\d+)(?:-dev\.([1-9]\d*)(\.nightly)?)?$/;
 
 export function parseVersion(v) {
 	const m = VERSION_RE.exec(v);
-	if (!m) throw new Error(`${v} is not X.Y.Z or X.Y.Z-dev.N`);
+	if (!m) throw new Error(`${v} is not X.Y.Z, X.Y.Z-dev.N or X.Y.Z-dev.N.nightly`);
 	const [major, minor, patch] = [m[1], m[2], m[3]].map(Number);
 	const dev = m[4] ? Number(m[4]) : null;
+	const nightly = !!m[5];
 	if (dev !== null && dev >= STABLE_BUILD) throw new Error(`dev number must be below ${STABLE_BUILD}`);
 	// Android's versionCode must stay below 2100000000 (the Windows installer allows up to 255).
 	if (major > 209) throw new Error('the first part must be at most 209 (Android versionCode)');
 	if (minor > 99 || patch > 99) throw new Error('minor and patch must be below 100 (Android versionCode)');
-	return { major, minor, patch, dev };
+	return { major, minor, patch, dev, nightly };
 }
 
 const base = ({ major, minor, patch }) => `${major}.${minor}.${patch}`;
@@ -104,7 +113,35 @@ export function compareVersions(a, b) {
 	const x = parseVersion(a);
 	const y = parseVersion(b);
 	for (const k of ['major', 'minor', 'patch']) if (x[k] !== y[k]) return x[k] - y[k];
-	return (x.dev ?? STABLE_BUILD) - (y.dev ?? STABLE_BUILD);
+	// As SemVer orders them: X.Y.Z-dev.N < X.Y.Z-dev.N.nightly < X.Y.Z-dev.N+1.
+	const rank = (v) => (v.dev ?? STABLE_BUILD) * 2 + (v.nightly ? 1 : 0);
+	return rank(x) - rank(y);
+}
+
+/**
+ * The nightly version for a commit whose files say `current`, given every
+ * tag there is: the next dev number of that base, past any dev or nightly
+ * build that already took it.
+ */
+export function nightlyVersion(current, tags, date = new Date()) {
+	const next = parseVersion(nextVersion(parseVersion(current).nightly ? current.replace(/\.nightly$/, '') : current, 'dev', date));
+	let n = next.dev;
+	for (const tag of tags) {
+		const m = /^v(\d+\.\d+\.\d+)-dev\.([1-9]\d*)(?:\.nightly)?$/.exec(tag);
+		if (m && m[1] === base(next)) n = Math.max(n, Number(m[2]) + 1);
+	}
+	const version = `${base(next)}-dev.${n}.nightly`;
+	parseVersion(version);
+	return version;
+}
+
+/** The dev version to use instead of `version` when nightlies took its number. */
+export function skipNightlies(version, tags) {
+	const v = parseVersion(version);
+	if (v.dev === null || v.nightly) return version;
+	let n = v.dev;
+	while (tags.includes(`v${base(v)}-dev.${n}.nightly`)) n++;
+	return `${base(v)}-dev.${n}`;
 }
 
 export function platformNumbers(version) {
@@ -206,9 +243,15 @@ export function unreleasedEntryTitles(changelog) {
 	return Array.from(pending.matchAll(/^- \*\*(.+?)\*\*/gm), (match) => match[1]);
 }
 
-export function draftNotes(version, previousTag, titles) {
-	const dev = parseVersion(version).dev !== null;
-	const lines = [dev ? `Reacher CM Dev ${version}, a pre-release built from the fork's main.` : `Reacher CM ${version}.`, ''];
+export function draftNotes(version, previousTag, titles, sha = '') {
+	const { dev: devNumber, nightly } = parseVersion(version);
+	const dev = devNumber !== null;
+	const lines = [
+		nightly
+			? `Reacher CM Nightly ${version}, built automatically from the fork's main${sha ? ` at ${sha.slice(0, 10)}` : ''}. Choose Nightly under Settings → About to get these.`
+			: dev ? `Reacher CM Dev ${version}, a pre-release built from the fork's main.` : `Reacher CM ${version}.`,
+		'',
+	];
 	if (titles.length) {
 		lines.push(previousTag ? `New since ${previousTag}:` : 'New in this release:', '');
 		for (const t of titles) lines.push(`- ${t}`);
@@ -244,7 +287,7 @@ function parseArgs(argv) {
 		else if (a.startsWith('-')) throw new Abort(`unknown option ${a}`);
 		else rest.push(a);
 	}
-	if (rest.length !== 1 && !opts.help) throw new Abort('say what to release: dev, stable, YY.M.N[-dev.N] or tag (--help for more)');
+	if (rest.length !== 1 && !opts.help) throw new Abort('say what to release: dev, stable, YY.M.N[-dev.N], tag or nightly (--help for more)');
 	opts.what = rest[0];
 	return opts;
 }
@@ -299,6 +342,15 @@ function act(opts, cmd, args) {
 	return cmd === 'git' ? git(args) : gh(args);
 }
 
+/** Every v* tag, here and on the remote. */
+function allTags(remote) {
+	const local = (git(['tag', '--list', 'v*'], { allowFail: true }) ?? '').split('\n');
+	const remoteTags = (git(['ls-remote', '--tags', '--refs', remote, 'refs/tags/v*'], { allowFail: true }) ?? '')
+		.split('\n')
+		.map((line) => line.split('refs/tags/')[1]);
+	return [...new Set([...local, ...remoteTags].filter(Boolean))];
+}
+
 function tagExists(remote, tag) {
 	return !!git(['ls-remote', '--tags', remote, `refs/tags/${tag}`]) || git(['tag', '--list', tag]) !== '';
 }
@@ -343,6 +395,14 @@ async function bump(opts) {
 		version = nextVersion(current, opts.what);
 	} catch (e) {
 		throw new Abort(e.message);
+	}
+	if (parseVersion(version).nightly) throw new Abort('nightly versions are made by nightly.yml (npm run release -- nightly)');
+	// Nightly builds share the dev numbers: take the next free one.
+	if (opts.what === 'dev') {
+		git(['fetch', '--quiet', '--tags', remote], { allowFail: true });
+		const skipped = skipNightlies(version, allTags(remote));
+		if (skipped !== version) console.log(`${version} was taken by a nightly build; using ${skipped}.`);
+		version = skipped;
 	}
 	const tag = `v${version}`;
 	if (compareVersions(version, current) <= 0) throw new Abort(`${version} is not newer than the current ${current}`);
@@ -491,6 +551,82 @@ async function tagAndPush(opts, { expect } = {}) {
 	console.log('The release is published when every platform has built; a failed job leaves it as a draft, re-run that job.');
 }
 
+/**
+ * nightly.yml's step. Builds main's current commit as a nightly when it is
+ * new and its full Build check is green: stamps the version on a commit of
+ * its own (a child of main, never pushed to a branch), tags it, and starts
+ * release.yml on the tag, which publishes it to nightly.json.
+ */
+async function nightly(opts) {
+	const { remote } = opts;
+	const repo = repoSlug(remote);
+	git(['fetch', '--quiet', '--tags', remote, 'main']);
+	const sha = git(['rev-parse', `${remote}/main`]);
+	const tags = allTags(remote);
+	const skip = (why) => console.log(`No nightly build: ${why}`);
+	// A commit that is already a release, or already has its nightly.
+	const pointing = git(['tag', '--points-at', sha, '-l', 'v*']);
+	if (pointing) return skip(`${sha.slice(0, 10)} is already released as ${pointing.split('\n')[0]}.`);
+	for (const tag of tags.filter((t) => t.endsWith('.nightly'))) {
+		if (git(['rev-parse', `${tag}^{commit}^`], { allowFail: true }) === sha) return skip(`${tag} already builds ${sha.slice(0, 10)}.`);
+	}
+	if (!opts.skipCi) {
+		const runs = lastFullBuildCheck(repo);
+		if (!runs) throw new Abort('could not list Build check runs');
+		const green = runs.green;
+		const ok = green && git(['cat-file', '-e', `${green.headSha}^{commit}`], { allowFail: true }) !== null
+			&& git(['diff', '--name-only', green.headSha, sha]).split('\n').filter((f) => f && !RELEASE_ONLY.has(f)).length === 0;
+		if (!ok) return skip(`no green full Build check covers ${sha.slice(0, 10)} yet.`);
+		console.log(`Full Build check is green for this code: ${green.url}`);
+	}
+
+	const read = (f) => git(['show', `${sha}:${f}`]);
+	const { version: current } = checkVersions(read);
+	const version = nightlyVersion(current, tags);
+	const tag = `v${version}`;
+	console.log(`Nightly ${tag} from ${sha.slice(0, 10)} (main has ${current}).`);
+
+	const ctx = { date: today(), repo };
+	const changes = new Map();
+	for (const key of ['packageJson', 'packageLock', 'cargoToml', 'cargoLock', 'tauriConf', 'metainfo']) {
+		changes.set(FILES[key], edit[key](read(FILES[key]), version, ctx));
+	}
+	const previous = tags.filter((t) => VERSION_RE.test(t.slice(1)) && !t.endsWith('.nightly') && compareVersions(t.slice(1), version) < 0)
+		.sort((a, b) => compareVersions(a.slice(1), b.slice(1))).pop() ?? '';
+	changes.set(FILES.notes, draftNotes(version, previous, unreleasedEntryTitles(read(FILES.changelog)), sha));
+	const after = checkVersions((f) => changes.get(f) ?? read(f));
+	if (after.problems.length) throw new Abort(`the stamp left problems:\n  ${after.problems.join('\n  ')}`);
+	if (opts.dryRun) {
+		for (const [file, text] of changes) showChange(file, read(file), text);
+		return console.log('\n[dry run] nothing committed, tagged or pushed.');
+	}
+
+	// The stamped files go into a commit on top of main's, built without
+	// touching the working tree: a temporary index from main's tree.
+	const env = { ...process.env, GIT_INDEX_FILE: resolve(ROOT, git(['rev-parse', '--git-path', 'nightly-index'])) };
+	const run = (args, input) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', env, input }).trim();
+	try {
+		run(['read-tree', sha]);
+		for (const [file, text] of changes) {
+			const blob = run(['hash-object', '-w', '--stdin'], text);
+			run(['update-index', '--add', '--cacheinfo', `100644,${blob},${file}`]);
+		}
+		const tree = run(['write-tree']);
+		const commit = run(['-c', 'user.name=github-actions[bot]', '-c', 'user.email=41898282+github-actions[bot]@users.noreply.github.com',
+			'commit-tree', tree, '-p', sha, '-m', `Reacher CM Nightly ${tag}`]);
+		run(['-c', 'user.name=github-actions[bot]', '-c', 'user.email=41898282+github-actions[bot]@users.noreply.github.com',
+			'tag', '-a', tag, '-m', `Reacher CM Nightly ${tag} (main at ${sha})`, commit]);
+	} finally {
+		rmSync(env.GIT_INDEX_FILE, { force: true });
+	}
+	act(opts, 'git', ['push', remote, `refs/tags/${tag}`]);
+	// A tag pushed with the workflow's own token starts no workflow, so ask
+	// for the release run directly (workflow_dispatch is exempt). Pushed by a
+	// person, the tag starts release.yml itself.
+	if (process.env.GITHUB_ACTIONS === 'true') act(opts, 'gh', ['workflow', 'run', 'release.yml', '--repo', repo, '--ref', tag]);
+	console.log(`Builds started: https://github.com/${repo}/actions/workflows/release.yml`);
+}
+
 async function main() {
 	const opts = parseArgs(process.argv.slice(2));
 	if (opts.help) {
@@ -499,6 +635,7 @@ async function main() {
 		return;
 	}
 	if (opts.what === 'tag') return tagAndPush(opts);
+	if (opts.what === 'nightly') return nightly(opts);
 	if (opts.what !== 'dev' && opts.what !== 'stable' && !VERSION_RE.test(opts.what)) throw new Abort(`unknown release ${opts.what}: use dev, stable, YY.M.N[-dev.N] or tag`);
 	return bump(opts);
 }

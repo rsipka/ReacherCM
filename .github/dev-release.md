@@ -101,7 +101,7 @@ The manifests live on the `update-feed` branch.
 | --- | --- | --- |
 | Release | `release.json` | Stable tags |
 | Pre-release | `prerelease.json` | Dev tags |
-| Nightly | `nightly.json` | Proposed nightly tags |
+| Nightly | `nightly.json` | Nightly tags (`nightly.yml`) |
 
 The publisher advances the corresponding manifest after its release is public.
 During rollout, Release can read the manifest attached to GitHub's latest
@@ -110,43 +110,40 @@ Older app versions still use `latest.json` for stable and Dev builds, and
 LiveContainer still uses `apps.json`. The AppImage's own zsync updates
 continue to follow GitHub's latest stable release.
 
-### Proposed nightly workflow
+### Nightly builds
 
-1. Add **Nightly Release** with a daily schedule after the existing 01:17 UTC
-   Build check and a manual trigger restricted to main. Pin the main commit
-   at the start. Skip it if that commit already has a completed nightly.
-   Require a successful full Build check for that commit, starting one if
-   needed, before granting the packaging job access to signing credentials.
-2. Use `X.Y.Z-dev.N.nightly` for that commit. Allocate `N` jointly with Dev
-   releases, including versions reserved by drafts and tags. Extend the
-   release script and tag validation so both publishers use the same allocator
-   and reject duplicate reservations. Use `N` as the native build number and
-   retain the existing stable build numbers of 999 on Windows and Android
-   and 1000 on iOS. This lets `dev.14.nightly` upgrade to `dev.15` or the
-   same base's stable release in both SemVer and native package ordering. Store
-   the base, build number and source SHA in the dispatch output, and reuse
-   them on retry. On a month change or after stable, allocate from the next
-   base as the release script does today.
-3. Extract the packaging jobs from `release.yml` into a reusable workflow so
-   scheduled builds can call them directly. Stamp versions in each job's
-   checkout of the pinned commit. Reuse the desktop signing key, Android
-   keystore and existing release asset names. Build Windows, macOS, Linux, and
-   Android packages plus an unsigned arm64 IPA using the existing iOS
-   packaging job. Stamp the full Nightly version in the app source and use
-   `X.Y.Z` and `N` for the IPA's marketing and build versions respectively.
-4. Upload to a versioned GitHub draft. Verify all desktop signatures and both
-   APKs, and inspect the IPA for its expected bundle ID and version. Publish
-   the draft as a GitHub pre-release with `latest=false`, then advance
-   `nightly.json` using the same fast-forward feed update. Publish
-   `apps-nightly.json` in the same commit as an opt-in LiveContainer source.
-   Extend the iOS source generator to keep Nightly entries out of `apps.json`
-   and put only Nightly builds in `apps-nightly.json`. A failed build leaves
-   the prior nightly available.
-5. Verify the first nightly with a manual run. Check an update from the
-   previous build on desktop, Android and iOS. Import the IPA in LiveContainer
-   and confirm that the next Dev build can replace it. Retain the current
-   nightly and the previous seven successful nightlies. Use the source SHA
-   and version in the workflow summary to identify each build.
+`nightly.yml` runs every day at 03:47 UTC, and by hand from Actions → Nightly
+Release → Run workflow on main. It builds main's newest commit when:
+
+- the commit is not already a release and has no nightly yet, and
+- a green full Build check (the 01:17 UTC run or Run workflow) covers it.
+
+Otherwise it says why in the run summary and stops. It runs
+`npm run release -- nightly`, which:
+
+1. Takes the next dev number for main's version, past every dev and nightly
+   tag of that base: after `26.12.1-dev.2` the nightly is
+   `26.12.1-dev.3.nightly`. Dev releases skip numbers a nightly took, so
+   `npm run release -- dev` then makes `26.12.1-dev.4`. Every build keeps
+   its own Windows and Android build number, and a nightly updates to the next
+   Dev or stable release.
+2. Stamps that version in the version files and the metainfo, and drafts the
+   release notes from the unreleased CHANGELOG entries, in a commit on top of
+   main's. Only the tag points to that commit; main does not change and the
+   CHANGELOG entries stay unreleased.
+3. Pushes the tag and starts `release.yml` on it (a tag pushed with the
+   workflow's own token starts no workflow by itself).
+
+`release.yml` builds and signs every platform as for a Dev release and
+publishes a pre-release named *Reacher CM Nightly*. The feed step advances
+only `nightly.json`; `latest.json`, the LiveContainer `apps.json` and the
+apt and dnf repositories are left alone, so only installs set to the Nightly
+channel are offered it. A failed build leaves a draft, and the previous
+nightly stays the offered one.
+
+Each run keeps the newest eight published nightlies and deletes older ones
+with their tags. With `MACOS_RUNNER_LABEL` set, the macOS jobs wait for the
+self-hosted Mac as they do for other releases.
 
 ## GitHub Actions setup
 

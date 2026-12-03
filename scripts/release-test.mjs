@@ -12,7 +12,10 @@ import {
 	draftNotes,
 	edit,
 	nextVersion,
+	nightlyVersion,
+	parseVersion,
 	platformNumbers,
+	skipNightlies,
 	monthOf,
 } from './release.mjs';
 
@@ -133,6 +136,33 @@ test('release notes draft', () => {
 	assert.match(notes, /^Reacher CM Dev 0\.9\.2-dev\.5/);
 	assert.match(notes, /New since v0\.9\.2-dev\.4:\n\n- Serial port sessions\n- tmux windows as tabs\n/);
 	assert.match(draftNotes('0.9.3', null, []), /^Reacher CM 0\.9\.3\./);
+});
+
+test('nightly builds share the dev numbers', () => {
+	const dec = new Date(2026, 11, 3);
+	assert.equal(parseVersion('26.12.1-dev.3.nightly').nightly, true);
+	assert.equal(parseVersion('26.12.1-dev.3').nightly, false);
+	assert.throws(() => parseVersion('26.12.1.nightly'));
+	assert.equal(nightlyVersion('26.12.1-dev.2', ['v26.12.1-dev.2'], dec), '26.12.1-dev.3.nightly');
+	assert.equal(nightlyVersion('26.12.1-dev.2', ['v26.12.1-dev.2', 'v26.12.1-dev.3.nightly'], dec), '26.12.1-dev.4.nightly');
+	assert.equal(nightlyVersion('26.12.1-dev.2', ['v26.11.1-dev.9.nightly'], dec), '26.12.1-dev.3.nightly');
+	assert.equal(nightlyVersion('26.12.1', [], dec), '26.12.2-dev.1.nightly');
+	assert.equal(nightlyVersion('26.12.1-dev.2', [], new Date(2027, 0, 2)), '27.1.1-dev.1.nightly');
+	assert.equal(skipNightlies('26.12.1-dev.3', ['v26.12.1-dev.3.nightly', 'v26.12.1-dev.4.nightly']), '26.12.1-dev.5');
+	assert.equal(skipNightlies('26.12.1-dev.3', ['v26.12.1-dev.2.nightly']), '26.12.1-dev.3');
+	assert.equal(skipNightlies('26.12.1', ['v26.12.1-dev.3.nightly']), '26.12.1');
+	// SemVer order, as the updaters compare them.
+	const order = ['26.12.1-dev.2', '26.12.1-dev.3.nightly', '26.12.1-dev.4', '26.12.1-dev.5.nightly', '26.12.1'];
+	for (let i = 1; i < order.length; i++) {
+		assert.ok(compareVersions(order[i - 1], order[i]) < 0, order[i]);
+		assert.ok(platformNumbers(order[i]).versionCode > platformNumbers(order[i - 1]).versionCode, order[i]);
+	}
+	assert.deepEqual(platformNumbers('26.12.1-dev.3.nightly'), { wix: '26.12.1.3', versionCode: 261201003 });
+	const notes = draftNotes('26.12.1-dev.3.nightly', 'v26.12.1-dev.2', ['Tabs'], '0123456789abcdef');
+	assert.match(notes, /^Reacher CM Nightly 26\.12\.1-dev\.3\.nightly, built automatically from the fork's main at 0123456789\./);
+	const conf = edit.tauriConf(read(FILES.tauriConf), '26.12.1-dev.3.nightly');
+	assert.match(conf, /"version": "26\.12\.1-dev\.3\.nightly"/);
+	assert.match(conf, /"versionCode": 261201003/);
 });
 
 console.log(`release: ${n} tests passed`);

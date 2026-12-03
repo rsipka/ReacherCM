@@ -4,8 +4,12 @@ on:
   push:
     tags:
       - 'v*'
+  # nightly.yml starts it on a nightly tag: a tag pushed with the workflow's
+  # own token starts no workflow by itself.
+  workflow_dispatch:
 
-# vX.Y.Z-dev.N tags make a pre-release (Reacher CM Dev), vX.Y.Z a stable one.
+# vX.Y.Z-dev.N tags make a pre-release (Reacher CM Dev), vX.Y.Z a stable one,
+# and vX.Y.Z-dev.N.nightly a Nightly pre-release (see nightly.yml).
 # The release manifest goes to its channel on the update-feed branch.
 # Older clients and LiveContainer continue to use latest.json and apps.json.
 # See .github/dev-release.md.
@@ -36,8 +40,8 @@ jobs:
         run: |
           set -euo pipefail
           version=$(jq -r .version src-tauri/tauri.conf.json)
-          if [[ "$GITHUB_REF_NAME" != "v$version" || ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-dev\.[1-9][0-9]*)?$ ]]; then
-            echo "::error::The tag must be v plus the app version (src-tauri/tauri.conf.json): vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-dev.N."
+          if [[ "$GITHUB_REF_TYPE" != tag || "$GITHUB_REF_NAME" != "v$version" || ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-dev\.[1-9][0-9]*(\.nightly)?)?$ ]]; then
+            echo "::error::Run on a tag that is v plus the app version (src-tauri/tauri.conf.json): vMAJOR.MINOR.PATCH, vMAJOR.MINOR.PATCH-dev.N or vMAJOR.MINOR.PATCH-dev.N.nightly."
             exit 1
           fi
           # Every build needs its own Windows and Android version number,
@@ -46,7 +50,7 @@ jobs:
           # same version's dev builds (scripts/release.mjs sets these).
           IFS=. read -r major minor patch <<< "${version%-dev.*}"
           n=999
-          [[ "$version" != *-dev.* ]] || n="${version##*.}"
+          [[ "$version" != *-dev.* ]] || n=$(sed -E 's/.*-dev\.([0-9]+).*/\1/' <<< "$version")
           want_wix="${version%-dev.*}.$n"
           want_code=$(( major * 10000000 + minor * 100000 + patch * 1000 + n ))
           wix=$(jq -r .bundle.windows.wix.version src-tauri/tauri.conf.json)
@@ -57,6 +61,7 @@ jobs:
           fi
           name="Reacher CM $GITHUB_REF_NAME"
           [[ "$version" != *-dev.* ]] || name="Reacher CM Dev $GITHUB_REF_NAME"
+          [[ "$version" != *.nightly ]] || name="Reacher CM Nightly $GITHUB_REF_NAME"
           # A re-run finds the draft its first run made.
           id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
             --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\") | .id" | head -1)
@@ -407,7 +412,7 @@ jobs:
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
           release=1
-          [[ "$version" != *-dev.* ]] || release="0.dev.${version##*.}"
+          [[ "$version" != *-dev.* ]] || release="0.${version#*-}"
           npx tauri bundle --ci --bundles rpm \
             --config "{\"version\":\"${version%-dev.*}\",\"bundle\":{\"createUpdaterArtifacts\":false,\"linux\":{\"rpm\":{\"release\":\"$release\"}}}}"
           gh release upload "$GITHUB_REF_NAME" src-tauri/target/release/bundle/rpm/*.rpm --clobber
@@ -525,6 +530,8 @@ jobs:
       # scripts/ios-source.mjs). Attached to the release, and copied to the
       # update feed below.
       - name: Build the LiveContainer source
+        # LiveContainer's source lists stable and Dev builds only.
+        if: ${{ !endsWith(github.ref_name, '.nightly') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -557,6 +564,8 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           channel=release.json
           [[ "$version" != *-dev.* ]] || channel=prerelease.json
+          nightly=false
+          if [[ "$version" == *.nightly ]]; then channel=nightly.json; nightly=true; fi
 
           version_of() { jq -er '.version | ltrimstr("v")' "$1"; }
           advance() {
@@ -582,7 +591,9 @@ jobs:
 
             # On the first run, keep the previous manifest available in its
             # channel even if this release belongs to the other channel.
-            if [[ -f "$feed/latest.json" ]]; then
+            # A nightly goes only to nightly.json: older clients and
+            # LiveContainer read latest.json and apps.json.
+            if [[ "$nightly" == false && -f "$feed/latest.json" ]]; then
               previous=$(version_of "$feed/latest.json")
               legacy_channel=release.json
               [[ "$previous" != *-dev.* ]] || legacy_channel=prerelease.json
@@ -593,7 +604,7 @@ jobs:
             if advance "$feed/$channel"; then
               cp latest.json "$feed/$channel"
             fi
-            if advance "$feed/latest.json"; then
+            if [[ "$nightly" == false ]] && advance "$feed/latest.json"; then
               cp latest.json apps.json "$feed/"
             fi
             printf '%s\n' 'Reacher CM update manifests, written by release.yml.' > "$feed/FEED.md"
@@ -809,7 +820,7 @@ jobs:
           # CFBundleVersion: the dev number, or 1000 for a stable release so
           # it sorts after that version's dev builds. scripts/ios-source.mjs
           # derives the same number from the tag for apps.json.
-          if [[ "$VERSION" == *-dev.* ]]; then BUILD_NUMBER="${VERSION##*.}"; else BUILD_NUMBER=1000; fi
+          if [[ "$VERSION" == *-dev.* ]]; then BUILD_NUMBER=$(sed -E 's/.*-dev\.([0-9]+).*/\1/' <<< "$VERSION"); else BUILD_NUMBER=1000; fi
           ./scripts/ios-init.sh
           npx tauri ios build --ci --target aarch64 --no-sign \
             --config "{\"version\":\"${VERSION%-dev.*}\",\"bundle\":{\"iOS\":{\"bundleVersion\":\"$BUILD_NUMBER\"}}}"
