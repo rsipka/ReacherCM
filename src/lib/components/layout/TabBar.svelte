@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { isPqKex } from '#lib/utils/pqc.js';
+	import PqServerDialog from '#lib/components/vault/PqServerDialog.svelte';
+	import { closePqServer, openPqServer, pqServerTabId } from '#lib/state/pq-server.svelte.js';
 	import { canZmodem, requestZmodem } from '#lib/state/zmodem.js';
 	import {
 		getTabs, getActiveTab, createTab, closeTab, activateTab, getSplit, splitWith, unsplit, removeFromSplit, getDraggedTab, setDraggedTab, type Tab,
@@ -190,7 +193,7 @@
 		return [
 			tab.title,
 			'',
-			t('tabs.algo_kex', { name: a.kex }),
+			t('tabs.algo_kex', { name: isPqKex(a.kex) ? `${a.kex} (${t('pqc.tag_long')})` : a.kex }),
 			t('tabs.algo_host_key', { name: a.host_key }),
 			t('tabs.algo_cipher', { name: a.cipher }),
 			t('tabs.algo_mac', { name: mac }),
@@ -368,6 +371,10 @@
 				{ label: t('tabs.edit_session'), action: () => requestSessionAction({ kind: 'edit', sessionId }) }
 			);
 		}
+		// Post-quantum key exchange on this server: check it, and limit sshd to it.
+		if (tab.type === 'ssh' && tab.connectionId) {
+			items.push({ label: t('pqc.server_menu'), disabled: tab.link === 'down', action: () => openPqServer(tab.id) });
+		}
 		if (items.length) items.push({ label: '', separator: true });
 		return items;
 	}
@@ -447,6 +454,12 @@
 
 	/** A tab whose tmux session is about to be ended for good. */
 	let confirmKill = $state<Tab | null>(null);
+	/** The SSH tab whose server the post-quantum dialog is open for. */
+	let pqServerTab = $derived.by(() => {
+		const id = pqServerTabId();
+		const tab = id ? tabs.find((x) => x.id === id) : undefined;
+		return tab?.type === 'ssh' && tab.connectionId ? tab : null;
+	});
 
 	async function killTmux(tab: Tab): Promise<void> {
 		const name = tmuxOf(tab);
@@ -915,6 +928,10 @@
 		<Button variant="primary" disabled={windowsList === null} onclick={() => void windowOp({ kind: 'new' }, true)}>{t('tmux.window_new')}</Button>
 	{/snippet}
 </Modal>
+
+{#if pqServerTab}
+	<PqServerDialog tab={pqServerTab} onclose={closePqServer} />
+{/if}
 
 <Modal open={confirmKill !== null} onclose={() => (confirmKill = null)} title={t('tmux.kill')} maxWidth="420px">
 	{#if confirmKill}

@@ -1,6 +1,7 @@
 # Vendored from crates.io russh 0.65.4 (Apache-2.0, see LICENSE) so Reach can
 # speak every algorithm an OpenSSH ssh_config may name. Additions, none of
-# them in Preferred::DEFAULT (Reach decides when to offer them):
+# them in Preferred::DEFAULT (Reach decides when to offer them) except
+# sntrup761, offered after ML-KEM as OpenSSH does:
 # - MACs in src/mac/: hmac-md5, hmac-md5-96, hmac-sha1-96, hmac-ripemd160,
 #   hmac-ripemd160@openssh.com, their -etm@openssh.com forms, and
 #   umac-64/umac-128 (and -etm) @openssh.com, UMAC being RFC 4418 ported from

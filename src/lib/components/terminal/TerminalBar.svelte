@@ -25,6 +25,9 @@
 	import { CAMERA_ICON } from '#lib/terminal/snapshot.js';
 	import { formatHops, formatProxyAddress, ROUTE_ICON } from '#lib/utils/route.js';
 	import { wireguardName, wireguardProfiles } from '#lib/state/wireguard.svelte.js';
+	import { sshConnectionAlgorithms } from '#lib/ipc/ssh.js';
+	import { pqMark } from '#lib/utils/pqc.js';
+	import { openPqServer } from '#lib/state/pq-server.svelte.js';
 
 	interface Props {
 		tab: Tab;
@@ -47,6 +50,7 @@
 		split: 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM12 4v16',
 		highlight: 'M9 11l-6 6v3h9l3-3M22 12l-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4',
 		more: 'M5 12h.01M12 12h.01M19 12h.01',
+		shield: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z',
 		up: 'M6 15l6-6 6 6',
 		down: 'M6 9l6 6 6-6',
 		close: 'M6 6l12 12M18 6L6 18'
@@ -76,6 +80,37 @@
 		if (!id) return '';
 		wireguardProfiles();
 		return t('session.via_wireguard', { name: wireguardName(id) });
+	});
+	/** The key exchange this SSH connection settled on, read once it is up
+	 *  (a few tries, as the first one can come before it). None on a shared
+	 *  ControlMaster connection. */
+	let negotiatedKex = $state<string | null>(null);
+	let kexFor: string | null = null;
+	$effect(() => {
+		const id = tab.type === 'ssh' && !tab.link ? (tab.connectionId ?? null) : null;
+		if (id === kexFor) return;
+		kexFor = id;
+		negotiatedKex = null;
+		if (!id) return;
+		let tries = 0;
+		const read = (): void => {
+			sshConnectionAlgorithms(id)
+				.then((a) => {
+					if (kexFor !== id) return;
+					if (a) negotiatedKex = a.kex;
+					else if (++tries < 5) setTimeout(read, 1500);
+				})
+				.catch(() => {});
+		};
+		read();
+	});
+	/** Post-quantum key exchange, said plainly: a green PQ when it is in use,
+	 *  and (if asked for in Settings) an amber one when it is not. */
+	let pq = $derived(pqMark(negotiatedKex, getSettings().sshPqStatus));
+	let pqTip = $derived.by(() => {
+		if (!pq || !negotiatedKex) return '';
+		const text = pq === 'pq' ? t('pqc.bar_on', { kex: negotiatedKex }) : t('pqc.bar_off', { kex: negotiatedKex });
+		return [text, jumpTip ? t('pqc.bar_jump') : '', t('pqc.bar_click')].filter(Boolean).join('\n');
 	});
 	let tmuxName = $derived(tab.type === 'ssh' ? (tab.sshConnectParams?.tmux?.name ?? null) : null);
 	let tap = $derived(tabHistory(tab.id));
@@ -218,6 +253,7 @@
 	<span class="name" class:grab={!mobile} title={mobile ? undefined : t('split.drag_hint')} onpointerdown={beginDrag}>{tab.sessionName || tab.title}</span>
 	{#if address}<span class="address">{address}</span>{/if}
 	{#if remote || tab.wslDistro}<span class="badge">{protocol}</span>{/if}
+	{#if pq}<button type="button" class="pq {pq}" aria-label={pqTip} title={pqTip} onclick={() => openPqServer(tab.id)}>{@render icon(ICONS.shield, 12)}<span class="pq-text">{pq === 'pq' ? t('pqc.tag') : t('pqc.tag_off')}</span></button>{/if}
 	{#if jumpTip}<span class="route" role="img" aria-label={jumpTip} title={jumpTip}>{@render icon(ROUTE_ICON.jump, 13)}</span>{/if}
 	{#if proxyTip}<span class="route" role="img" aria-label={proxyTip} title={proxyTip}>{@render icon(ROUTE_ICON.proxy, 13)}</span>{/if}
 	{#if wireguardTip}<span class="route wg" role="img" aria-label={wireguardTip} title={wireguardTip}>{@render icon(ROUTE_ICON.wireguard, 13)}<span class="wg-text">WG</span></span>{/if}
@@ -361,6 +397,35 @@
 	}
 
 	.wg-text {
+		font-size: 0.625rem;
+		font-weight: 600;
+		letter-spacing: 0.02em;
+	}
+
+	/* Post-quantum key exchange in use (green) or, when asked for, not (amber). */
+	.pq {
+		flex-shrink: 0;
+		display: inline-flex;
+		align-items: center;
+		gap: 2px;
+		padding: 0 2px;
+		border: none;
+		border-radius: 4px;
+		background: transparent;
+		font: inherit;
+		color: var(--color-success);
+		cursor: pointer;
+	}
+
+	.pq:hover {
+		background: var(--color-bg-hover, color-mix(in srgb, currentColor 12%, transparent));
+	}
+
+	.pq.classical {
+		color: var(--color-warning);
+	}
+
+	.pq-text {
 		font-size: 0.625rem;
 		font-weight: 600;
 		letter-spacing: 0.02em;

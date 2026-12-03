@@ -281,6 +281,13 @@
 			// Lock failed
 		}
 	}
+
+	/** Post-quantum key exchange on SSH tabs: shown, warned about, or neither. */
+	let pqStatusOptions = $derived([
+		{ value: 'show', label: t('pqc.status_show') },
+		{ value: 'warn', label: t('pqc.status_warn') },
+		{ value: 'off', label: t('pqc.status_off') }
+	]);
 </script>
 
 <div class="tab-content">
@@ -411,6 +418,20 @@
 			</div>
 		</div>
 	{/if}
+
+	<div class="setting-row">
+		<div class="setting-info">
+			<span class="setting-label">{t('pqc.setting')}</span>
+			<span class="setting-description">{t('pqc.setting_desc')}</span>
+		</div>
+		<div class="setting-control">
+			<Dropdown
+				options={pqStatusOptions}
+				selected={settings.sshPqStatus}
+				onchange={(value) => updateSetting('sshPqStatus', value as 'show' | 'warn' | 'off')}
+			/>
+		</div>
+	</div>
 
 	<div class="setting-row">
 		<div class="setting-info">

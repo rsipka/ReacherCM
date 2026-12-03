@@ -1,0 +1,40 @@
+/**
+ * Post-quantum key exchange in SSH.
+ *
+ * OpenSSH's hybrids join a post-quantum KEM (ML-KEM-768 since 9.9,
+ * sntrup761 since 8.5) with X25519, so the session keys stay safe if either
+ * holds. That protects what is recorded today against a quantum computer
+ * later ("harvest now, decrypt later"). Host keys and login signatures are
+ * still classical in every OpenSSH release, so a "post-quantum" connection
+ * here means its key exchange, nothing more.
+ */
+
+/** Key exchange names that are post-quantum hybrids. */
+export const PQ_KEX: readonly string[] = [
+	'mlkem768x25519-sha256',
+	'sntrup761x25519-sha512',
+	'sntrup761x25519-sha512@openssh.com',
+	'mlkem768nistp256-sha256',
+	'mlkem1024nistp384-sha384'
+];
+
+/** The hybrids Reacher CM speaks, in the order it offers them. */
+export const PQ_KEX_OFFERED: readonly string[] = PQ_KEX.slice(0, 3);
+
+/** Whether a negotiated key exchange is post-quantum. */
+export function isPqKex(name: string | null | undefined): boolean {
+	return !!name && PQ_KEX.includes(name.trim().toLowerCase());
+}
+
+/** What a terminal bar shows for a connection's key exchange. */
+export type PqMark = 'pq' | 'classical' | null;
+
+/**
+ * The mark for a negotiated key exchange under the `sshPqStatus` setting:
+ * `null` when nothing is known yet or the setting hides it.
+ */
+export function pqMark(kex: string | null | undefined, setting: 'show' | 'warn' | 'off'): PqMark {
+	if (!kex || setting === 'off') return null;
+	if (isPqKex(kex)) return 'pq';
+	return setting === 'warn' ? 'classical' : null;
+}

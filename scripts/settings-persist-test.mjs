@@ -38,6 +38,7 @@ const CHANGED = {
 	uiZoom: 1.25,
 	compactLayout: true,
 	terminalBar: 'hover',
+	sshPqStatus: 'warn',
 	titlebarButtons: 'left',
 	mobileBarKeys: ['esc', 'tab'],
 	mobileBarShow: 'never',
