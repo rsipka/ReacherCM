@@ -31,6 +31,7 @@ export const DEFAULT_SYNC_KEYS: readonly PreferenceKey[] = [
 	'terminalBar', 'mobileBarShow', 'mobileBarKeys', 'terminalBellSound', 'terminalBellFlash', 'typeShellSetup',
 	'showLoginMessage', 'terminalWordSeparators', 'closeTabOnExit',
 	'tmuxNewTabWindow', 'tmuxConnectWindows', 'tmuxHideStatus',
+	'commandPicker', 'commandPickerServer',
 ];
 export const DEFAULT_SKIPPED_KEYS = PREFERENCE_KEYS.filter((key) => !DEFAULT_SYNC_KEYS.includes(key));
 
