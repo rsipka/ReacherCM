@@ -1,3 +1,4 @@
+import type { TypedLine } from '#lib/terminal/prompt-line.js';
 import { snippetList, snippetCreate, snippetUpdate, snippetDelete, type Snippet } from '#lib/ipc/snippets.js';
 import { getActiveTab } from '#lib/state/tabs.svelte.js';
 import { sshSend } from '#lib/ipc/ssh.js';
@@ -82,6 +83,22 @@ export interface TerminalInput {
 	/** As if typed here: also into the terminals it broadcasts to
 	 *  (#lib/state/broadcast). */
 	type?: (data: number[]) => void;
+	/** What is typed at the prompt now, when it can be told
+	 *  (#lib/terminal/prompt-line). */
+	typedLine?: () => TypedLine | null;
+	/** Whether arrow keys go out in application mode (ESC O C). */
+	appCursor?: () => boolean;
+	/** Where on the page the typed line starts (or the cursor is), for
+	 *  a pop-up beside it. */
+	anchor?: () => TerminalAnchor | null;
+}
+
+/** A spot in a terminal in page pixels: the left of a cell, its row's top
+ *  and bottom. */
+export interface TerminalAnchor {
+	x: number;
+	top: number;
+	bottom: number;
 }
 
 const inputs = new Map<string, TerminalInput>();

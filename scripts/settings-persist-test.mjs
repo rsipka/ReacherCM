@@ -72,6 +72,7 @@ const CHANGED = {
 	sessionLogHeader: false,
 	sessionLogMaskSecrets: true,
 	historyMode: 'output',
+	commandPicker: 'off',
 	historyOutputDays: 7,
 	historyCommandDays: 30,
 	historyMaxMb: 100,

@@ -157,6 +157,10 @@ export interface Settings {
 	 *  searchable history, unless their session chooses otherwise. Off
 	 *  unless turned on, like the file log. */
 	historyMode: 'off' | 'commands' | 'output';
+	/** The command picker (Ctrl+Shift+R): opens beside the terminal cursor,
+	 *  in the middle of the window, or not at all. Desktop only; phones
+	 *  always open it in the middle. */
+	commandPicker: 'cursor' | 'center' | 'off';
 	/** Output older than this many days is deleted (0: kept). */
 	historyOutputDays: number;
 	/** Commands older than this many days are deleted (0: kept). */
@@ -340,6 +344,7 @@ export const defaults: Settings = {
 	sessionLogHeader: true,
 	sessionLogMaskSecrets: false,
 	historyMode: 'off',
+	commandPicker: 'cursor',
 	historyOutputDays: 90,
 	historyCommandDays: 365,
 	historyMaxMb: 2048,
@@ -463,6 +468,7 @@ export function readStoredSettings(parsed: Partial<Settings>): Settings {
 	settings.sessionLogHeader = parsed.sessionLogHeader ?? defaults.sessionLogHeader;
 	settings.sessionLogMaskSecrets = parsed.sessionLogMaskSecrets ?? defaults.sessionLogMaskSecrets;
 	settings.historyMode = parsed.historyMode ?? defaults.historyMode;
+	settings.commandPicker = parsed.commandPicker ?? defaults.commandPicker;
 	settings.historyOutputDays = parsed.historyOutputDays ?? defaults.historyOutputDays;
 	settings.historyCommandDays = parsed.historyCommandDays ?? defaults.historyCommandDays;
 	settings.historyMaxMb = parsed.historyMaxMb ?? defaults.historyMaxMb;

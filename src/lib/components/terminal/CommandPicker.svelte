@@ -6,12 +6,17 @@
 	 * (without Enter, so it can be edited), Ctrl+Enter pastes and runs it.
 	 * Opened with Ctrl+Shift+R (Settings > Keyboard shortcuts), from the
 	 * terminal's and the tab's right-click menu, or the command palette.
+	 * On desktop it opens beside the terminal cursor, starting from what is
+	 * already typed at the prompt, and the chosen command replaces that
+	 * (Settings > Sessions > History can put it in the middle or turn it
+	 * off; #lib/terminal/prompt-line).
 	 * The full search panel (Ctrl+Shift+H) is still there for output and
 	 * whole runs.
 	 */
 	import { tick } from 'svelte';
 	import { t } from '#lib/state/i18n.svelte.js';
-	import { closeCommandPicker, commandPicker, openHistoryPanel, pasteHistoryCommand } from '#lib/state/history.svelte.js';
+	import { closeCommandPicker, commandPicker, commandPickerAtCursor, openHistoryPanel, pasteHistoryCommand } from '#lib/state/history.svelte.js';
+	import { getTerminalInput, type TerminalAnchor } from '#lib/state/snippets.svelte.js';
 	import { requestTerminalFocus } from '#lib/state/palette.svelte.js';
 	import { matchesAction } from '#lib/state/shortcuts.svelte.js';
 	import { historySearch, type HistoryHit } from '#lib/ipc/history.js';
@@ -34,6 +39,8 @@
 	let error = $state('');
 	let loaded = $state(false);
 	let input = $state<HTMLInputElement>();
+	/** Inline position beside the terminal cursor; null in the middle. */
+	let place = $state<string | null>(null);
 	let list = $state<HTMLDivElement>();
 
 	const mac = isMac();
@@ -47,7 +54,12 @@
 	$effect(() => {
 		const o = commandPicker();
 		if (!o) return;
-		text = o.text ?? '';
+		const term = o.tabId ? getTerminalInput(o.tabId) : undefined;
+		// What is already typed at the prompt is where the search starts.
+		const typed = term?.typedLine?.();
+		text = o.text ?? (typed ? (typed.before + typed.after).trim().slice(0, 200) : '');
+		const anchor = commandPickerAtCursor() ? term?.anchor?.() : null;
+		place = anchor ? placeAt(anchor) : null;
 		scope = o.sessionId ? 'session' : 'all';
 		selected = 0;
 		loaded = false;
@@ -66,7 +78,7 @@
 				limit: 500
 			});
 			if (mine !== seq) return;
-			rows = unique(hits);
+			rows = prefixFirst(unique(hits), text);
 			error = '';
 		} catch (e) {
 			if (mine !== seq) return;
@@ -78,6 +90,32 @@
 				selected = Math.min(selected, Math.max(rows.length - 1, 0));
 			}
 		}
+	}
+
+	/** Where the pop-up goes for a spot in the terminal: under the line,
+	 *  or over it when there is more room above. The search text starts
+	 *  under the typed command. */
+	function placeAt(a: TerminalAnchor): string {
+		const vw = window.innerWidth;
+		const vh = window.innerHeight;
+		const width = Math.min(560, vw - 16);
+		const left = Math.max(8, Math.min(a.x - 30, vw - width - 8));
+		const below = vh - a.bottom - 12;
+		const above = a.top - 12;
+		const vertical =
+			below >= 260 || below >= above
+				? `top:${Math.round(a.bottom + 4)}px;max-height:${Math.round(Math.min(420, below))}px`
+				: `bottom:${Math.round(vh - a.top + 4)}px;max-height:${Math.round(Math.min(420, above))}px`;
+		return `left:${Math.round(left)}px;width:${Math.round(width)}px;${vertical}`;
+	}
+
+	/** Commands that start with what is typed come first, as a shell
+	 *  completes them; the rest still match anywhere. */
+	function prefixFirst(list: Row[], typed: string): Row[] {
+		const q = typed.trim().toLowerCase();
+		if (!q) return list;
+		const starts = list.filter((r) => r.hit.text.trimStart().toLowerCase().startsWith(q));
+		return starts.length ? [...starts, ...list.filter((r) => !starts.includes(r))] : list;
 	}
 
 	/** Each command once, where it was last run. */
@@ -120,7 +158,7 @@
 
 	function paste(row: Row | undefined, run = false): void {
 		if (!row) return;
-		pasteHistoryCommand(opened?.tabId, row.hit.text, run);
+		pasteHistoryCommand(opened?.tabId, row.hit.text, run, true);
 		close();
 	}
 
@@ -187,8 +225,8 @@
 {#if open}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
-	<div class="scrim" onclick={close}></div>
-	<div class="picker" role="dialog" aria-modal="true" aria-label={t('history.picker_title')}>
+	<div class="scrim" class:clear={place !== null} onclick={close}></div>
+	<div class="picker" class:anchored={place !== null} style={place ?? undefined} role="dialog" aria-modal="true" aria-label={t('history.picker_title')}>
 		<div class="search">
 			<span class="prompt" aria-hidden="true">$</span>
 			<input
@@ -286,6 +324,23 @@
 		from {
 			opacity: 0;
 			transform: translate(-50%, -6px);
+		}
+	}
+
+	/* Beside the terminal cursor: the place comes inline from placeAt(). */
+	.scrim.clear {
+		background: transparent;
+	}
+
+	.picker.anchored {
+		top: auto;
+		transform: none;
+		animation: appear var(--duration-default) var(--ease-default);
+	}
+
+	@keyframes appear {
+		from {
+			opacity: 0;
 		}
 	}
 
