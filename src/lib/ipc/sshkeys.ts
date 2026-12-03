@@ -18,7 +18,37 @@ export interface StoredKeyInfo {
 	hasPassphrase: boolean;
 	publicKey: string | null;
 	createdAt: number;
+	/** `generated` here or `imported`. */
+	origin: 'generated' | 'imported';
+	/** Which devices hold it: every device (`all`, synced), only this one, or selected ones. */
+	scope: KeyScope;
+	/** For `selected`: the ids of the devices it is sealed for. */
+	devices: string[];
+	/** False for a key sealed for other devices only: listed, not usable here. */
+	available: boolean;
 }
+
+export type KeyScope = 'all' | 'device' | 'selected';
+
+/** One of this person's devices, as keys can be sealed for it. */
+export interface KeyDevice {
+	deviceId: string;
+	label: string;
+	platform: string;
+	/** The device this window runs on. */
+	current: boolean;
+}
+
+/** Every device that announced itself (this one included). */
+export async function sshKeyDevices(): Promise<KeyDevice[]> {
+	return invoke<KeyDevice[]>('ssh_key_devices');
+}
+
+/** Stop offering keys to a device. */
+export async function sshKeyForgetDevice(deviceId: string): Promise<void> {
+	return invoke('ssh_key_forget_device', { deviceId });
+}
+export type KeyKind = 'ed25519' | 'rsa4096';
 
 /**
  * Import a key from pasted text or from a file. A file is read in Rust, so
@@ -30,13 +60,17 @@ export async function sshKeyImport(params: {
 	path?: string;
 	passphrase?: string;
 	publicKey?: string;
+	scope?: KeyScope;
+	devices?: string[];
 }): Promise<StoredKeyInfo> {
 	return invoke<StoredKeyInfo>('ssh_key_import', {
 		name: params.name,
 		privateKey: params.privateKey || null,
 		path: params.path || null,
 		passphrase: params.passphrase || null,
-		publicKey: params.publicKey || null
+		publicKey: params.publicKey || null,
+		scope: params.scope ?? null,
+		devices: params.devices ?? null
 	});
 }
 
@@ -65,4 +99,78 @@ export async function sshKeyDelete(id: string): Promise<void> {
 /** The public half, for pasting into a server's `authorized_keys`. */
 export async function sshKeyPublic(id: string): Promise<string | null> {
 	return invoke<string | null>('ssh_key_public', { id });
+}
+
+/**
+ * Make a new key pair from the operating system's random source, in Rust.
+ * The private key never comes back here.
+ */
+export async function sshKeyGenerate(params: {
+	name: string;
+	kind: KeyKind;
+	comment?: string;
+	passphrase?: string;
+	savePassphrase?: boolean;
+	scope: KeyScope;
+	devices?: string[];
+}): Promise<StoredKeyInfo> {
+	return invoke<StoredKeyInfo>('ssh_key_generate', {
+		name: params.name,
+		kind: params.kind,
+		comment: params.comment || null,
+		passphrase: params.passphrase || null,
+		savePassphrase: params.savePassphrase ?? false,
+		scope: params.scope,
+		devices: params.devices ?? null
+	});
+}
+
+/** Change which devices get a key. `devices` is for `selected`. */
+export async function sshKeySetScope(id: string, scope: KeyScope, devices?: string[]): Promise<StoredKeyInfo> {
+	return invoke<StoredKeyInfo>('ssh_key_set_scope', { id, scope, devices: devices ?? null });
+}
+
+/** Write a key to a file; a private key only ever encrypted with `passphrase`. */
+export async function sshKeyExport(params: { id: string; path: string; private: boolean; passphrase?: string }): Promise<void> {
+	return invoke('ssh_key_export', {
+		id: params.id,
+		path: params.path,
+		private: params.private,
+		passphrase: params.passphrase || null
+	});
+}
+
+export interface AuthorizedKeyEntry {
+	line: number;
+	options: string | null;
+	algo: string | null;
+	fingerprint: string | null;
+	bits: number | null;
+	comment: string | null;
+	key: string | null;
+	warnings: string[];
+}
+
+export interface AuthorizedKeyFile {
+	path: string;
+	mode: string | null;
+	exists: boolean;
+	readable: boolean;
+	entries: AuthorizedKeyEntry[];
+	warnings: string[];
+}
+
+export interface AuthorizedKeysReport {
+	/** False when the host has no POSIX shell (Windows, RouterOS): not read. */
+	supported: boolean;
+	user: string | null;
+	source: 'sshd-T' | 'config' | 'default' | null;
+	keysCommand: string | null;
+	files: AuthorizedKeyFile[];
+	warnings: string[];
+}
+
+/** Read `authorized_keys` over an open SSH connection. Changes nothing. */
+export async function sshAuthorizedKeysRead(connectionId: string): Promise<AuthorizedKeysReport> {
+	return invoke<AuthorizedKeysReport>('ssh_authorized_keys_read', { connectionId });
 }

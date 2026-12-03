@@ -7,6 +7,7 @@
 	import SnippetPanel from '#lib/components/snippets/SnippetPanel.svelte';
 	import RecipePanel from '#lib/components/recipes/RecipePanel.svelte';
 	import VaultPanel from '#lib/components/vault/VaultPanel.svelte';
+	import SshKeysPanel from '#lib/components/vault/SshKeysPanel.svelte';
 	import ServerPanel from '#lib/components/servers/ServerPanel.svelte';
 	import { isMobile } from '#lib/platform.js';
 	import NewIndicator from '#lib/components/shared/NewIndicator.svelte';
@@ -19,7 +20,7 @@
 	import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 	import { addToast } from '#lib/state/toasts.svelte.js';
 
-	type Section = 'sessions' | 'vault' | 'explorer' | 'tunnels' | 'servers' | 'network' | 'snippets' | 'recipes' | 'plugins';
+	type Section = 'sessions' | 'vault' | 'sshkeys' | 'explorer' | 'tunnels' | 'servers' | 'network' | 'snippets' | 'recipes' | 'plugins';
 
 	const STORAGE_KEY = 'reach-sidebar-width';
 	/* `sidebarWidth` is the width of the *panel*, not of the whole sidebar. The
@@ -114,6 +115,12 @@
 			icon: 'M4 5h16a1 1 0 011 1v12a1 1 0 01-1 1H4a1 1 0 01-1-1V6a1 1 0 011-1zM12 9a3 3 0 100 6 3 3 0 000-6zM12 12h.01M7 19v2M17 19v2'
 		},
 		{
+			id: 'sshkeys',
+			label: t('sidebar.ssh_keys'),
+			// A key: generated and imported SSH keys, behind the Vault button.
+			icon: 'M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z'
+		},
+		{
 			id: 'explorer',
 			label: t('sidebar.explorer'),
 			icon: 'M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z'
@@ -196,7 +203,7 @@
 
 	const RAIL_MEMBERS: Record<RailId, Section[]> = {
 		sessions: ['sessions'],
-		vault: ['vault'],
+		vault: ['vault', 'sshkeys'],
 		explorer: ['explorer'],
 		network: ['tunnels', 'servers', 'network'],
 		library: ['snippets', 'recipes', 'plugins']
@@ -209,10 +216,13 @@
 			return {
 				id,
 				members,
-				label: own?.label ?? (id === 'network' ? t('sidebar.network_group') : t('sidebar.library')),
+				label: own?.label ?? (id === 'vault' ? t('sidebar.vault') : id === 'network' ? t('sidebar.network_group') : t('sidebar.library')),
 				icon:
 					own?.icon ??
-					(id === 'network'
+					(id === 'vault'
+						? // The safe with a dial: secrets and SSH keys.
+							sections.find((s) => s.id === 'vault')!.icon
+						: id === 'network'
 						? // A globe: tunnels, servers here and tools that reach out.
 							'M12 3a9 9 0 100 18 9 9 0 000-18zM3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z'
 						: // A book: snippets, recipes and plugins are kept to use again.
@@ -399,6 +409,8 @@
 						<SnippetPanel {connectionId} />
 					{:else if activeSection === 'vault'}
 						<VaultPanel />
+					{:else if activeSection === 'sshkeys'}
+						<SshKeysPanel />
 					{:else if activeSection === 'recipes'}
 						<RecipePanel />
 					{:else if activeSection === 'plugins'}

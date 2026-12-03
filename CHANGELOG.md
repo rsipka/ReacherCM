@@ -4,6 +4,8 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+- **SSH keys** — A new *SSH keys* panel behind the Vault button lists every key, made here or imported. *Generate key* makes an Ed25519 (or RSA 4096) key from the operating system's secure random source, checks it by signing a test message, can protect it with a passphrase and can create a credential that uses it. Choose which devices get each key: all your devices (synced), selected devices only (the key is sealed so only those devices can open it), or this device only; change it later from the key's menu. Copy or export the public key, or export the private key encrypted with a passphrase. In all 10 languages.
+- **Authorized keys on a server** — Right-click an SSH tab and pick *Authorized keys…* to see the keys the server accepts for your user: every line of its authorized_keys files, which of them are your keys, and warnings for weak, duplicate or ignored entries and wrong permissions. Read only.
 - **Terminal multiplexer setting easier to find** — In the session editor, *tmux on the server* is now called *Terminal multiplexer*, and its *Program* choice (tmux, Byobu or Zellij) is always shown, also while the multiplexer is off or follows the folder. In all 10 languages.
 
 ### v26.12.1-dev.2 · 2026-12-03

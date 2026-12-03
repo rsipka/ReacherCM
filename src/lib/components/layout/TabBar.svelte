@@ -28,6 +28,7 @@
 	import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 	import DbMenu, { type MenuItem } from '#lib/components/db/DbMenu.svelte';
 	import Modal from '#lib/components/shared/Modal.svelte';
+	import AuthorizedKeysDialog from '#lib/components/vault/AuthorizedKeysDialog.svelte';
 	import LayoutsDialog from './LayoutsDialog.svelte';
 	import { getLayouts, openLayout } from '#lib/state/layouts.svelte.js';
 	import Button from '#lib/components/shared/Button.svelte';
@@ -360,6 +361,10 @@
 				items.push({ label: t('rdp.send_combo', { keys: combo.label }), disabled: !keysReady, action: () => sendKeys(tab.id, combo) });
 			}
 		}
+		// The keys this server accepts, read over the open connection.
+		if (tab.type === 'ssh' && tab.connectionId) {
+			items.push({ label: t('sshkeys.authorized_menu'), disabled: tab.link === 'down', action: () => (authorizedFor = tab) });
+		}
 		const sessionId = tab.sessionId;
 		// The session list is in the main window.
 		if (sessionId && !floating) {
@@ -447,6 +452,8 @@
 
 	/** A tab whose tmux session is about to be ended for good. */
 	let confirmKill = $state<Tab | null>(null);
+	/** The SSH tab whose authorized_keys are being shown. */
+	let authorizedFor = $state<Tab | null>(null);
 
 	async function killTmux(tab: Tab): Promise<void> {
 		const name = tmuxOf(tab);
@@ -915,6 +922,15 @@
 		<Button variant="primary" disabled={windowsList === null} onclick={() => void windowOp({ kind: 'new' }, true)}>{t('tmux.window_new')}</Button>
 	{/snippet}
 </Modal>
+
+{#if authorizedFor?.connectionId}
+	<AuthorizedKeysDialog
+		connectionId={authorizedFor.connectionId}
+		label={authorizedFor.sessionName || authorizedFor.title}
+		sessionKeyId={authorizedFor.sshConnectParams?.keyId}
+		onclose={() => (authorizedFor = null)}
+	/>
+{/if}
 
 <Modal open={confirmKill !== null} onclose={() => (confirmKill = null)} title={t('tmux.kill')} maxWidth="420px">
 	{#if confirmKill}
