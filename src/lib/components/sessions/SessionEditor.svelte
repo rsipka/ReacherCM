@@ -2754,16 +2754,16 @@
 					<option value="off">{t('tmux.mode_off')}</option>
 				</select>
 			</div>
+			<div class="folder-section">
+				<span class="folder-label">{t('tmux.program_label')}</span>
+				<select class="folder-select" bind:value={tmuxProgram} disabled={saving}>
+					<option value="tmux">tmux</option>
+					<option value="byobu">Byobu</option>
+					<option value="zellij">Zellij</option>
+				</select>
+			</div>
+			{#if tmuxProgram !== 'tmux'}<p class="shell-hint">{tmuxProgram === 'byobu' ? t('tmux.byobu_hint') : t('tmux.zellij_hint')}</p>{/if}
 			{#if tmuxOn}
-				<div class="folder-section">
-					<span class="folder-label">{t('tmux.program_label')}</span>
-					<select class="folder-select" bind:value={tmuxProgram} disabled={saving}>
-						<option value="tmux">tmux</option>
-						<option value="byobu">Byobu</option>
-						<option value="zellij">Zellij</option>
-					</select>
-				</div>
-				{#if tmuxProgram !== 'tmux'}<p class="shell-hint">{tmuxProgram === 'byobu' ? t('tmux.byobu_hint') : t('tmux.zellij_hint')}</p>{/if}
 				<div class="shell-field">
 					<label class="via-label" for="session-tmux-name">{t('tmux.name_label')}</label>
 					<input id="session-tmux-name" class="field-input" bind:value={tmuxName} placeholder={defaultSessionName(tmuxProgram)} spellcheck="false" autocomplete="off" disabled={saving} />
