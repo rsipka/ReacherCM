@@ -314,13 +314,15 @@ impl Store {
         tx.commit().await.map_err(err)
     }
 
-    /// Up to one upload batch of local changes, deletions first.
+    /// Up to one upload batch of local changes, deletions first. Commands
+    /// only: output stays on the device that recorded it (decided with the
+    /// history design, H6), so neither output nor its deletions go up.
     pub(in crate::history) async fn history_outgoing(&self) -> Result<Vec<Outgoing>, String> {
         let mut out = Vec::new();
         let mut rows = self
             .conn
             .query(
-                "SELECT kind, sync_id, pending FROM history_deletions WHERE pending > 0 LIMIT ?1",
+                "SELECT kind, sync_id, pending FROM history_deletions WHERE pending > 0 AND kind != 'output' LIMIT ?1",
                 [BATCH_SIZE],
             )
             .await
@@ -340,11 +342,9 @@ impl Store {
                 change: OutgoingChange::Deletion(Deletion { kind, sync_id }),
             });
         }
-        for kind in [RecordKind::Command, RecordKind::Output] {
-            let room = BATCH_SIZE - out.len() as i64;
-            if room <= 0 {
-                break;
-            }
+        let kind = RecordKind::Command;
+        let room = BATCH_SIZE - out.len() as i64;
+        if room > 0 {
             for (entry, version) in self
                 .entries_where(kind, "e.pending > 0 ORDER BY e.id LIMIT ?1", [room])
                 .await?

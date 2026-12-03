@@ -3574,7 +3574,7 @@
   "history.settings_patterns": "另外隐去",
   "history.settings_patterns_desc": "用于会话历史和启用遮盖的文本日志的自定义模式，每行一条正则表达式。",
   "history.settings_sync": "与账户同步历史",
-  "history.settings_sync_desc": "通过你的 Reacher CM 账户与其他电脑交换会话历史。离开本设备前会用你的个人数据密钥加密。需要个人数据与 Reacher CM 账户同步。",
+  "history.settings_sync_desc": "通过你的 Reacher CM 账户与其他电脑交换会话历史中的命令；输出保留在各自设备上。离开本设备前会用你的个人数据密钥加密。需要个人数据与 Reacher CM 账户同步。",
   "history.sync_needs_account": "等待中：个人数据未与 Reacher CM 账户同步。",
   "history.sync_failed": "同步失败：{{error}}",
   "history.sync_last": "上次同步 {{time}}",

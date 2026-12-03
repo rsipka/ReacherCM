@@ -348,10 +348,10 @@ async fn outgoing_changes_clear_on_ack_and_skip_what_the_relay_sent() {
     a.add(&run, &cmd(2, "echo one")).await.unwrap();
     a.add(&run, &Event::Output { first: 3, last: 4, text: "one".into(), redacted: false }).await.unwrap();
 
-    // A new stream offers everything; deletions go first.
+    // A new stream offers every command; output stays on this device.
     a.history_bootstrap(SCOPE).await.unwrap();
     let out = a.history_outgoing().await.unwrap();
-    assert_eq!(out.len(), 2);
+    assert_eq!(out.len(), 1);
     let zero = HistoryCursor::default();
     let first = HistoryCursor { revision: 2, anchor: "a".repeat(32) };
 
@@ -393,8 +393,8 @@ async fn outgoing_changes_clear_on_ack_and_skip_what_the_relay_sent() {
     a.merge_history_page(SCOPE, &first, &second, &[], &[deletion]).await.unwrap();
     assert!(a.history_outgoing().await.unwrap().is_empty());
 
-    // A new account's stream gets this device's history again: the output
-    // and the deletion.
+    // A new account's stream gets this device's history again: here only
+    // the deletion, as output is not synced.
     a.history_bootstrap("https://example.com/other-vault").await.unwrap();
-    assert_eq!(a.history_outgoing().await.unwrap().len(), 2);
+    assert_eq!(a.history_outgoing().await.unwrap().len(), 1);
 }

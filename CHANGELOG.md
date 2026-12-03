@@ -4,7 +4,7 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
-- **Terminal history sync** — Desktops can exchange Session history through the Reacher CM account: turn on *Sync history with your account* in Settings → Sessions on each desktop. Records are encrypted with the personal data key before they leave the device; the first sync offers existing history, and deletions follow to the other devices. The setting shows when it last synced or why it is waiting. Needs a Sync server with the terminal history relay.
+- **Terminal history sync** — Desktops can exchange the commands in Session history through the Reacher CM account (output stays on each device): turn on *Sync history with your account* in Settings → Sessions on each desktop. Commands are encrypted with the personal data key before they leave the device; the first sync offers existing history, and deletions follow to the other devices. The setting shows when it last synced or why it is waiting. Needs a Sync server with the terminal history relay.
 - **Terminal multiplexer setting easier to find** — In the session editor, *tmux on the server* is now called *Terminal multiplexer*, and its *Program* choice (tmux, Byobu or Zellij) is always shown, also while the multiplexer is off or follows the folder. In all 10 languages.
 
 ### v26.12.1-dev.2 · 2026-12-03

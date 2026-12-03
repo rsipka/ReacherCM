@@ -51,7 +51,7 @@ Under **Settings → Sync → Preferences**, turn on **Sync preferences** if you
 
 ### Sync terminal history
 
-On a desktop, **Settings → Sessions → Sync history with your account** exchanges Session history with your other desktops. It is off by default and is chosen per device. Personal data must sync with a Reacher CM account. Each command and output block is encrypted with a key derived from Personal data before it leaves the device, so the server stores only ciphertext. The first sync offers this device's existing history; what the server already holds is not sent again. Deleting history on one device deletes it on the others. Phones and tablets do not sync history yet.
+On a desktop, **Settings → Sessions → Sync history with your account** exchanges the commands in Session history with your other desktops. Recorded output stays on the device that recorded it. The setting is off by default and is chosen per device. Personal data must sync with a Reacher CM account. Each command is encrypted with a key derived from Personal data before it leaves the device, so the server stores only ciphertext. The first sync offers this device's existing history; what the server already holds is not sent again. Deleting history on one device deletes it on the others. Phones and tablets do not sync history yet.
 
 ## Share a vault with an organization
 
