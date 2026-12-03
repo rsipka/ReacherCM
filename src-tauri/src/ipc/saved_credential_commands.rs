@@ -895,6 +895,7 @@ mod tests {
             private_key: key.to_string(),
             passphrase: passphrase.map(String::from),
             public_key: None,
+            origin: None,
         };
         let stored = vec![
             ("plain".to_string(), "Plain".to_string(), material(PLAIN_KEY, None)),

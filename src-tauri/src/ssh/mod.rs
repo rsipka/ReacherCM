@@ -10,7 +10,9 @@ pub mod hostkeys;
 pub mod knownhosts;
 pub mod sshconf;
 pub mod keyfile;
+pub mod keygen;
 pub mod keystore;
+pub mod sealed;
 pub mod netdiag;
 pub mod pkcs11;
 #[cfg(test)]
@@ -25,6 +27,7 @@ pub mod session_opts;
 pub mod terminal;
 pub mod tun;
 pub mod unlocked;
+pub mod authorized_keys;
 pub mod biometric_keys;
 pub mod sk;
 pub mod tmux;
