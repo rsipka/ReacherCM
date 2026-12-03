@@ -36,7 +36,7 @@ export const DEFAULT_SKIPPED_KEYS = PREFERENCE_KEYS.filter((key) => !DEFAULT_SYN
 
 export function unavailablePreferenceKeys(mobile: boolean): readonly PreferenceKey[] {
 	return mobile
-		? ['minimizeToTray', 'uiZoom', 'reopenFloatWindows', 'sessionLogFolder']
+		? ['minimizeToTray', 'uiZoom', 'reopenFloatWindows', 'sessionLogFolder', 'historySync']
 		: ['mobileBarShow', 'mobileBarKeys'];
 }
 
