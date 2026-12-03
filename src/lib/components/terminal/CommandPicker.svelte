@@ -6,15 +6,23 @@
 	 * (without Enter, so it can be edited), Ctrl+Enter pastes and runs it.
 	 * Opened with Ctrl+Shift+R (Settings > Keyboard shortcuts), from the
 	 * terminal's and the tab's right-click menu, or the command palette.
+	 * On desktop it opens beside the terminal cursor, starting from what is
+	 * already typed at the prompt, and the chosen command replaces that
+	 * (Settings > Sessions > History can put it in the middle or turn it
+	 * off; #lib/terminal/prompt-line). On an SSH tab the server's own shell
+	 * history follows the app's (#lib/ipc/history historyServerCommands).
 	 * The full search panel (Ctrl+Shift+H) is still there for output and
 	 * whole runs.
 	 */
 	import { tick } from 'svelte';
 	import { t } from '#lib/state/i18n.svelte.js';
-	import { closeCommandPicker, commandPicker, openHistoryPanel, pasteHistoryCommand } from '#lib/state/history.svelte.js';
+	import { closeCommandPicker, commandPicker, commandPickerAtCursor, openHistoryPanel, pasteHistoryCommand } from '#lib/state/history.svelte.js';
+	import { getTerminalInput, type TerminalAnchor } from '#lib/state/snippets.svelte.js';
 	import { requestTerminalFocus } from '#lib/state/palette.svelte.js';
 	import { matchesAction } from '#lib/state/shortcuts.svelte.js';
-	import { historySearch, type HistoryHit } from '#lib/ipc/history.js';
+	import { historySearch, historyServerCommands, type HistoryHit, type ServerCommand } from '#lib/ipc/history.js';
+	import { getSettings, sessionMaskPatterns } from '#lib/state/settings.svelte.js';
+	import { isMobile } from '#lib/platform.js';
 	import { isMac } from '#lib/platform.js';
 	import { writeText as clipboardWriteText } from '@tauri-apps/plugin-clipboard-manager';
 
@@ -22,18 +30,30 @@
 		hit: HistoryHit;
 		/** How many times it was run (in what was fetched). */
 		count: number;
+		/** From the server's own history: which shell's. */
+		server?: ServerCommand['source'];
 	}
+
+	/** A server's history, kept a minute so reopening is instant. */
+	const SERVER_TTL = 60_000;
+	const serverCache = new Map<string, { at: number; list: ServerCommand[] }>();
 
 	let opened = $derived(commandPicker());
 	let open = $derived(opened !== null);
 	let sessionId = $derived(opened?.sessionId ?? null);
 	let text = $state('');
 	let scope = $state<'session' | 'all'>('all');
-	let rows = $state<Row[]>([]);
+	/** From the app's own history. */
+	let appRows = $state<Row[]>([]);
+	/** The server's history, for the tab it was opened from. */
+	let server = $state<ServerCommand[]>([]);
+	let rows = $derived(prefixFirst([...appRows, ...serverRows(appRows, server, text)], text));
 	let selected = $state(0);
 	let error = $state('');
 	let loaded = $state(false);
 	let input = $state<HTMLInputElement>();
+	/** Inline position beside the terminal cursor; null in the middle. */
+	let place = $state<string | null>(null);
 	let list = $state<HTMLDivElement>();
 
 	const mac = isMac();
@@ -47,7 +67,15 @@
 	$effect(() => {
 		const o = commandPicker();
 		if (!o) return;
-		text = o.text ?? '';
+		const term = o.tabId ? getTerminalInput(o.tabId) : undefined;
+		// What is already typed at the prompt is where the search starts.
+		const typed = term?.typedLine?.();
+		text = o.text ?? (typed ? (typed.before + typed.after).trim().slice(0, 200) : '');
+		const anchor = commandPickerAtCursor() ? term?.anchor?.() : null;
+		place = anchor ? placeAt(anchor) : null;
+		server = [];
+		const conn = !isMobile() && getSettings().commandPickerServer ? term?.connectionId?.() : null;
+		if (conn) void loadServer(conn, o);
 		scope = o.sessionId ? 'session' : 'all';
 		selected = 0;
 		loaded = false;
@@ -66,11 +94,11 @@
 				limit: 500
 			});
 			if (mine !== seq) return;
-			rows = unique(hits);
+			appRows = unique(hits);
 			error = '';
 		} catch (e) {
 			if (mine !== seq) return;
-			rows = [];
+			appRows = [];
 			error = String(e).includes('locked') ? t('history.locked') : String(e);
 		} finally {
 			if (mine === seq) {
@@ -78,6 +106,61 @@
 				selected = Math.min(selected, Math.max(rows.length - 1, 0));
 			}
 		}
+	}
+
+	/** Where the pop-up goes for a spot in the terminal: under the line,
+	 *  or over it when there is more room above. The search text starts
+	 *  under the typed command. */
+	function placeAt(a: TerminalAnchor): string {
+		const vw = window.innerWidth;
+		const vh = window.innerHeight;
+		const width = Math.min(560, vw - 16);
+		const left = Math.max(8, Math.min(a.x - 30, vw - width - 8));
+		const below = vh - a.bottom - 12;
+		const above = a.top - 12;
+		const vertical =
+			below >= 260 || below >= above
+				? `top:${Math.round(a.bottom + 4)}px;max-height:${Math.round(Math.min(420, below))}px`
+				: `bottom:${Math.round(vh - a.top + 4)}px;max-height:${Math.round(Math.min(420, above))}px`;
+		return `left:${Math.round(left)}px;width:${Math.round(width)}px;${vertical}`;
+	}
+
+	/** Commands that start with what is typed come first, as a shell
+	 *  completes them; the rest still match anywhere. */
+	function prefixFirst(list: Row[], typed: string): Row[] {
+		const q = typed.trim().toLowerCase();
+		if (!q) return list;
+		const starts = list.filter((r) => r.hit.text.trimStart().toLowerCase().startsWith(q));
+		return starts.length ? [...starts, ...list.filter((r) => !starts.includes(r))] : list;
+	}
+
+	async function loadServer(conn: string, from: object): Promise<void> {
+		const cached = serverCache.get(conn);
+		let list = cached && Date.now() - cached.at < SERVER_TTL ? cached.list : null;
+		if (!list) {
+			list = await historyServerCommands(conn, sessionMaskPatterns()).catch(() => [] as ServerCommand[]);
+			serverCache.set(conn, { at: Date.now(), list });
+		}
+		// Still the same opening.
+		if (commandPicker() === from) server = list;
+	}
+
+	/** The server's commands that match and are not listed already. */
+	function serverRows(app: Row[], list: ServerCommand[], typed: string): Row[] {
+		if (!list.length) return [];
+		const have = new Set(app.map((r) => r.hit.text.trim()));
+		const q = typed.trim().toLowerCase();
+		const out: Row[] = [];
+		for (let i = 0; i < list.length && out.length < 300; i++) {
+			const c = list[i];
+			if (have.has(c.text) || (q && !c.text.toLowerCase().includes(q))) continue;
+			out.push({
+				hit: { kind: 'command', id: `server-${i}`, run: '', at: 0, text: c.text, cwd: null, exit: null, redacted: false, sessionId: null, name: '', host: '', protocol: 'ssh', device: '' },
+				count: 1,
+				server: c.source
+			});
+		}
+		return out;
 	}
 
 	/** Each command once, where it was last run. */
@@ -120,7 +203,7 @@
 
 	function paste(row: Row | undefined, run = false): void {
 		if (!row) return;
-		pasteHistoryCommand(opened?.tabId, row.hit.text, run);
+		pasteHistoryCommand(opened?.tabId, row.hit.text, run, true);
 		close();
 	}
 
@@ -187,8 +270,8 @@
 {#if open}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
-	<div class="scrim" onclick={close}></div>
-	<div class="picker" role="dialog" aria-modal="true" aria-label={t('history.picker_title')}>
+	<div class="scrim" class:clear={place !== null} onclick={close}></div>
+	<div class="picker" class:anchored={place !== null} style={place ?? undefined} role="dialog" aria-modal="true" aria-label={t('history.picker_title')}>
 		<div class="search">
 			<span class="prompt" aria-hidden="true">$</span>
 			<input
@@ -233,8 +316,12 @@
 					<code class="cmd">{row.hit.text.replace(/[\r\n]+/g, ' ')}</code>
 					{#if row.hit.exit !== null && row.hit.exit !== 0}<span class="exit" title={`exit ${row.hit.exit}`}>✕</span>{/if}
 					{#if row.count > 1}<span class="count">×{row.count}</span>{/if}
-					{#if scope === 'all' || !sessionId}<span class="where">{where(row.hit)}</span>{/if}
-					<span class="ago" title={new Date(row.hit.at).toLocaleString()}>{ago(row.hit.at)}</span>
+					{#if row.server}
+						<span class="where server">{t('history.picker_server')} · {row.server}</span>
+					{:else}
+						{#if scope === 'all' || !sessionId}<span class="where">{where(row.hit)}</span>{/if}
+						<span class="ago" title={new Date(row.hit.at).toLocaleString()}>{ago(row.hit.at)}</span>
+					{/if}
 				</div>
 			{:else}
 				{#if error}
@@ -286,6 +373,23 @@
 		from {
 			opacity: 0;
 			transform: translate(-50%, -6px);
+		}
+	}
+
+	/* Beside the terminal cursor: the place comes inline from placeAt(). */
+	.scrim.clear {
+		background: transparent;
+	}
+
+	.picker.anchored {
+		top: auto;
+		transform: none;
+		animation: appear var(--duration-default) var(--ease-default);
+	}
+
+	@keyframes appear {
+		from {
+			opacity: 0;
 		}
 	}
 

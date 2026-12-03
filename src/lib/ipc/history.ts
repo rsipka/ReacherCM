@@ -103,6 +103,18 @@ export function historySearch(query: HistoryQuery): Promise<HistoryHit[]> {
 	return invoke<HistoryHit[]>('history_search', { query });
 }
 
+/** A command from the server's own shell history (Atuin, fish, zsh, bash). */
+export interface ServerCommand {
+	text: string;
+	source: 'atuin' | 'fish' | 'zsh' | 'bash';
+}
+
+/** The server's shell history over an open SSH connection, newest first,
+ *  secrets left out; read fresh, never stored. */
+export function historyServerCommands(connectionId: string, patterns: string[]): Promise<ServerCommand[]> {
+	return invoke<ServerCommand[]>('history_server_commands', { connectionId, patterns });
+}
+
 export function historyTranscript(run: string): Promise<HistoryHit[]> {
 	return invoke<HistoryHit[]>('history_transcript', { run });
 }

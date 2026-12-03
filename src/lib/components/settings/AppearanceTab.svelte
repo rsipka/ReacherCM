@@ -1031,6 +1031,44 @@
 		</div>
 	</div>
 
+	{#if !isMobile()}
+		<div class="setting-row">
+			<div class="setting-info">
+				<span class="setting-label">{t('history.settings_picker')}</span>
+				<span class="setting-description">{t('history.settings_picker_desc')}</span>
+			</div>
+			<div class="setting-control">
+				<select
+					class="log-field"
+					aria-label={t('history.settings_picker')}
+					value={settings.commandPicker}
+					onchange={(e) => updateSetting('commandPicker', e.currentTarget.value as 'cursor' | 'center' | 'off')}
+				>
+					<option value="cursor">{t('history.picker_at_cursor')}</option>
+					<option value="center">{t('history.picker_at_center')}</option>
+					<option value="off">{t('history.picker_off')}</option>
+				</select>
+			</div>
+		</div>
+
+		{#if settings.commandPicker !== 'off'}
+			<div class="setting-row">
+				<div class="setting-info">
+					<span class="setting-label">{t('history.settings_picker_server')}</span>
+					<span class="setting-description">{t('history.settings_picker_server_desc')}</span>
+				</div>
+				<div class="setting-control">
+					<Toggle
+						hideLabel
+						checked={settings.commandPickerServer}
+						label={t('history.settings_picker_server')}
+						onchange={(v) => updateSetting('commandPickerServer', v)}
+					/>
+				</div>
+			</div>
+		{/if}
+	{/if}
+
 	<div class="setting-row">
 		<div class="setting-info">
 			<span class="setting-label">{t('history.settings_keep')}</span>

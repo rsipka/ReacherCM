@@ -19,6 +19,7 @@
 
 pub mod capture;
 pub mod scrub;
+pub mod server;
 pub mod store;
 #[cfg(desktop)]
 pub mod sync;

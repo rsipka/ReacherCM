@@ -9,6 +9,9 @@
  *   - Typing searches again; the arrows move; Enter pastes the chosen
  *     command into the tab (bracketed when the shell asks, no Enter).
  *   - Ctrl+Enter pastes and runs it; Esc closes without typing anything.
+ *   - Beside the cursor: it opens under the typed command, starts from
+ *     what is typed at the prompt, and the chosen command replaces it.
+ *   - Settings can put it in the middle or turn it off.
  *
  * Needs Playwright's Chromium; skips cleanly without it. Starts `vite dev`
  * on a free port.
@@ -97,9 +100,11 @@ await page.addInitScript(() => {
 	localStorage.setItem('reach-settings', JSON.stringify({ setupComplete: true, seenFeatures: [], checkForUpdates: false, terminalBar: 'hidden', serverMonitoring: false }));
 });
 const calls = [];
+const listens = [];
 page.on('pageerror', (e) => console.log(`  page error: ${e.message}`));
 await page.exposeBinding('__bridge', async (_src, { cmd, args }) => {
 	calls.push({ cmd, args });
+	if (cmd === 'plugin:event|listen') listens.push(args);
 	switch (cmd) {
 		case 'plugin:event|listen':
 			return args.handler;
@@ -138,6 +143,7 @@ await page.exposeBinding('__bridge', async (_src, { cmd, args }) => {
 });
 await page.addInitScript(() => {
 	const callbacks = new Map();
+	window.__callbacks = callbacks;
 	let next = 1;
 	window.__TAURI_INTERNALS__ = {
 		metadata: { currentWindow: { label: 'main' }, currentWebview: { windowLabel: 'main', label: 'main' } },
@@ -160,6 +166,12 @@ await page.addInitScript(() => {
 
 const written = () => calls.filter((c) => c.cmd === 'pty_write').map((c) => new TextDecoder().decode(new Uint8Array(c.args.data))).join('');
 const rows = () => page.locator('.picker .row .cmd').allInnerTexts();
+/** Output from the shell, as the backend's event brings it. */
+async function shell(text) {
+	const listen = listens.find((l) => /-data-/.test(l.event));
+	await page.evaluate(([id, event, payload]) => window.__callbacks.get(id)?.({ event, id: 0, payload }), [listen.handler, listen.event, text]);
+	await sleep(100);
+}
 async function shot(name) {
 	if (!process.env.SHOT_DIR) return;
 	await sleep(300);
@@ -209,6 +221,46 @@ try {
 	await page.locator('.terminal-wrapper.active .xterm').click({ button: 'right' });
 	await page.getByText('Command history…', { exact: true }).first().click();
 	check('the right-click menu opens the picker', await until(async () => (await rows()).length > 0, 5000));
+	await page.keyboard.press('Escape');
+	await sleep(200);
+
+	console.log('\nbeside the cursor');
+	await page.locator('.terminal-wrapper.active .xterm').click();
+	await shell('\r\n'.repeat(6) + 'user@web:~$ ');
+	await page.keyboard.type('gi');
+	await shell('gi');
+	calls.length = 0;
+	await page.keyboard.press('Control+Shift+R');
+	check('opens with what is typed', await until(async () => (await page.locator('.picker input').inputValue()) === 'gi', 5000));
+	check('it is beside the cursor', await page.locator('.picker.anchored').count() === 1);
+	const box = await page.locator('.picker').boundingBox();
+	const term = await page.locator('.terminal-wrapper.active .xterm-screen').boundingBox();
+	check('under the prompt line, not at the top', box && term && box.y > term.y + 100 && box.x < term.x + 200, JSON.stringify({ box, term }));
+	await until(async () => (await rows())[0] === 'git pull --rebase', 5000);
+	check('commands starting with it come first', (await rows())[0] === 'git pull --rebase', JSON.stringify(await rows()));
+	await shot('picker-cursor');
+	await page.keyboard.press('Enter');
+	check('replaces what was typed', await until(() => written() === '\x7f\x7fgit pull --rebase'), JSON.stringify(written()));
+
+	console.log('\nin the middle, or off');
+	const setPicker = (v) => page.evaluate(async (v) => (await import('/src/lib/state/settings.svelte.ts')).updateSetting('commandPicker', v), v);
+	await setPicker('center');
+	await page.locator('.terminal-wrapper.active .xterm').click();
+	await page.keyboard.press('Control+Shift+R');
+	await until(async () => (await rows()).length > 0, 5000);
+	check('Centered opens in the middle', (await page.locator('.picker').count()) === 1 && (await page.locator('.picker.anchored').count()) === 0);
+	await page.keyboard.press('Escape');
+	await sleep(200);
+	await setPicker('off');
+	await page.locator('.terminal-wrapper.active .xterm').click();
+	await page.keyboard.press('Control+Shift+R');
+	await sleep(400);
+	check('Off: the key does nothing', (await page.locator('.picker').count()) === 0);
+	await page.locator('.terminal-wrapper.active .xterm').click({ button: 'right' });
+	await sleep(200);
+	check('Off: not in the menu', (await page.getByText('Command history…', { exact: true }).count()) === 0);
+	await page.keyboard.press('Escape');
+	await setPicker('cursor');
 } finally {
 	await browser.close();
 	vite.kill();
