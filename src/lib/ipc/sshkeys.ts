@@ -186,7 +186,7 @@ export type DeployTarget =
 	| { kind: 'windowsAdmin' };
 
 export interface DeployOutcome {
-	status: 'added' | 'present' | 'undone' | 'failed';
+	status: 'added' | 'present' | 'removed' | 'absent' | 'undone' | 'failed';
 	/** Why it failed: no_sudo, sudo_password, no_user, mkdir, backup, write, undo, not_posix, routeros, no_answer. */
 	code: string | null;
 	detail: string;
@@ -194,24 +194,28 @@ export interface DeployOutcome {
 	backup: string | null;
 }
 
-/** Add a vault key to a server's authorized keys over an open connection,
- *  or take it back (`undo`, restoring `backup` when there is one). */
+export type DeployAction = 'add' | 'remove' | 'comment' | 'undo' | 'dropbackup';
+
+/** Change a server's authorized keys over an open connection. The key is a
+ *  vault key (`keyId`) or a public line seen on a server (`publicKey`). */
 export async function sshKeyDeploy(params: {
 	connectionId: string;
-	keyId: string;
+	keyId?: string | null;
+	publicKey?: string | null;
 	platform: DeployPlatform;
 	target: DeployTarget;
 	loginUser: string;
-	undo?: boolean;
+	action: DeployAction;
 	backup?: string | null;
 }): Promise<DeployOutcome> {
 	return invoke<DeployOutcome>('ssh_key_deploy', {
 		connectionId: params.connectionId,
-		keyId: params.keyId,
+		keyId: params.keyId ?? null,
+		publicKey: params.keyId ? null : (params.publicKey ?? null),
 		platform: params.platform,
 		target: params.target,
 		loginUser: params.loginUser,
-		undo: params.undo ?? false,
+		action: params.action,
 		backup: params.backup ?? null
 	});
 }

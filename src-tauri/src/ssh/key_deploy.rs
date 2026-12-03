@@ -44,6 +44,10 @@ pub enum Target {
 pub enum Status {
     Added,
     Present,
+    /// Taken out (or commented out).
+    Removed,
+    /// Asked to take out a key the file did not have.
+    Absent,
     Undone,
     Failed,
 }
@@ -118,7 +122,7 @@ fn check(platform: Platform, target: &Target) -> Result<(), String> {
 
 /// The POSIX side. Arguments: action (`add`/`undo`), file (`@sshd` for the
 /// one sshd reads), the line, the key body, the backup to restore.
-pub const POSIX: &str = r#"echo @@REACHERCM-KD1
+pub const POSIX: &str = r##"echo @@REACHERCM-KD1
 act=$1 spec=$2 line=$3 key=$4 bak=$5
 if [ "$spec" = "@sshd" ]; then
   cfg=$( { sshd -T 2>/dev/null; } | awk 'tolower($1)=="authorizedkeysfile"{print $2;exit}')
@@ -143,10 +147,29 @@ if [ "$act" = undo ]; then
   fi
   exit 0
 fi
+if [ "$act" = dropbackup ]; then
+  case "$bak" in *.reachercm-*) rm -f "$bak" && echo @@UNDONE || echo "@@FAIL undo" ;; *) echo "@@FAIL undo" ;; esac
+  exit 0
+fi
+if [ "$act" = remove ] || [ "$act" = comment ]; then
+  if [ ! -f "$f" ] || ! grep -v '^[[:space:]]*#' "$f" | grep -qF -- "$key"; then echo @@ABSENT; exit 0; fi
+  b="$f.reachercm-$(date +%Y%m%d%H%M%S)-$$"
+  cp -p "$f" "$b" || { echo "@@FAIL backup"; exit 0; }
+  echo "@@BACKUP $b"
+  find "$d" -maxdepth 1 -name "$(basename "$f").reachercm-*" -mtime +30 -exec rm -f {} \; 2>/dev/null
+  if [ "$act" = comment ]; then
+    awk -v k="$key" '{ if (index($0, k) && $0 !~ /^[[:space:]]*#/) print "# removed by Reacher CM: " $0; else print }' "$f" > "$f.reachercm-tmp"
+  else
+    grep -vF -- "$key" "$f" > "$f.reachercm-tmp"
+  fi
+  cat "$f.reachercm-tmp" > "$f"; rm -f "$f.reachercm-tmp"
+  if grep -v '^[[:space:]]*#' "$f" | grep -qF -- "$key"; then echo "@@FAIL write"; else echo @@REMOVED; fi
+  exit 0
+fi
 if [ -f "$f" ] && grep -qF -- "$key" "$f"; then echo @@PRESENT; exit 0; fi
 if [ ! -d "$d" ]; then mkdir -p "$d" && chmod 700 "$d" || { echo "@@FAIL mkdir"; exit 0; }; fi
 if [ -f "$f" ]; then
-  b="$f.reachercm-$(date +%Y%m%d%H%M%S)"
+  b="$f.reachercm-$(date +%Y%m%d%H%M%S)-$$"
   cp -p "$f" "$b" || { echo "@@FAIL backup"; exit 0; }
   echo "@@BACKUP $b"
   find "$d" -maxdepth 1 -name "$(basename "$f").reachercm-*" -mtime +30 -exec rm -f {} \; 2>/dev/null
@@ -157,7 +180,7 @@ else
 fi
 command -v restorecon >/dev/null 2>&1 && restorecon -R "$d" 2>/dev/null
 if grep -qF -- "$key" "$f"; then echo @@ADDED; else echo "@@FAIL write"; fi
-"#;
+"##;
 
 /// Before writing as another user: sudo must be there and need no password.
 const SUDO_FIRST: &str = r#"command -v sudo >/dev/null 2>&1 || { echo @@REACHERCM-KD1; echo "@@FAIL no_sudo"; exit 3; }
@@ -218,11 +241,28 @@ try {{
     }}
     Write-Output '@@UNDONE'; exit 0
   }}
+  if ($act -eq 'dropbackup') {{
+    if ($bak -like '*.reachercm-*') {{ Remove-Item -LiteralPath $bak -Force; Write-Output '@@UNDONE' }} else {{ Write-Output '@@FAIL undo' }}
+    exit 0
+  }}
+  if ($act -eq 'remove' -or $act -eq 'comment') {{
+    $live = {{ param($t) $t | Where-Object {{ $_.Contains($key) -and -not $_.TrimStart().StartsWith('#') }} }}
+    if (-not (Test-Path -LiteralPath $f) -or -not (& $live (Get-Content -LiteralPath $f))) {{ Write-Output '@@ABSENT'; exit 0 }}
+    $b = $f + '.reachercm-' + (Get-Date -Format 'yyyyMMddHHmmss') + '-' + $PID
+    Copy-Item -LiteralPath $f -Destination $b
+    Write-Output "@@BACKUP $b"
+    $out = Get-Content -LiteralPath $f | ForEach-Object {{
+      if ($_.Contains($key) -and -not $_.TrimStart().StartsWith('#')) {{ if ($act -eq 'comment') {{ '# removed by Reacher CM: ' + $_ }} }} else {{ $_ }}
+    }}
+    [IO.File]::WriteAllLines($f, [string[]]$out, (New-Object Text.UTF8Encoding $false))
+    if (& $live (Get-Content -LiteralPath $f)) {{ Write-Output '@@FAIL write' }} else {{ Write-Output '@@REMOVED' }}
+    exit 0
+  }}
   if ((Test-Path -LiteralPath $f) -and ((Get-Content -Raw -LiteralPath $f) -like "*$key*")) {{ Write-Output '@@PRESENT'; exit 0 }}
   if (-not (Test-Path -LiteralPath $d)) {{ New-Item -ItemType Directory -Path $d -Force | Out-Null }}
   $text = ''
   if (Test-Path -LiteralPath $f) {{
-    $b = $f + '.reachercm-' + (Get-Date -Format 'yyyyMMddHHmmss')
+    $b = $f + '.reachercm-' + (Get-Date -Format 'yyyyMMddHHmmss') + '-' + $PID
     Copy-Item -LiteralPath $f -Destination $b
     Write-Output "@@BACKUP $b"
     $leaf = Split-Path $f -Leaf
@@ -319,6 +359,47 @@ pub fn undo_command(
     })
 }
 
+/// The command that takes a key out of a server's authorized keys (or,
+/// with `comment_out`, turns its lines into comments), after a backup.
+/// `public_line` may be a bare `type base64`, for a key not in the vault.
+pub fn remove_command(
+    platform: Platform,
+    target: &Target,
+    public_line: &str,
+    login_user: &str,
+    comment_out: bool,
+) -> Result<String, String> {
+    check(platform, target)?;
+    let line = public_line.trim();
+    let key = key_body(line).ok_or("That public key is not in OpenSSH format.")?;
+    let act = if comment_out { "comment" } else { "remove" };
+    Ok(match platform {
+        Platform::Posix => posix_command(act, target, line, &key, ""),
+        Platform::Windows => windows_command(&windows_script(act, target, line, &key, "")),
+        Platform::Mikrotik => {
+            if comment_out {
+                return Err("RouterOS keeps no file to comment a key out in; remove it instead.".into());
+            }
+            let user = mikrotik_user(target, login_user);
+            let owner = key_comment(line).ok_or("RouterOS lists keys by their comment, and this key has none.")?;
+            format!("/user ssh-keys remove [find where user={} and key-owner={}]", ros(user), ros(&owner))
+        }
+    })
+}
+
+/// The command that deletes one of our own backups, once the change it was
+/// kept for is known to work. Only a file named `*.reachercm-*` is touched.
+pub fn drop_backup_command(platform: Platform, target: &Target, backup: &str) -> Result<String, String> {
+    if !backup.contains(".reachercm-") || backup.contains(['\n', '\r', '\0']) {
+        return Err("That is not a backup this app made.".into());
+    }
+    Ok(match platform {
+        Platform::Posix => posix_command("dropbackup", target, "", "", backup),
+        Platform::Windows => windows_command(&windows_script("dropbackup", target, "", "", backup)),
+        Platform::Mikrotik => return Err("RouterOS changes leave no backup file.".into()),
+    })
+}
+
 /// Read what a POSIX or Windows run printed.
 pub fn parse(stdout: &str, stderr: &str) -> Outcome {
     let mut lines = stdout.lines().map(|l| l.trim_end_matches('\r'));
@@ -341,6 +422,10 @@ pub fn parse(stdout: &str, stderr: &str) -> Outcome {
             status = Some(Status::Present);
         } else if l == "@@UNDONE" {
             status = Some(Status::Undone);
+        } else if l == "@@REMOVED" {
+            status = Some(Status::Removed);
+        } else if l == "@@ABSENT" {
+            status = Some(Status::Absent);
         } else if let Some(rest) = l.strip_prefix("@@FAIL ") {
             let (code, words) = rest.split_once(' ').unwrap_or((rest, ""));
             fail = Some((code.to_string(), words.to_string()));

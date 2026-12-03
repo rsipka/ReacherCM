@@ -1,27 +1,36 @@
 <!--
-	Put a vault key on many servers: pick saved SSH sessions (and the jump
-	servers on their way), where on each server the key goes, then watch each
-	one log in, add the key, and test a login with it. The work itself is in
+	Put a vault key on many servers, take a key off them, or rotate one for
+	another: pick saved SSH sessions (and the jump servers on their way),
+	where on each server the key lives, then watch each one log in, make the
+	change, and prove a login still works. The work itself is in
 	#lib/sessions/key-deploy and src-tauri/src/ssh/key_deploy.rs.
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { t } from '#lib/state/i18n.svelte.js';
-	import { sessionList, sessionListFolders, sessionKind, type SessionConfig, type Folder } from '#lib/ipc/sessions.js';
-	import type { DeployTarget, StoredKeyInfo } from '#lib/ipc/sshkeys.js';
-	import { sessionHost, jumpHosts, deployAll, type DeployHost, type HostResult } from '#lib/sessions/key-deploy.js';
+	import { addToast } from '#lib/state/toasts.svelte.js';
+	import { sessionList, sessionListFolders, sessionKind, sessionUpdate, type SessionConfig, type Folder, type AuthMethod } from '#lib/ipc/sessions.js';
+	import { savedCredentialList, savedCredentialUpdate, type SavedCredential } from '#lib/ipc/savedCredentials.js';
+	import { sshKeyList, type DeployTarget, type StoredKeyInfo } from '#lib/ipc/sshkeys.js';
+	import { sessionHost, jumpHosts, deployAll, type DeployHost, type HostResult, type Operation } from '#lib/sessions/key-deploy.js';
 	import Modal from '#lib/components/shared/Modal.svelte';
 	import Input from '#lib/components/shared/Input.svelte';
 	import Button from '#lib/components/shared/Button.svelte';
 
 	interface Props {
-		key: StoredKeyInfo;
+		mode: 'deploy' | 'remove' | 'rotate';
+		/** The vault key to deploy, remove, or rotate away from. */
+		key?: StoredKeyInfo;
+		/** Remove only: a key seen on a server but not in the vault. */
+		foreign?: { line: string; label: string };
 		onclose: () => void;
 	}
-	let { key, onclose }: Props = $props();
+	let { mode, key, foreign, onclose }: Props = $props();
 
 	let sessions = $state<SessionConfig[]>([]);
 	let folders = $state<Folder[]>([]);
+	let keys = $state<StoredKeyInfo[]>([]);
+	let creds = $state<SavedCredential[]>([]);
 	let loading = $state(true);
 	let query = $state('');
 	let chosen = $state<string[]>([]);
@@ -31,21 +40,46 @@
 	let userName = $state('');
 	let filePath = $state('~/.ssh/authorized_keys');
 	let passphrase = $state('');
+	let commentOut = $state(false);
+	let dropBackups = $state(false);
+	let newKeyId = $state('');
 	let phase = $state<'pick' | 'running' | 'done'>('pick');
 	let results = $state<Record<string, HostResult>>({});
 	let ran = $state<DeployHost[]>([]);
+	let switching = $state(false);
+	let switched = $state(false);
 
-	let needsPassphrase = $derived(key.encrypted && !key.hasPassphrase);
+	/** The key a login is tested with: the deployed one, or the new one. */
+	let loginKey = $derived(mode === 'rotate' ? keys.find((k) => k.id === newKeyId) : mode === 'deploy' ? key : undefined);
+	let needsPassphrase = $derived(!!loginKey && loginKey.encrypted && !loginKey.hasPassphrase);
+	let newKeys = $derived(keys.filter((k) => k.id !== key?.id && k.available && !!k.publicKey));
+	let keyName = $derived(key?.name ?? foreign?.label ?? '');
 
 	onMount(async () => {
 		try {
-			const [s, f] = await Promise.all([sessionList(), sessionListFolders().catch(() => [])]);
+			const [s, f, k, c] = await Promise.all([
+				sessionList(),
+				sessionListFolders().catch(() => []),
+				mode === 'rotate' ? sshKeyList().catch(() => []) : Promise.resolve([]),
+				mode === 'rotate' ? savedCredentialList().catch(() => []) : Promise.resolve([])
+			]);
 			sessions = s.filter((x) => sessionKind(x) === 'ssh');
 			folders = f;
+			keys = k;
+			creds = c;
+			// The newest other key is the likeliest replacement.
+			const newest = [...k].filter((x) => x.id !== key?.id && x.available && !!x.publicKey).sort((a, b) => b.createdAt - a.createdAt)[0];
+			if (newest) newKeyId = newest.id;
+			// Removing or rotating a vault key: start with the sessions that log in with it.
+			if (key && mode !== 'deploy') chosen = sessions.filter((x) => usesKey(x, key.id)).map((x) => x.id);
 		} finally {
 			loading = false;
 		}
 	});
+
+	function usesKey(s: SessionConfig, id: string): boolean {
+		return (s.auth_method.type === 'Key' && s.auth_method.key_id === id) || (s.jump_chain ?? []).some((j) => j.auth_method.type === 'Key' && j.auth_method.key_id === id);
+	}
 
 	function folderPath(id: string | null): string {
 		const names: string[] = [];
@@ -79,7 +113,13 @@
 	let targetReady = $derived(
 		targetKind === 'user' ? /^[A-Za-z0-9._@-]+$/.test(userName.trim()) && !userName.trim().startsWith('-') : targetKind === 'path' ? filePath.trim().length > 0 : true
 	);
-	let ready = $derived(phase === 'pick' && targets.length > 0 && targetReady && (!needsPassphrase || passphrase.length > 0));
+	let ready = $derived(
+		phase === 'pick' &&
+			targets.length > 0 &&
+			targetReady &&
+			(!needsPassphrase || passphrase.length > 0) &&
+			(mode !== 'rotate' || !!newKeyId)
+	);
 
 	function toggle(ids: string[], on: boolean): void {
 		chosen = on ? [...new Set([...chosen, ...ids])] : chosen.filter((x) => !ids.includes(x));
@@ -92,6 +132,13 @@
 		return { kind: 'login' };
 	}
 
+	function operation(): Operation {
+		const pass = needsPassphrase ? passphrase : undefined;
+		if (mode === 'rotate') return { kind: 'rotate', oldKeyId: key!.id, newKeyId, passphrase: pass };
+		if (mode === 'remove') return key ? { kind: 'remove', keyId: key.id, comment: commentOut } : { kind: 'remove', publicKey: foreign?.line, comment: commentOut };
+		return { kind: 'deploy', keyId: key!.id, passphrase: pass };
+	}
+
 	async function start(): Promise<void> {
 		if (!ready) return;
 		ran = targets;
@@ -99,9 +146,9 @@
 		phase = 'running';
 		const jumpIds = new Set(jumps.map((j) => j.id));
 		await deployAll(ran, {
-			keyId: key.id,
+			op: operation(),
 			target: target(),
-			passphrase: needsPassphrase ? passphrase : undefined,
+			dropBackups,
 			isJump: (h) => jumpIds.has(h.id),
 			onstep: (h, r) => {
 				results[h.id] = r;
@@ -120,11 +167,65 @@
 		const head = t(`sshkeys.deploy_result_${r.result}`);
 		return r.reason ? `${head}: ${t(r.reason)}` : head;
 	}
+
+	// After a rotation: what still logs in with the old key, and can move.
+	let rotatedIds = $derived(new Set(Object.entries(results).filter(([, r]) => r.result === 'rotated').map(([id]) => id)));
+	/** Sessions with their own login (not a saved credential's) on the old key, on a rotated server. */
+	let sessionsToSwitch = $derived(
+		mode === 'rotate' && key
+			? sessions.filter((s) => rotatedIds.has(s.id) && (!s.credential || s.credential.missing) && !s.credential?.personal_target && s.auth_method.type === 'Key' && s.auth_method.key_id === key.id)
+			: []
+	);
+	/** Saved credentials on the old key, and the sessions using them that were not rotated. */
+	let credsOnOldKey = $derived(
+		mode === 'rotate' && key
+			? creds
+					.filter((c) => c.auth_method.type === 'Key' && c.auth_method.key_id === key.id)
+					.map((c) => ({ cred: c, notRotated: sessions.filter((s) => s.credential?.id === c.id && !s.credential.missing && !rotatedIds.has(s.id)).map((s) => s.name) }))
+			: []
+	);
+	let credsToSwitch = $derived(credsOnOldKey.filter((x) => x.notRotated.length === 0).map((x) => x.cred));
+
+	function onNewKey(a: AuthMethod): AuthMethod {
+		return { ...a, key_id: newKeyId, path: undefined, passphrase: undefined, passphrase_ref: null };
+	}
+
+	async function switchToNew(): Promise<void> {
+		switching = true;
+		try {
+			for (const s of sessionsToSwitch) await sessionUpdate({ ...s, auth_method: onNewKey(s.auth_method) });
+			for (const c of credsToSwitch) await savedCredentialUpdate({ ...c, auth_method: onNewKey(c.auth_method) });
+			switched = true;
+			addToast(t('sshkeys.rotate_switched'), 'success');
+		} catch (e) {
+			addToast(String(e), 'error');
+		} finally {
+			switching = false;
+		}
+	}
 </script>
 
-<Modal open={true} onclose={() => phase !== 'running' && onclose()} title={t('sshkeys.deploy_title', { name: key.name })} maxWidth="620px">
+<Modal open={true} onclose={() => phase !== 'running' && onclose()} title={t(`sshkeys.${mode}_title`, { name: keyName })} maxWidth="620px">
 	{#if phase === 'pick'}
 		<div class="body">
+			{#if mode === 'rotate'}
+				<section>
+					<span class="field-label">{t('sshkeys.rotate_new_key')}</span>
+					{#if newKeys.length === 0 && !loading}
+						<p class="note">{t('sshkeys.rotate_no_new_key')}</p>
+					{:else}
+						<select class="select" bind:value={newKeyId}>
+							{#each newKeys as k (k.id)}
+								<option value={k.id}>{k.name}{k.algo ? ` · ${k.algo}` : ''}</option>
+							{/each}
+						</select>
+					{/if}
+				</section>
+			{/if}
+			{#if mode === 'remove' && foreign}
+				<p class="mono sub">{foreign.line}</p>
+			{/if}
+
 			<section>
 				<div class="head">
 					<span class="field-label">{t('sshkeys.deploy_servers')}</span>
@@ -149,6 +250,7 @@
 									<input type="checkbox" checked={chosen.includes(s.id)} onchange={(e) => toggle([s.id], e.currentTarget.checked)} />
 									<span class="name">{s.name}</span>
 									<span class="host">{s.username ? `${s.username}@` : ''}{s.host}</span>
+									{#if key && mode !== 'deploy' && usesKey(s, key.id)}<span class="tag">{t('sshkeys.deploy_uses_key')}</span>{/if}
 									{#if h.blocked}<span class="warn" title={t(`sshkeys.deploy_blocked_${h.blocked}`)}>!</span>{/if}
 								</label>
 							{/each}
@@ -176,7 +278,7 @@
 			{/if}
 
 			<section>
-				<span class="field-label">{t('sshkeys.deploy_target')}</span>
+				<span class="field-label">{t(mode === 'deploy' ? 'sshkeys.deploy_target' : 'sshkeys.remove_target')}</span>
 				<label class="radio"><input type="radio" bind:group={targetKind} value="login" /> <span>{t('sshkeys.deploy_target_login')}</span></label>
 				<label class="radio"><input type="radio" bind:group={targetKind} value="user" /> <span>{t('sshkeys.deploy_target_user')}</span></label>
 				{#if targetKind === 'user'}
@@ -190,19 +292,32 @@
 				<p class="note">{t('sshkeys.deploy_target_hint')}</p>
 			</section>
 
+			<section>
+				{#if mode === 'remove'}
+					<label class="check"><input type="checkbox" bind:checked={commentOut} /> <span>{t('sshkeys.remove_comment_out')}</span></label>
+				{/if}
+				<label class="check"><input type="checkbox" bind:checked={dropBackups} /> <span>{t('sshkeys.deploy_drop_backups')}</span></label>
+			</section>
+
 			{#if needsPassphrase}
 				<section>
 					<Input type="password" bind:value={passphrase} label={t('sshkeys.deploy_passphrase')} />
 				</section>
 			{/if}
 
-			<p class="note">{t('sshkeys.deploy_how')}</p>
+			<p class="note">{t(`sshkeys.${mode}_how`)}</p>
 		</div>
 	{:else}
 		<div class="body">
 			{#if phase === 'done'}
 				<p class="summary">
-					{t('sshkeys.deploy_summary', { added: count('added') + count('unverified'), present: count('present'), failed: count('failed'), skipped: count('skipped') })}
+					{#if mode === 'deploy'}
+						{t('sshkeys.deploy_summary', { added: count('added') + count('unverified'), present: count('present'), failed: count('failed'), skipped: count('skipped') })}
+					{:else if mode === 'remove'}
+						{t('sshkeys.remove_summary', { removed: count('removed'), absent: count('absent'), failed: count('failed'), skipped: count('skipped') })}
+					{:else}
+						{t('sshkeys.rotate_summary', { rotated: count('rotated'), failed: count('failed'), skipped: count('skipped') })}
+					{/if}
 				</p>
 			{/if}
 			<ul class="results">
@@ -218,12 +333,28 @@
 					</li>
 				{/each}
 			</ul>
+			{#if phase === 'done' && mode === 'rotate' && (sessionsToSwitch.length > 0 || credsOnOldKey.length > 0)}
+				<section class="switch">
+					<span class="field-label">{t('sshkeys.rotate_switch_title')}</span>
+					<p class="note">{t('sshkeys.rotate_switch_hint', { sessions: sessionsToSwitch.length, credentials: credsToSwitch.length })}</p>
+					{#each credsOnOldKey.filter((x) => x.notRotated.length > 0) as x (x.cred.id)}
+						<p class="note warn-text">{t('sshkeys.rotate_cred_kept', { name: x.cred.name, sessions: x.notRotated.join(', ') })}</p>
+					{/each}
+					{#if sessionsToSwitch.length + credsToSwitch.length > 0}
+						<div>
+							<Button variant="primary" size="sm" disabled={switching || switched} onclick={() => void switchToNew()}>
+								{switched ? t('sshkeys.rotate_switched') : t('sshkeys.rotate_switch')}
+							</Button>
+						</div>
+					{/if}
+				</section>
+			{/if}
 		</div>
 	{/if}
 	{#snippet actions()}
 		{#if phase === 'pick'}
 			<Button variant="ghost" onclick={onclose}>{t('common.cancel')}</Button>
-			<Button variant="primary" disabled={!ready} onclick={() => void start()}>{t('sshkeys.deploy_start', { count: targets.length })}</Button>
+			<Button variant={mode === 'remove' ? 'danger' : 'primary'} disabled={!ready} onclick={() => void start()}>{t(`sshkeys.${mode}_start`, { count: targets.length })}</Button>
 		{:else}
 			<Button variant="primary" disabled={phase === 'running'} onclick={onclose}>{t('common.close')}</Button>
 		{/if}
@@ -388,5 +519,37 @@
 
 	.mono {
 		font-family: var(--font-mono, monospace);
+	}
+	.tag {
+		flex-shrink: 0;
+		padding: 0 6px;
+		border-radius: 8px;
+		font-size: 0.6875rem;
+		color: var(--color-text-secondary);
+		background-color: var(--color-surface-hover);
+	}
+
+	.select {
+		padding: 6px 8px;
+		border: 1px solid var(--color-border);
+		border-radius: 6px;
+		background-color: var(--color-bg-elevated);
+		color: var(--color-text-primary);
+		font-size: 0.8125rem;
+	}
+
+	.switch {
+		padding-top: 12px;
+		border-top: 1px solid var(--color-border);
+	}
+
+	.warn-text {
+		color: var(--color-warning, #d97706);
+	}
+
+	.result[data-result='removed'] .status,
+	.result[data-result='rotated'] .status,
+	.result[data-result='absent'] .status {
+		color: var(--color-success, #16a34a);
 	}
 </style>

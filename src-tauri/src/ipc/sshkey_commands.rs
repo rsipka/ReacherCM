@@ -483,38 +483,48 @@ pub async fn ssh_authorized_keys_read(
     Ok(crate::ssh::authorized_keys::parse_report(&out))
 }
 
-/// Add a vault key's public half to a server's authorized keys over an open
-/// connection, or (with `undo`) take it back, restoring `backup` if given.
-/// The caller then checks a fresh login with the key (see the deploy
-/// dialog), and undoes the change when that login fails.
+/// Change a server's authorized keys over an open connection: `add` a key,
+/// `remove` it (or `comment` it out), `undo` a change (restoring `backup`
+/// if given, else taking the key's line out), or `dropbackup` once a
+/// change is known to work. The key is a vault key (`key_id`) or, for one
+/// seen on a server but not kept here, its public line (`public_key`).
+/// Whether a login still works afterwards is checked by the caller (see
+/// the deploy dialog), which undoes the change when it does not.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn ssh_key_deploy(
     state: State<'_, AppState>,
     connection_id: String,
-    key_id: String,
+    key_id: Option<String>,
+    public_key: Option<String>,
     platform: crate::ssh::key_deploy::Platform,
     target: crate::ssh::key_deploy::Target,
     login_user: String,
-    undo: Option<bool>,
+    action: String,
     backup: Option<String>,
 ) -> Result<crate::ssh::key_deploy::Outcome, String> {
     use crate::ssh::key_deploy as kd;
-    let public = {
-        let mut manager = state.vault_manager.lock().await;
-        if manager.is_locked() {
-            return Err("Vault is locked.".into());
+    let public = match (key_id, public_key) {
+        (Some(id), _) => {
+            let mut manager = state.vault_manager.lock().await;
+            if manager.is_locked() {
+                return Err("Vault is locked.".into());
+            }
+            store::find(&mut manager, &id)
+                .await
+                .and_then(|f| f.info().public_key)
+                .ok_or("That key is not in the vault.")?
         }
-        store::find(&mut manager, &key_id)
-            .await
-            .and_then(|f| f.info().public_key)
-            .ok_or("That key is not in the vault.")?
+        (None, Some(line)) => line,
+        (None, None) => return Err("No key was given.".into()),
     };
-    let undo = undo.unwrap_or(false);
-    let command = if undo {
-        kd::undo_command(platform, &target, &public, &login_user, backup.as_deref())?
-    } else {
-        kd::add_command(platform, &target, &public, &login_user)?
+    let command = match action.as_str() {
+        "add" => kd::add_command(platform, &target, &public, &login_user)?,
+        "remove" => kd::remove_command(platform, &target, &public, &login_user, false)?,
+        "comment" => kd::remove_command(platform, &target, &public, &login_user, true)?,
+        "undo" => kd::undo_command(platform, &target, &public, &login_user, backup.as_deref())?,
+        "dropbackup" => kd::drop_backup_command(platform, &target, backup.as_deref().unwrap_or(""))?,
+        other => return Err(format!("Unknown action '{other}'.")),
     };
     let handle = {
         let manager = state.ssh_manager.lock().await;
@@ -528,7 +538,13 @@ pub async fn ssh_key_deploy(
     .await
     .map_err(|e| e.to_string())?;
     Ok(match platform {
-        kd::Platform::Mikrotik => kd::parse_mikrotik(&out, &err, undo),
+        kd::Platform::Mikrotik => {
+            let mut o = kd::parse_mikrotik(&out, &err, action != "add");
+            if action == "remove" && o.status == kd::Status::Undone {
+                o.status = kd::Status::Removed;
+            }
+            o
+        }
         _ => kd::parse(&out, &err),
     })
 }

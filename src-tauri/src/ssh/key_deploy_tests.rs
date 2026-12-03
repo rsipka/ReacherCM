@@ -188,4 +188,73 @@ fn live_deploy_then_login_with_the_new_key() {
     assert_eq!(parse(&out, &err).status, Status::Undone);
     assert!(!ssh(&new, "true").0, "undo took the key back");
     assert!(ssh(&boot, "true").0, "the old key still works");
+
+    // Rotate by hand, as the dialog does: add the new key, prove it, then
+    // remove the old one through a login with the new key.
+    let (_, out, err) = ssh(&boot, &add_command(Platform::Posix, &Target::Login, &public, &user).unwrap());
+    assert_eq!(parse(&out, &err).status, Status::Added);
+    let old = std::fs::read_to_string(format!("{boot}.pub")).unwrap();
+    let (_, out, err) = ssh(&new, &remove_command(Platform::Posix, &Target::Login, &old, &user, true).unwrap());
+    let removed = parse(&out, &err);
+    assert_eq!(removed.status, Status::Removed, "{removed:?}");
+    assert!(!ssh(&boot, "true").0, "the old key no longer logs in");
+    assert!(ssh(&new, "true").0, "the new key still does");
+    // Put the old key back from the backup, then remove the new one for good.
+    let (_, out, err) = ssh(&new, &undo_command(Platform::Posix, &Target::Login, &old, &user, removed.backup.as_deref()).unwrap());
+    assert_eq!(parse(&out, &err).status, Status::Undone);
+    assert!(ssh(&boot, "true").0);
+    let (_, out, err) = ssh(&boot, &remove_command(Platform::Posix, &Target::Login, &public, &user, false).unwrap());
+    let gone = parse(&out, &err);
+    assert_eq!(gone.status, Status::Removed);
+    assert!(!ssh(&new, "true").0);
+    let (_, out, err) = ssh(&boot, &drop_backup_command(Platform::Posix, &Target::Login, gone.backup.as_deref().unwrap()).unwrap());
+    assert_eq!(parse(&out, &err).status, Status::Undone);
+}
+
+#[test]
+fn a_key_is_removed_after_a_backup_and_others_are_kept() {
+    let h = home();
+    std::fs::create_dir(h.path().join(".ssh")).unwrap();
+    let file = h.path().join(".ssh/authorized_keys");
+    std::fs::write(&file, format!("{OTHER}\n{LINE}\nfrom=\"10.0.0.1\" {LINE}\n")).unwrap();
+    // A bare `type base64`, as for a key seen on a server but not in the vault.
+    let body = key_body(LINE).unwrap();
+    let out = run(h.path(), &remove_command(Platform::Posix, &tilde(), &body, "me", false).unwrap());
+    assert_eq!(out.status, Status::Removed, "{out:?}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{OTHER}\n"));
+    let backup = out.backup.unwrap();
+    assert!(std::fs::read_to_string(&backup).unwrap().contains(LINE));
+    // Gone already: nothing to do, no new backup.
+    let again = run(h.path(), &remove_command(Platform::Posix, &tilde(), &body, "me", false).unwrap());
+    assert_eq!(again.status, Status::Absent);
+    assert_eq!(again.backup, None);
+    // The backup goes when asked, and only ours.
+    assert_eq!(run(h.path(), &drop_backup_command(Platform::Posix, &tilde(), &backup).unwrap()).status, Status::Undone);
+    assert!(!std::path::Path::new(&backup).exists());
+    assert!(drop_backup_command(Platform::Posix, &tilde(), "/etc/passwd").is_err());
+}
+
+#[test]
+fn a_key_can_be_commented_out_instead() {
+    let h = home();
+    std::fs::create_dir(h.path().join(".ssh")).unwrap();
+    let file = h.path().join(".ssh/authorized_keys");
+    std::fs::write(&file, format!("{LINE}\n{OTHER}\n")).unwrap();
+    let out = run(h.path(), &remove_command(Platform::Posix, &tilde(), LINE, "me", true).unwrap());
+    assert_eq!(out.status, Status::Removed, "{out:?}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("# removed by Reacher CM: {LINE}\n{OTHER}\n"));
+    // A commented-out key counts as gone.
+    assert_eq!(run(h.path(), &remove_command(Platform::Posix, &tilde(), LINE, "me", true).unwrap()).status, Status::Absent);
+    // Undo with the backup brings it back.
+    let undo = undo_command(Platform::Posix, &tilde(), LINE, "me", out.backup.as_deref()).unwrap();
+    assert_eq!(run(h.path(), &undo).status, Status::Undone);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{LINE}\n{OTHER}\n"));
+}
+
+#[test]
+fn mikrotik_removes_by_comment_and_cannot_comment_out() {
+    let cmd = remove_command(Platform::Mikrotik, &Target::Login, LINE, "admin", false).unwrap();
+    assert!(cmd.starts_with("/user ssh-keys remove [find where user=\"admin\" and key-owner="));
+    assert!(remove_command(Platform::Mikrotik, &Target::Login, LINE, "admin", true).is_err());
+    assert!(remove_command(Platform::Mikrotik, &Target::Login, &key_body(LINE).unwrap(), "admin", false).is_err());
 }
