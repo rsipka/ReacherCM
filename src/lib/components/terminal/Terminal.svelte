@@ -1758,7 +1758,8 @@
 				type: typed,
 				typedLine: () => promptTracker?.typed() ?? null,
 				appCursor: () => term.modes.applicationCursorKeysMode,
-				anchor: () => cursorAnchor(term)
+				anchor: () => cursorAnchor(term),
+				connectionId: () => (termType === 'ssh' ? (currentConnectionId ?? null) : null)
 			};
 			registerTerminalInput(ptyId, snippetInput);
 

@@ -9,7 +9,8 @@
 	 * On desktop it opens beside the terminal cursor, starting from what is
 	 * already typed at the prompt, and the chosen command replaces that
 	 * (Settings > Sessions > History can put it in the middle or turn it
-	 * off; #lib/terminal/prompt-line).
+	 * off; #lib/terminal/prompt-line). On an SSH tab the server's own shell
+	 * history follows the app's (#lib/ipc/history historyServerCommands).
 	 * The full search panel (Ctrl+Shift+H) is still there for output and
 	 * whole runs.
 	 */
@@ -19,7 +20,9 @@
 	import { getTerminalInput, type TerminalAnchor } from '#lib/state/snippets.svelte.js';
 	import { requestTerminalFocus } from '#lib/state/palette.svelte.js';
 	import { matchesAction } from '#lib/state/shortcuts.svelte.js';
-	import { historySearch, type HistoryHit } from '#lib/ipc/history.js';
+	import { historySearch, historyServerCommands, type HistoryHit, type ServerCommand } from '#lib/ipc/history.js';
+	import { getSettings, sessionMaskPatterns } from '#lib/state/settings.svelte.js';
+	import { isMobile } from '#lib/platform.js';
 	import { isMac } from '#lib/platform.js';
 	import { writeText as clipboardWriteText } from '@tauri-apps/plugin-clipboard-manager';
 
@@ -27,14 +30,24 @@
 		hit: HistoryHit;
 		/** How many times it was run (in what was fetched). */
 		count: number;
+		/** From the server's own history: which shell's. */
+		server?: ServerCommand['source'];
 	}
+
+	/** A server's history, kept a minute so reopening is instant. */
+	const SERVER_TTL = 60_000;
+	const serverCache = new Map<string, { at: number; list: ServerCommand[] }>();
 
 	let opened = $derived(commandPicker());
 	let open = $derived(opened !== null);
 	let sessionId = $derived(opened?.sessionId ?? null);
 	let text = $state('');
 	let scope = $state<'session' | 'all'>('all');
-	let rows = $state<Row[]>([]);
+	/** From the app's own history. */
+	let appRows = $state<Row[]>([]);
+	/** The server's history, for the tab it was opened from. */
+	let server = $state<ServerCommand[]>([]);
+	let rows = $derived(prefixFirst([...appRows, ...serverRows(appRows, server, text)], text));
 	let selected = $state(0);
 	let error = $state('');
 	let loaded = $state(false);
@@ -60,6 +73,9 @@
 		text = o.text ?? (typed ? (typed.before + typed.after).trim().slice(0, 200) : '');
 		const anchor = commandPickerAtCursor() ? term?.anchor?.() : null;
 		place = anchor ? placeAt(anchor) : null;
+		server = [];
+		const conn = !isMobile() && getSettings().commandPickerServer ? term?.connectionId?.() : null;
+		if (conn) void loadServer(conn, o);
 		scope = o.sessionId ? 'session' : 'all';
 		selected = 0;
 		loaded = false;
@@ -78,11 +94,11 @@
 				limit: 500
 			});
 			if (mine !== seq) return;
-			rows = prefixFirst(unique(hits), text);
+			appRows = unique(hits);
 			error = '';
 		} catch (e) {
 			if (mine !== seq) return;
-			rows = [];
+			appRows = [];
 			error = String(e).includes('locked') ? t('history.locked') : String(e);
 		} finally {
 			if (mine === seq) {
@@ -116,6 +132,35 @@
 		if (!q) return list;
 		const starts = list.filter((r) => r.hit.text.trimStart().toLowerCase().startsWith(q));
 		return starts.length ? [...starts, ...list.filter((r) => !starts.includes(r))] : list;
+	}
+
+	async function loadServer(conn: string, from: object): Promise<void> {
+		const cached = serverCache.get(conn);
+		let list = cached && Date.now() - cached.at < SERVER_TTL ? cached.list : null;
+		if (!list) {
+			list = await historyServerCommands(conn, sessionMaskPatterns()).catch(() => [] as ServerCommand[]);
+			serverCache.set(conn, { at: Date.now(), list });
+		}
+		// Still the same opening.
+		if (commandPicker() === from) server = list;
+	}
+
+	/** The server's commands that match and are not listed already. */
+	function serverRows(app: Row[], list: ServerCommand[], typed: string): Row[] {
+		if (!list.length) return [];
+		const have = new Set(app.map((r) => r.hit.text.trim()));
+		const q = typed.trim().toLowerCase();
+		const out: Row[] = [];
+		for (let i = 0; i < list.length && out.length < 300; i++) {
+			const c = list[i];
+			if (have.has(c.text) || (q && !c.text.toLowerCase().includes(q))) continue;
+			out.push({
+				hit: { kind: 'command', id: `server-${i}`, run: '', at: 0, text: c.text, cwd: null, exit: null, redacted: false, sessionId: null, name: '', host: '', protocol: 'ssh', device: '' },
+				count: 1,
+				server: c.source
+			});
+		}
+		return out;
 	}
 
 	/** Each command once, where it was last run. */
@@ -271,8 +316,12 @@
 					<code class="cmd">{row.hit.text.replace(/[\r\n]+/g, ' ')}</code>
 					{#if row.hit.exit !== null && row.hit.exit !== 0}<span class="exit" title={`exit ${row.hit.exit}`}>✕</span>{/if}
 					{#if row.count > 1}<span class="count">×{row.count}</span>{/if}
-					{#if scope === 'all' || !sessionId}<span class="where">{where(row.hit)}</span>{/if}
-					<span class="ago" title={new Date(row.hit.at).toLocaleString()}>{ago(row.hit.at)}</span>
+					{#if row.server}
+						<span class="where server">{t('history.picker_server')} · {row.server}</span>
+					{:else}
+						{#if scope === 'all' || !sessionId}<span class="where">{where(row.hit)}</span>{/if}
+						<span class="ago" title={new Date(row.hit.at).toLocaleString()}>{ago(row.hit.at)}</span>
+					{/if}
 				</div>
 			{:else}
 				{#if error}

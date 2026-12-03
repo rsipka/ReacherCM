@@ -161,6 +161,9 @@ export interface Settings {
 	 *  in the middle of the window, or not at all. Desktop only; phones
 	 *  always open it in the middle. */
 	commandPicker: 'cursor' | 'center' | 'off';
+	/** The command picker also lists the SSH server's own shell history
+	 *  (Atuin, fish, zsh, bash), read when it opens and never stored. */
+	commandPickerServer: boolean;
 	/** Output older than this many days is deleted (0: kept). */
 	historyOutputDays: number;
 	/** Commands older than this many days are deleted (0: kept). */
@@ -345,6 +348,7 @@ export const defaults: Settings = {
 	sessionLogMaskSecrets: false,
 	historyMode: 'off',
 	commandPicker: 'cursor',
+	commandPickerServer: true,
 	historyOutputDays: 90,
 	historyCommandDays: 365,
 	historyMaxMb: 2048,
@@ -469,6 +473,7 @@ export function readStoredSettings(parsed: Partial<Settings>): Settings {
 	settings.sessionLogMaskSecrets = parsed.sessionLogMaskSecrets ?? defaults.sessionLogMaskSecrets;
 	settings.historyMode = parsed.historyMode ?? defaults.historyMode;
 	settings.commandPicker = parsed.commandPicker ?? defaults.commandPicker;
+	settings.commandPickerServer = parsed.commandPickerServer ?? defaults.commandPickerServer;
 	settings.historyOutputDays = parsed.historyOutputDays ?? defaults.historyOutputDays;
 	settings.historyCommandDays = parsed.historyCommandDays ?? defaults.historyCommandDays;
 	settings.historyMaxMb = parsed.historyMaxMb ?? defaults.historyMaxMb;

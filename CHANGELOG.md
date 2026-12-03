@@ -5,6 +5,7 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
 - **Command history beside the cursor** — Ctrl+Shift+R now opens the command picker right under the command you are typing, starts the search from what is already typed, and lists commands that start with it first. The command you pick replaces what you typed. Settings > Sessions > History > *Command picker* can put it back in the middle of the window or turn it off (desktop only). In all 10 languages.
+- **Server history in the command picker** — On SSH tabs the command picker also lists the server's own shell history: Atuin when it is installed there, otherwise the fish, zsh or bash history file. It is read when the picker opens, only shown and never saved, and lines that look like they hold a password or token are left out. Turn it off in Settings > Sessions > History. In all 10 languages.
 - **Terminal multiplexer setting easier to find** — In the session editor, *tmux on the server* is now called *Terminal multiplexer*, and its *Program* choice (tmux, Byobu or Zellij) is always shown, also while the multiplexer is off or follows the folder. In all 10 languages.
 
 ### v26.12.1-dev.2 · 2026-12-03

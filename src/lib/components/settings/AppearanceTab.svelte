@@ -1029,6 +1029,23 @@
 				</select>
 			</div>
 		</div>
+
+		{#if settings.commandPicker !== 'off'}
+			<div class="setting-row">
+				<div class="setting-info">
+					<span class="setting-label">{t('history.settings_picker_server')}</span>
+					<span class="setting-description">{t('history.settings_picker_server_desc')}</span>
+				</div>
+				<div class="setting-control">
+					<Toggle
+						hideLabel
+						checked={settings.commandPickerServer}
+						label={t('history.settings_picker_server')}
+						onchange={(v) => updateSetting('commandPickerServer', v)}
+					/>
+				</div>
+			</div>
+		{/if}
 	{/if}
 
 	<div class="setting-row">

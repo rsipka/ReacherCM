@@ -91,6 +91,8 @@ export interface TerminalInput {
 	/** Where on the page the typed line starts (or the cursor is), for
 	 *  a pop-up beside it. */
 	anchor?: () => TerminalAnchor | null;
+	/** The SSH connection the terminal runs on, if any. */
+	connectionId?: () => string | null;
 }
 
 /** A spot in a terminal in page pixels: the left of a cell, its row's top
