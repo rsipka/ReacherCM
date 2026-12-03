@@ -35,7 +35,7 @@ export const versionOf = (tag) => tag.replace(/^v/i, '').replace(/-.*$/, '');
  * The CFBundleVersion release.yml gives the IPA: the dev number of a dev
  * tag, 1000 for a stable one (so it sorts after that version's dev builds).
  */
-export const buildOf = (tag) => tag.match(/-dev\.(\d+)$/)?.[1] ?? '1000';
+export const buildOf = (tag) => tag.match(/-dev\.(\d+)(?:\.nightly)?$/)?.[1] ?? '1000';
 
 /** NS…UsageDescription strings from an Info.plist fragment, for appPermissions.privacy. */
 export function privacyFrom(plist) {
@@ -67,8 +67,9 @@ export function buildSource({ releases, tag, repo, privacy = {}, now = new Date(
 	const raw = `https://raw.githubusercontent.com/${repo}/main`;
 
 	const picked = releases
-		// Dev builds are pre-releases and are listed too; drafts are not.
-		.filter((r) => r.tag_name === tag || !r.draft)
+		// Dev builds are pre-releases and are listed too; drafts and
+		// nightly builds (their own update channel) are not.
+		.filter((r) => r.tag_name === tag || (!r.draft && !/\.nightly$/.test(r.tag_name)))
 		.map((r) => ({ r, ipa: (r.assets ?? []).find((a) => IPA.test(a.name)) }))
 		.filter(({ ipa }) => ipa);
 

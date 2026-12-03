@@ -82,5 +82,14 @@ eq('privacy from Info.plist', privacyFrom('<key>NSLocalNetworkUsageDescription</
 	{ NSLocalNetworkUsageDescription: 'Local net.' });
 eq('notes lose Markdown links and bold', notesOf('**Fix** see [docs](https://x)\r\n'), 'Fix see docs');
 
+const withNightly = [
+	rel('v26.12.1-dev.4', null, [ipa('d4.ipa', 4)], { draft: true }),
+	rel('v26.12.1-dev.3.nightly', '2026-12-03T03:00:00Z', [ipa('n3.ipa', 3)], { prerelease: true }),
+	rel('v26.12.1-dev.2', '2026-12-02T10:00:00Z', [ipa('d2.ipa', 2)], { prerelease: true }),
+];
+eq('nightly builds stay out of the LiveContainer source',
+	buildSource({ releases: withNightly, tag: 'v26.12.1-dev.4', repo: 'a/b', now }).apps[0].versions.map((v) => v.marketingVersion),
+	['26.12.1-dev.4', '26.12.1-dev.2']);
+
 console.log(failures ? `\n${failures} failure(s)` : '\nAll passed');
 process.exit(failures ? 1 : 0);
