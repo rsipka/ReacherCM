@@ -115,7 +115,7 @@ export function historyPanel(): HistoryPanelOpen | null {
 export function pushHistoryRetention(): void {
 	const s = getSettings();
 	void historyConfigure({ outputDays: s.historyOutputDays, commandDays: s.historyCommandDays, maxMb: s.historyMaxMb }).catch(() => {});
-	if (!isMobile()) void historySyncConfigure(s.historySync).catch(() => {});
+	void historySyncConfigure(s.historySync).catch(() => {});
 }
 
 /** Opens the search on a tab's session, pasting back into that tab. */

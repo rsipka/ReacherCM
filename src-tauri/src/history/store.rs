@@ -670,18 +670,9 @@ impl Store {
     }
 }
 
-#[cfg(desktop)]
 async fn build(path: &Path, key: [u8; 32]) -> Result<libsql::Database, String> {
     let cfg = libsql::EncryptionConfig::new(libsql::Cipher::Aes256Cbc, bytes::Bytes::copy_from_slice(&key));
     libsql::Builder::new_local(path).encryption_config(cfg).build().await.map_err(err)
-}
-
-/// Page encryption needs SQLite3 Multiple Ciphers, which is built for the
-/// desktop only for now; a phone keeps no history rather than an
-/// unencrypted one.
-#[cfg(not(desktop))]
-async fn build(_path: &Path, _key: [u8; 32]) -> Result<libsql::Database, String> {
-    Err("history: not available on this device yet".into())
 }
 
 #[cfg(test)]

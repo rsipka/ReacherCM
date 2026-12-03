@@ -231,6 +231,9 @@ fn write_private_file(path: &std::path::Path, text: &str, private: bool) -> std:
     }
     let mut file = options.open(path)?;
     file.write_all(text.as_bytes())?;
+    // Windows has no mode bits; the file inherits its folder's ACL.
+    #[cfg(not(unix))]
+    let _ = private;
     #[cfg(unix)]
     if private {
         use std::os::unix::fs::PermissionsExt;

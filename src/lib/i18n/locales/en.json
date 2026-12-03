@@ -3665,7 +3665,7 @@
   "history.settings_patterns": "Also mask",
   "history.settings_patterns_desc": "Custom patterns for Session history and masked text logs, one regular expression per line.",
   "history.settings_sync": "Sync history with your account",
-  "history.settings_sync_desc": "Exchange the commands in Session history with your other desktops through your Reacher CM account; output stays on each device. They are encrypted with your personal data's key before they leave this device. Needs Personal data synced with a Reacher CM account.",
+  "history.settings_sync_desc": "Exchange the commands in Session history with your other devices through your Reacher CM account; output stays on each device. They are encrypted with your personal data's key before they leave this device. Needs Personal data synced with a Reacher CM account.",
   "history.sync_needs_account": "Waiting: Personal data does not sync with a Reacher CM account.",
   "history.sync_failed": "Sync failed: {{error}}",
   "history.sync_last": "Last synced {{time}}",

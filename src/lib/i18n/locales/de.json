@@ -3665,7 +3665,7 @@
   "history.settings_patterns": "Zusätzlich maskieren",
   "history.settings_patterns_desc": "Eigene Muster für den Sitzungsverlauf und maskierte Textprotokolle, ein regulärer Ausdruck pro Zeile.",
   "history.settings_sync": "Verlauf mit dem Konto synchronisieren",
-  "history.settings_sync_desc": "Tauscht die Befehle aus dem Sitzungsverlauf über Ihr Reacher-CM-Konto mit Ihren anderen Computern aus; die Ausgabe bleibt auf jedem Gerät. Sie werden mit dem Schlüssel Ihrer persönlichen Daten verschlüsselt, bevor sie dieses Gerät verlassen. Erfordert persönliche Daten, die mit einem Reacher-CM-Konto synchronisiert werden.",
+  "history.settings_sync_desc": "Tauscht die Befehle aus dem Sitzungsverlauf über Ihr Reacher-CM-Konto mit Ihren anderen Geräten aus; die Ausgabe bleibt auf jedem Gerät. Sie werden mit dem Schlüssel Ihrer persönlichen Daten verschlüsselt, bevor sie dieses Gerät verlassen. Erfordert persönliche Daten, die mit einem Reacher-CM-Konto synchronisiert werden.",
   "history.sync_needs_account": "Wartet: Persönliche Daten werden nicht mit einem Reacher-CM-Konto synchronisiert.",
   "history.sync_failed": "Synchronisierung fehlgeschlagen: {{error}}",
   "history.sync_last": "Zuletzt synchronisiert {{time}}",

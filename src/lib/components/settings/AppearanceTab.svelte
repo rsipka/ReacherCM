@@ -190,7 +190,7 @@
 
 	// Refreshed while the page is open with sync on.
 	$effect(() => {
-		if (part !== 'history' || isMobile() || !settings.historySync) {
+		if (part !== 'history' || !settings.historySync) {
 			historySync = null;
 			return;
 		}
@@ -1111,7 +1111,6 @@
 		</div>
 	</div>
 
-	{#if !isMobile()}
 	<div class="setting-row">
 		<div class="setting-info">
 			<span class="setting-label">{t('history.settings_sync')}</span>
@@ -1129,7 +1128,6 @@
 			/>
 		</div>
 	</div>
-	{/if}
 
 	<div class="setting-row">
 		<div class="setting-info">

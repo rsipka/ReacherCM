@@ -2047,7 +2047,6 @@ impl VaultManager {
 
     /// The personal vault on a Reacher CM account, for terminal history sync:
     /// None when it syncs elsewhere or the account is suspended.
-    #[cfg(desktop)]
     pub(crate) fn history_sync_target(&self) -> Result<Option<sync_engine::Target>, VaultError> {
         let Some(target) = self.personal_restore_target()? else { return Ok(None) };
         let suspended = self

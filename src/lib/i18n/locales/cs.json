@@ -3665,7 +3665,7 @@
   "history.settings_patterns": "Maskovat také",
   "history.settings_patterns_desc": "Vlastní vzory pro historii relací a maskované textové protokoly, jeden regulární výraz na řádek.",
   "history.settings_sync": "Synchronizovat historii s účtem",
-  "history.settings_sync_desc": "Vyměňuje příkazy z historie relací s ostatními počítači přes váš účet Reacher CM; výstup zůstává na každém zařízení. Před odesláním z tohoto zařízení se šifrují klíčem vašich osobních dat. Vyžaduje osobní data synchronizovaná s účtem Reacher CM.",
+  "history.settings_sync_desc": "Vyměňuje příkazy z historie relací s ostatními zařízeními přes váš účet Reacher CM; výstup zůstává na každém zařízení. Před odesláním z tohoto zařízení se šifrují klíčem vašich osobních dat. Vyžaduje osobní data synchronizovaná s účtem Reacher CM.",
   "history.sync_needs_account": "Čeká se: osobní data se nesynchronizují s účtem Reacher CM.",
   "history.sync_failed": "Synchronizace se nezdařila: {{error}}",
   "history.sync_last": "Naposledy synchronizováno {{time}}",

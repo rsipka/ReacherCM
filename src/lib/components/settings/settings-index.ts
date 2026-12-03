@@ -68,7 +68,7 @@ export const SETTINGS_INDEX: IndexedRow[] = [
 	{ page: 'sessions', label: 'history.settings_mode', desc: 'history.settings_mode_desc', words: 'command history' },
 	{ page: 'sessions', label: 'history.settings_keep', desc: 'history.settings_keep_desc' },
 	{ page: 'sessions', label: 'history.settings_patterns', desc: 'history.settings_patterns_desc' },
-	{ page: 'sessions', label: 'history.settings_sync', desc: 'history.settings_sync_desc', words: 'sync account devices share history', desktopOnly: true },
+	{ page: 'sessions', label: 'history.settings_sync', desc: 'history.settings_sync_desc', words: 'sync account devices share history' },
 	{ page: 'sessions', label: 'history.settings_stored' },
 	{ page: 'remote', label: 'settings.freerdp_path', desc: 'settings.freerdp_path_desc', desktopOnly: true },
 	{ page: 'remote', label: 'settings.rdp_hw_render', desc: 'settings.rdp_hw_render_desc' },

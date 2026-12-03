@@ -3665,7 +3665,7 @@
   "history.settings_patterns": "Oscura anche",
   "history.settings_patterns_desc": "Modelli personalizzati per la cronologia delle sessioni e i log di testo con mascheramento, un’espressione regolare per riga.",
   "history.settings_sync": "Sincronizza la cronologia con l’account",
-  "history.settings_sync_desc": "Scambia i comandi della cronologia delle sessioni con gli altri computer tramite il tuo account Reacher CM; l’output resta su ogni dispositivo. Vengono cifrati con la chiave dei tuoi dati personali prima di lasciare questo dispositivo. Richiede dati personali sincronizzati con un account Reacher CM.",
+  "history.settings_sync_desc": "Scambia i comandi della cronologia delle sessioni con gli altri dispositivi tramite il tuo account Reacher CM; l’output resta su ogni dispositivo. Vengono cifrati con la chiave dei tuoi dati personali prima di lasciare questo dispositivo. Richiede dati personali sincronizzati con un account Reacher CM.",
   "history.sync_needs_account": "In attesa: i dati personali non si sincronizzano con un account Reacher CM.",
   "history.sync_failed": "Sincronizzazione non riuscita: {{error}}",
   "history.sync_last": "Ultima sincronizzazione {{time}}",

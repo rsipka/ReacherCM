@@ -1,8 +1,6 @@
 use super::*;
-#[cfg(desktop)]
 use crate::history::capture::Event;
 
-#[cfg(desktop)]
 fn tempdir(name: &str) -> std::path::PathBuf {
     let d = std::env::temp_dir().join(format!("reach-history-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
@@ -10,23 +8,18 @@ fn tempdir(name: &str) -> std::path::PathBuf {
     d
 }
 
-#[cfg(desktop)]
 async fn open(dir: &std::path::Path) -> Store {
     Store::open(&dir.join("h.db"), [9u8; 32]).await.unwrap()
 }
 
-#[cfg(desktop)]
 fn meta(host: &str) -> RunMeta {
     RunMeta { session_id: Some("s1".into()), name: "web".into(), protocol: "ssh".into(), host: host.into(), user: "radek".into() }
 }
 
-#[cfg(desktop)]
 fn cmd(at: i64, text: &str) -> Event {
     Event::Command { at, text: text.into(), cwd: None, redacted: false }
 }
 
-// The file needs page encryption, built for the desktop only.
-#[cfg(desktop)]
 #[tokio::test]
 async fn search_commands_and_output_then_forget() {
     let dir = tempdir("t1");
@@ -71,8 +64,6 @@ async fn search_commands_and_output_then_forget() {
     assert!(s.search(&Query { text: "nginx".into(), ..Default::default() }).await.unwrap().is_empty());
 }
 
-// The file needs page encryption, built for the desktop only.
-#[cfg(desktop)]
 #[tokio::test]
 async fn file_is_encrypted_and_needs_its_key() {
     let dir = tempdir("t2");
@@ -90,8 +81,6 @@ async fn file_is_encrypted_and_needs_its_key() {
     assert_eq!(s.search(&Query { text: "marker".into(), ..Default::default() }).await.unwrap().len(), 1);
 }
 
-// The file needs page encryption, built for the desktop only.
-#[cfg(desktop)]
 #[tokio::test]
 async fn prune_drops_old_rows() {
     let dir = tempdir("t3");
@@ -108,7 +97,6 @@ async fn prune_drops_old_rows() {
     assert_eq!(s.stats().await.unwrap().commands, 1);
 }
 
-#[cfg(desktop)]
 #[tokio::test]
 async fn history_sync_ids_survive_migration_and_reopen() {
     async fn ids(store: &Store, row: i64) -> Vec<String> {
@@ -168,7 +156,6 @@ fn snippet_keeps_lines_around_match() {
 }
 
 // A local shell is kept under the computer it ran on, not "localhost".
-#[cfg(desktop)]
 #[tokio::test]
 async fn local_runs_are_kept_under_the_device() {
     let dir = tempdir("t4");
@@ -184,7 +171,6 @@ async fn local_runs_are_kept_under_the_device() {
     assert_eq!(s.search(&Query { host: Some("laptop-a".into()), ..Default::default() }).await.unwrap().len(), 1);
 }
 
-#[cfg(desktop)]
 #[tokio::test]
 async fn history_merge_preserves_both_devices_and_replays_deletions() {
     use super::sync::RecordKind;
@@ -243,7 +229,6 @@ async fn history_merge_preserves_both_devices_and_replays_deletions() {
     assert_eq!(c.stats().await.unwrap().outputs, 0);
 }
 
-#[cfg(desktop)]
 #[tokio::test]
 async fn forgotten_live_run_cannot_append_to_a_reused_row_id() {
     let s = open(&tempdir("forgotten-live-run")).await;
@@ -271,7 +256,6 @@ async fn forgotten_live_run_cannot_append_to_a_reused_row_id() {
     assert_eq!(rows.next().await.unwrap().unwrap().get::<Option<i64>>(0).unwrap(), None);
 }
 
-#[cfg(desktop)]
 #[tokio::test]
 async fn invalid_history_page_rolls_back_deletions_and_search_changes() {
     use super::sync::{Deletion, RecordKind};
@@ -290,7 +274,6 @@ async fn invalid_history_page_rolls_back_deletions_and_search_changes() {
     assert_eq!(hits[0].text, "echo rollback");
 }
 
-#[cfg(desktop)]
 #[tokio::test]
 async fn sealed_history_pages_and_cursors_survive_reopen() {
     use super::super::sync_cipher::{Change, Cipher};
@@ -336,7 +319,6 @@ async fn sealed_history_pages_and_cursors_survive_reopen() {
     assert_eq!(hits[0].device, "laptop-a");
 }
 
-#[cfg(desktop)]
 #[tokio::test]
 async fn outgoing_changes_clear_on_ack_and_skip_what_the_relay_sent() {
     use super::sync::{HistoryCursor, OutgoingChange, Sent};
