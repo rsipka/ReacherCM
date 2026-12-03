@@ -127,6 +127,22 @@ export function historyConfigure(retention: HistoryRetention): Promise<void> {
 	return invoke('history_configure', { retention });
 }
 
+export interface HistorySyncStatus {
+	/** When the last sync finished, in ms. */
+	lastSync: number | null;
+	/** 'needs_account' when the personal vault is not on a Reacher CM account. */
+	error: string | null;
+}
+
+/** Desktop only: this device's opt-in to history sync through the account. */
+export function historySyncConfigure(enabled: boolean): Promise<void> {
+	return invoke('history_sync_configure', { enabled });
+}
+
+export function historySyncStatus(): Promise<HistorySyncStatus> {
+	return invoke<HistorySyncStatus>('history_sync_status');
+}
+
 export function historyStats(): Promise<HistoryStats> {
 	return invoke<HistoryStats>('history_stats');
 }
