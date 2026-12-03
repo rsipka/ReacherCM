@@ -35,6 +35,7 @@
 	import SshKeyImport from '#lib/components/sessions/SshKeyImport.svelte';
 	import SshKeyGenerate from './SshKeyGenerate.svelte';
 	import KeyDeviceChooser from './KeyDeviceChooser.svelte';
+	import SshKeyDeploy from './SshKeyDeploy.svelte';
 	import { faPlus, faFileImport } from '@fortawesome/free-solid-svg-icons';
 
 	let keys = $state<StoredKeyInfo[]>([]);
@@ -51,6 +52,8 @@
 	let exportPass = $state('');
 	let exportRepeat = $state('');
 	let busy = $state(false);
+	/** The key being put on servers. */
+	let deploying = $state<StoredKeyInfo | null>(null);
 
 	let menu = $state<{ x: number; y: number; key: StoredKeyInfo } | null>(null);
 	/** The key whose devices are being changed, and the choice so far. */
@@ -271,6 +274,7 @@
 	<ContextMenuBackdrop onclose={() => (menu = null)} />
 	<div class="context-menu" class:pop-in={!sheetMenu} class:context-sheet={sheetMenu} role="menu" use:positionMenu={{ x: menu?.x ?? 0, y: menu?.y ?? 0 }}>
 		{#if sheetMenu}<div class="context-sheet-title">{key.name}</div>{/if}
+		<button class="context-item" role="menuitem" disabled={!key.available || !key.publicKey} onclick={() => fromMenu(() => { deploying = key; })}>{t('sshkeys.deploy_menu')}</button>
 		<button class="context-item" role="menuitem" onclick={() => fromMenu(() => copyPublic(key))}>{t('sshkeys.copy_public')}</button>
 		<button class="context-item" role="menuitem" onclick={() => fromMenu(() => { renaming = key; newName = key.name; })}>{t('sshkeys.rename')}</button>
 		<button class="context-item" role="menuitem" disabled={!key.available} onclick={() => fromMenu(() => openScope(key))}>{t('sshkeys.devices_menu')}</button>
@@ -286,6 +290,10 @@
 
 {#if generating}
 	<SshKeyGenerate onclose={() => (generating = false)} ongenerated={() => void load()} />
+{/if}
+
+{#if deploying}
+	<SshKeyDeploy key={deploying} onclose={() => (deploying = null)} />
 {/if}
 
 {#if importing}

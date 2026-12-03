@@ -482,3 +482,53 @@ pub async fn ssh_authorized_keys_read(
     .map_err(|e| e.to_string())?;
     Ok(crate::ssh::authorized_keys::parse_report(&out))
 }
+
+/// Add a vault key's public half to a server's authorized keys over an open
+/// connection, or (with `undo`) take it back, restoring `backup` if given.
+/// The caller then checks a fresh login with the key (see the deploy
+/// dialog), and undoes the change when that login fails.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn ssh_key_deploy(
+    state: State<'_, AppState>,
+    connection_id: String,
+    key_id: String,
+    platform: crate::ssh::key_deploy::Platform,
+    target: crate::ssh::key_deploy::Target,
+    login_user: String,
+    undo: Option<bool>,
+    backup: Option<String>,
+) -> Result<crate::ssh::key_deploy::Outcome, String> {
+    use crate::ssh::key_deploy as kd;
+    let public = {
+        let mut manager = state.vault_manager.lock().await;
+        if manager.is_locked() {
+            return Err("Vault is locked.".into());
+        }
+        store::find(&mut manager, &key_id)
+            .await
+            .and_then(|f| f.info().public_key)
+            .ok_or("That key is not in the vault.")?
+    };
+    let undo = undo.unwrap_or(false);
+    let command = if undo {
+        kd::undo_command(platform, &target, &public, &login_user, backup.as_deref())?
+    } else {
+        kd::add_command(platform, &target, &public, &login_user)?
+    };
+    let handle = {
+        let manager = state.ssh_manager.lock().await;
+        manager.get_handle(&connection_id).map_err(|e| e.to_string())?
+    };
+    let (out, err, _code) = crate::ssh::client::exec_on_connection_with_exit_code_timeout(
+        &handle,
+        &command,
+        std::time::Duration::from_secs(30),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(match platform {
+        kd::Platform::Mikrotik => kd::parse_mikrotik(&out, &err, undo),
+        _ => kd::parse(&out, &err),
+    })
+}

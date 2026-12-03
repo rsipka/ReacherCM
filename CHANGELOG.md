@@ -4,6 +4,7 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+- **Deploy SSH keys to servers** — In the *SSH keys* panel, a key's menu has *Deploy to servers…*: tick saved SSH sessions or whole folders, and the jump servers on their way are listed so you can include them. Choose where the key goes: the login user's authorized keys, another user's through sudo (checked first: sudo must be installed and need no password), a file you name, or the Windows administrators file. Each server is reached with its session's saved login; the file is backed up first (backups kept 30 days), the key is added once, and then a fresh login with only the new key is tried. If that login is refused, the change is undone. Works on Linux and other Unix servers, Windows OpenSSH and MikroTik RouterOS 7. Sessions that would need a typed password are skipped with the reason. Results are listed per server.
 - **SSH key menu opens** — The *⋯* button and right-click on a key in the *SSH keys* panel now open its menu; before, the menu was drawn without its styles and stayed out of sight.
 
 ### v26.12.1-dev.3 · 2026-12-03

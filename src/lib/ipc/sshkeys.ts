@@ -174,3 +174,44 @@ export interface AuthorizedKeysReport {
 export async function sshAuthorizedKeysRead(connectionId: string): Promise<AuthorizedKeysReport> {
 	return invoke<AuthorizedKeysReport>('ssh_authorized_keys_read', { connectionId });
 }
+
+/** What answers a deploy on the far side. */
+export type DeployPlatform = 'posix' | 'windows' | 'mikrotik';
+
+/** Where a deployed key goes. */
+export type DeployTarget =
+	| { kind: 'login' }
+	| { kind: 'user'; name: string }
+	| { kind: 'path'; path: string }
+	| { kind: 'windowsAdmin' };
+
+export interface DeployOutcome {
+	status: 'added' | 'present' | 'undone' | 'failed';
+	/** Why it failed: no_sudo, sudo_password, no_user, mkdir, backup, write, undo, not_posix, routeros, no_answer. */
+	code: string | null;
+	detail: string;
+	file: string | null;
+	backup: string | null;
+}
+
+/** Add a vault key to a server's authorized keys over an open connection,
+ *  or take it back (`undo`, restoring `backup` when there is one). */
+export async function sshKeyDeploy(params: {
+	connectionId: string;
+	keyId: string;
+	platform: DeployPlatform;
+	target: DeployTarget;
+	loginUser: string;
+	undo?: boolean;
+	backup?: string | null;
+}): Promise<DeployOutcome> {
+	return invoke<DeployOutcome>('ssh_key_deploy', {
+		connectionId: params.connectionId,
+		keyId: params.keyId,
+		platform: params.platform,
+		target: params.target,
+		loginUser: params.loginUser,
+		undo: params.undo ?? false,
+		backup: params.backup ?? null
+	});
+}
