@@ -4,6 +4,8 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+- **SSH key menu opens** — The *⋯* button and right-click on a key in the *SSH keys* panel now open its menu; before, the menu was drawn without its styles and stayed out of sight.
+
 ### v26.12.1-dev.3 · 2026-12-03
 
 - **Post-quantum SSH** — SSH now offers both post-quantum key exchanges, ML-KEM (mlkem768x25519-sha256, OpenSSH 9.9+) and sntrup761 (OpenSSH 8.5+), before classical ones, so servers such as Debian 12 and Ubuntu 22.04/24.04 get a post-quantum connection too. The terminal bar shows a green *PQ* when a connection's key exchange is post-quantum; Settings → Security → *Post-quantum status of SSH connections* can also warn when it is not (synced with the account). The session editor's SSH algorithms gain a *Post-quantum* choice next to Secure, Compatible and Custom, which refuses servers without it. The ML-KEM hybrids with NIST curves from the IETF draft, mlkem768nistp256-sha256 and mlkem1024nistp384-sha384, are added too: offered by the Post-quantum choice and selectable in Custom (marked *draft*, as no OpenSSH release supports them yet), not in the defaults. *Post-quantum on server…* in an SSH tab's menu (or a click on the PQ mark) checks what the server's sshd offers and, on Debian and Ubuntu, can limit it to post-quantum key exchange with a drop-in file in /etc/ssh/sshd_config.d: tested with `sshd -t` before reloading, then by a self-test on the server and a fresh login from the app, all while the tab stays connected, and put back automatically if a test fails. *Undo* removes it again. Host keys and logins stay classical: no SSH server signs post-quantum yet. In all 10 languages.
