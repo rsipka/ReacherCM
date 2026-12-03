@@ -1,47 +1,47 @@
 {
-  "version": "26.12.1-dev.1",
-  "notes": "Reacher CM Dev 26.12.1-dev.1, a pre-release built from the fork's main.\n\nNew since v26.11.1-dev.14:\n\n- Cancel pending connections\n- Capture remote desktop shortcuts\n- Mask secrets in terminal logs\n- DevOps context menus\n- Flatpak update downloads\n- Password managers\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
-  "pub_date": "2026-12-01T11:09:12.679Z",
+  "version": "26.12.1-dev.2",
+  "notes": "Reacher CM Dev 26.12.1-dev.2, a pre-release built from the fork's main.\n\nNew since v26.12.1-dev.1:\n\n- Many open tabs\n- Reconnect from the keyboard\n- Dialogs take the keyboard\n- Phone terminal touch\n- Saved folder sorting\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
+  "pub_date": "2026-12-03T00:44:56.373Z",
   "platforms": {
     "linux-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRQkpFRnpZckdabG5EU0N2Ymh6MWpXZU52QVJ3Nk5iYVpmOW9WNWhkeEEzS1RURTVzRDd1eUZBaXAwYXI1NjhVYm9hZk9Xa1F5d3FMZlBJbklPZ08xK3NaSXpTUEhWcndVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTIxODA2CWZpbGU6UmVhY2hlckNNXzI2LjEyLjEtZGV2LjFfYW1kNjQuQXBwSW1hZ2UudGFyLmd6CXZlcnNpb246MjYuMTIuMS1kZXYuMQoyZXo2dEwyUlgwY3E1UDRkaUN1QjY0aVdVeDQrY3RwekNyWEhDbnNqdHgraTFvcjUvRjJXejNXTE5PWldRYW9iYkxaclpncFBKR0ZEaURSSzJTUjlCUT09Cg==",
-      "url": "https://api.github.com/repos/rsipka/ReacherCM/releases/assets/816961445"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRQkpFRnpZckdabHNBa1J4dkVleGpXelRSOTBvZnJCbHhmUFlHZVRqS3BQUTQzbU9TRktOTEVkUDRZdktEa25WWnc2UnBsSkEycXFCM2ZqY1Y3QWY1RlhDbklQaWFGblFZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjU0Njk2CWZpbGU6UmVhY2hlckNNXzI2LjEyLjEtZGV2LjJfYW1kNjQuQXBwSW1hZ2UudGFyLmd6CXZlcnNpb246MjYuMTIuMS1kZXYuMgpKbEtpbUZub0lRK2pwQ2tDY240S29Ub2lhbVB2ekZnWGNTT0txQ29Wb2hZR2ppcHdNYld1dkVmeExRNFBQNzFLYmdidVM1MjA5QlpWRHppMHZGZUNEZz09Cg==",
+      "url": "https://api.github.com/repos/rsipka/ReacherCM/releases/assets/824614725"
     },
     "linux-x86_64-appimage": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRQkpFRnpZckdabGhXSGVTTEpPVFlHT3FzVHk5THhMODVZaUYxazRrRnJGenplMXUrZHY0dWNFSG9QK056QlZ3aDZCVkNkc1hCR09jTlBLU3N4RzVteWc0MEoxNnhtZ2dJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTIxODA2CWZpbGU6UmVhY2hlckNNXzI2LjEyLjEtZGV2LjFfYW1kNjQuQXBwSW1hZ2UJdmVyc2lvbjoyNi4xMi4xLWRldi4xCnpnN3lZUjROaWVsYVlPUHczRjRkVUxldEFlcnVKWlVVZGZYanpkbERjeWkwcWpYdzdiYUVJZ3lqbjUxMjdrVDNlUytNWU1RUWxHQng3NTlKL0QvQkFBPT0K",
-      "url": "https://api.github.com/repos/rsipka/ReacherCM/releases/assets/816961089"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRQkpFRnpZckdabHJ2UzhZQ0VYWjB3Kytra1MxNWVtWDNHR1RDdmpaeDJSTk9JUE5JRXBBZmxWcGVuRmtpM2s4WUV4bW94eXFrMkQyU0lMcXRoR1R4QXFoRzdLTmpUdkF3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjU0Njk2CWZpbGU6UmVhY2hlckNNXzI2LjEyLjEtZGV2LjJfYW1kNjQuQXBwSW1hZ2UJdmVyc2lvbjoyNi4xMi4xLWRldi4yCnlJM3p4TEVDZTVMaWo3SmUzQ0l3KzVrSnV5OFJRWU9scG1BZ25BRmxQK09sWTBxWTJObmhrakhnMWdSL0NzMGJ2VHNHZTVQc01ieFB2MWZSeTFTdER3PT0K",
+      "url": "https://api.github.com/repos/rsipka/ReacherCM/releases/assets/824614429"
     },
     "linux-x86_64-deb": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRQkpFRnpZckdabGhCb1hMSVhqNzhhOXU1SkpzK1RHUkIzSXY4R2pzM3hmYUpDZWZMelcwV2FrWVNnelRvRllWTjZiV0lMRXVKRVBpc2tFTnJXOS9DWng4V3RQU3l0alFrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTIxODA2CWZpbGU6UmVhY2hlckNNXzI2LjEyLjEtZGV2LjFfYW1kNjQuZGViCXZlcnNpb246MjYuMTIuMS1kZXYuMQpPY3ZaSkh0UnE4M20waERNYjNYL2xjS0txcHMwcG1wUGNjeHhDOWtDcFJwdjMwVVIrRzErVE82UEhiRWpjdlVBQVdMVWQ0S1ZUY1k1SU5TSEhGcGVCZz09Cg==",
-      "url": "https://api.github.com/repos/rsipka/ReacherCM/releases/assets/816960911"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRQkpFRnpZckdabHJhTEcrUHAxdDd3bGFabzJCVzN4VGdqMmpwMzZ1N01WTXNlZk1FeVFPb2VhNE10VDFqb0pDRnhYSkQrNzNvZVBxWGJnVVhRMVhuN0pMdUo2d2pETGcwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjU0Njk2CWZpbGU6UmVhY2hlckNNXzI2LjEyLjEtZGV2LjJfYW1kNjQuZGViCXZlcnNpb246MjYuMTIuMS1kZXYuMgpOVzQxZXRNcEluTEFWUysxcXNGQnpGa0JlTDFvdU9vOWNFV3oxak5nNTVDeWtOeXB2MDVnazg0bVN3aXpQMW1NNWE5WDFGK0tHbHdYMnNScmtKdFpCZz09Cg==",
+      "url": "https://api.github.com/repos/rsipka/ReacherCM/releases/assets/824614335"
     },
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRQkpFRnpZckdabGdDb0J6N0dQUWZjQ2MyOE0zSTcvbXAzRkpzSlFWTFN6Y0k5ekhsbXpoZFdlYUFFMEF4QXNiRlM2UmtVR3l0M29hdXk1WHBmZVhzUVM1bjNjVlBlNUEwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTIxODk3CWZpbGU6UmVhY2hlckNNXzI2LjEyLjEtZGV2LjFfeDY0LXNldHVwLm5zaXMuemlwCXZlcnNpb246MjYuMTIuMS1kZXYuMQpVL1pJbTVheFNSanMwR3dBV1dLM1BqamJJMXlSOUI1M01NeFhTREVSQzNsTmZuZHd0S0poTFhHeFdNWjUrcm9HdUVMMzhGdEVqeVc3QVhSSFdZK1pDUT09Cg==",
-      "url": "https://api.github.com/repos/rsipka/ReacherCM/releases/assets/816966930"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRQkpFRnpZckdabGpKWXZqTzRsdDFVd2lYdWJrbWozTGdWcm1FRE5jRWdob0E1TUpIZTV1VGJyd3JhQVdORmlOZkZlZWZtbFlYeVFHUmpuTHI4MlpmV3hYcmh1WHZKeUE0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjU0ODg4CWZpbGU6UmVhY2hlckNNXzI2LjEyLjEtZGV2LjJfeDY0LXNldHVwLm5zaXMuemlwCXZlcnNpb246MjYuMTIuMS1kZXYuMgpubFFJaHhWNXFUZnJ0elp0R2tOTXB0RkxJZTVXQmhlK2VOdVNvaE5VWVo1Mm4zRTAzUnVDSmJTVVJnRHFSZk1nNS9KUWdyQWlGWit2WXlmVE5QeHBBdz09Cg==",
+      "url": "https://api.github.com/repos/rsipka/ReacherCM/releases/assets/824625558"
     },
     "windows-x86_64-nsis": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRQkpFRnpZckdabHB2VW9Hdjh3a0dOYWZxbkh6ZWROU01DTWxmaG5Hc0daQTU5Wm5yTjBuOEFndElSWDBXdnlQSEgvQXlWbEtBaUt4ekhtZ3hVanBNT29yTHBJWlUwS1FnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTIxODk3CWZpbGU6UmVhY2hlckNNXzI2LjEyLjEtZGV2LjFfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjI2LjEyLjEtZGV2LjEKLzZqdDQyR1FacEovREdYdE1USmxKQTF4Z1A1UjZXdEgxYzJISmUwa0krWVJCcWhVdzcyeFkxalY5L3RRNGk3Ty9HYnF6YmVYam1jTVlwNmhzeHdyRHc9PQo=",
-      "url": "https://api.github.com/repos/rsipka/ReacherCM/releases/assets/816966793"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRQkpFRnpZckdabGlaQVFRckhwa3hhZUNsWWNhV3NjWTArd01lb3IwdUVzV2E3K3lERDNSYVpKZG9NaTVMNnM4SWtYc2RSR05hWDRrUXZES3p2dE1RaXpNMzVXeHIwa1FnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjU0ODg4CWZpbGU6UmVhY2hlckNNXzI2LjEyLjEtZGV2LjJfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjI2LjEyLjEtZGV2LjIKY2hGaDduWVF3NmVPZnc1Q2dkRXlXM00rL1hSZmxIcUs2TDlTN1hBN2ZOUVUwNzBFNW15MTFOR1VXZlRja29VT0dPcjlPZlFRVVdDeGhKWG1LbzE1QWc9PQo=",
+      "url": "https://api.github.com/repos/rsipka/ReacherCM/releases/assets/824625333"
     },
     "windows-x86_64-msi": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRQkpFRnpZckdabGk3RWNTZlpJUDVwdHAxeWRMaHJiVkJ3ME8yVTVqVlVlak9Qcm45UDVDY1RtVDkxZGZGajZIeUh3dDUvWFpybWxYOFZFVmhqTWVKVDl2bUhKejIxcEFVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTIxODk3CWZpbGU6UmVhY2hlckNNXzI2LjEyLjEtZGV2LjFfeDY0X2VuLVVTLm1zaQl2ZXJzaW9uOjI2LjEyLjEtZGV2LjEKSnJEa0VVTU9KaEJ0YmZZNDRnajdSRGh4dmpCRldjNitZZVNKWmpQcVlEY09acXNMZEY5L0lRVGZRV0VrMDdyT0hmZW1oUDJ6TGZ0NE9QWkZ0TGhaQlE9PQo=",
-      "url": "https://api.github.com/repos/rsipka/ReacherCM/releases/assets/816966465"
-    },
-    "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRQkpFRnpZckdabG5KNTZQd1RSYm0yem92R2QrNjRSMFRHdTBhZ0JydTlFam9iaG02ZVpxWFlqWU1tcU03U2hiMlo1ODE2YUVGT0hFR2V5YTRBNi92bzB3OEc5SzJRandrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTIxOTM1CWZpbGU6UmVhY2hlckNNLmFwcC50YXIuZ3oJdmVyc2lvbjoyNi4xMi4xLWRldi4xClQ3NytFZWx2VTROTVMxV21Uc1VPRm40dSt5dVYwMW5iclJmNHgvNGFIQjRYUDBvekJKdkVoYTlQdGpJRGNPRUdxclIwb3RyNVRkVVkrbkhDS2RrWUJBPT0K",
-      "url": "https://api.github.com/repos/rsipka/ReacherCM/releases/assets/816973973"
-    },
-    "darwin-x86_64-app": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRQkpFRnpZckdabG5KNTZQd1RSYm0yem92R2QrNjRSMFRHdTBhZ0JydTlFam9iaG02ZVpxWFlqWU1tcU03U2hiMlo1ODE2YUVGT0hFR2V5YTRBNi92bzB3OEc5SzJRandrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTIxOTM1CWZpbGU6UmVhY2hlckNNLmFwcC50YXIuZ3oJdmVyc2lvbjoyNi4xMi4xLWRldi4xClQ3NytFZWx2VTROTVMxV21Uc1VPRm40dSt5dVYwMW5iclJmNHgvNGFIQjRYUDBvekJKdkVoYTlQdGpJRGNPRUdxclIwb3RyNVRkVVkrbkhDS2RrWUJBPT0K",
-      "url": "https://api.github.com/repos/rsipka/ReacherCM/releases/assets/816973973"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRQkpFRnpZckdabG55ZU5zUGt3cEF1ckluemhlWnBYTytXSTQ1S3lrNUhLaXF2YjFnT0kwb1lCUVhtZVJOd0pmN2I1YUVjNHQ5MEhnSndPMStzdm9BOHRWVUp1cmdsR2dBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjU0ODg4CWZpbGU6UmVhY2hlckNNXzI2LjEyLjEtZGV2LjJfeDY0X2VuLVVTLm1zaQl2ZXJzaW9uOjI2LjEyLjEtZGV2LjIKeXRHZ1RYb1hLOWpXaFpHaTNNVmdQVUp2c1lTd2VvaUJnWFY5YU9JWWEyWjc2RWY5N2pRMHhHU3hVUjdMdDlmSVA3ek1OSXd0MC9yRDZlTDhsMGF4QlE9PQo=",
+      "url": "https://api.github.com/repos/rsipka/ReacherCM/releases/assets/824624980"
     },
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRQkpFRnpZckdabGpRbktxWnVXaFRuanY0L3VTQ3REZmlaN2pFRE1oY3hHWmlxVUNjZmoyTk5nNDdMM2xFTHh5RGdIdkY4SnNrVXJrRXEvUGthUGJaKys4b3dzSXE1bHc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTIzMjAxCWZpbGU6UmVhY2hlckNNLmFwcC50YXIuZ3oJdmVyc2lvbjoyNi4xMi4xLWRldi4xClZkZkJFWXdmZmhMS1drTUcrbFRPTWxZc1RTa01QVVhkb3dWRXRkbDBCVk94UlByaXl2aDM0SkJYa3kxWWl3aDNnR2NTRnlIbWVQdll6WUtWY1pPWEJBPT0K",
-      "url": "https://api.github.com/repos/rsipka/ReacherCM/releases/assets/817048415"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRQkpFRnpZckdabG5JMjVkcTJSczFxbEpkc0cwQXV4UW1DWndUcDluWUl0ZGNyWGFhNm5JRnVBSHZsZlRsN0w2R25ocTVhUU1wUjZINWNIbWZGb0I0VVFVd2QrTWhIZmdZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjU3ODQ2CWZpbGU6UmVhY2hlckNNLmFwcC50YXIuZ3oJdmVyc2lvbjoyNi4xMi4xLWRldi4yCnVBbVNDOVFpeVVzNFEwMlNJQ1JwMHJTcTF5ZXM2UWNTWDRCV0Y4NEFOY1FndmJuOWVqa2dKZWZ6Yk1CU1VPdnJaNkQrZHJ0dXlsZUVvMEZ5WFJOQUNnPT0K",
+      "url": "https://api.github.com/repos/rsipka/ReacherCM/releases/assets/824774528"
     },
     "darwin-aarch64-app": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRQkpFRnpZckdabGpRbktxWnVXaFRuanY0L3VTQ3REZmlaN2pFRE1oY3hHWmlxVUNjZmoyTk5nNDdMM2xFTHh5RGdIdkY4SnNrVXJrRXEvUGthUGJaKys4b3dzSXE1bHc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTIzMjAxCWZpbGU6UmVhY2hlckNNLmFwcC50YXIuZ3oJdmVyc2lvbjoyNi4xMi4xLWRldi4xClZkZkJFWXdmZmhMS1drTUcrbFRPTWxZc1RTa01QVVhkb3dWRXRkbDBCVk94UlByaXl2aDM0SkJYa3kxWWl3aDNnR2NTRnlIbWVQdll6WUtWY1pPWEJBPT0K",
-      "url": "https://api.github.com/repos/rsipka/ReacherCM/releases/assets/817048415"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRQkpFRnpZckdabG5JMjVkcTJSczFxbEpkc0cwQXV4UW1DWndUcDluWUl0ZGNyWGFhNm5JRnVBSHZsZlRsN0w2R25ocTVhUU1wUjZINWNIbWZGb0I0VVFVd2QrTWhIZmdZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjU3ODQ2CWZpbGU6UmVhY2hlckNNLmFwcC50YXIuZ3oJdmVyc2lvbjoyNi4xMi4xLWRldi4yCnVBbVNDOVFpeVVzNFEwMlNJQ1JwMHJTcTF5ZXM2UWNTWDRCV0Y4NEFOY1FndmJuOWVqa2dKZWZ6Yk1CU1VPdnJaNkQrZHJ0dXlsZUVvMEZ5WFJOQUNnPT0K",
+      "url": "https://api.github.com/repos/rsipka/ReacherCM/releases/assets/824774528"
+    },
+    "darwin-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRQkpFRnpZckdabGhZL1BNRmZLODBLVyttR0E0REVOWXpBR3lTcy9DQjVWM0ZOMHhHUnpHblFiU3l2MXVzU2FnbHlKMVdqYUpLem44WjFHVjZrRlUxZ3MzMy8xTndzeGdjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjU4NTQyCWZpbGU6UmVhY2hlckNNLmFwcC50YXIuZ3oJdmVyc2lvbjoyNi4xMi4xLWRldi4yCjVROGR5WEdyZytYVG5jL3k5UmszbUUwUjV3UG5OM0RYd2xISGtEUm0rZDJ3Z2ZZazBySzJhUHQyWWNhRTBDQ20rSmgwdnZoQ3J2Vjh4S3M0RXczK0JBPT0K",
+      "url": "https://api.github.com/repos/rsipka/ReacherCM/releases/assets/824809682"
+    },
+    "darwin-x86_64-app": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRQkpFRnpZckdabGhZL1BNRmZLODBLVyttR0E0REVOWXpBR3lTcy9DQjVWM0ZOMHhHUnpHblFiU3l2MXVzU2FnbHlKMVdqYUpLem44WjFHVjZrRlUxZ3MzMy8xTndzeGdjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjU4NTQyCWZpbGU6UmVhY2hlckNNLmFwcC50YXIuZ3oJdmVyc2lvbjoyNi4xMi4xLWRldi4yCjVROGR5WEdyZytYVG5jL3k5UmszbUUwUjV3UG5OM0RYd2xISGtEUm0rZDJ3Z2ZZazBySzJhUHQyWWNhRTBDQ20rSmgwdnZoQ3J2Vjh4S3M0RXczK0JBPT0K",
+      "url": "https://api.github.com/repos/rsipka/ReacherCM/releases/assets/824809682"
     }
   }
 }
