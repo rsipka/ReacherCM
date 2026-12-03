@@ -4,6 +4,7 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+- **Nightly builds** — The Nightly update channel now gets builds: once a day, when main has changed and its full build check passed, a signed *Reacher CM Nightly* pre-release is published for every platform and offered only to installs set to Nightly in Settings → About. Nightlies share dev numbers with Dev releases, so each one updates to the next Dev or stable release. The newest eight are kept.
 - **Terminal multiplexer setting easier to find** — In the session editor, *tmux on the server* is now called *Terminal multiplexer*, and its *Program* choice (tmux, Byobu or Zellij) is always shown, also while the multiplexer is off or follows the folder. In all 10 languages.
 
 ### v26.12.1-dev.2 · 2026-12-03
