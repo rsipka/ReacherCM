@@ -8,6 +8,7 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 - **Server history in the command picker** — On SSH tabs the command picker also lists the server's own shell history: Atuin when it is installed there, otherwise the fish, zsh or bash history file. It is read when the picker opens, only shown and never saved, and lines that look like they hold a password or token are left out. Turn it off in Settings > Sessions > History. In all 10 languages.
 - **Nightly builds** — The Nightly update channel now gets builds: once a day, when main has changed and its full build check passed, a signed *Reacher CM Nightly* pre-release is published for every platform and offered only to installs set to Nightly in Settings → About. Nightlies share dev numbers with Dev releases, so each one updates to the next Dev or stable release. The newest eight are kept.
 - **Terminal multiplexer setting easier to find** — In the session editor, *tmux on the server* is now called *Terminal multiplexer*, and its *Program* choice (tmux, Byobu or Zellij) is always shown, also while the multiplexer is off or follows the folder. In all 10 languages.
+- **Docker image update checks** — Check registry tags for deployed Docker containers, including Compose services. The Containers workspace marks available updates on containers and stacks. The check reads registry metadata using Docker Buildx on the host.
 
 ### v26.12.1-dev.2 · 2026-12-03
 
