@@ -5188,5 +5188,7 @@
   "tags.edit": "Étiquettes…",
   "tags.dialog_title": "Étiquettes de {{name}}",
   "tags.dialog_placeholder": "Type a tag and press Enter",
-  "tags.dialog_hint": "Give tags a marker and colour in Settings → Tags."
+  "tags.dialog_hint": "Give tags a marker and colour in Settings → Tags.",
+  "tags.search_credentials": "Chercher par nom, identifiant ou tag:x",
+  "tags.search_keys": "Chercher par nom, empreinte ou tag:x"
 }

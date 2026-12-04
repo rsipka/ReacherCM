@@ -70,6 +70,7 @@ impl Found {
                 scope: SCOPE_SELECTED.into(),
                 devices: device_ids(s),
                 available: false,
+                tags: Vec::new(),
             },
             (None, None) => unreachable!("a found key has material or a seal"),
         }

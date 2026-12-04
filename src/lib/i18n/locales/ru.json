@@ -5188,5 +5188,7 @@
   "tags.edit": "Теги…",
   "tags.dialog_title": "Теги: {{name}}",
   "tags.dialog_placeholder": "Type a tag and press Enter",
-  "tags.dialog_hint": "Give tags a marker and colour in Settings → Tags."
+  "tags.dialog_hint": "Give tags a marker and colour in Settings → Tags.",
+  "tags.search_credentials": "Поиск по имени, логину или tag:x",
+  "tags.search_keys": "Поиск по имени, отпечатку или tag:x"
 }

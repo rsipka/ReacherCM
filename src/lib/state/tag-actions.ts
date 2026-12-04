@@ -5,7 +5,9 @@
  */
 
 import { sessionBulkUpdate, sessionList } from '#lib/ipc/sessions.js';
-import { hasTag, tagKey } from '#lib/sessions/tags.js';
+import { savedCredentialList, savedCredentialSetTags } from '#lib/ipc/savedCredentials.js';
+import { sshKeyList, sshKeySetTags } from '#lib/ipc/sshkeys.js';
+import { hasTag, removeFrom, renameIn, tagKey } from '#lib/sessions/tags.js';
 
 export interface TagChangeResult {
 	changed: number;
@@ -36,7 +38,30 @@ const sessions: Handler = async (from, to) => {
 	};
 };
 
-const handlers = new Map<string, Handler>([['sessions', sessions]]);
+/** One item at a time, for kinds with a set-tags command per item. */
+function eachItem<T extends { id: string; tags?: string[] }>(list: () => Promise<T[]>, set: (id: string, tags: string[]) => Promise<unknown>, changedEvent: string): Handler {
+	return async (from, to) => {
+		let changed = 0;
+		let failed = 0;
+		for (const item of await list()) {
+			if (!hasTag(item.tags, from)) continue;
+			try {
+				await set(item.id, to ? renameIn(item.tags ?? [], from, to) : removeFrom(item.tags ?? [], from));
+				changed++;
+			} catch {
+				failed++;
+			}
+		}
+		if (changed) window.dispatchEvent(new CustomEvent(changedEvent));
+		return { changed, failed };
+	};
+}
+
+const handlers = new Map<string, Handler>([
+	['sessions', sessions],
+	['credentials', eachItem(savedCredentialList, savedCredentialSetTags, 'reach:credentials-changed')],
+	['keys', eachItem(sshKeyList, sshKeySetTags, 'reach:ssh-keys-changed')]
+]);
 
 /** Adds (or replaces) the handler for another kind of item. */
 export function registerTagHandler(kind: string, h: Handler): void {

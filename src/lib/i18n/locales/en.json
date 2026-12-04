@@ -5188,5 +5188,7 @@
   "tags.edit": "Tags…",
   "tags.dialog_title": "Tags of {{name}}",
   "tags.dialog_placeholder": "Type a tag and press Enter",
-  "tags.dialog_hint": "Give tags a marker and colour in Settings → Tags."
+  "tags.dialog_hint": "Give tags a marker and colour in Settings → Tags.",
+  "tags.search_credentials": "Find by name, login or tag:x",
+  "tags.search_keys": "Find by name, fingerprint or tag:x"
 }

@@ -7,6 +7,10 @@
 	keys, and generation, export and moves all happen in Rust.
 -->
 <script lang="ts">
+	import TagMarkers from '#lib/components/tags/TagMarkers.svelte';
+	import TagsDialog from '#lib/components/tags/TagsDialog.svelte';
+	import { matchesTagQuery, parseTagQuery } from '#lib/sessions/tags.js';
+	import { reportTags } from '#lib/state/tags.svelte.js';
 	import { onMount } from 'svelte';
 	import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 	import { save as saveDialog } from '@tauri-apps/plugin-dialog';
@@ -17,6 +21,7 @@
 	import { longPress } from '#lib/utils/longPress.js';
 	import {
 		sshKeyList,
+		sshKeySetTags,
 		sshKeyDelete,
 		sshKeyUpdate,
 		sshKeySetScope,
@@ -76,7 +81,35 @@
 		}
 	}
 
-	onMount(load);
+	onMount(() => {
+		void load();
+		// Settings > Tags renamed or removed a tag on keys.
+		const reload = () => void load();
+		window.addEventListener('reach:ssh-keys-changed', reload);
+		return () => window.removeEventListener('reach:ssh-keys-changed', reload);
+	});
+
+	// ---- Tags and search ---------------------------------------------------------
+	let search = $state('');
+	let tagQuery = $derived(parseTagQuery(search));
+	let shownKeys = $derived(keys.filter((k) => {
+		if (!matchesTagQuery(tagQuery, k.tags)) return false;
+		const q = tagQuery.text.toLowerCase();
+		return !q || [k.name, k.algo ?? '', k.fingerprint ?? '', ...(k.tags ?? [])].some((x) => x.toLowerCase().includes(q));
+	}));
+	$effect(() => reportTags('keys', keys.map((k) => k.tags ?? [])));
+
+	let tagging = $state<StoredKeyInfo | null>(null);
+	async function saveKeyTags(tags: string[]): Promise<void> {
+		if (!tagging) return;
+		try {
+			await sshKeySetTags(tagging.id, tags);
+			tagging = null;
+			await load();
+		} catch (e) {
+			error = String(e);
+		}
+	}
 
 	/** Credentials that log in with this key. */
 	function usedBy(key: StoredKeyInfo): SavedCredential[] {
@@ -232,6 +265,10 @@
 		</button>
 	</div>
 
+	{#if keys.length > 0}
+		<input class="key-search" type="search" bind:value={search} placeholder={t('tags.search_keys')} aria-label={t('tags.search_keys')} />
+	{/if}
+
 	{#if error}
 		<p class="error" role="alert">{error}</p>
 	{/if}
@@ -245,12 +282,12 @@
 		</div>
 	{:else}
 		<div class="scroll">
-			{#each keys as key (key.id)}
+			{#each shownKeys as key (key.id)}
 				{@const used = usedBy(key).length}
 				<!-- svelte-ignore a11y_no_static_element_interactions -->
 				<div class="row" class:unavailable={!key.available} oncontextmenu={(e) => openMenu(e, key)} use:longPress>
 					<button class="main" onclick={(e) => openMenu(e, key)} title={key.fingerprint ?? ''}>
-						<span class="name">{key.name}</span>
+						<span class="name-row"><span class="name">{key.name}</span><TagMarkers tags={key.tags} /></span>
 						<span class="detail">
 							{algoLabel(key)} · <span class="mono">{shortFingerprint(key.fingerprint)}</span>
 						</span>
@@ -269,6 +306,10 @@
 	{/if}
 </div>
 
+{#if tagging}
+	<TagsDialog open name={tagging.name} tags={tagging.tags ?? []} onclose={() => (tagging = null)} onsave={saveKeyTags} />
+{/if}
+
 {#if menu}
 	{@const key = menu.key}
 	<ContextMenuBackdrop onclose={() => (menu = null)} />
@@ -280,6 +321,7 @@
 		<div class="context-sep"></div>
 		<button class="context-item" role="menuitem" onclick={() => fromMenu(() => copyPublic(key))}>{t('sshkeys.copy_public')}</button>
 		<button class="context-item" role="menuitem" onclick={() => fromMenu(() => { renaming = key; newName = key.name; })}>{t('sshkeys.rename')}</button>
+		<button class="context-item" role="menuitem" onclick={() => fromMenu(() => { tagging = key; })}>{t('tags.edit')}</button>
 		<button class="context-item" role="menuitem" disabled={!key.available} onclick={() => fromMenu(() => openScope(key))}>{t('sshkeys.devices_menu')}</button>
 		{#if desktop}
 			<div class="context-sep"></div>
@@ -351,6 +393,25 @@
 </Modal>
 
 <style>
+	.key-search {
+		margin: 0 0 8px;
+		padding: 5px 8px;
+		font: inherit;
+		font-size: var(--text-xs);
+		color: var(--color-text-primary);
+		background: var(--color-bg-elevated);
+		border: 1px solid var(--color-border-strong);
+		border-radius: 6px;
+	}
+
+	.name-row {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		min-width: 0;
+		max-width: 100%;
+	}
+
 	.keys-panel {
 		display: flex;
 		flex-direction: column;

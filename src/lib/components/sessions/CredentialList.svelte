@@ -18,6 +18,10 @@
 	import ContextMenuBackdrop from '#lib/components/shared/ContextMenuBackdrop.svelte';
 	import { faPlus, faFolderPlus, faChevronRight, faTrashCan } from '@fortawesome/free-solid-svg-icons';
 	import { positionMenu } from '#lib/utils/positionMenu.js';
+	import TagMarkers from '#lib/components/tags/TagMarkers.svelte';
+	import TagsDialog from '#lib/components/tags/TagsDialog.svelte';
+	import { matchesTagQuery, parseTagQuery } from '#lib/sessions/tags.js';
+	import { reportTags } from '#lib/state/tags.svelte.js';
 	import { longPress } from '#lib/utils/longPress.js';
 	import { isMobile } from '#lib/platform.js';
 	import { t } from '#lib/state/i18n.svelte.js';
@@ -29,6 +33,7 @@
 		savedCredentialUpdate,
 		savedCredentialDelete,
 		savedCredentialMove,
+		savedCredentialSetTags,
 		credentialFolderList,
 		credentialFolderCreate,
 		credentialFolderRename,
@@ -74,11 +79,43 @@
 		void load();
 	});
 
+	// Settings > Tags renamed or removed a tag on credentials.
+	$effect(() => {
+		const reload = () => void load();
+		window.addEventListener('reach:credentials-changed', reload);
+		return () => window.removeEventListener('reach:credentials-changed', reload);
+	});
+
 	const inView = (item: { vault_id?: string | null }) => vaultFilter === ALL_VAULTS || (item.vault_id ?? null) === (vaultFilter ?? null);
 	const byName = <T extends { name: string }>(a: T, b: T) => a.name.localeCompare(b.name);
 
-	let shown = $derived(all.filter(inView).sort(byName));
-	let shownFolders = $derived(credFolders.filter(inView).sort(byName));
+	// ---- Search, by name, login and tags (tag:x, -tag:x) ---------------------
+	let search = $state('');
+	let searching = $derived(search.trim() !== '');
+	let tagQuery = $derived(parseTagQuery(search));
+	function credMatches(c: SavedCredential): boolean {
+		if (!matchesTagQuery(tagQuery, c.tags)) return false;
+		const q = tagQuery.text.toLowerCase();
+		return !q || [c.name, c.username, c.domain ?? '', ...(c.tags ?? [])].some((x) => x.toLowerCase().includes(q));
+	}
+
+	let shown = $derived(all.filter(inView).filter(credMatches).sort(byName));
+	// While searching, only folders that hold a match.
+	let shownFolders = $derived(credFolders.filter(inView).sort(byName).filter((f) => !searching || countIn(f.id) > 0));
+
+	$effect(() => reportTags('credentials', all.map((c) => c.tags ?? [])));
+
+	let tagging = $state<SavedCredential | null>(null);
+	async function saveTags(tags: string[]): Promise<void> {
+		if (!tagging) return;
+		try {
+			await savedCredentialSetTags(tagging.id, tags);
+			tagging = null;
+			await load();
+		} catch (e) {
+			error = String(e);
+		}
+	}
 
 	// ---- Folders --------------------------------------------------------------
 
@@ -129,7 +166,7 @@
 	/** How many credentials are in a folder, at any depth. */
 	function countIn(id: string): number {
 		const direct = shown.filter((c) => folderOf(c)?.id === id).length;
-		return direct + shownFolders.filter((f) => parentOf(f)?.id === id).reduce((n, f) => n + countIn(f.id), 0);
+		return direct + credFolders.filter((f) => inView(f) && parentOf(f)?.id === id).reduce((n, f) => n + countIn(f.id), 0);
 	}
 
 	/** The list as shown: folders first, then credentials, at each level. */
@@ -138,7 +175,7 @@
 		const walk = (parent: string | null, depth: number) => {
 			for (const f of shownFolders.filter((x) => (parentOf(x)?.id ?? null) === parent)) {
 				out.push({ kind: 'folder', folder: f, depth, count: countIn(f.id) });
-				if (!collapsed.has(f.id)) walk(f.id, depth + 1);
+				if (searching || !collapsed.has(f.id)) walk(f.id, depth + 1);
 			}
 			for (const c of shown.filter((x) => (folderOf(x)?.id ?? null) === parent)) out.push({ kind: 'cred', cred: c, depth });
 		};
@@ -411,6 +448,8 @@
 		</button>
 	</div>
 
+	<input class="cred-search" type="search" bind:value={search} placeholder={t('tags.search_credentials')} aria-label={t('tags.search_credentials')} />
+
 	{#if error}
 		<p class="cred-error" role="alert">{error}</p>
 	{/if}
@@ -461,7 +500,7 @@
 						use:longPress
 					>
 						<button class="cred-main" onclick={() => { if (!suppressClick) openEditor(c); }} title={t('common.edit')}>
-							<span class="cred-name">{c.name}</span>
+							<span class="cred-name-row"><span class="cred-name">{c.name}</span><TagMarkers tags={c.tags} vaultId={c.vault_id ?? null} /></span>
 							<span class="cred-detail">
 								{c.domain ? `${c.domain}\\` : ''}{c.username} · {t(`credential.auth_${c.auth_method.type.toLowerCase()}`)}{managerOf(c) ? ` · ${managerOf(c)}` : ''}
 								{#if vaultFilter === ALL_VAULTS} · {vaultName(c)}{/if}
@@ -497,10 +536,15 @@
 			{@const c = menu.cred}
 			<button class="context-item" role="menuitem" onclick={() => openEditor(c)}>{t('common.edit')}</button>
 			<button class="context-item" role="menuitem" onclick={() => fromMenu(() => (moving = { cred: c }))}>{t('credential.move_to')}</button>
+			<button class="context-item" role="menuitem" onclick={() => fromMenu(() => (tagging = c))}>{t('tags.edit')}</button>
 			<div class="context-sep"></div>
 			<button class="context-item context-danger" role="menuitem" onclick={() => fromMenu(() => (deleting = c))}>{t('common.delete')}</button>
 		{/if}
 	</div>
+{/if}
+
+{#if tagging}
+	<TagsDialog open name={tagging.name} tags={tagging.tags ?? []} vaultId={tagging.vault_id ?? null} onclose={() => (tagging = null)} onsave={saveTags} />
 {/if}
 
 <Modal open={nameDialog !== null} onclose={() => (nameDialog = null)} title={nameDialog?.folder ? t('credential.rename_folder') : t('credential.new_folder')} maxWidth="380px">
@@ -648,6 +692,24 @@
 		display: flex;
 		align-items: flex-start;
 		gap: 6px;
+	}
+
+	.cred-search {
+		margin: 0 8px 6px;
+		padding: 5px 8px;
+		font: inherit;
+		font-size: var(--text-xs);
+		color: var(--color-text-primary);
+		background: var(--color-bg-elevated);
+		border: 1px solid var(--color-border-strong);
+		border-radius: 6px;
+	}
+
+	.cred-name-row {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		min-width: 0;
 	}
 
 	.cred-intro {

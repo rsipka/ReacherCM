@@ -7,13 +7,16 @@
 	 */
 	import TagMarker from '#lib/components/tags/TagMarker.svelte';
 	import { getVaults } from '#lib/state/vault.svelte.js';
-	import { saveTagStyles, stylesOf, tagSources, refreshTagStyles } from '#lib/state/tags.svelte.js';
+	import { refreshTagStyles, reportTags, saveTagStyles, stylesOf, tagSources } from '#lib/state/tags.svelte.js';
 	import { removeTagEverywhere, renameTagEverywhere } from '#lib/state/tag-actions.js';
 	import { countTags, tagColorCss, tagKey, TAG_SHAPES, type TagShape, type TagStyle } from '#lib/sessions/tags.js';
 	import { folderColors } from '#lib/data/folder-icons.js';
 	import { addToast } from '#lib/state/toasts.svelte.js';
 	import { ask } from '#lib/state/ask.svelte.js';
 	import { t } from '#lib/state/i18n.svelte.js';
+	import { savedCredentialList } from '#lib/ipc/savedCredentials.js';
+	import { sshKeyList } from '#lib/ipc/sshkeys.js';
+	import { sessionList } from '#lib/ipc/sessions.js';
 
 	/** '' for your own looks, else a vault id. */
 	let vaultChoice = $state('');
@@ -116,6 +119,7 @@
 		} finally {
 			busy = false;
 			void refreshTagStyles();
+			void refreshCounts();
 		}
 	}
 
@@ -133,6 +137,7 @@
 			report(r, 'tags.removed', { tag: name });
 		} finally {
 			busy = false;
+			void refreshCounts();
 		}
 	}
 
@@ -140,6 +145,19 @@
 		addToast(t(key, { ...vars, count: String(r.changed) }), 'success');
 		if (r.failed) addToast(t('tags.some_failed', { count: String(r.failed) }), 'warning');
 	}
+
+	/** Counts for lists that may not be on screen. */
+	async function refreshCounts(): Promise<void> {
+		await Promise.all([
+			sessionList().then((l) => reportTags('sessions', l.map((x) => x.tags))).catch(() => {}),
+			savedCredentialList().then((l) => reportTags('credentials', l.map((x) => x.tags ?? []))).catch(() => {}),
+			sshKeyList().then((l) => reportTags('keys', l.map((x) => x.tags ?? []))).catch(() => {})
+		]);
+	}
+
+	$effect(() => {
+		void refreshCounts();
+	});
 </script>
 
 <div class="tags-tab">

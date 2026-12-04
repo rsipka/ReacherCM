@@ -553,6 +553,9 @@ pub struct SavedCredential {
     /// folder that is gone or in another vault: the top of the list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder_id: Option<String>,
+    /// Tags, as on sessions; set with `saved_credential_set_tags`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 /// A folder in the credentials list, only for keeping credentials in order.

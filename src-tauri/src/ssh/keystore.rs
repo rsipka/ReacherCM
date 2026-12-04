@@ -63,6 +63,10 @@ pub struct StoredKeyInfo {
     pub devices: Vec<String>,
     /// Whether this device can use it (false for a key sealed for others).
     pub available: bool,
+    /// Tags, kept in a record of their own beside the key (see
+    /// `ipc::sshkey_commands::ssh_key_set_tags`).
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 /// Everything a handshake needs from a stored key.
@@ -183,6 +187,7 @@ pub fn describe(id: &str, name: &str, created_at: i64, material: &StoredKeyMater
         scope: "all".to_string(),
         devices: Vec::new(),
         available: true,
+        tags: Vec::new(),
     }
 }
 

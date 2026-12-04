@@ -5188,5 +5188,7 @@
   "tags.edit": "Етикети…",
   "tags.dialog_title": "Етикети на {{name}}",
   "tags.dialog_placeholder": "Type a tag and press Enter",
-  "tags.dialog_hint": "Give tags a marker and colour in Settings → Tags."
+  "tags.dialog_hint": "Give tags a marker and colour in Settings → Tags.",
+  "tags.search_credentials": "Търсене по име, потребител или tag:x",
+  "tags.search_keys": "Търсене по име, отпечатък или tag:x"
 }

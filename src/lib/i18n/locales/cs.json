@@ -5188,5 +5188,7 @@
   "tags.edit": "Štítky…",
   "tags.dialog_title": "Štítky: {{name}}",
   "tags.dialog_placeholder": "Napište štítek a stiskněte Enter",
-  "tags.dialog_hint": "Značku a barvu štítků nastavíte v Nastavení → Štítky."
+  "tags.dialog_hint": "Značku a barvu štítků nastavíte v Nastavení → Štítky.",
+  "tags.search_credentials": "Hledat podle názvu, přihlášení nebo tag:x",
+  "tags.search_keys": "Hledat podle názvu, otisku nebo tag:x"
 }

@@ -5188,5 +5188,7 @@
   "tags.edit": "标签…",
   "tags.dialog_title": "{{name}} 的标签",
   "tags.dialog_placeholder": "Type a tag and press Enter",
-  "tags.dialog_hint": "Give tags a marker and colour in Settings → Tags."
+  "tags.dialog_hint": "Give tags a marker and colour in Settings → Tags.",
+  "tags.search_credentials": "按名称、登录名或 tag:x 查找",
+  "tags.search_keys": "按名称、指纹或 tag:x 查找"
 }
