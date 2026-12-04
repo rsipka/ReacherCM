@@ -20,8 +20,8 @@
 	// Sync from project
 	$effect(() => {
 		if (project) {
-			hosts = structuredClone(project.inventoryHosts);
-			groups = structuredClone(project.inventoryGroups);
+			hosts = $state.snapshot(project.inventoryHosts);
+			groups = $state.snapshot(project.inventoryGroups);
 		}
 	});
 
