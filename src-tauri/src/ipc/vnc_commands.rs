@@ -77,9 +77,9 @@ pub async fn vnc_connect(
         }
         let reason = crate::pwmanager::Reason::Connect(params.host.clone());
         let forward = crate::pwmanager::with_prompt(&app_handle, reason, async {
-            let mut pin = None;
+            let mut checked = None;
             if params.password_ref.is_some() && !running {
-                let (stored, via) = crate::ipc::session_commands::stored_session_for_desktop(
+                let (stored, vias) = crate::ipc::session_commands::stored_session_for_desktop(
                     &state,
                     session_id.as_deref(),
                     crate::state::SessionKind::Vnc,
@@ -90,22 +90,34 @@ pub async fn vnc_connect(
                 )
                 .await?;
                 crate::pwmanager::name_operation(&stored.name);
-                pin = via.as_ref().map(crate::ipc::session_commands::approval_context);
                 params.password = crate::pwmanager::resolve_to_string(&state, crate::ipc::session_commands::desktop_ref(&stored)?)
                     .await
                     .inspect_err(|e| tracing::warn!("VNC {id}: {e}"))?;
+                checked = Some((stored, vias));
             }
-            Ok::<_, String>(match params.via_session_id.clone().filter(|s| !s.is_empty() && !running) {
+            if running {
+                return Ok::<_, String>(None);
+            }
+            // A saved session: its route ("Connect through", or the SSH
+            // session or WireGuard tunnel it was saved with), from the
+            // stored session as checked above, each SSH session logged in
+            // to as it was then.
+            let checked = checked.as_ref().map(|(s, v)| (s, v.as_slice()));
+            let port = params.port;
+            if let Some(forward) = crate::route::session::forward_for_session(&app_handle, &state, session_id.as_deref(), &params.host, params.port, port, checked)
+                .await
+                .inspect_err(|e| tracing::warn!("VNC {id}: route failed: {e}"))?
+            {
+                return Ok(Some(forward));
+            }
+            // A connection not saved: through the SSH session it names.
+            Ok(match params.via_session_id.clone().filter(|s| !s.is_empty() && session_id.as_deref().is_none_or(str::is_empty)) {
                 Some(session_id) => {
                     let route = Route::Session { session_id };
-                    crate::ipc::db_commands::forward_route_pinned(&app_handle, &state, &route, params.host.clone(), params.port, pin.as_deref())
+                    crate::ipc::db_commands::forward_route_pinned(&app_handle, &state, &route, params.host.clone(), port, None)
                         .await
                         .inspect_err(|e| tracing::warn!("VNC {id}: SSH leg failed: {e}"))?
                 }
-                // Or a WireGuard tunnel the saved session goes through.
-                None if !running => crate::ipc::wireguard_commands::session_forward(&state, session_id.as_deref(), &params.host, params.port)
-                    .await?
-                    .map(crate::db::conn::Forward::borrowed),
                 None => None,
             })
         })

@@ -5116,5 +5116,20 @@
   "sshkeys.chip_devices": "Appareils : {{count}}",
   "sshkeys.chip_not_here": "Absente de cet appareil",
   "sshkeys.devices_menu": "Appareils…",
-  "sshkeys.devices_title": "Appareils pour {{name}}"
+  "sshkeys.devices_title": "Appareils pour {{name}}",
+  "route.title": "Se connecter via",
+  "route.direct": "Directement",
+  "route.hint": "Les étapes jusqu'au serveur, dans l'ordre : chacune est atteinte par les étapes précédentes. Un tunnel WireGuard ne peut être que la première étape.",
+  "route.hint_jumps": "Les hôtes de rebond ci-dessous viennent après ces étapes.",
+  "route.step_wireguard": "Tunnel WireGuard",
+  "route.step_proxy": "Proxy",
+  "route.step_ssh": "Hôte de rebond SSH",
+  "route.add": "Ajouter une étape :",
+  "route.remove": "Retirer cette étape",
+  "route.pick_session": "Choisir une session SSH enregistrée",
+  "route.session_missing": "La session SSH n'existe plus",
+  "route.ssh_first_hint": "Le serveur de cette session ouvre la connexion vers l'étape suivante. Il est atteint comme il est configuré (son propre Se connecter via et ses hôtes de rebond).",
+  "route.ssh_hint": "Le serveur de cette session ouvre la connexion vers l'étape suivante. Il est atteint par les étapes au-dessus, pas par son propre chemin.",
+  "route.socks4_user": "ID utilisateur (facultatif)",
+  "route.freerdp_note": "FreeRDP ne peut pas encore utiliser Se connecter via. Tant que les deux sont définis, la connexion est refusée : utilisez le client intégré ou retirez les étapes."
 }

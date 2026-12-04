@@ -64,10 +64,10 @@ pub struct Params {
     pub password: String,
     /// Fingerprints (`AB:CD:..`) of certificates trusted for this session.
     pub trusted: Vec<String>,
-    /// A local SOCKS5 proxy into the session's WireGuard tunnel, and the
-    /// hold that keeps the tunnel on while the session is open.
+    /// A local SOCKS5 proxy into the session's route ("Connect through"),
+    /// and that proxy, kept while the session is open.
     pub socks: Option<u16>,
-    pub tunnel: Option<crate::wireguard::manager::Hold>,
+    pub tunnel: Option<crate::route::Socks>,
 }
 
 pub struct Redfish {

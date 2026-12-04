@@ -5116,5 +5116,20 @@
   "sshkeys.chip_devices": "Dispositivi: {{count}}",
   "sshkeys.chip_not_here": "Non su questo dispositivo",
   "sshkeys.devices_menu": "Dispositivi…",
-  "sshkeys.devices_title": "Dispositivi per {{name}}"
+  "sshkeys.devices_title": "Dispositivi per {{name}}",
+  "route.title": "Connetti tramite",
+  "route.direct": "Direttamente",
+  "route.hint": "I passaggi fino al server, in ordine: ognuno si raggiunge tramite i passaggi precedenti. Un tunnel WireGuard può essere solo il primo passaggio.",
+  "route.hint_jumps": "Gli host di salto qui sotto vengono dopo questi passaggi.",
+  "route.step_wireguard": "Tunnel WireGuard",
+  "route.step_proxy": "Proxy",
+  "route.step_ssh": "Host di salto SSH",
+  "route.add": "Aggiungi un passaggio:",
+  "route.remove": "Rimuovi questo passaggio",
+  "route.pick_session": "Scegli una sessione SSH salvata",
+  "route.session_missing": "La sessione SSH non esiste più",
+  "route.ssh_first_hint": "Il server di questa sessione apre la connessione verso il passaggio successivo. Si raggiunge come è configurato (il suo Connetti tramite e i suoi host di salto).",
+  "route.ssh_hint": "Il server di questa sessione apre la connessione verso il passaggio successivo. Si raggiunge tramite i passaggi sopra, non con il proprio percorso.",
+  "route.socks4_user": "ID utente (facoltativo)",
+  "route.freerdp_note": "FreeRDP non può ancora usare Connetti tramite. Finché sono impostati entrambi, la connessione viene rifiutata: usa il client integrato o rimuovi i passaggi."
 }

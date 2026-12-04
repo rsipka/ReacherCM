@@ -5116,5 +5116,20 @@
   "sshkeys.chip_devices": "Geräte: {{count}}",
   "sshkeys.chip_not_here": "Nicht auf diesem Gerät",
   "sshkeys.devices_menu": "Geräte…",
-  "sshkeys.devices_title": "Geräte für {{name}}"
+  "sshkeys.devices_title": "Geräte für {{name}}",
+  "route.title": "Verbinden über",
+  "route.direct": "Direkt",
+  "route.hint": "Die Schritte zum Server in Reihenfolge: Jeder wird über die Schritte davor erreicht. Ein WireGuard-Tunnel kann nur der erste Schritt sein.",
+  "route.hint_jumps": "Die Jump-Hosts unten folgen nach diesen Schritten.",
+  "route.step_wireguard": "WireGuard-Tunnel",
+  "route.step_proxy": "Proxy",
+  "route.step_ssh": "SSH-Jump-Host",
+  "route.add": "Schritt hinzufügen:",
+  "route.remove": "Diesen Schritt entfernen",
+  "route.pick_session": "Gespeicherte SSH-Sitzung wählen",
+  "route.session_missing": "SSH-Sitzung existiert nicht mehr",
+  "route.ssh_first_hint": "Der Server dieser Sitzung öffnet die Verbindung zum nächsten Schritt. Er wird so erreicht, wie er eingerichtet ist (eigenes Verbinden über und Jump-Hosts).",
+  "route.ssh_hint": "Der Server dieser Sitzung öffnet die Verbindung zum nächsten Schritt. Er wird über die Schritte darüber erreicht, nicht über seinen eigenen Weg.",
+  "route.socks4_user": "Benutzer-ID (optional)",
+  "route.freerdp_note": "FreeRDP kann Verbinden über noch nicht nutzen. Solange beides eingestellt ist, wird die Verbindung abgelehnt: Nutzen Sie den eingebauten Client oder entfernen Sie die Schritte."
 }

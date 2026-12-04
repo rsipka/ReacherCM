@@ -249,8 +249,9 @@ pub async fn winbox_launch(
     let wants_password = params.password_mode != PasswordMode::None;
     // A password held by a password manager, fetched now, and only when it
     // is passed on (see `telnet_connect`).
+    let mut checked = None;
     if params.password_ref.take().is_some() && wants_password {
-        let (stored, _) = crate::ipc::session_commands::stored_session_for_desktop(
+        let (stored, vias) = crate::ipc::session_commands::stored_session_for_desktop(
             &state,
             session_id.as_deref(),
             crate::state::SessionKind::Winbox,
@@ -267,6 +268,7 @@ pub async fn winbox_launch(
                 .await
                 .inspect_err(|e| tracing::warn!("WinBox: {e}"))?,
         );
+        checked = Some((stored, vias));
     }
     let password = params.password.filter(|p| !p.is_empty() && wants_password);
     let program = {
@@ -275,14 +277,22 @@ pub async fn winbox_launch(
             .await
             .map_err(|e| e.to_string())??
     };
-    // A saved session routed through a WireGuard tunnel: WinBox connects to
-    // a local port into it.
+    // A saved session with a route ("Connect through": a WireGuard tunnel,
+    // proxies, SSH sessions): WinBox connects to a local port into it, kept
+    // open while WinBox runs.
     let tunnel_port = if params.port == 0 { DEFAULT_PORT } else { params.port };
-    let address = match crate::ipc::wireguard_commands::session_forward_to(&state, session_id.as_deref(), &params.host, params.port, tunnel_port).await? {
-        Some(_) if is_mac(params.host.trim()) => {
-            return Err("A MAC address cannot be reached through a WireGuard tunnel. Use the router's IP address.".to_string());
+    if is_mac(params.host.trim()) {
+        if let Some(sid) = session_id.as_deref().filter(|s| !s.is_empty()) {
+            let stored = crate::ipc::session_commands::stored_session(&state, sid).await?;
+            if !crate::route::session::steps_for(&stored, &params.host, params.port).is_empty() {
+                return Err("A MAC address cannot be reached through Connect through. Use the router's IP address.".to_string());
+            }
         }
-        Some(local) => format!("127.0.0.1:{local}"),
+    }
+    let checked = checked.as_ref().map(|(s, v)| (s, v.as_slice()));
+    let forward = crate::route::session::forward_for_session(&app_handle, &state, session_id.as_deref(), &params.host, params.port, tunnel_port, checked).await?;
+    let address = match &forward {
+        Some(f) => format!("127.0.0.1:{}", f.port),
         None => address(&params.host, params.port),
     };
     let username = params.username.unwrap_or_default();
@@ -293,9 +303,11 @@ pub async fn winbox_launch(
     let mut child = command(&program, &args)
         .spawn()
         .map_err(|e| format!("Could not start WinBox ({}): {e}", program.display()))?;
-    // Reaped when it ends, so no zombie stays behind.
+    // Reaped when it ends, so no zombie stays behind; the route's port
+    // closes with it.
     std::thread::spawn(move || {
         let _ = child.wait();
+        drop(forward);
     });
     let copied = match (params.password_mode, password) {
         (PasswordMode::Clipboard, Some(p)) => {

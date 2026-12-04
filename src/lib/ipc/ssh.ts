@@ -1,4 +1,4 @@
-import { ensureWireguard } from '#lib/state/wireguard.svelte.js';
+import { ensureSessionWireguard, ensureWireguard } from '#lib/state/wireguard.svelte.js';
 import { invoke } from '@tauri-apps/api/core';
 import type { SshOptions, TerminalOptions, X11Desktop } from './sessions';
 import type { SecretRef } from './pwmanager';
@@ -210,6 +210,8 @@ export async function sshConnect(params: SshConnectParams, signal?: AbortSignal)
   signal?.throwIfAborted();
   // Without the tunnel when the person chose to connect straight.
   const wireguard = params.wireguard && (await ensureWireguard(params.wireguard)) ? params.wireguard : null;
+  // A route through a saved SSH session that starts with a tunnel.
+  if (!params.wireguard) await ensureSessionWireguard(params.sessionId, params.host, params.port);
   signal?.throwIfAborted();
   const cancel = () => { void sshDisconnect(params.id).catch(() => {}); };
   if (signal) {

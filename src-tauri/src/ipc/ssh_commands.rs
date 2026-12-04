@@ -296,7 +296,24 @@ pub(crate) async fn open_saved_headless(
     session_id: &str,
     pin: Option<&str>,
 ) -> Result<HeadlessConnection, String> {
-    let mut s = crate::ipc::session_commands::stored_session(state, session_id).await?;
+    open_saved_through(app, state, session_id, pin, None, 0).await
+}
+
+/// [`open_saved_headless`], as a step of another session's route (see
+/// `crate::route`): with `lead`, the server is reached through the steps
+/// before it, and the session's own route (its Connect through, jump
+/// hosts, proxy and WireGuard tunnel) is not used; without, it is.
+/// `depth` counts the SSH sessions led through so far.
+pub(crate) fn open_saved_through<'a>(
+    app: &'a tauri::AppHandle,
+    state: &'a AppState,
+    session_id: &'a str,
+    pin: Option<&'a str>,
+    lead: Option<crate::route::Dialer>,
+    depth: u8,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<HeadlessConnection, String>> + Send + 'a>> {
+    Box::pin(async move {
+    let (mut s, vias) = crate::ipc::session_commands::stored_session_and_via(state, session_id).await?;
     require_ssh_session(&s)?;
     if pin.is_some_and(|p| p != crate::ipc::session_commands::approval_context(&s)) {
         return Err(format!("The SSH session '{}' changed while connecting. Connect again.", s.name));
@@ -304,18 +321,27 @@ pub(crate) async fn open_saved_headless(
     // Only the approvals of the person connecting count (stored_session
     // has checked their signatures).
     s.ssh_options = s.ssh_options.map(|o| o.effective());
+    // Through the steps before it: its own route is not used, nor its
+    // entries.
+    let own_route = lead.is_none();
+    if !own_route {
+        s.jump_chain = None;
+        s.proxy = None;
+        s.route = None;
+        s.wireguard_id = None;
+    }
     // The same for its password manager entries: each must be one
     // this person approved for this session as it is. The error says
-    // which, for the session list to ask. An SSH session goes
-    // through no other session.
-    crate::ipc::session_commands::require_trusted_refs(&s, None, &crate::ipc::session_commands::slots_in_use(&s))?;
+    // which, for the session list to ask.
+    crate::ipc::session_commands::require_trusted_refs(&s, &vias, &crate::ipc::session_commands::slots_in_use(&s))?;
     // Every entry of the session, its jump hosts and its proxy in one
     // operation: a password manager passphrase that must be asked
     // for is asked once (or not at all, inside a connect that already
     // has it).
     let trust = Some(crate::ssh::session_hostkeys::SessionTrust::new(s.id.clone(), s.host_keys.clone().unwrap_or_default()));
     let reason = crate::pwmanager::Reason::Connect(s.name.clone());
-    let (auth, jumps, proxy) = crate::pwmanager::with_prompt(app, reason, async {
+    let routed = s.route.is_some();
+    let (auth, jumps, proxy, lead) = crate::pwmanager::with_prompt(app, reason, async {
         let who = LoginFor { app, host: &s.host, port: s.port, username: &s.username };
         let auth = auth_for(state, &s.auth_method, s.try_agent_keys.unwrap_or(false), who).await?;
         let mut jumps = Vec::new();
@@ -326,20 +352,29 @@ pub(crate) async fn open_saved_headless(
             let auth = auth_for(state, &j.auth_method, false, who).await?;
             jumps.push(JumpHostParams { auth, host: j.host, port: j.port, username: j.username, opts });
         }
-        // The proxy is used only without jump hosts.
-        let mut proxy = s.proxy.clone();
-        if jumps.is_empty() {
+        // Its own route ("Connect through") leads to it, or to its first
+        // jump host; the proxy is used only without either.
+        let mut lead = lead;
+        let mut proxy = None;
+        if let Some(route) = s.route.as_deref() {
+            lead = crate::route::session::build(app, state, route, &vias, depth).await?;
+        } else if jumps.is_empty() {
+            proxy = s.proxy.clone();
             crate::pwmanager::fill_proxy(state, &mut proxy).await?;
         }
-        Ok::<_, String>((auth, jumps, proxy))
+        Ok::<_, String>((auth, jumps, proxy, lead))
     })
     .await?;
     let mut opts: crate::ssh::client::HopOptions = crate::ssh::sshconf::session::plan_for(s.ssh_options.as_ref(), &s.host, s.port, &s.username, false).into();
     opts.trust = trust;
+    let mut jumps = jumps;
+    match jumps.first_mut() {
+        Some(j) => j.opts.lead = lead,
+        None => opts.lead = lead,
+    }
     // Through the session's WireGuard tunnel when it is up; a background
     // connection never turns one on by itself.
-    let mut jumps = jumps;
-    if let Some(wg) = s.wireguard_id.clone() {
+    if let (Some(wg), false) = (s.wireguard_id.clone(), routed) {
         if !crate::wireguard::manager::is_up(&wg).await {
             return Err(format!("SSH to {}: its WireGuard tunnel is off. Connect to the session first.", s.name));
         }
@@ -351,6 +386,7 @@ pub(crate) async fn open_saved_headless(
     SshManager::open_headless(&s.host, s.port, &s.username, auth, jumps, proxy, app.clone(), opts)
         .await
         .map_err(|e| format!("SSH to {}: {e}", s.name))
+    })
 }
 
 /// The WireGuard profile a saved session reaches `host:port` through: an
@@ -359,6 +395,10 @@ pub(crate) fn wireguard_route<'a>(s: &'a crate::state::SessionConfig, host: &str
     // A server management session's text console is SSH to the same
     // controller on another port.
     if s.host == host && (s.port == port || s.kind == crate::state::SessionKind::Bmc) {
+        // Its route's tunnel, when it has a route ("Connect through").
+        if let Some(route) = s.route.as_deref() {
+            return crate::route::session::first_wireguard(route);
+        }
         return s.wireguard_id.as_deref();
     }
     s.alt_address(host, port).and_then(|a| a.via_wireguard.as_deref())
@@ -474,7 +514,7 @@ pub async fn ssh_connect(
         let wanted = wanted_slots(&auth_method, password_ref.is_some(), key_passphrase_ref.is_some(), jump_chain.as_deref(), proxy.as_ref());
         if !wanted.is_empty() {
             let sid = crate::ipc::session_commands::require_session_id(session_id.as_deref())?;
-            let stored = crate::ipc::session_commands::stored_session(&state, sid).await?;
+            let (stored, vias) = crate::ipc::session_commands::stored_session_and_via(&state, sid).await?;
             // An address that goes through another saved session: that
             // session's route as stored now. Its hops' password manager
             // entries are that session's, not this one's, so none are used.
@@ -489,7 +529,7 @@ pub async fn ssh_connect(
                 None => None,
             };
             check_matches_session(&stored, via.as_ref(), &host, port, &username, jump_chain.as_deref(), proxy.as_ref())?;
-            crate::ipc::session_commands::require_trusted_refs(&stored, None, &wanted)?;
+            crate::ipc::session_commands::require_trusted_refs(&stored, &vias, &wanted)?;
             // The ssh_config settings decide where the login really goes
             // (HostName, ProxyJump): the stored session's, which the approvals
             // were given for.
@@ -549,6 +589,26 @@ pub async fn ssh_connect(
         if x11_desktop.is_some() {
             crate::ssh::x11_desktop::apply(&mut target_opts, &host, &format!("{username}@{host}")).await?;
         }
+        // The saved session's route ("Connect through") to this address,
+        // from the session as stored: it leads to the server, or to its
+        // first jump host, in place of the proxy and the WireGuard tunnel.
+        // An other address with a way of its own keeps that.
+        let mut lead = None;
+        let mut wireguard = wireguard;
+        if let Some(sid) = session_id.as_deref().filter(|s| !s.is_empty()) {
+            let (stored, vias) = crate::ipc::session_commands::stored_session_and_via(&state, sid).await?;
+            let main = stored.host == host && stored.port == port;
+            let uses_route = stored.route.is_some()
+                && match stored.alt_address(&host, port) {
+                    Some(a) if !main => a.via_wireguard.is_none() && a.via_session_id.is_none() && !a.direct,
+                    _ => main,
+                };
+            if uses_route {
+                lead = crate::route::session::for_session(&app, &state, Some(sid), &host, port, Some((&stored, &vias))).await?;
+                proxy = None;
+                wireguard = None;
+            }
+        }
         // A WireGuard route: only the one the saved session has for this
         // address, so a window cannot send the login into another network.
         let wireguard = wireguard.filter(|w| !w.is_empty());
@@ -561,6 +621,7 @@ pub async fn ssh_connect(
         }
         if jump_chain.as_ref().is_none_or(|c| c.is_empty()) {
             target_opts.wireguard = wireguard.clone();
+            target_opts.lead = lead.clone();
         }
         connlog = target_opts.log.as_ref().map(|(level, verbose)| crate::ssh::connlog::ConnLog::new(level.as_deref(), verbose));
         target_opts.connlog = connlog.clone();
@@ -601,7 +662,9 @@ pub async fn ssh_connect(
                         let mut opts: crate::ssh::client::HopOptions = crate::ssh::sshconf::session::plan_for(ssh_options.as_ref(), &j.host, j.port, &j.username, true).into();
                         opts.trust = trust.clone();
                         // The tunnel carries the first hop.
-                        opts.wireguard = wireguard.clone().filter(|_| first.replace(false));
+                        let is_first = first.replace(false);
+                        opts.wireguard = wireguard.clone().filter(|_| is_first);
+                        opts.lead = lead.clone().filter(|_| is_first);
                         Ok(JumpHostParams {
                             host: j.host,
                             port: j.port,

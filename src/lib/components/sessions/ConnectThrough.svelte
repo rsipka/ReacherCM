@@ -1,0 +1,332 @@
+<script lang="ts" module>
+	import type { RouteStep } from '#lib/ipc/sessions.js';
+	import type { SecretRef } from '#lib/ipc/pwmanager.js';
+
+	/** One step of the route as the editor holds it: ports as typed. */
+	export interface RouteRow {
+		type: 'wireguard' | 'proxy' | 'ssh';
+		/** WireGuard: the profile. */
+		wireguard: string;
+		/** SSH: the saved session. */
+		sessionId: string;
+		proxyType: 'socks5' | 'socks4' | 'http';
+		host: string;
+		port: string;
+		username: string;
+		password: string;
+		passwordRef: SecretRef | null;
+	}
+
+	function blank(type: RouteRow['type']): RouteRow {
+		return { type, wireguard: '', sessionId: '', proxyType: 'socks5', host: '', port: '', username: '', password: '', passwordRef: null };
+	}
+
+	/** The editor's rows for a stored route. */
+	export function routeRows(steps: RouteStep[]): RouteRow[] {
+		return steps.map((s) => {
+			if (s.type === 'wireguard') return { ...blank('wireguard'), wireguard: s.id };
+			if (s.type === 'ssh') return { ...blank('ssh'), sessionId: s.session_id };
+			const kind = (['socks5', 'socks4', 'http'] as const).find((k) => k === s.proxy_type.toLowerCase()) ?? 'socks5';
+			return {
+				...blank('proxy'),
+				proxyType: kind,
+				host: s.host,
+				port: String(s.port),
+				username: s.username ?? '',
+				password: s.password ?? '',
+				passwordRef: s.password_ref ?? null
+			};
+		});
+	}
+
+	/** The route the rows make, as stored. */
+	export function rowsToRoute(rows: RouteRow[]): RouteStep[] {
+		return rows.map((r): RouteStep => {
+			if (r.type === 'wireguard') return { type: 'wireguard', id: r.wireguard };
+			if (r.type === 'ssh') return { type: 'ssh', session_id: r.sessionId };
+			return {
+				type: 'proxy',
+				proxy_type: r.proxyType,
+				host: r.host.trim(),
+				port: parseInt(r.port, 10) || (r.proxyType === 'http' ? 8080 : 1080),
+				username: r.username.trim() || null,
+				password: r.passwordRef ? null : r.password || null,
+				password_ref: r.passwordRef ?? undefined
+			};
+		});
+	}
+</script>
+
+<script lang="ts">
+	/**
+	 * The session editor's Connect through: the steps to the server in order,
+	 * a WireGuard tunnel (first only), SOCKS or HTTP proxies and saved SSH
+	 * sessions as jump hosts, each reached through the ones before it (see
+	 * `crate::route` in the backend).
+	 */
+	import SessionOptions from './SessionOptions.svelte';
+	import Disclosure from '#lib/components/shared/Disclosure.svelte';
+	import SecretRefField from '#lib/components/pwmanager/SecretRefField.svelte';
+	import { t } from '#lib/state/i18n.svelte.js';
+	import type { SessionConfig } from '#lib/ipc/sessions.js';
+
+	interface Props {
+		rows: RouteRow[];
+		/** WireGuard profiles a route can start with. */
+		wireguardProfiles: { id: string; name: string }[];
+		/** Saved SSH sessions a route can go through (not this one). */
+		sshSessions: SessionConfig[];
+		/** An SSH session: its own jump hosts come after the route. */
+		withJumps?: boolean;
+		disabled?: boolean;
+	}
+
+	let { rows = $bindable(), wireguardProfiles, sshSessions, withJumps = false, disabled = false }: Props = $props();
+
+	// Folded until there is something in it; open once a route is read in.
+	let open = $state(false);
+	let unfolded = false;
+	$effect(() => {
+		if (!unfolded && rows.length > 0) {
+			unfolded = true;
+			open = true;
+		}
+	});
+
+	const startsWithTunnel = $derived(rows[0]?.type === 'wireguard');
+
+	function add(type: RouteRow['type']): void {
+		const row = blank(type);
+		if (type === 'wireguard') {
+			row.wireguard = wireguardProfiles[0]?.id ?? '';
+			rows = [row, ...rows];
+		} else {
+			if (type === 'ssh') row.sessionId = '';
+			rows = [...rows, row];
+		}
+		open = true;
+	}
+
+	function remove(i: number): void {
+		rows = rows.filter((_, j) => j !== i);
+	}
+
+	/** A WireGuard tunnel stays first: nothing moves above it, it moves nowhere. */
+	function canMove(i: number, by: number): boolean {
+		const j = i + by;
+		if (j < 0 || j >= rows.length) return false;
+		return rows[i].type !== 'wireguard' && rows[j].type !== 'wireguard';
+	}
+
+	function move(i: number, by: number): void {
+		if (!canMove(i, by)) return;
+		const next = [...rows];
+		[next[i], next[i + by]] = [next[i + by], next[i]];
+		rows = next;
+	}
+
+	function sessionName(id: string): string {
+		return sshSessions.find((s) => s.id === id)?.name ?? '?';
+	}
+
+	function stepText(r: RouteRow): string {
+		if (r.type === 'wireguard') return wireguardProfiles.find((w) => w.id === r.wireguard)?.name ?? 'WireGuard';
+		if (r.type === 'ssh') return r.sessionId ? sessionName(r.sessionId) : t('route.step_ssh');
+		return `${r.proxyType.toUpperCase()} ${r.host || '?'}`;
+	}
+
+	const summary = $derived(rows.length ? rows.map(stepText).join(' → ') : t('route.direct'));
+</script>
+
+<Disclosure bind:open title={t('route.title')} {summary} hint={withJumps ? `${t('route.hint')} ${t('route.hint_jumps')}` : t('route.hint')}>
+	<div class="steps">
+		{#each rows as row, i (i)}
+			<div class="step">
+				<div class="head">
+					<span class="n">{i + 1}</span>
+					<span class="kind">{row.type === 'wireguard' ? t('route.step_wireguard') : row.type === 'proxy' ? t('route.step_proxy') : t('route.step_ssh')}</span>
+					<span class="tools">
+						<button type="button" class="icon" onclick={() => move(i, -1)} disabled={disabled || !canMove(i, -1)} title={t('session.move_up')} aria-label={t('session.move_up')}>↑</button>
+						<button type="button" class="icon" onclick={() => move(i, 1)} disabled={disabled || !canMove(i, 1)} title={t('session.move_down')} aria-label={t('session.move_down')}>↓</button>
+						<button type="button" class="icon" onclick={() => remove(i)} {disabled} title={t('route.remove')} aria-label={t('route.remove')}>✕</button>
+					</span>
+				</div>
+				{#if row.type === 'wireguard'}
+					<select class="wide" bind:value={row.wireguard} aria-label={t('route.step_wireguard')} {disabled}>
+						{#each wireguardProfiles as wg (wg.id)}
+							<option value={wg.id}>{wg.name}</option>
+						{/each}
+						{#if row.wireguard && !wireguardProfiles.some((wg) => wg.id === row.wireguard)}
+							<option value={row.wireguard}>{t('wireguard.missing')}</option>
+						{/if}
+					</select>
+				{:else if row.type === 'ssh'}
+					<select class="wide" bind:value={row.sessionId} aria-label={t('route.step_ssh')} {disabled}>
+						<option value="" disabled>{t('route.pick_session')}</option>
+						<SessionOptions sessions={sshSessions} />
+						{#if row.sessionId && !sshSessions.some((s) => s.id === row.sessionId)}
+							<option value={row.sessionId}>{t('route.session_missing')}</option>
+						{/if}
+					</select>
+					<p class="hint">{i === 0 ? t('route.ssh_first_hint') : t('route.ssh_hint')}</p>
+				{:else}
+					<div class="line">
+						<select class="type" bind:value={row.proxyType} aria-label={t('route.step_proxy')} {disabled}>
+							<option value="socks5">SOCKS5</option>
+							<option value="socks4">SOCKS4</option>
+							<option value="http">HTTP</option>
+						</select>
+						<input class="host" type="text" bind:value={row.host} placeholder="proxy.example.com" aria-label={t('proxy.host')} {disabled} />
+						<input class="port" type="number" bind:value={row.port} placeholder={row.proxyType === 'http' ? '8080' : '1080'} aria-label={t('session.port')} {disabled} />
+					</div>
+					{#if row.proxyType !== 'socks4'}
+						<div class="line">
+							<input class="host" type="text" bind:value={row.username} placeholder={t('proxy.username_optional')} aria-label={t('proxy.username_optional')} {disabled} />
+						</div>
+						<SecretRefField approvable label={t('session.password_optional')} bind:value={row.password} bind:secretRef={row.passwordRef} {disabled} onpick={(e) => { if (!row.username.trim() && e.username) row.username = e.username; }} />
+					{:else}
+						<div class="line">
+							<input class="host" type="text" bind:value={row.username} placeholder={t('route.socks4_user')} aria-label={t('route.socks4_user')} {disabled} />
+						</div>
+					{/if}
+				{/if}
+			</div>
+		{/each}
+		<div class="add">
+			<span class="add-label">{t('route.add')}</span>
+			{#if wireguardProfiles.length && !startsWithTunnel}
+				<button type="button" class="link-btn" onclick={() => add('wireguard')} {disabled}>+ {t('route.step_wireguard')}</button>
+			{/if}
+			<button type="button" class="link-btn" onclick={() => add('proxy')} {disabled}>+ {t('route.step_proxy')}</button>
+			{#if sshSessions.length}
+				<button type="button" class="link-btn" onclick={() => add('ssh')} {disabled}>+ {t('route.step_ssh')}</button>
+			{/if}
+		</div>
+	</div>
+</Disclosure>
+
+<style>
+	.steps {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+	}
+
+	.step {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		padding: 8px;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-md, 6px);
+	}
+
+	.head,
+	.line {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+	}
+
+	.n {
+		width: 16px;
+		text-align: center;
+		font-size: var(--text-xs);
+		color: var(--color-text-secondary);
+		flex-shrink: 0;
+	}
+
+	.kind {
+		font-size: var(--text-sm);
+		font-weight: 500;
+	}
+
+	.hint {
+		margin: 0;
+		font-size: var(--text-xs);
+		color: var(--color-text-secondary);
+	}
+
+	input[type='text'],
+	input[type='number'],
+	select {
+		min-width: 0;
+		padding: 5px 8px;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-sm, 4px);
+		background: var(--color-bg-input, var(--color-bg-secondary));
+		color: var(--color-text-primary);
+		font: inherit;
+		font-size: var(--text-sm);
+	}
+
+	.wide {
+		width: 100%;
+	}
+
+	.type {
+		flex: 0 0 96px;
+	}
+
+	.host {
+		flex: 3 1 100px;
+	}
+
+	.port {
+		flex: 0 0 72px;
+		width: 72px;
+	}
+
+	.tools {
+		display: flex;
+		margin-left: auto;
+		flex-shrink: 0;
+	}
+
+	.icon {
+		width: 22px;
+		height: 24px;
+		border: none;
+		border-radius: var(--radius-sm, 4px);
+		background: transparent;
+		color: var(--color-text-secondary);
+		cursor: pointer;
+	}
+
+	.icon:hover:not(:disabled) {
+		background: var(--color-bg-hover, rgba(127, 127, 127, 0.12));
+		color: var(--color-text-primary);
+	}
+
+	.icon:disabled {
+		opacity: 0.3;
+		cursor: default;
+	}
+
+	.add {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px 12px;
+	}
+
+	.add-label {
+		font-size: var(--text-xs);
+		color: var(--color-text-secondary);
+	}
+
+	.link-btn {
+		padding: 2px 0;
+		border: none;
+		background: none;
+		color: var(--color-accent);
+		font: inherit;
+		font-size: var(--text-sm);
+		cursor: pointer;
+	}
+
+	.link-btn:disabled {
+		opacity: 0.5;
+		cursor: default;
+	}
+</style>

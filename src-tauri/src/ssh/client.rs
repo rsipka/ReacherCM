@@ -1026,6 +1026,10 @@ pub struct HopOptions {
     /// A WireGuard profile whose tunnel (already up) carries this hop's
     /// TCP connection instead of the network (see `crate::wireguard`).
     pub wireguard: Option<String>,
+    /// The route before this hop ("Connect through", see `crate::route`):
+    /// its TCP connection is dialed through it. Wins over `wireguard`, the
+    /// proxy and ProxyCommand.
+    pub lead: Option<crate::route::Dialer>,
 }
 
 /// The algorithms a connection's last key exchange settled on, as the
@@ -1072,13 +1076,13 @@ impl NegotiatedAlgorithms {
 
 impl Default for HopOptions {
     fn default() -> Self {
-        Self { config: Arc::new(russh::client::Config::default()), socket: Default::default(), auth: None, hostkeys: None, session: None, refused: None, proxy_command: None, forwards: None, log: None, connlog: None, control: None, trust: None, negotiated: Default::default(), wireguard: None }
+        Self { config: Arc::new(russh::client::Config::default()), socket: Default::default(), auth: None, hostkeys: None, session: None, refused: None, proxy_command: None, forwards: None, log: None, connlog: None, control: None, trust: None, negotiated: Default::default(), wireguard: None, lead: None }
     }
 }
 
 impl From<crate::ssh::sshconf::apply::Plan> for HopOptions {
     fn from(p: crate::ssh::sshconf::apply::Plan) -> Self {
-        Self { config: Arc::new(p.config), socket: p.socket, auth: p.auth, hostkeys: p.hostkeys.map(Arc::new), session: p.session.map(Arc::new), refused: p.refused, proxy_command: p.proxy_command, forwards: p.forwards.map(crate::ssh::forwarding::ForwardTable::new), log: p.log, connlog: None, control: p.control, trust: None, negotiated: Default::default(), wireguard: None }
+        Self { config: Arc::new(p.config), socket: p.socket, auth: p.auth, hostkeys: p.hostkeys.map(Arc::new), session: p.session.map(Arc::new), refused: p.refused, proxy_command: p.proxy_command, forwards: p.forwards.map(crate::ssh::forwarding::ForwardTable::new), log: p.log, connlog: None, control: p.control, trust: None, negotiated: Default::default(), wireguard: None, lead: None }
     }
 }
 
@@ -1291,7 +1295,13 @@ impl SshManager {
         };
 
         begin("connect");
-        let mut handle = if let Some(wg) = &opts.wireguard {
+        let mut handle = if let Some(lead) = &opts.lead {
+            tracing::info!("SSH connecting to {host}:{port} through {}", lead.describe());
+            let failed = |e: String| SshError::ConnectionFailed(format!("Connection failed through {}: {e}", lead.describe()));
+            let stream = lead.dial(host, port).await.map_err(|e| failed(e.to_string()))?;
+            begin("kex");
+            russh::client::connect_stream(config, stream, handler).await.map_err(|e| failed(e.to_string()))?
+        } else if let Some(wg) = &opts.wireguard {
             let failed = |e: String| SshError::ConnectionFailed(format!("Connection failed through WireGuard: {e}"));
             let stream = crate::wireguard::dial(wg, host, port).await.map_err(|e| failed(e.to_string()))?;
             begin("kex");
@@ -1518,7 +1528,10 @@ impl SshManager {
         let handler = SshClientHandler::new(first_jump.host.as_str(), first_jump.port, Some(app_handle.clone())).with_hostkeys(first_jump.opts.hostkeys.clone()).with_trust(first_jump.opts.trust.clone());
 
         let failed = |e: String| SshError::ConnectionFailed(format!("Jump host {} connection failed: {}", first_jump.host, e));
-        let mut current_handle = if let Some(wg) = &first_jump.opts.wireguard {
+        let mut current_handle = if let Some(lead) = &first_jump.opts.lead {
+            let stream = lead.dial(&first_jump.host, first_jump.port).await.map_err(|e| failed(format!("through {}: {e}", lead.describe())))?;
+            russh::client::connect_stream(config, stream, handler).await
+        } else if let Some(wg) = &first_jump.opts.wireguard {
             let stream = crate::wireguard::dial(wg, &first_jump.host, first_jump.port).await.map_err(|e| failed(format!("through WireGuard: {e}")))?;
             russh::client::connect_stream(config, stream, handler).await
         } else {

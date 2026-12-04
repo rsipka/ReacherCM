@@ -34,7 +34,7 @@ pub async fn s3_connect(
     let key = crate::ipc::connect_attempt::ConnectKind::S3.key(&id);
     let attempt = state.pending_connects.start(&key, reservation)?;
     let (conn, opened) = attempt.run(async {
-        let stored = stored_session(&state, &session_id).await?;
+        let (stored, vias) = crate::ipc::session_commands::stored_session_and_via(&state, &session_id).await?;
         if stored.kind != crate::state::SessionKind::S3 {
             return Err("Not an S3 session".into());
         }
@@ -43,7 +43,7 @@ pub async fn s3_connect(
             Some(p) => p,
             None => match &stored.auth_method {
                 AuthMethod::Password { password_ref: Some(_), .. } => {
-                    require_trusted_refs(&stored, None, &["password".to_string()])?;
+                    require_trusted_refs(&stored, &vias, &["password".to_string()])?;
                     let reason = crate::pwmanager::Reason::Connect(stored.name.clone());
                     let entry = desktop_ref(&stored)?;
                     crate::pwmanager::with_prompt(&app, reason, crate::pwmanager::resolve_to_string(&state, entry)).await?
@@ -55,13 +55,10 @@ pub async fn s3_connect(
         if secret.is_empty() {
             return Err(SECRET_NEEDED.into());
         }
-        // Through the session's WireGuard tunnel when the window turned it on.
-        let mut socks = None;
-        if let Some(wg) = stored.wireguard_id.clone().filter(|w| !w.is_empty()) {
-            if crate::wireguard::manager::is_up(&wg).await {
-                socks = Some(crate::wireguard::socks(&wg).await.map_err(|e| e.to_string())?);
-            }
-        }
+        // Through the session's route (a WireGuard tunnel the window turned
+        // on, proxies, SSH sessions), by a local SOCKS5 proxy.
+        let route = crate::route::session::socks_for_session(&app, &state, Some(&session_id), &stored.host, stored.port, Some((&stored, &vias))).await?;
+        let socks = route.as_ref().map(|s| s.port);
         let params = crate::s3::Params {
             host: stored.host.clone(),
             port: stored.port,
@@ -79,7 +76,7 @@ pub async fn s3_connect(
             crate::s3::S3Error::Login(m) => format!("{LOGIN_REFUSED}{m}"),
             other => other.to_string(),
         };
-        let conn = crate::s3::S3Conn::new(&params).map_err(fail)?;
+        let conn = crate::s3::S3Conn::new(&params).map_err(fail)?.keep_route(route);
         conn.check().await.map_err(fail)?;
         tracing::info!("S3 session {} connected", stored.name);
         let home = conn.home();

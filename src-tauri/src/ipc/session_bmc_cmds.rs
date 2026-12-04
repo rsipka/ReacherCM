@@ -10,7 +10,6 @@ const PASSWORD_NEEDED: &str = "BMC_PASSWORD_NEEDED";
 const UNTRUSTED_CERT: &str = "BMC_UNTRUSTED_CERT:";
 const LOGIN_REFUSED: &str = "BMC_LOGIN_REFUSED:";
 const LICENCE: &str = "BMC_LICENCE:";
-const WG_OFF: &str = "The WireGuard tunnel for this session is off. Open the session again to turn it on.";
 
 fn err(e: BmcError) -> String {
     match e {
@@ -43,7 +42,7 @@ pub async fn bmc_connect(
     let key = crate::ipc::connect_attempt::ConnectKind::Bmc.key(&id);
     let attempt = state.pending_connects.start(&key, reservation)?;
     let (conn, opened) = attempt.run(async {
-        let stored = stored_session(&state, &session_id).await?;
+        let (stored, vias) = crate::ipc::session_commands::stored_session_and_via(&state, &session_id).await?;
         if stored.kind != crate::state::SessionKind::Bmc {
             return Err("Not a server management session".into());
         }
@@ -51,7 +50,7 @@ pub async fn bmc_connect(
             Some(p) => p,
             None => match &stored.auth_method {
                 AuthMethod::Password { password_ref: Some(_), .. } => {
-                    require_trusted_refs(&stored, None, &["password".to_string()])?;
+                    require_trusted_refs(&stored, &vias, &["password".to_string()])?;
                     let reason = crate::pwmanager::Reason::Connect(stored.name.clone());
                     let entry = desktop_ref(&stored)?;
                     crate::pwmanager::with_prompt(&app, reason, crate::pwmanager::resolve_to_string(&state, entry)).await?
@@ -72,12 +71,13 @@ pub async fn bmc_connect(
             socks: None,
             tunnel: None,
         };
-        // Through the session's WireGuard tunnel (the webview turned it on), by
-        // a local SOCKS5 proxy into it; kept on while the session is open.
+        // Through the session's route (a WireGuard tunnel the webview turned
+        // on, proxies, SSH sessions), by a local SOCKS5 proxy into it; kept
+        // while the session is open.
         let mut params = params;
-        if let Some((port, wg)) = crate::ipc::wireguard_commands::session_socks(&state, Some(&session_id), &stored.host, stored.port).await? {
-            params.tunnel = Some(crate::wireguard::manager::hold(&wg).await.ok_or(WG_OFF)?);
-            params.socks = Some(port);
+        if let Some(socks) = crate::route::session::socks_for_session(&app, &state, Some(&session_id), &stored.host, stored.port, Some((&stored, &vias))).await? {
+            params.socks = Some(socks.port);
+            params.tunnel = Some(socks);
         }
         let conn = BmcConn::open(params).await.map_err(err)?;
         tracing::info!("Server management session {} connected ({})", stored.name, conn.vendor);
@@ -227,18 +227,17 @@ pub async fn bmc_remote_console(
     session_id: String,
 ) -> Result<String, String> {
     let c = conn(&state, &connection_id)?;
-    let stored = stored_session(&state, &session_id).await?;
+    let (stored, vias) = crate::ipc::session_commands::stored_session_and_via(&state, &session_id).await?;
     if stored.kind != crate::state::SessionKind::Bmc {
         return Err("Not a server management session".into());
     }
     let web = console_window_session(&stored, c.client.base(), c.console().await.map_err(err)?)?;
     let password = (web.web.as_ref().and_then(|w| w.login.as_deref()) != Some("off")).then(|| c.client.password().to_string());
-    // The console window goes through the session's WireGuard tunnel too.
-    let socks = match crate::ipc::wireguard_commands::session_socks(&state, Some(&session_id), &stored.host, stored.port).await? {
-        Some(_) if cfg!(target_os = "macos") => return Err("The remote console through a WireGuard tunnel is not available on macOS yet.".into()),
-        Some((port, wg)) => Some((port, crate::wireguard::manager::hold(&wg).await.ok_or(WG_OFF)?)),
-        None => None,
-    };
+    // The console window goes through the session's route too.
+    let socks = crate::route::session::socks_for_session(&app, &state, Some(&session_id), &stored.host, stored.port, Some((&stored, &vias))).await?;
+    if socks.is_some() && cfg!(target_os = "macos") {
+        return Err("The remote console through a session's Connect through route is not available on macOS yet.".into());
+    }
     crate::web::window::open(&app, &web, password, socks)
 }
 

@@ -103,9 +103,10 @@ pub struct Params {
     pub security: Security,
     /// Fingerprints of certificates the session trusts.
     pub trusted: Vec<String>,
-    /// A WireGuard profile whose tunnel carries the control and data
-    /// connections (it must be on), and the hold that keeps it on.
-    pub wireguard: Option<String>,
+    /// The session's route ("Connect through"), which carries the control
+    /// and data connections, and what keeps it in use (a WireGuard tunnel
+    /// on) while the session is open.
+    pub route: Option<crate::route::Dialer>,
     pub tunnel: Option<std::sync::Arc<crate::wireguard::manager::Hold>>,
 }
 
@@ -233,11 +234,11 @@ fn validate_command(line: &str) -> Result<(), FtpError> {
 }
 
 /// Where data connections go: the address the control connection reached,
-/// or the host through a WireGuard tunnel.
+/// or the host through the session's route.
 #[derive(Debug, Clone)]
 enum Peer {
     Ip(IpAddr),
-    Tunnel { host: String, wireguard: String },
+    Route { host: String, route: crate::route::Dialer },
 }
 
 async fn open_tcp(peer: &Peer, port: u16) -> Result<Box<dyn Stream>, std::io::Error> {
@@ -247,7 +248,7 @@ async fn open_tcp(peer: &Peer, port: u16) -> Result<Box<dyn Stream>, std::io::Er
             let _ = tcp.set_nodelay(true);
             Ok(Box::new(tcp))
         }
-        Peer::Tunnel { host, wireguard } => Ok(Box::new(crate::wireguard::dial(wireguard, host, port).await?)),
+        Peer::Route { host, route } => Ok(Box::new(route.dial(host, port).await?)),
     }
 }
 
@@ -275,10 +276,10 @@ impl Client {
     pub async fn connect(p: &Params) -> Result<Self, FtpError> {
         let host = p.host.trim_matches(['[', ']']);
         let opened = async {
-            match p.wireguard.as_deref().filter(|w| !w.is_empty()) {
-                Some(wg) => {
-                    let s = crate::wireguard::dial(wg, host, p.port).await?;
-                    Ok::<_, std::io::Error>((Box::new(s) as Box<dyn Stream>, Peer::Tunnel { host: host.to_string(), wireguard: wg.to_string() }))
+            match &p.route {
+                Some(route) => {
+                    let s = route.dial(host, p.port).await?;
+                    Ok::<_, std::io::Error>((Box::new(s) as Box<dyn Stream>, Peer::Route { host: host.to_string(), route: route.clone() }))
                 }
                 None => {
                     let tcp = TcpStream::connect((host, p.port)).await?;
@@ -551,7 +552,7 @@ mod tests {
             password: String::new(),
             security: Security::Explicit,
             trusted: Vec::new(),
-            wireguard: None,
+            route: None,
             tunnel: None,
         };
         let server = async {
