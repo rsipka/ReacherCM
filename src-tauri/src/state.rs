@@ -149,6 +149,14 @@ pub struct SessionConfig {
     /// and Telnet only for now. The tunnel is brought up on connect.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wireguard_id: Option<String>,
+    /// "Connect through": the steps to the server, in order, each reached
+    /// through the ones before it (a WireGuard tunnel, proxies, saved SSH
+    /// sessions as jump hosts); see `crate::route`. Set, it is the
+    /// session's route and `wireguard_id`, `proxy` and `via_session_id` are
+    /// only kept for older builds. An SSH session's own `jump_chain` comes
+    /// after it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<Vec<RouteStep>>,
     /// ProxyJump chain: ordered list of jump hosts to tunnel through
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jump_chain: Option<Vec<JumpHostConfig>>,
@@ -454,6 +462,7 @@ impl SessionConfig {
         if self.wireguard_id.as_deref().is_some_and(|v| v.trim().is_empty()) {
             self.wireguard_id = None;
         }
+        self.tidy_route();
         if self.host_label.as_deref().is_some_and(|l| l.trim().is_empty()) {
             self.host_label = None;
         }
@@ -462,6 +471,43 @@ impl SessionConfig {
         }
         if self.alt_addresses.is_none() {
             self.address_check = None;
+        }
+    }
+
+    /// A route as it can be used: a WireGuard step only first (its UDP
+    /// cannot go through a proxy or an SSH hop), no step without a target,
+    /// no SSH step through the session itself, nothing for sessions that
+    /// open no network connection. An empty route is none.
+    pub fn tidy_route(&mut self) {
+        if matches!(self.kind, SessionKind::Serial | SessionKind::Wsl) {
+            self.route = None;
+        }
+        if let Some(steps) = self.route.as_mut() {
+            let own = self.id.clone();
+            let mut i = 0;
+            steps.retain(|step| {
+                let keep = match step {
+                    RouteStep::Wireguard { id } => i == 0 && !id.trim().is_empty(),
+                    RouteStep::Proxy(p) => !p.host.trim().is_empty() && p.port != 0,
+                    RouteStep::Ssh { session_id } => !session_id.trim().is_empty() && *session_id != own,
+                };
+                if keep {
+                    i += 1;
+                }
+                keep
+            });
+            for step in steps.iter_mut() {
+                if let RouteStep::Proxy(p) = step {
+                    p.host = p.host.trim().to_string();
+                    p.proxy_type = p.proxy_type.to_ascii_lowercase();
+                    if p.username.as_deref().is_some_and(|u| u.is_empty()) {
+                        p.username = None;
+                    }
+                }
+            }
+        }
+        if self.route.as_ref().is_some_and(|r| r.is_empty()) {
+            self.route = None;
         }
     }
 
@@ -554,6 +600,21 @@ pub struct CredentialUse {
     /// one, so saving never writes someone's own user name to the session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub own_username: Option<String>,
+}
+
+/// One step of a session's route ("Connect through"); see `crate::route`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+#[allow(clippy::large_enum_variant)] // a few steps per session
+pub enum RouteStep {
+    /// A WireGuard profile's tunnel; only ever the first step.
+    Wireguard { id: String },
+    /// A SOCKS5, SOCKS4 or HTTP CONNECT proxy.
+    Proxy(ProxyConfig),
+    /// A saved SSH session used as a jump host: its server opens the
+    /// connection to the next step. As the first step it is reached by its
+    /// own route; after others, through them.
+    Ssh { session_id: String },
 }
 
 /// Proxy configuration for SSH connections (Tor, SOCKS5, HTTP CONNECT).

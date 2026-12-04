@@ -1,7 +1,7 @@
 import { connectWithSignal } from './connect-attempt.js';
 import { invoke } from '@tauri-apps/api/core';
 import type { SecretRef } from './pwmanager';
-import { ensureWireguard } from '#lib/state/wireguard.svelte.js';
+import { ensureSessionWireguard, ensureWireguard } from '#lib/state/wireguard.svelte.js';
 import type { ProxmoxConsole } from './proxmox';
 
 /** How a Telnet session talks to the device (see src-tauri/src/telnet/protocol.rs). */
@@ -40,6 +40,8 @@ export interface TelnetConnectParams {
 export async function telnetConnect(id: string, params: TelnetConnectParams, cols: number, rows: number, signal?: AbortSignal): Promise<void> {
 	// Without the tunnel when the person chose to connect straight.
 	const wireguard = params.wireguard && (await ensureWireguard(params.wireguard)) ? params.wireguard : null;
+	// A route through a saved SSH session that starts with a tunnel.
+	if (!params.wireguard && !params.proxmox) await ensureSessionWireguard(params.sessionId, params.host, params.port);
 	return connectWithSignal('telnet', id, signal, (reservation) => invoke('telnet_connect', {
 		reservation,
 		params: {

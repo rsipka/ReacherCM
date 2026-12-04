@@ -122,8 +122,8 @@ pub struct Params {
     /// Client certificate and key, PEM.
     pub client_auth: Option<(String, String)>,
     pub trusted: Vec<String>,
-    /// A WireGuard profile whose tunnel carries the connection.
-    pub wireguard: Option<String>,
+    /// The session's route ("Connect through"), when it has one.
+    pub route: Option<crate::route::Dialer>,
     pub filters: Vec<String>,
 }
 
@@ -327,11 +327,11 @@ fn client_auth(cert: &str, key: &str) -> Result<crate::ftp::tls::ClientAuth, Mqt
     Ok((chain, key))
 }
 
-/// Reach the broker: TCP or a WireGuard tunnel, TLS, then a WebSocket.
+/// Reach the broker: TCP or the session's route, TLS, then a WebSocket.
 async fn open_link(p: &Params) -> Result<(Rx, Tx), MqttError> {
     let host = p.host.trim_matches(['[', ']']).to_string();
-    let tcp: Box<dyn Stream> = match p.wireguard.as_deref().filter(|w| !w.is_empty()) {
-        Some(wg) => Box::new(crate::wireguard::dial(wg, &host, p.port).await.map_err(|e| MqttError::Other(format!("{}:{}: {e}", p.host, p.port)))?),
+    let tcp: Box<dyn Stream> = match &p.route {
+        Some(route) => Box::new(route.dial(&host, p.port).await.map_err(|e| MqttError::Other(format!("{}:{}: {e}", p.host, p.port)))?),
         None => {
             let tcp = tokio::net::TcpStream::connect((host.as_str(), p.port)).await.map_err(|e| MqttError::Other(format!("{}:{}: {e}", p.host, p.port)))?;
             let _ = tcp.set_nodelay(true);

@@ -48,8 +48,9 @@ async fn open(
     // stored session's, approved by the connecting person for this device
     // (see `session_commands::require_trusted_refs`); the reference sent
     // here only says to use it.
+    let mut checked = None;
     if params.password_ref.take().is_some() {
-        let (stored, _) = crate::ipc::session_commands::stored_session_for_desktop(
+        let (stored, vias) = crate::ipc::session_commands::stored_session_for_desktop(
             state,
             session_id,
             crate::state::SessionKind::Telnet,
@@ -70,6 +71,7 @@ async fn open(
             .await
             .inspect_err(|e| tracing::warn!("Telnet {}: {e}", params.id))?,
         );
+        checked = Some((stored, vias));
     }
     tracing::info!(
         "Telnet {}: connecting to {}:{}",
@@ -77,16 +79,22 @@ async fn open(
         params.host,
         params.port
     );
-    // A WireGuard route: only the saved session's own for this address.
-    let wireguard = params.wireguard.clone().filter(|w| !w.is_empty());
-    if let Some(wg) = &wireguard {
-        let sid = crate::ipc::session_commands::require_session_id(session_id)?;
-        let stored = crate::ipc::session_commands::stored_session(state, sid).await?;
-        if crate::ipc::ssh_commands::wireguard_route(&stored, &params.host, params.port) != Some(wg.as_str()) {
-            return Err(format!("'{}' does not go through this WireGuard tunnel. Connect again.", stored.name));
+    // The saved session's route ("Connect through": a WireGuard tunnel the
+    // window turned on, proxies, SSH sessions), as stored; never one the
+    // window names.
+    let checked = checked.as_ref().map(|(s, v)| (s, v.as_slice()));
+    let route = crate::route::session::for_session(app_handle, state, session_id, &params.host, params.port, checked).await?;
+    let stream: crate::telnet::Stream = match route {
+        Some(route) => {
+            let (host, port) = (params.host.clone(), params.port);
+            let dialed = tokio::time::timeout(std::time::Duration::from_secs(30), route.dial(&host, port))
+                .await
+                .map_err(|_| format!("{host}:{port} did not answer through {}", route.describe()))?
+                .map_err(|e| format!("Could not connect to {host}:{port} through {}: {e}", route.describe()))?;
+            Box::new(dialed)
         }
-    }
-    let stream = crate::telnet::open(&params.host, params.port, wireguard.as_deref()).await?;
+        None => crate::telnet::open(&params.host, params.port, None).await?,
+    };
     Ok((params, stream))
 }
 

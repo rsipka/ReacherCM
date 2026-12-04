@@ -43,11 +43,13 @@ pub(crate) struct WebWin {
     /// An HTTP login (Basic/Digest) was answered once already; a second
     /// request means it was refused, and is left to the user.
     basic_used: bool,
-    /// A SOCKS5 proxy into the session's WireGuard tunnel; its popups use it too.
+    /// A SOCKS5 proxy into the session's route ("Connect through"); its
+    /// popups use it too.
     proxy: Option<url::Url>,
-    /// Keeps that tunnel on while the window is open, though a page may sit
-    /// with no connection open for a while.
-    _tunnel: Option<crate::wireguard::manager::Hold>,
+    /// That proxy, kept while the window is open: it keeps the route's SSH
+    /// logins open and its WireGuard tunnel on, though a page may sit with
+    /// no connection open for a while.
+    _tunnel: Option<crate::route::Socks>,
 }
 
 impl Drop for WebWin {
@@ -191,11 +193,11 @@ fn clear_leftovers() {
 
 /// Open a session's page, or bring its open window to the front.
 /// `password`: already fetched (vault or password manager); `None` signs
-/// nothing in. `socks`: the port of a local SOCKS5 proxy all of the
-/// window's traffic must go through (a WireGuard tunnel), and the hold that
-/// keeps the tunnel on while the window is open.
-pub fn open(app: &AppHandle, s: &SessionConfig, password: Option<String>, socks: Option<(u16, crate::wireguard::manager::Hold)>) -> Result<String, String> {
-    let (socks, tunnel) = socks.unzip();
+/// nothing in. `socks`: a local SOCKS5 proxy all of the window's traffic
+/// must go through (the session's route), kept while the window is open.
+pub(crate) fn open(app: &AppHandle, s: &SessionConfig, password: Option<String>, socks: Option<crate::route::Socks>) -> Result<String, String> {
+    let tunnel = socks;
+    let socks = tunnel.as_ref().map(|s| s.port);
     let _ = APP.set(app.clone());
     clear_leftovers();
     let opts = s.web.clone().unwrap_or_default();

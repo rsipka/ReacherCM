@@ -74,8 +74,17 @@
 			return n > 0 ? t('pwmanager.untrusted_via', { target: to, route: a.jumps.slice(0, n).join(' → ') }) : to;
 		}
 		if (slot === 'proxy') return a.proxy ?? '?';
+		// A proxy of the session's route ("Connect through").
+		const step = /^route:(\d+):proxy$/.exec(slot);
+		if (step) {
+			const n = Number(step[1]);
+			const to = a.route?.[n] ?? '?';
+			return n > 0 ? t('pwmanager.untrusted_via', { target: to, route: (a.route ?? []).slice(0, n).join(' → ') }) : to;
+		}
 		const to = login(a.username, a.host, a.port);
-		const route = a.via ? viaRoute(a.via) : a.jumps.length > 0 ? a.jumps.join(' → ') : (a.proxy ?? '');
+		const route = a.route?.length
+			? [...a.route, ...a.jumps].join(' → ')
+			: a.via ? viaRoute(a.via) : a.jumps.length > 0 ? a.jumps.join(' → ') : (a.proxy ?? '');
 		return route ? t('pwmanager.untrusted_via', { target: to, route }) : to;
 	}
 

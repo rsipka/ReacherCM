@@ -117,6 +117,10 @@ pub struct RdpConnectParams {
     /// set by `rdp_connect` from the saved session, never by the webview.
     #[serde(skip)]
     pub connect_port: Option<u16>,
+    /// What keeps `connect_port` open (the route's local port and logins),
+    /// kept with the open desktop.
+    #[serde(skip)]
+    pub route: Option<crate::route::Held>,
     /// The Kerberos KDC for a session that logs in with Kerberos; set by
     /// `rdp_connect` (see [`kerberos`]), never by the webview.
     #[serde(skip)]
@@ -322,6 +326,9 @@ struct Open {
     /// Dropped with the entry, which is what ends the clipboard thread.
     /// None when the session turned the clipboard off.
     clipboard: Option<clipboard::ClipboardHandle>,
+    /// The route's local port the session connected through; see
+    /// [`RdpConnectParams::route`].
+    _route: Option<crate::route::Held>,
     /// The display scaling asked for at connect, asked for again on every
     /// resize: a resize without it puts the remote back to 100%.
     scale: u32,
@@ -360,6 +367,7 @@ impl RdpManager {
         frames: Channel<InvokeResponseBody>,
     ) -> Result<(), String> {
         let id = params.id.clone();
+        let route = params.route.clone();
 
         // The panel for an open desktop was re-created — the page it lives on
         // was left and returned to. The session is still running; give it the
@@ -473,7 +481,7 @@ impl RdpManager {
         ));
 
         let scale = desktop_scale(&params).unwrap_or(100);
-        self.open.insert(id, Open { _cancel_verification: cancel_verification.drop_guard(), input, session, pump, flow, frames, clipboard, scale, windows, views });
+        self.open.insert(id, Open { _cancel_verification: cancel_verification.drop_guard(), input, session, pump, flow, frames, clipboard, scale, windows, views, _route: route });
         Ok(())
     }
 

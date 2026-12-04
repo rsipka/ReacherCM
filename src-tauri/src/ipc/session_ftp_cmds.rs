@@ -49,7 +49,7 @@ async fn open_ftp(
     session_id: &str,
     password: Option<String>,
 ) -> Result<crate::ftp::FtpConn, String> {
-    let stored = stored_session(state, session_id).await?;
+    let (stored, vias) = crate::ipc::session_commands::stored_session_and_via(state, session_id).await?;
     if stored.kind != crate::state::SessionKind::Ftp {
         return Err("Not an FTP session".into());
     }
@@ -59,7 +59,7 @@ async fn open_ftp(
         Some(p) => p,
         None => match &stored.auth_method {
             AuthMethod::Password { password_ref: Some(_), .. } => {
-                require_trusted_refs(&stored, None, &["password".to_string()])?;
+                require_trusted_refs(&stored, &vias, &["password".to_string()])?;
                 let reason = crate::pwmanager::Reason::Connect(stored.name.clone());
                 let entry = desktop_ref(&stored)?;
                 crate::pwmanager::with_prompt(app, reason, crate::pwmanager::resolve_to_string(state, entry)).await?
@@ -78,18 +78,15 @@ async fn open_ftp(
         password,
         security: crate::ftp::Security::parse(opts.tls.as_deref()),
         trusted: opts.certs.clone(),
-        wireguard: None,
+        route: None,
         tunnel: None,
     };
-    // Through the session's WireGuard tunnel (the webview turned it on),
-    // kept on while the session is open.
+    // Through the session's route (a WireGuard tunnel the webview turned
+    // on, kept on while the session is open; proxies; SSH sessions).
     let mut params = params;
-    // Off: the person chose to connect without it.
-    if let Some(wg) = stored.wireguard_id.clone().filter(|w| !w.is_empty()) {
-        if let Some(hold) = crate::wireguard::manager::hold(&wg).await {
-            params.tunnel = Some(std::sync::Arc::new(hold));
-            params.wireguard = Some(wg);
-        }
+    if let Some(route) = crate::route::session::for_session(app, state, Some(session_id), &stored.host, stored.port, Some((&stored, &vias))).await? {
+        params.tunnel = route.hold().await.map(std::sync::Arc::new);
+        params.route = Some(route);
     }
     let conn = crate::ftp::FtpConn::open(params).await.map_err(|e| match e {
         crate::ftp::FtpError::Tls { untrusted: Some(fp), .. } => format!("{UNTRUSTED_CERT}{fp}"),
@@ -240,7 +237,7 @@ mod cancellation_tests {
                 password: String::new(),
                 security,
                 trusted: Vec::new(),
-                wireguard: None,
+                route: None,
                 tunnel: None,
             };
             let pending = PendingConnections::default();
