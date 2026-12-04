@@ -4,6 +4,7 @@
 	import Clock from './Clock.svelte';
 	import SyncAccountIndicator from './SyncAccountIndicator.svelte';
 	import HistoryIndicator from './HistoryIndicator.svelte';
+	import HeldKeysIndicator from './HeldKeysIndicator.svelte';
 	import { __APP_VERSION__ } from '#lib/version.js';
 
 	let activeTab = $derived(getActiveTab());
@@ -37,6 +38,7 @@
 	<div class="statusbar-center"></div>
 
 	<div class="statusbar-right">
+		<HeldKeysIndicator />
 		<HistoryIndicator />
 		<SyncAccountIndicator />
 		<Clock />

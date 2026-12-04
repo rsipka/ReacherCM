@@ -28,7 +28,7 @@ export const DEFAULT_SYNC_KEYS: readonly PreferenceKey[] = [
 	'terminalCursorBlink', 'terminalCursorInactive', 'terminalCursorWidth',
 	'terminalScrollback', 'terminalLineNumbers', 'terminalTimestamps',
 	'terminalHighlight', 'terminalHighlightKinds', 'terminalHighlightCustom',
-	'terminalBar', 'sshPqStatus', 'mobileBarShow', 'mobileBarKeys', 'terminalBellSound', 'terminalBellFlash', 'typeShellSetup',
+	'terminalBar', 'heldKeys', 'sshPqStatus', 'mobileBarShow', 'mobileBarKeys', 'terminalBellSound', 'terminalBellFlash', 'typeShellSetup',
 	'showLoginMessage', 'terminalWordSeparators', 'closeTabOnExit',
 	'tmuxNewTabWindow', 'tmuxConnectWindows', 'tmuxHideStatus',
 	'commandPicker', 'commandPickerServer',

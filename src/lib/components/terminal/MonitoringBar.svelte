@@ -6,6 +6,7 @@
 	import Clock from '#lib/components/layout/Clock.svelte';
 	import SyncAccountIndicator from '#lib/components/layout/SyncAccountIndicator.svelte';
 	import HistoryIndicator from '#lib/components/layout/HistoryIndicator.svelte';
+	import HeldKeysIndicator from '#lib/components/layout/HeldKeysIndicator.svelte';
 	import { getActiveTab } from '#lib/state/tabs.svelte.js';
 
 	interface Props {
@@ -194,6 +195,7 @@
 		{/if}
 	</div>
 	<div class="bar-end">
+		<HeldKeysIndicator />
 		<HistoryIndicator />
 		<SyncAccountIndicator />
 		<Clock />

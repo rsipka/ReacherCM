@@ -40,6 +40,7 @@ export const SETTINGS_INDEX: IndexedRow[] = [
 	{ page: 'appearance', label: 'settings.ui_zoom', desc: 'settings.ui_zoom_hint', words: 'scale zoom size interface', desktopOnly: true },
 	{ page: 'shortcuts', label: 'shortcuts.title', desc: 'shortcuts.desc', words: 'keyboard shortcuts hotkeys keybindings keys bind rebind', desktopOnly: true },
 	{ page: 'appearance', label: 'settings.compact_layout', desc: 'settings.compact_layout_desc' },
+	{ page: 'appearance', label: 'heldkeys.setting', desc: 'heldkeys.setting_desc', words: 'modifier keys ctrl shift alt cmd win pressed held status bar bottom' },
 	{ page: 'appearance', label: 'termbar.setting', desc: 'termbar.setting_desc' },
 	{ page: 'appearance', label: 'titlebar.buttons_side', desc: 'titlebar.buttons_side_desc', words: 'top bar title bar gear mute notifications left right' },
 	{ page: 'terminal', label: 'settings.terminal_font', desc: 'settings.font_desc', words: 'font typeface monospace' },
