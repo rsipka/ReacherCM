@@ -3404,7 +3404,6 @@
   "credential.folder_top": "Oberste Ebene",
   "credential.move_to": "In Ordner verschieben…",
   "credential.move_title": "{{name}} verschieben nach",
-  "credential.more": "Mehr",
   "credential.new_here": "Neue Anmeldedaten hier",
   "credential.folder_delete_note": "{{credentials}} Anmeldedaten und {{folders}} Unterordner wandern hoch nach {{parent}}.",
   "session.rdm_import_credentials": "Die {{count}} Anmeldungen aus dem Export als Zugangsdaten speichern, für {{hosts}} ausgewählte Hosts",

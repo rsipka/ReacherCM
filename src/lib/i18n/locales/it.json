@@ -3404,7 +3404,6 @@
   "credential.folder_top": "Livello superiore",
   "credential.move_to": "Sposta nella cartella…",
   "credential.move_title": "Sposta {{name}} in",
-  "credential.more": "Altro",
   "credential.new_here": "Nuova credenziale qui",
   "credential.folder_delete_note": "{{credentials}} credenziali e {{folders}} sottocartelle salgono in {{parent}}.",
   "session.rdm_import_credentials": "Salva i {{count}} accessi dell'esportazione come credenziali, per {{hosts}} host selezionati",

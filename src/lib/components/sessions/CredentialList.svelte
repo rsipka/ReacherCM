@@ -445,7 +445,6 @@
 							{#if vaultFilter === ALL_VAULTS && row.depth === 0}<span class="folder-vault">{vaultName(f)}</span>{/if}
 							<span class="folder-count">{row.count}</span>
 						</button>
-						<button class="row-more" title={t('credential.more')} aria-label={t('credential.more')} onclick={(e) => openMenu(e, { folder: f })}>⋯</button>
 					</div>
 				{:else}
 					{@const c = row.cred}
@@ -855,28 +854,6 @@
 		font-size: var(--text-2xs);
 		font-weight: 400;
 		color: var(--color-text-secondary);
-	}
-
-	.row-more {
-		flex-shrink: 0;
-		width: 26px;
-		border: none;
-		background: transparent;
-		color: var(--color-text-secondary);
-		font-size: 14px;
-		cursor: pointer;
-		opacity: 0;
-	}
-
-	.cred-folder:hover .row-more,
-	.row-more:focus-visible {
-		opacity: 1;
-	}
-
-	@media (hover: none) {
-		.row-more {
-			opacity: 1;
-		}
 	}
 
 	.cred-scroll.dragging {

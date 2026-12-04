@@ -3379,7 +3379,6 @@
   "credential.folder_top": "Nejvyšší úroveň",
   "credential.move_to": "Přesunout do složky…",
   "credential.move_title": "Přesunout {{name}} do",
-  "credential.more": "Další",
   "credential.new_here": "Nové přihlašovací údaje sem",
   "credential.folder_delete_note": "Přihlašovací údaje ({{credentials}}) a podsložky ({{folders}}) se přesunou o úroveň výš do {{parent}}.",
   "session.rdm_import_credentials": "Uložit {{count}} přihlášení z exportu jako přihlašovací údaje pro {{hosts}} vybraných hostitelů",

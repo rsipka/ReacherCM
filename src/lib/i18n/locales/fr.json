@@ -3404,7 +3404,6 @@
   "credential.folder_top": "Niveau supérieur",
   "credential.move_to": "Déplacer vers un dossier…",
   "credential.move_title": "Déplacer {{name}} vers",
-  "credential.more": "Plus",
   "credential.new_here": "Nouvel identifiant ici",
   "credential.folder_delete_note": "{{credentials}} identifiants et {{folders}} sous-dossiers remontent dans {{parent}}.",
   "session.rdm_import_credentials": "Enregistrer les {{count}} identifiants de l'export, pour {{hosts}} hôtes sélectionnés",

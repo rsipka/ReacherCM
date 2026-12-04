@@ -3404,7 +3404,6 @@
   "credential.folder_top": "Верхний уровень",
   "credential.move_to": "Переместить в папку…",
   "credential.move_title": "Переместить {{name}} в",
-  "credential.more": "Ещё",
   "credential.new_here": "Новые учётные данные здесь",
   "credential.folder_delete_note": "Учётные данные ({{credentials}}) и подпапки ({{folders}}) переместятся на уровень выше в {{parent}}.",
   "session.rdm_import_credentials": "Сохранить {{count}} данных входа из экспорта как учётные данные для выбранных хостов: {{hosts}}",

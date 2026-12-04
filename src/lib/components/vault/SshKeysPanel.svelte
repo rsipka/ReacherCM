@@ -262,7 +262,6 @@
 							{#if used > 0}<span class="usage">{t('sshkeys.used_by', { count: String(used) })}</span>{/if}
 						</span>
 					</button>
-					<button class="row-more" title={t('credential.more')} aria-label={t('credential.more')} onclick={(e) => openMenu(e, key)}>⋯</button>
 				</div>
 			{/each}
 		</div>
@@ -482,28 +481,6 @@
 
 	.row.unavailable .name {
 		color: var(--color-text-secondary);
-	}
-
-	.row-more {
-		flex-shrink: 0;
-		width: 26px;
-		border: none;
-		background: transparent;
-		color: var(--color-text-secondary);
-		font-size: 14px;
-		cursor: pointer;
-		opacity: 0;
-	}
-
-	.row:hover .row-more,
-	.row-more:focus-visible {
-		opacity: 1;
-	}
-
-	@media (hover: none) {
-		.row-more {
-			opacity: 1;
-		}
 	}
 
 	.empty-box {
