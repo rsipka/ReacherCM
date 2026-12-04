@@ -55,7 +55,7 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 - **Session tabs** — Opening an existing session from the sidebar switches to its tab in the current window. Ended sessions close by default when the user has yet to choose a setting.
 - **Personal jump-host logins** — Members of a shared vault can choose their own saved credential or default SSH key for each jump host. The choice follows that host across sessions.
 - **Sync settings** — Connection checks show an accessible status icon, and organization vault requests can wait for an in-progress preference sync.
-- **Platform polish** — Android's terminal font stays steady while typing. The macOS application menu links to About, Settings and update checks.
+- **Platform polish** — Android's terminal font stays steady while typing: with a larger phone font size, the word the keyboard is still composing is no longer drawn larger than the rest and shrunk back after a space. The macOS application menu links to About, Settings and update checks.
 
 ### v26.11.1-dev.12 · 2026-11-28
 
