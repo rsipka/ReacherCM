@@ -19,6 +19,7 @@
 	} from '#lib/ipc/sshkeys.js';
 	import Modal from '#lib/components/shared/Modal.svelte';
 	import Button from '#lib/components/shared/Button.svelte';
+	import SshKeyDeploy from './SshKeyDeploy.svelte';
 
 	interface Props {
 		connectionId: string;
@@ -33,6 +34,14 @@
 	let report = $state<AuthorizedKeysReport | null>(null);
 	let keys = $state<StoredKeyInfo[]>([]);
 	let loading = $state(true);
+	/** A line being removed from servers: a vault key, or one not kept here. */
+	let removing = $state<{ key?: StoredKeyInfo; foreign?: { line: string; label: string } } | null>(null);
+
+	function removeEverywhere(entry: AuthorizedKeyEntry): void {
+		if (!entry.key) return;
+		const own = mine(entry);
+		removing = own ? { key: own } : { foreign: { line: entry.comment ? `${entry.key} ${entry.comment}` : entry.key, label: entry.comment || entry.fingerprint || entry.key.slice(0, 24) } };
+	}
 	let error = $state<string | undefined>();
 
 	async function load(): Promise<void> {
@@ -112,6 +121,7 @@
 									<span class="chip">{t('sshkeys.match_unknown')}</span>
 								{/if}
 								<button class="copy" onclick={() => void copy(entry)} disabled={!entry.key} title={t('common.copy')}>{t('common.copy')}</button>
+								<button class="copy" onclick={() => removeEverywhere(entry)} disabled={!entry.key} title={t('sshkeys.remove_menu')}>{t('sshkeys.remove_short')}</button>
 							</div>
 							<div class="entry-sub mono">{entry.fingerprint ?? ''}</div>
 							{#if entry.options}<div class="entry-sub mono opts" title={entry.options}>{entry.options}</div>{/if}
@@ -127,6 +137,10 @@
 		<Button variant="primary" onclick={onclose}>{t('common.close')}</Button>
 	{/snippet}
 </Modal>
+
+{#if removing}
+	<SshKeyDeploy mode="remove" key={removing.key} foreign={removing.foreign} onclose={() => { removing = null; void load(); }} />
+{/if}
 
 <style>
 	.ak {

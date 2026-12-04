@@ -676,6 +676,7 @@ pub fn run() {
             ssh_key_devices,
             ssh_key_forget_device,
             ssh_authorized_keys_read,
+            ssh_key_deploy,
             // SFTP commands
             sftp_list_dir,
             sftp_upload,
@@ -1369,6 +1370,7 @@ pub fn run() {
             ssh_key_devices,
             ssh_key_forget_device,
             ssh_authorized_keys_read,
+            ssh_key_deploy,
             // SFTP commands
             sftp_list_dir,
             sftp_upload,

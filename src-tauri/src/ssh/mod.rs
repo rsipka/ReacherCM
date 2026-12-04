@@ -29,6 +29,7 @@ pub mod terminal;
 pub mod tun;
 pub mod unlocked;
 pub mod authorized_keys;
+pub mod key_deploy;
 pub mod biometric_keys;
 pub mod sk;
 pub mod tmux;

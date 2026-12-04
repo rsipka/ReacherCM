@@ -482,3 +482,69 @@ pub async fn ssh_authorized_keys_read(
     .map_err(|e| e.to_string())?;
     Ok(crate::ssh::authorized_keys::parse_report(&out))
 }
+
+/// Change a server's authorized keys over an open connection: `add` a key,
+/// `remove` it (or `comment` it out), `undo` a change (restoring `backup`
+/// if given, else taking the key's line out), or `dropbackup` once a
+/// change is known to work. The key is a vault key (`key_id`) or, for one
+/// seen on a server but not kept here, its public line (`public_key`).
+/// Whether a login still works afterwards is checked by the caller (see
+/// the deploy dialog), which undoes the change when it does not.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn ssh_key_deploy(
+    state: State<'_, AppState>,
+    connection_id: String,
+    key_id: Option<String>,
+    public_key: Option<String>,
+    platform: crate::ssh::key_deploy::Platform,
+    target: crate::ssh::key_deploy::Target,
+    login_user: String,
+    action: String,
+    backup: Option<String>,
+) -> Result<crate::ssh::key_deploy::Outcome, String> {
+    use crate::ssh::key_deploy as kd;
+    let public = match (key_id, public_key) {
+        (Some(id), _) => {
+            let mut manager = state.vault_manager.lock().await;
+            if manager.is_locked() {
+                return Err("Vault is locked.".into());
+            }
+            store::find(&mut manager, &id)
+                .await
+                .and_then(|f| f.info().public_key)
+                .ok_or("That key is not in the vault.")?
+        }
+        (None, Some(line)) => line,
+        (None, None) => return Err("No key was given.".into()),
+    };
+    let command = match action.as_str() {
+        "add" => kd::add_command(platform, &target, &public, &login_user)?,
+        "remove" => kd::remove_command(platform, &target, &public, &login_user, false)?,
+        "comment" => kd::remove_command(platform, &target, &public, &login_user, true)?,
+        "undo" => kd::undo_command(platform, &target, &public, &login_user, backup.as_deref())?,
+        "dropbackup" => kd::drop_backup_command(platform, &target, backup.as_deref().unwrap_or(""))?,
+        other => return Err(format!("Unknown action '{other}'.")),
+    };
+    let handle = {
+        let manager = state.ssh_manager.lock().await;
+        manager.get_handle(&connection_id).map_err(|e| e.to_string())?
+    };
+    let (out, err, _code) = crate::ssh::client::exec_on_connection_with_exit_code_timeout(
+        &handle,
+        &command,
+        std::time::Duration::from_secs(30),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(match platform {
+        kd::Platform::Mikrotik => {
+            let mut o = kd::parse_mikrotik(&out, &err, action != "add");
+            if action == "remove" && o.status == kd::Status::Undone {
+                o.status = kd::Status::Removed;
+            }
+            o
+        }
+        _ => kd::parse(&out, &err),
+    })
+}

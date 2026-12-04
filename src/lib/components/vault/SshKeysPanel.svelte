@@ -35,6 +35,7 @@
 	import SshKeyImport from '#lib/components/sessions/SshKeyImport.svelte';
 	import SshKeyGenerate from './SshKeyGenerate.svelte';
 	import KeyDeviceChooser from './KeyDeviceChooser.svelte';
+	import SshKeyDeploy from './SshKeyDeploy.svelte';
 	import { faPlus, faFileImport } from '@fortawesome/free-solid-svg-icons';
 
 	let keys = $state<StoredKeyInfo[]>([]);
@@ -51,6 +52,8 @@
 	let exportPass = $state('');
 	let exportRepeat = $state('');
 	let busy = $state(false);
+	/** The key being put on servers. */
+	let deploying = $state<{ key: StoredKeyInfo; mode: 'deploy' | 'remove' | 'rotate' } | null>(null);
 
 	let menu = $state<{ x: number; y: number; key: StoredKeyInfo } | null>(null);
 	/** The key whose devices are being changed, and the choice so far. */
@@ -234,7 +237,7 @@
 	{/if}
 
 	{#if loading}
-		<div class="empty"><span class="spinner"></span></div>
+		<div class="empty"><span>…</span></div>
 	{:else if keys.length === 0}
 		<div class="empty-box">
 			<p class="empty">{t('sshkeys.none')}</p>
@@ -271,6 +274,10 @@
 	<ContextMenuBackdrop onclose={() => (menu = null)} />
 	<div class="context-menu" class:pop-in={!sheetMenu} class:context-sheet={sheetMenu} role="menu" use:positionMenu={{ x: menu?.x ?? 0, y: menu?.y ?? 0 }}>
 		{#if sheetMenu}<div class="context-sheet-title">{key.name}</div>{/if}
+		<button class="context-item" role="menuitem" disabled={!key.available || !key.publicKey} onclick={() => fromMenu(() => { deploying = { key, mode: 'deploy' }; })}>{t('sshkeys.deploy_menu')}</button>
+		<button class="context-item" role="menuitem" disabled={!key.publicKey} onclick={() => fromMenu(() => { deploying = { key, mode: 'rotate' }; })}>{t('sshkeys.rotate_menu')}</button>
+		<button class="context-item" role="menuitem" disabled={!key.publicKey} onclick={() => fromMenu(() => { deploying = { key, mode: 'remove' }; })}>{t('sshkeys.remove_menu')}</button>
+		<div class="context-sep"></div>
 		<button class="context-item" role="menuitem" onclick={() => fromMenu(() => copyPublic(key))}>{t('sshkeys.copy_public')}</button>
 		<button class="context-item" role="menuitem" onclick={() => fromMenu(() => { renaming = key; newName = key.name; })}>{t('sshkeys.rename')}</button>
 		<button class="context-item" role="menuitem" disabled={!key.available} onclick={() => fromMenu(() => openScope(key))}>{t('sshkeys.devices_menu')}</button>
@@ -286,6 +293,10 @@
 
 {#if generating}
 	<SshKeyGenerate onclose={() => (generating = false)} ongenerated={() => void load()} />
+{/if}
+
+{#if deploying}
+	<SshKeyDeploy key={deploying.key} mode={deploying.mode} onclose={() => (deploying = null)} />
 {/if}
 
 {#if importing}
@@ -518,5 +529,81 @@
 		margin: 0;
 		font-size: 0.8125rem;
 		color: var(--color-danger);
+	}
+
+	.context-menu {
+		position: fixed;
+		min-width: 180px;
+		max-width: 280px;
+		padding: 4px 0;
+		background-color: var(--color-bg-elevated);
+		border: 1px solid var(--color-border);
+		border-radius: 8px;
+		box-shadow: var(--shadow-elevated);
+		z-index: 1000;
+	}
+
+	.context-menu.context-sheet {
+		left: 0 !important;
+		right: 0;
+		top: auto !important;
+		bottom: 0;
+		min-width: 0;
+		max-width: none;
+		max-height: 55dvh;
+		overflow-y: auto;
+		padding: 6px max(4px, var(--safe-right)) max(10px, var(--safe-bottom)) max(4px, var(--safe-left));
+		border-width: 1px 0 0;
+		border-radius: 14px 14px 0 0;
+	}
+
+	.context-sheet-title {
+		padding: 6px 12px 5px;
+		font-size: var(--text-sm);
+		font-weight: 600;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		border-bottom: 1px solid var(--color-border);
+		margin-bottom: 4px;
+	}
+
+	.context-item {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		width: 100%;
+		padding: 6px 12px;
+		border: none;
+		background: transparent;
+		color: var(--color-text-primary);
+		font-size: var(--text-sm);
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.context-sheet .context-item {
+		min-height: 38px;
+	}
+
+	.context-item:hover,
+	.context-item:focus-visible {
+		background-color: var(--color-surface-hover);
+	}
+
+	.context-item:disabled {
+		opacity: 0.45;
+		cursor: default;
+		background: transparent;
+	}
+
+	.context-danger {
+		color: var(--color-danger, #ef4444);
+	}
+
+	.context-sep {
+		height: 1px;
+		margin: 4px 0;
+		background-color: var(--color-border);
 	}
 </style>
