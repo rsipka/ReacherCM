@@ -153,6 +153,9 @@
 				</div>
 				{#if row.type === 'wireguard'}
 					<select class="wide" bind:value={row.wireguard} aria-label={t('route.step_wireguard')} {disabled}>
+						{#if !row.wireguard}
+							<option value="" disabled>{wireguardProfiles.length ? t('route.pick_wireguard') : t('route.no_wireguard')}</option>
+						{/if}
 						{#each wireguardProfiles as wg (wg.id)}
 							<option value={wg.id}>{wg.name}</option>
 						{/each}
@@ -160,6 +163,9 @@
 							<option value={row.wireguard}>{t('wireguard.missing')}</option>
 						{/if}
 					</select>
+					{#if !wireguardProfiles.length}
+						<p class="hint">{t('route.no_wireguard_hint')}</p>
+					{/if}
 				{:else if row.type === 'ssh'}
 					<select class="wide" bind:value={row.sessionId} aria-label={t('route.step_ssh')} {disabled}>
 						<option value="" disabled>{t('route.pick_session')}</option>
@@ -194,7 +200,7 @@
 		{/each}
 		<div class="add">
 			<span class="add-label">{t('route.add')}</span>
-			{#if wireguardProfiles.length && !startsWithTunnel}
+			{#if !startsWithTunnel}
 				<button type="button" class="link-btn" onclick={() => add('wireguard')} {disabled}>+ {t('route.step_wireguard')}</button>
 			{/if}
 			<button type="button" class="link-btn" onclick={() => add('proxy')} {disabled}>+ {t('route.step_proxy')}</button>

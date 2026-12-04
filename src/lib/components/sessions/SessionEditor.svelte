@@ -15,7 +15,7 @@
 	import * as tofuState from '#lib/state/tofu.svelte.js';
 	import { addToast as toastDevops } from '#lib/state/toasts.svelte.js';
 
-	import { wireguardProfiles } from '#lib/state/wireguard.svelte.js';
+	import { refreshWireguard, wireguardProfiles } from '#lib/state/wireguard.svelte.js';
 	import { untrack } from 'svelte';
 	import Modal from '#lib/components/shared/Modal.svelte';
 	import Button from '#lib/components/shared/Button.svelte';
@@ -815,6 +815,11 @@
 	let jumpEnabled = $state(false);
 	/** "Connect through": the steps to the server, in order (see ConnectThrough). */
 	let routeSteps = $state<RouteRow[]>([]);
+	// Read afresh on each open: profiles added or unlocked since the list was
+	// last read (it is first read at startup, maybe before the vault opens).
+	$effect(() => {
+		if (open) untrack(() => void refreshWireguard());
+	});
 	const wgProfiles = $derived(wireguardProfiles().map((p) => ({ id: p.id, name: p.name })));
 	let jumpHops = $state<Array<{host: string; port: string; username: string; authType: 'Password' | 'Key' | 'Agent' | 'Manager'; password: string; keyPath: string; keyPassphrase: string; passwordRef: SecretRef | null; keyPassphraseRef: SecretRef | null; credentialId: string; read: JumpHostConfig | null}>>([]);
 	/** ssh_config settings: imported files, lines set here, approvals. */

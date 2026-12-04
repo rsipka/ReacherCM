@@ -20,6 +20,9 @@ export async function refreshWireguard(): Promise<WgProfileInfo[]> {
 	loaded = true;
 	try {
 		profiles = await wireguardList();
+		// None yet may mean the vault is not open yet (the list is first
+		// asked for at startup): asked again next time.
+		if (!profiles.length) loaded = false;
 	} catch {
 		// Locked vault: nothing to show yet; asked again next time.
 		loaded = false;
