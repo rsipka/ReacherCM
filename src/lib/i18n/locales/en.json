@@ -3404,6 +3404,7 @@
   "credential.folder_top": "Top level",
   "credential.move_to": "Move to folder…",
   "credential.move_title": "Move {{name}} to",
+  "credential.more": "More",
   "credential.new_here": "New credential here",
   "credential.folder_delete_note": "{{credentials}} credentials and {{folders}} subfolders move up to {{parent}}.",
   "session.rdm_import_credentials": "Save the {{count}} logins from the export as credentials, for {{hosts}} selected hosts",

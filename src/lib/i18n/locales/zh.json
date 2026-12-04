@@ -3404,6 +3404,7 @@
   "credential.folder_top": "顶层",
   "credential.move_to": "移动到文件夹…",
   "credential.move_title": "将 {{name}} 移动到",
+  "credential.more": "更多",
   "credential.new_here": "在此新建凭据",
   "credential.folder_delete_note": "{{credentials}} 个凭据和 {{folders}} 个子文件夹将上移到 {{parent}}。",
   "session.rdm_import_credentials": "将导出中的 {{count}} 个登录信息保存为凭据，用于 {{hosts}} 个所选主机",

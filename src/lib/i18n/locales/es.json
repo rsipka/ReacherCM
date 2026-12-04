@@ -3404,6 +3404,7 @@
   "credential.folder_top": "Nivel superior",
   "credential.move_to": "Mover a carpeta…",
   "credential.move_title": "Mover {{name}} a",
+  "credential.more": "Más",
   "credential.new_here": "Nueva credencial aquí",
   "credential.folder_delete_note": "{{credentials}} credenciales y {{folders}} subcarpetas suben a {{parent}}.",
   "session.rdm_import_credentials": "Guardar las {{count}} credenciales de la exportación, para {{hosts}} hosts seleccionados",

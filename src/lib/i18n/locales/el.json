@@ -3404,6 +3404,7 @@
   "credential.folder_top": "Ανώτερο επίπεδο",
   "credential.move_to": "Μετακίνηση σε φάκελο…",
   "credential.move_title": "Μετακίνηση {{name}} σε",
+  "credential.more": "Περισσότερα",
   "credential.new_here": "Νέα διαπιστευτήρια εδώ",
   "credential.folder_delete_note": "Διαπιστευτήρια ({{credentials}}) και υποφάκελοι ({{folders}}) μετακινούνται ένα επίπεδο πάνω στο {{parent}}.",
   "session.rdm_import_credentials": "Αποθήκευση των {{count}} στοιχείων σύνδεσης της εξαγωγής ως διαπιστευτήρια, για {{hosts}} επιλεγμένους υπολογιστές",

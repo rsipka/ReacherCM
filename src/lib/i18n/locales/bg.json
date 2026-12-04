@@ -3404,6 +3404,7 @@
   "credential.folder_top": "Най-горно ниво",
   "credential.move_to": "Преместване в папка…",
   "credential.move_title": "Преместване на {{name}} в",
+  "credential.more": "Още",
   "credential.new_here": "Нови идентификационни данни тук",
   "credential.folder_delete_note": "Идентификационни данни ({{credentials}}) и подпапки ({{folders}}) се преместват едно ниво нагоре в {{parent}}.",
   "session.rdm_import_credentials": "Запазване на {{count}} данни за вход от експорта като идентификационни данни за избраните хостове: {{hosts}}",
