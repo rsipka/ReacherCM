@@ -117,3 +117,49 @@ fn a_p384_key_is_on_p384_and_signs() {
     let other = generate(KeyKind::EcdsaP384, "p384", None).unwrap();
     assert_ne!(key.fingerprint, other.fingerprint);
 }
+
+#[test]
+fn a_p521_key_is_on_p521_and_signs() {
+    let key = generate(KeyKind::EcdsaP521, "p521", Some("pass phrase")).unwrap();
+    assert_eq!(key.algo, "ecdsa-sha2-nistp521");
+    assert!(key.public_openssh.starts_with("ecdsa-sha2-nistp521 "));
+    let parsed = PrivateKey::from_openssh(key.private_openssh.as_str()).unwrap();
+    assert!(parsed.is_encrypted());
+    let other = generate(KeyKind::EcdsaP521, "p521", None).unwrap();
+    assert_ne!(key.fingerprint, other.fingerprint);
+}
+
+/// Each kind of new key logs in through our SSH client, not only `ssh`:
+/// `REACH_KEYGEN_LOGIN=host:port`, `REACH_KEYGEN_USER`, and the user's
+/// `authorized_keys` at `REACH_KEYGEN_AUTH` (the test writes it).
+#[tokio::test]
+#[ignore = "needs an SSH server"]
+async fn live_every_kind_logs_in() {
+    use russh::client;
+    use russh::keys::{PrivateKeyWithHashAlg, PublicKeyOrCertificate};
+    use std::sync::Arc;
+    struct Trust;
+    impl client::Handler for Trust {
+        type Error = russh::Error;
+        async fn check_server_key(&mut self, _: &PublicKeyOrCertificate) -> Result<bool, Self::Error> {
+            Ok(true)
+        }
+    }
+    let Ok(addr) = std::env::var("REACH_KEYGEN_LOGIN") else { return };
+    let user = std::env::var("REACH_KEYGEN_USER").unwrap();
+    let auth = std::env::var("REACH_KEYGEN_AUTH").unwrap();
+    for kind in [KeyKind::Ed25519, KeyKind::EcdsaP384, KeyKind::EcdsaP521, KeyKind::Rsa4096] {
+        let made = generate(kind, "live", None).unwrap();
+        std::fs::write(&auth, format!("{}\n", made.public_openssh)).unwrap();
+        let key = PrivateKey::from_openssh(made.private_openssh.as_str()).unwrap();
+        let mut session = client::connect(Arc::new(client::Config::default()), addr.as_str(), Trust).await.unwrap();
+        let hash = if kind == KeyKind::Rsa4096 { session.best_supported_rsa_hash().await.unwrap().flatten() } else { None };
+        let ok = session
+            .authenticate_publickey(&user, PrivateKeyWithHashAlg::new(Arc::new(key), hash))
+            .await
+            .unwrap()
+            .success();
+        assert!(ok, "{kind:?} ({}) did not log in", made.algo);
+        println!("{kind:?} logged in as {}", made.algo);
+    }
+}

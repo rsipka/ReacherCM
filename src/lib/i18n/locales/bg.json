@@ -4979,6 +4979,7 @@
   "sshkeys.type_ed25519": "препоръчително, работи с OpenSSH 6.5 и по-нов",
   "sshkeys.type_rsa": "за по-стари устройства без Ed25519",
   "sshkeys.type_p384": "за системи, които приемат само криви NIST (FIPS)",
+  "sshkeys.type_p521": "най-голямата крива NIST, за системи, които я изискват",
   "sshkeys.deploy_menu": "Разпространи на сървъри…",
   "sshkeys.deploy_title": "Разпространи {{name}}",
   "sshkeys.deploy_servers": "Сървъри",

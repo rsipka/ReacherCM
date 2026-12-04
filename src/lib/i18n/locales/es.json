@@ -4979,6 +4979,7 @@
   "sshkeys.type_ed25519": "recomendado, funciona con OpenSSH 6.5 y posteriores",
   "sshkeys.type_rsa": "para dispositivos antiguos sin Ed25519",
   "sshkeys.type_p384": "para sistemas que solo aceptan curvas NIST (FIPS)",
+  "sshkeys.type_p521": "la curva NIST más grande, para sistemas que la exigen",
   "sshkeys.deploy_menu": "Desplegar en servidores…",
   "sshkeys.deploy_title": "Desplegar {{name}}",
   "sshkeys.deploy_servers": "Servidores",
