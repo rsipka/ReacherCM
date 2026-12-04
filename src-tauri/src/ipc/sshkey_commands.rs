@@ -90,7 +90,7 @@ pub async fn ssh_key_generate(
     let comment = comment
         .map(|c| c.trim().to_string())
         .filter(|c| !c.is_empty())
-        .unwrap_or_else(|| default_comment(&id, &name));
+        .unwrap_or_else(|| default_comment(&id, &name, chrono::Local::now().date_naive()));
 
     // RSA prime search takes seconds; keep it off the async runtime.
     let pass_for_gen = passphrase.clone();
@@ -122,12 +122,13 @@ pub async fn ssh_key_generate(
     Ok(info)
 }
 
-/// `reachercm:<first 8 of the id> <name>`: short, recognisable on a server,
-/// and enough for this app to tell its own lines from others later.
-pub(crate) fn default_comment(id: &str, name: &str) -> String {
+/// `reachercm:<first 8 of the id> <name> <YYYY-MM-DD>`: short, recognisable
+/// on a server, dated so an old key stands out, and enough for this app to
+/// tell its own lines from others later.
+pub(crate) fn default_comment(id: &str, name: &str, created: chrono::NaiveDate) -> String {
     let short: String = id.chars().filter(|c| c.is_ascii_hexdigit()).take(8).collect();
     let name: String = name.chars().map(|c| if c.is_whitespace() || c.is_control() { '-' } else { c }).collect();
-    format!("reachercm:{short} {name}")
+    format!("reachercm:{short} {name} {}", created.format("%Y-%m-%d"))
 }
 
 /// Change which devices get a key: all (synced), this device only, or
@@ -547,4 +548,15 @@ pub async fn ssh_key_deploy(
         }
         _ => kd::parse(&out, &err),
     })
+}
+
+#[cfg(test)]
+mod comment_tests {
+    use super::default_comment;
+
+    #[test]
+    fn the_default_comment_has_the_id_name_and_creation_date() {
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 4).unwrap();
+        assert_eq!(default_comment("d53b8fc1-0000-4000-8000-000000000000", "work laptop", day), "reachercm:d53b8fc1 work-laptop 2026-12-04");
+    }
 }
