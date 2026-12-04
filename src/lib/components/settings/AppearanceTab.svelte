@@ -566,6 +566,21 @@
 
 	<div class="setting-row">
 		<div class="setting-info">
+			<span class="setting-label">{t('heldkeys.setting')}</span>
+			<span class="setting-description">{t('heldkeys.setting_desc')}</span>
+		</div>
+		<div class="setting-control">
+			<Toggle
+				hideLabel
+				checked={settings.heldKeys}
+				label={t('heldkeys.setting')}
+				onchange={(v) => updateSetting('heldKeys', v)}
+			/>
+		</div>
+	</div>
+
+	<div class="setting-row">
+		<div class="setting-info">
 			<span class="setting-label">{t('termbar.setting')}</span>
 			<span class="setting-description">{t('termbar.setting_desc')}</span>
 		</div>

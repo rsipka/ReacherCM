@@ -71,6 +71,9 @@ export interface Settings {
 	/** Post-quantum key exchange on SSH tabs: a mark when it is in use, also
 	 *  a warning when it is not, or nothing. See #lib/utils/pqc. */
 	sshPqStatus: 'show' | 'warn' | 'off';
+	/** Key caps in the bottom bar while Ctrl, Shift, Alt or Win/Cmd is held
+	 *  (a phone or tablet shows them with a physical keyboard only). */
+	heldKeys: boolean;
 	/** Which end of the top bar holds Settings, mute, notifications and the
 	 *  other app buttons. Kept on this device: a Mac's traffic lights and a
 	 *  PC's window buttons sit at opposite ends. */
@@ -320,6 +323,7 @@ export const defaults: Settings = {
 	compactLayout: false,
 	terminalBar: 'always',
 	sshPqStatus: 'show',
+	heldKeys: true,
 	titlebarButtons: 'right',
 	mobileBarKeys: null,
 	mobileBarShow: 'auto',
@@ -443,6 +447,7 @@ export function readStoredSettings(parsed: Partial<Settings>): Settings {
 		: null;
 	settings.mobileBarShow = parsed.mobileBarShow === 'always' || parsed.mobileBarShow === 'never' ? parsed.mobileBarShow : defaults.mobileBarShow;
 	settings.titlebarButtons = parsed.titlebarButtons === 'left' ? 'left' : defaults.titlebarButtons;
+	settings.heldKeys = parsed.heldKeys !== false;
 	settings.sshPqStatus = parsed.sshPqStatus === 'warn' || parsed.sshPqStatus === 'off' ? parsed.sshPqStatus : defaults.sshPqStatus;
 	settings.terminalBar = parsed.terminalBar === 'hover' || parsed.terminalBar === 'hidden' ? parsed.terminalBar : defaults.terminalBar;
 	settings.doubleClickToOpen = parsed.doubleClickToOpen ?? defaults.doubleClickToOpen;

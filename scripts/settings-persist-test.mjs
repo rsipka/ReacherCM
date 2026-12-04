@@ -39,6 +39,7 @@ const CHANGED = {
 	compactLayout: true,
 	terminalBar: 'hover',
 	sshPqStatus: 'warn',
+	heldKeys: false,
 	titlebarButtons: 'left',
 	mobileBarKeys: ['esc', 'tab'],
 	mobileBarShow: 'never',
