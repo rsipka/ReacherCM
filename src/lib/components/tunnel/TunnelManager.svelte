@@ -3,7 +3,8 @@
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import { faPen } from '@fortawesome/free-solid-svg-icons';
 	import { tunnelCreate, tunnelUpdate, tunnelStart, tunnelStop, tunnelRemove, tunnelList, type TunnelConfig } from '#lib/ipc/tunnel.js';
-	import { sessionList, sessionKind, sessionApproveSecretRefs, untrustedRefsFromError, type UntrustedRefs } from '#lib/ipc/sessions.js';
+	import { sessionList, sessionKind, sessionApproveSecretRefs, untrustedRefsFromError, type UntrustedRefs, type SessionConfig } from '#lib/ipc/sessions.js';
+	import SessionOptions from '#lib/components/sessions/SessionOptions.svelte';
 	import { addToast } from '#lib/state/toasts.svelte.js';
 	import { t } from '#lib/state/i18n.svelte.js';
 	import UntrustedRefsDialog from '#lib/components/pwmanager/UntrustedRefsDialog.svelte';
@@ -19,7 +20,7 @@
 	] as const;
 
 	let tunnels = $state<TunnelConfig[]>([]);
-	let sessions = $state<{ id: string; label: string }[]>([]);
+	let sessions = $state<SessionConfig[]>([]);
 	let sessionsError = $state('');
 	let loading = $state(true);
 	let formMode = $state<{ tunnelId?: string } | null>(null);
@@ -57,16 +58,19 @@
 		}
 	}
 
+	function sessionLabel(session: SessionConfig): string {
+		return `${session.name} (${session.username}@${session.host}:${session.port})`;
+	}
+
+	function labelOf(id: string): string {
+		const session = sessions.find((s) => s.id === id);
+		return session ? sessionLabel(session) : t('tunnel.ssh_session_unavailable');
+	}
+
 	async function loadSessions(): Promise<void> {
 		sessionsError = '';
 		try {
-			sessions = (await sessionList())
-				.filter((session) => sessionKind(session) === 'ssh')
-				.map((session) => ({
-					id: session.id,
-					label: `${session.name} (${session.username}@${session.host}:${session.port})`
-				}))
-				.sort((a, b) => a.label.localeCompare(b.label));
+			sessions = (await sessionList()).filter((session) => sessionKind(session) === 'ssh');
 		} catch (err) {
 			sessionsError = String(err);
 		}
@@ -235,9 +239,7 @@
 						{#if formSessionId && !sessions.some((session) => session.id === formSessionId)}
 							<option value={formSessionId} disabled>{t('tunnel.ssh_session_unavailable')}</option>
 						{/if}
-						{#each sessions as session (session.id)}
-							<option value={session.id}>{session.label}</option>
-						{/each}
+						<SessionOptions {sessions} label={sessionLabel} />
 					</select>
 				</label>
 				{#if sessionsError}
@@ -292,7 +294,7 @@
 					<div class="tunnel-row">
 						<TunnelCard
 							tunnel={starts.has(tunnel.id) ? { ...tunnel, status: 'starting' } : tunnel}
-							sessionLabel={sessions.find((session) => session.id === tunnel.session_id)?.label ?? t('tunnel.ssh_session_unavailable')}
+							sessionLabel={labelOf(tunnel.session_id)}
 							busy={busy.has(tunnel.id) || (saving && editingId === tunnel.id)}
 							onstart={() => handleStart(tunnel)}
 							onstop={() => handleStop(tunnel)}

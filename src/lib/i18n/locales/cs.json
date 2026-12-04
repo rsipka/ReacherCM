@@ -64,6 +64,8 @@
   "snippets.delete_confirm": "Smazat „{{name}}“?",
   "common.drag_to_reorder": "Přetažením změníte pořadí",
   "common.clear_search": "Vymazat hledání",
+  "select.search": "Hledat",
+  "select.no_matches": "Nic nenalezeno",
   "explorer.close_preview": "Zavřít náhled",
   "vault.pubkey_placeholder": "Veřejný klíč v kódování base64",
   "vault.secret_example": "Můj tajný údaj",

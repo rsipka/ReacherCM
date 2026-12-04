@@ -6,7 +6,7 @@
  * Run: node --import ./scripts/resolve-lib.mjs scripts/folder-tree-test.mjs
  */
 
-import { buildFolderTree, byName, bySavedOrder, commonVault, foldersInVault, moveStep, placeAt, vaultOf } from '../src/lib/sessions/folder-tree.ts';
+import { buildFolderTree, byName, pickerGroups, pickerMatches, pickerOrder, bySavedOrder, commonVault, foldersInVault, moveStep, placeAt, vaultOf } from '../src/lib/sessions/folder-tree.ts';
 
 let failures = 0;
 const check = (name, cond, extra = '') => {
@@ -64,6 +64,27 @@ check('no sessions', commonVault([]) === undefined);
 	check('an empty Private folder shows under Private', tree.roots.map((n) => n.folder.id).join() === 'home');
 	const team = buildFolderTree(foldersInVault(folders, 'team'), [], () => true);
 	check('and not under a vault', !team.roots.some((n) => n.folder.id === 'home'));
+}
+
+console.log('\npicker order');
+{
+	const f = (id, name, parent_id = null, session_sort = null) => ({ id, name, parent_id, vault_id: null, session_sort });
+	const s = (id, name, folder_id = null, extra = {}) => ({ id, name, host: `${id}.example.com`, port: 22, username: 'root', folder_id, tags: [], vault_id: null, ...extra });
+	const folders = [f('z', 'Zoo'), f('a', 'Apps'), f('sub', 'Db', 'a'), f('m', 'Manual', null, 'manual'), f('empty', 'Empty')];
+	const sessions = [
+		s('n10', 'node10'), s('n2', 'node2'), s('web', 'web', 'a'), s('api', 'api', 'a'),
+		s('pg', 'pg', 'sub'), s('zz', 'zebra', 'z'), s('m2', 'beta', 'm', { order: 0 }), s('m1', 'alpha', 'm', { order: 1 })
+	];
+	const groups = pickerGroups(sessions, folders);
+	check('folders by name, a subfolder after its parent, no-folder last', groups.map((g) => g.folderId ?? '-').join() === 'a,sub,m,z,-', groups.map((g) => g.folderId).join());
+	check('a folder label is its path', groups[1].label === 'Apps / Db');
+	check('empty folders are left out', !groups.some((g) => g.folderId === 'empty'));
+	check('sessions in a folder by name', groups[0].sessions.map((x) => x.id).join() === 'api,web');
+	check('a folder in saved order keeps it', groups[2].sessions.map((x) => x.id).join() === 'm2,m1');
+	check('no-folder sessions by name, numbers as read', groups[4].sessions.map((x) => x.id).join() === 'n2,n10');
+	check('without folders: one group by name', pickerGroups(sessions, []).length === 1 && pickerOrder(sessions)[0].id === 'm1');
+	check('search matches name, host and every word', pickerMatches(sessions[2], 'WEB example') && !pickerMatches(sessions[2], 'web api'));
+	check('search matches tags', pickerMatches(s('t', 't', null, { tags: ['prod'] }), 'prod'));
 }
 
 if (failures) {

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { byName } from '#lib/sessions/folder-tree.js';
 	/**
 	 * The Kubernetes workspace: which cluster and namespace across the top,
 	 * always in view with the cluster's environment (production also puts a
@@ -355,7 +356,7 @@
 					}}
 				>
 					{#if !clusterId}<option value="">{t('k8s.pick_cluster')}</option>{/if}
-					{#each clusters as c (c.id)}
+					{#each byName(clusters) as c (c.id)}
 						<option value={c.id}>{c.name}</option>
 					{/each}
 					<option value={ADD}>{t('k8s.add_cluster_option')}</option>

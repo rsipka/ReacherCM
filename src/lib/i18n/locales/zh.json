@@ -64,6 +64,8 @@
   "snippets.delete_confirm": "删除“{{name}}”？",
   "common.drag_to_reorder": "拖动以重新排序",
   "common.clear_search": "清除搜索",
+  "select.search": "搜索",
+  "select.no_matches": "无匹配项",
   "explorer.close_preview": "关闭预览",
   "vault.pubkey_placeholder": "base64 编码的公钥",
   "vault.secret_example": "我的密钥",

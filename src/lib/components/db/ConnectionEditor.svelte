@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SessionOptions from '#lib/components/sessions/SessionOptions.svelte';
 	import PasswordField from '#lib/components/shared/PasswordField.svelte';
 	/**
 	 * New or edited connection. The engine comes first because it decides
@@ -251,13 +252,7 @@
 					{#if form.route.kind === 'live'}
 						<option value="live">{t('db.route_live')}</option>
 					{/if}
-					{#if sessions.length}
-						<optgroup label={t('db.route_through_session')}>
-							{#each sessions as s (s.id)}
-								<option value="s:{s.id}">{s.name} ({s.username}@{s.host})</option>
-							{/each}
-						</optgroup>
-					{/if}
+					<SessionOptions {sessions} prefix="s:" heading={t('db.route_through_session')} />
 				</select>
 				{#if form.route.kind !== 'direct'}
 					<small>{t('db.route_hint')}</small>
