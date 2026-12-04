@@ -4979,6 +4979,7 @@
   "sshkeys.type_ed25519": "προτείνεται, λειτουργεί με OpenSSH 6.5 και νεότερο",
   "sshkeys.type_rsa": "για παλαιότερες συσκευές χωρίς Ed25519",
   "sshkeys.type_p384": "για συστήματα που δέχονται μόνο καμπύλες NIST (FIPS)",
+  "sshkeys.type_p521": "η μεγαλύτερη καμπύλη NIST, για συστήματα που την απαιτούν",
   "sshkeys.deploy_menu": "Ανάπτυξη σε διακομιστές…",
   "sshkeys.deploy_title": "Ανάπτυξη {{name}}",
   "sshkeys.deploy_servers": "Διακομιστές",

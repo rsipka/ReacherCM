@@ -4,6 +4,7 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+- **ECDSA P-521 SSH keys** — *SSH keys → New key* now also offers ECDSA P-521, the largest NIST curve, next to Ed25519, P-384 and RSA 4096. P-521 keys log in, deploy, rotate and remove like the others. In all 10 languages.
 - **WireGuard step always offered** — *Connect through* now always shows *+ WireGuard tunnel*. Before, the button was hidden when no WireGuard profiles were loaded, for example when you had none yet or the vault was locked. Without a profile, the step says to import a .conf file under Tunnels → WireGuard first. In all 10 languages.
 ### v26.12.1-dev.4 · 2026-12-04
 

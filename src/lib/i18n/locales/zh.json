@@ -4979,6 +4979,7 @@
   "sshkeys.type_ed25519": "推荐，适用于 OpenSSH 6.5 及更高版本",
   "sshkeys.type_rsa": "用于不支持 Ed25519 的旧设备",
   "sshkeys.type_p384": "用于只接受 NIST 曲线的系统（FIPS）",
+  "sshkeys.type_p521": "最大的 NIST 曲线，用于要求它的系统",
   "sshkeys.deploy_menu": "部署到服务器…",
   "sshkeys.deploy_title": "部署 {{name}}",
   "sshkeys.deploy_servers": "服务器",

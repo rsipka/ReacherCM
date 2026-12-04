@@ -12,6 +12,7 @@
 //! - ECDSA P-384: the secret scalar is drawn from the same source (rejection
 //!   sampled to the curve order), about 192-bit strength. For systems that
 //!   only accept NIST curves (FIPS mode).
+//! - ECDSA P-521: the same, on the largest NIST curve, about 256-bit strength.
 //! - RSA: `rsa` draws its prime candidates from the same source; 4096 bits,
 //!   e = 65537, about 140-bit strength.
 //!
@@ -28,13 +29,15 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 /// The kinds of key offered. Deliberately short: no DSA (broken); of the
-/// ECDSA curves only P-384, for systems that require NIST curves.
+/// ECDSA curves only P-384 and P-521, for systems that require NIST curves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum KeyKind {
     Ed25519,
     #[serde(rename = "p384")]
     EcdsaP384,
+    #[serde(rename = "p521")]
+    EcdsaP521,
     Rsa4096,
 }
 
@@ -43,6 +46,7 @@ impl KeyKind {
         match self {
             KeyKind::Ed25519 => Algorithm::Ed25519,
             KeyKind::EcdsaP384 => Algorithm::Ecdsa { curve: EcdsaCurve::NistP384 },
+            KeyKind::EcdsaP521 => Algorithm::Ecdsa { curve: EcdsaCurve::NistP521 },
             KeyKind::Rsa4096 => Algorithm::Rsa { hash: None },
         }
     }
@@ -146,8 +150,8 @@ fn self_test(key: &PrivateKey, kind: KeyKind) -> Result<(), String> {
             return Err(format!("The new RSA key has {bits} bits instead of 4096."));
         }
     }
-    if kind == KeyKind::EcdsaP384 && key.algorithm() != kind.algorithm() {
-        return Err("The new key is not on the P-384 curve.".into());
+    if key.algorithm() != kind.algorithm() && kind != KeyKind::Rsa4096 {
+        return Err("The new key is not of the kind asked for.".into());
     }
     Ok(())
 }
