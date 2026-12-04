@@ -5,6 +5,7 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
 - **Ansible Inventory opens again** — Clicking *Inventory* in an Ansible project no longer stops the workspace with *Internal Error*. The inventory editor copied the project's hosts and groups in a way the app's live data cannot be copied.
+- **Creation date in new SSH key comments** — A key made under *SSH keys → New key* without a comment of its own now gets `reachercm:<id> <name> <YYYY-MM-DD>` as its comment, so servers show when it was made and old keys stand out. Existing keys keep their comment.
 - **ECDSA P-521 SSH keys** — *SSH keys → New key* now also offers ECDSA P-521, the largest NIST curve, next to Ed25519, P-384 and RSA 4096. P-521 keys log in, deploy, rotate and remove like the others. In all 10 languages.
 - **WireGuard step always offered** — *Connect through* now always shows *+ WireGuard tunnel*. Before, the button was hidden when no WireGuard profiles were loaded, for example when you had none yet or the vault was locked. Without a profile, the step says to import a .conf file under Tunnels → WireGuard first. In all 10 languages.
 ### v26.12.1-dev.4 · 2026-12-04
