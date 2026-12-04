@@ -4,6 +4,7 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+- **WireGuard step always offered** — *Connect through* now always shows *+ WireGuard tunnel*. Before, the button was hidden when no WireGuard profiles were loaded, for example when you had none yet or the vault was locked. Without a profile, the step says to import a .conf file under Tunnels → WireGuard first. In all 10 languages.
 ### v26.12.1-dev.4 · 2026-12-04
 
 - **Trash for deleted sessions** — Deleting a session (or several) now moves it to the Trash instead of removing it, with *Undo* in the notice. Open the Trash with the trash button in the session list toolbar, or right-click an empty part of the list and pick *Trash…*; it shows the vault the list shows. *Restore* puts a session back into the folder it was in when that folder still exists, or into any other folder of its vault you pick; *Delete forever* and *Empty Trash* remove sessions for good. Each vault keeps its own Trash, encrypted and synced like the sessions in it (Private sessions have a Trash on this device only), and sessions older than 30 days are deleted for good automatically. Deleting a folder still moves what is inside it up a level, so folders do not go to the Trash. In all 10 languages.
