@@ -204,7 +204,7 @@ async fn list_trash(manager: &crate::vault::VaultManager) -> Vec<TrashedSession>
             folder_path: found.mark.folder_path,
         });
     }
-    out.sort_by(|a, b| b.trashed_at.cmp(&a.trashed_at));
+    out.sort_by_key(|t| std::cmp::Reverse(t.trashed_at));
     out
 }
 
