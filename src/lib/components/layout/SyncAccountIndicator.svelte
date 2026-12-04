@@ -8,6 +8,7 @@
 	import { t } from '#lib/state/i18n.svelte.js';
 	import { getSyncAccount, preferenceSync } from '#lib/state/preference-sync.svelte.js';
 	import { openSettings } from '#lib/state/shortcuts.svelte.js';
+	import { syncServer } from '#lib/state/sync-server.svelte.js';
 	import { vaultState } from '#lib/state/vault.svelte.js';
 
 	const backendNames: Record<string, string> = {
@@ -213,6 +214,12 @@
 				<p class="bad">{t(preferenceSync.error)}</p>
 			{:else if account && preferenceSync.syncing}
 				<p>{t('sync_account.syncing')}</p>
+			{/if}
+			{#if account && syncServer.checked && (syncServer.compat.unknown || syncServer.compat.missing.length)}
+				<p class="warning">
+					{t('sync_server.update_short')}
+					<button type="button" onclick={() => goToSettings('sync')}>{t('sync_server.details')}</button>
+				</p>
 			{/if}
 			{#if vaultState.locked}
 				<p>{t('vault.locked_toast')}</p>
