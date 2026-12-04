@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SessionOptions from '#lib/components/sessions/SessionOptions.svelte';
 	/**
 	 * Add or edit a cluster. The kubeconfig is pasted or read from a file
 	 * here, sent once with Save, and kept in the encrypted vault; it never
@@ -227,13 +228,7 @@
 			<span>{t('k8s.reach_through')}</span>
 			<select value={routeValue} onchange={(e) => setRoute(e.currentTarget.value)}>
 				<option value="direct">{t('k8s.route_direct')}</option>
-				{#if sessions.length}
-					<optgroup label={t('k8s.route_session_group')}>
-						{#each sessions as s (s.id)}
-							<option value="s:{s.id}">{s.name} ({s.username}@{s.host})</option>
-						{/each}
-					</optgroup>
-				{/if}
+				<SessionOptions {sessions} prefix="s:" heading={t('k8s.route_session_group')} />
 			</select>
 			<small>{t('k8s.route_hint')}</small>
 		</label>

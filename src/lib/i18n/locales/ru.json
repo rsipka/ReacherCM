@@ -64,6 +64,8 @@
   "snippets.delete_confirm": "Удалить «{{name}}»?",
   "common.drag_to_reorder": "Перетащите, чтобы изменить порядок",
   "common.clear_search": "Очистить поиск",
+  "select.search": "Поиск",
+  "select.no_matches": "Ничего не найдено",
   "explorer.close_preview": "Закрыть предпросмотр",
   "vault.pubkey_placeholder": "Открытый ключ в base64",
   "vault.secret_example": "Мой секрет",

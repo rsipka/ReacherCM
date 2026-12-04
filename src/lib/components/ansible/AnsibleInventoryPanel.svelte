@@ -4,7 +4,10 @@
 	import type { AnsibleInventoryHost, AnsibleInventoryGroup } from '#lib/ipc/ansible.js';
 	import Button from '#lib/components/shared/Button.svelte';
 	import Modal from '#lib/components/shared/Modal.svelte';
-	import { sessionList, type SessionConfig } from '#lib/ipc/sessions.js';
+	import { sessionList, sessionListFolders, type SessionConfig } from '#lib/ipc/sessions.js';
+	import { pickerMatches, pickerOrder } from '#lib/sessions/folder-tree.js';
+	import { SEARCH_MIN } from '#lib/utils/selectMenu.js';
+	import Input from '#lib/components/shared/Input.svelte';
 	import { vaultState } from '#lib/state/vault.svelte.js';
 	import { hostFromSession, alreadyInInventory, missingGroups } from '#lib/ansible/from-sessions.js';
 
@@ -57,13 +60,18 @@
 	let sessions = $state<SessionConfig[]>([]);
 	let picked = $state<Set<string>>(new Set());
 	let sessionsLoading = $state(false);
+	let sessionQuery = $state('');
+	let shownSessions = $derived(sessions.filter((s) => pickerMatches(s, sessionQuery)));
 
 	async function openFromSessions() {
 		showFromSessions = true;
 		picked = new Set();
+		sessionQuery = '';
 		sessionsLoading = true;
 		try {
-			sessions = await sessionList();
+			// In the session list's order: by folder, then by name.
+			const [all, folders] = await Promise.all([sessionList(), sessionListFolders().catch(() => [])]);
+			sessions = pickerOrder(all, folders);
 		} catch {
 			sessions = [];
 		} finally {
@@ -280,8 +288,16 @@
 	{:else if sessions.length === 0}
 		<p class="empty-text">{t('ansible.from_sessions_none')}</p>
 	{:else}
+		{#if sessions.length >= SEARCH_MIN}
+			<div class="pick-search">
+				<Input bind:value={sessionQuery} placeholder={t('select.search')} autocomplete="off" spellcheck={false} />
+			</div>
+		{/if}
 		<div class="session-pick">
-			{#each sessions as s (s.id)}
+			{#if shownSessions.length === 0}
+				<p class="empty-text">{t('select.no_matches')}</p>
+			{/if}
+			{#each shownSessions as s (s.id)}
 				{@const present = !pickable.includes(s)}
 				<label class="pick-row" class:present>
 					<input type="checkbox" checked={picked.has(s.id)} disabled={present} onchange={() => togglePick(s.id)} />
@@ -316,6 +332,10 @@
 	.section-actions {
 		display: flex;
 		gap: 6px;
+	}
+
+	.pick-search {
+		margin-bottom: 8px;
 	}
 
 	.session-pick {

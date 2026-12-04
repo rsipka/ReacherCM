@@ -10,6 +10,8 @@
 	import TerminalThemeList from '#lib/components/terminal/TerminalThemeList.svelte';
 	import KeyPicker from './KeyPicker.svelte';
 	import BulkSelectRow from './BulkSelectRow.svelte';
+	import SessionOptions from './SessionOptions.svelte';
+	import { byName } from '#lib/sessions/folder-tree.js';
 	import OsIconSelect from './OsIconSelect.svelte';
 	import { wireguardProfiles } from '#lib/state/wireguard.svelte.js';
 	import { osChoices } from '#lib/data/distro-icons.js';
@@ -951,9 +953,7 @@
 									{#if sshSessions.length > 0}
 										<select aria-label={t('bulk.hop_copy')} value="" onchange={(e) => { copyHop(hop, e.currentTarget.value); e.currentTarget.value = ''; }}>
 											<option value="">{t('bulk.hop_copy')}</option>
-											{#each sshSessions as s (s.id)}
-												<option value={s.id}>{s.name} ({s.username ? s.username + '@' : ''}{s.host})</option>
-											{/each}
+											<SessionOptions sessions={sshSessions} />
 										</select>
 									{/if}
 									<div class="hop-grid">
@@ -1059,7 +1059,7 @@
 					keep={KEEP}
 					current={placeholderOf(vias, t('session.vnc_via_none'))}
 					tooltip={tooltipOf(vias, t('session.vnc_via_none'))}
-					options={[{ value: '', label: t('session.vnc_via_none') }, ...sshSessions.map((s) => ({ value: s.id, label: s.name }))]}
+					options={[{ value: '', label: t('session.vnc_via_none') }, ...byName(sshSessions).map((s) => ({ value: s.id, label: s.name }))]}
 					applies={appliesText('via_session')}
 				/>
 			{/if}

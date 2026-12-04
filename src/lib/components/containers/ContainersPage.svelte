@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { byName } from '#lib/sessions/folder-tree.js';
 	/**
 	 * The Containers workspace: Docker or Podman on a saved host.
 	 *
@@ -496,7 +497,7 @@
 				{#if !hostId}
 					<option value="" disabled>{t('ctr.choose_host')}</option>
 				{/if}
-				{#each hosts as h (h.id)}
+				{#each byName(hosts) as h (h.id)}
 					<option value={h.id}>{h.name}</option>
 				{/each}
 				<option value="__add">＋ {t('ctr.add_host')}…</option>

@@ -64,6 +64,8 @@
   "snippets.delete_confirm": "Διαγραφή του «{{name}}»;",
   "common.drag_to_reorder": "Σύρετε για αναδιάταξη",
   "common.clear_search": "Καθαρισμός αναζήτησης",
+  "select.search": "Αναζήτηση",
+  "select.no_matches": "Δεν βρέθηκαν αποτελέσματα",
   "explorer.close_preview": "Κλείσιμο προεπισκόπησης",
   "vault.pubkey_placeholder": "Δημόσιο κλειδί σε base64",
   "vault.secret_example": "Το μυστικό μου",

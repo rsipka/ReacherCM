@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SessionOptions from '#lib/components/sessions/SessionOptions.svelte';
 	import { getEnabledDevopsTools, type DevopsToolId } from '#lib/state/devops.svelte.js';
 	import { openDevopsTab } from '#lib/state/navigation.svelte.js';
 	import { clustersChanged } from '#lib/state/k8s.svelte.js';
@@ -1616,7 +1617,7 @@
 				</div>
 			</div>
 			{#if kind === 'ssh'}
-				<SessionAddresses bind:mainLabel={hostLabel} bind:rows={addressRows} bind:mode={addressMode} bind:check={addressCheck} checkByDefault={getSettings().checkAddresses} jumpSessions={sshSessions.filter((s) => s.id !== editSession?.id).map((s) => ({ id: s.id, name: s.name }))} wireguardProfiles={wgProfiles} routed={jumpEnabled || proxyEnabled} port={portStr} disabled={saving} />
+				<SessionAddresses bind:mainLabel={hostLabel} bind:rows={addressRows} bind:mode={addressMode} bind:check={addressCheck} checkByDefault={getSettings().checkAddresses} jumpSessions={sshSessions.filter((s) => s.id !== editSession?.id)} wireguardProfiles={wgProfiles} routed={jumpEnabled || proxyEnabled} port={portStr} disabled={saving} />
 			{/if}
 			{#if wireguardKinds.includes(kind) && (wgProfiles.length || wireguardId)}
 				<div class="shell-field">
@@ -1975,9 +1976,7 @@
 				<label class="via-label" for="vnc-via">{t('session.vnc_via')}</label>
 				<select id="vnc-via" class="via-select" bind:value={viaSessionId} disabled={saving}>
 					<option value="">{t('session.vnc_via_none')}</option>
-					{#each sshSessions as s (s.id)}
-						<option value={s.id}>{s.name} ({s.username}@{s.host})</option>
-					{/each}
+					<SessionOptions sessions={sshSessions} />
 				</select>
 				<p class="shell-hint">{t('session.vnc_via_hint')}</p>
 			</div>
@@ -2006,9 +2005,7 @@
 				<label class="via-label" for="spice-via">{t('session.vnc_via')}</label>
 				<select id="spice-via" class="via-select" bind:value={viaSessionId} disabled={saving}>
 					<option value="">{t('session.vnc_via_none')}</option>
-					{#each sshSessions as s (s.id)}
-						<option value={s.id}>{s.name} ({s.username}@{s.host})</option>
-					{/each}
+					<SessionOptions sessions={sshSessions} />
 				</select>
 				<p class="shell-hint">{t('spice.via_hint')}</p>
 			</div>

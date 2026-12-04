@@ -168,3 +168,48 @@ export function byName<T extends { name: string }>(list: T[]): T[] {
 export function byHost<T extends { host: string; port: number }>(list: T[]): T[] {
 	return [...list].sort((a, b) => a.host.localeCompare(b.host, undefined, { numeric: true }) || a.port - b.port);
 }
+
+// ---- Sessions offered in a picker (a "connect through" list) ---------------
+
+export interface PickerGroup {
+	/** The folder, or null for the sessions in none. */
+	folderId: string | null;
+	/** Its path, "Parent / Child"; null for no folder. */
+	label: string | null;
+	sessions: SessionConfig[];
+}
+
+/**
+ * Sessions grouped and sorted for a picker, as the session list shows them:
+ * folder by folder (by name, a parent's own sessions before its subfolders),
+ * each folder in its own sort (by name unless it is set to its saved order
+ * or by host), then the sessions in no folder by name. Empty folders are
+ * left out.
+ */
+export function pickerGroups(sessions: SessionConfig[], folders: Folder[]): PickerGroup[] {
+	const sorted = byName(folders);
+	const tree = buildFolderTree(sorted, sessions, () => false, byName);
+	const groups: PickerGroup[] = [];
+	const visit = (node: FolderTreeNode) => {
+		if (node.sessions.length > 0) {
+			groups.push({ folderId: node.folder.id, label: folderPath(node.folder.id, folders), sessions: node.sessions });
+		}
+		node.children.forEach(visit);
+	};
+	tree.roots.forEach(visit);
+	if (tree.ungrouped.length > 0) groups.push({ folderId: null, label: null, sessions: tree.ungrouped });
+	return groups;
+}
+
+/** The sessions of pickerGroups, in that order, as one list. */
+export function pickerOrder(sessions: SessionConfig[], folders: Folder[] = []): SessionConfig[] {
+	return pickerGroups(sessions, folders).flatMap((g) => g.sessions);
+}
+
+/** Whether a session has every word of `query` in its name, login, host or tags. */
+export function pickerMatches(s: SessionConfig, query: string): boolean {
+	const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
+	if (words.length === 0) return true;
+	const text = [s.name, s.username, s.host, ...(s.alt_addresses ?? []).map((a) => a.host), ...s.tags].join(' ').toLocaleLowerCase();
+	return words.every((w) => text.includes(w));
+}

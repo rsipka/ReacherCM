@@ -18,9 +18,10 @@
 	 * addresses the same server answers on in priority order, and how a
 	 * connect picks one (see #lib/sessions/addresses).
 	 */
+	import SessionOptions from './SessionOptions.svelte';
 	import { t } from '#lib/state/i18n.svelte.js';
 	import Disclosure from '#lib/components/shared/Disclosure.svelte';
-	import type { ConnectMode } from '#lib/ipc/sessions.js';
+	import type { ConnectMode, SessionConfig } from '#lib/ipc/sessions.js';
 
 	interface Props {
 		mainLabel: string;
@@ -33,7 +34,7 @@
 		/** The session goes through jump hosts or a proxy: addresses can skip them. */
 		routed: boolean;
 		/** Saved SSH sessions an address can go through (not this one). */
-		jumpSessions: { id: string; name: string }[];
+		jumpSessions: SessionConfig[];
 		/** WireGuard profiles an address can go through. */
 		wireguardProfiles?: { id: string; name: string }[];
 		port: string;
@@ -115,9 +116,7 @@
 						{:else}
 							<option value="">{t('session.address_direct')}</option>
 						{/if}
-						{#each jumpSessions as js (js.id)}
-							<option value={js.id}>{t('session.address_route_via', { name: js.name })}</option>
-						{/each}
+						<SessionOptions sessions={jumpSessions} label={(js) => t('session.address_route_via', { name: js.name })} />
 						{#if row.via && !jumpSessions.some((js) => js.id === row.via)}
 							<option value={row.via}>{t('session.address_via_missing')}</option>
 						{/if}
