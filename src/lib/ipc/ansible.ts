@@ -91,6 +91,10 @@ export interface AnsibleCollection {
 	version: string | null;
 }
 
+export async function ansibleSetProjectTags(projectId: string, tags: string[]): Promise<AnsibleProject> {
+	return invoke<AnsibleProject>('ansible_set_project_tags', { projectId, tags });
+}
+
 export async function ansibleListProjects(): Promise<ProjectSummary[]> {
 	return invoke<ProjectSummary[]>('ansible_list_projects');
 }

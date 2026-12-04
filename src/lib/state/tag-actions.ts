@@ -36,16 +36,16 @@ const sessions: Handler = async (from, to) => {
 	};
 };
 
-const handlers: Handler[] = [sessions];
+const handlers = new Map<string, Handler>([['sessions', sessions]]);
 
-/** Adds a handler for another kind of item. */
-export function registerTagHandler(h: Handler): void {
-	if (!handlers.includes(h)) handlers.push(h);
+/** Adds (or replaces) the handler for another kind of item. */
+export function registerTagHandler(kind: string, h: Handler): void {
+	handlers.set(kind, h);
 }
 
 async function run(from: string, to: string | null): Promise<TagChangeResult> {
 	const total = { changed: 0, failed: 0 };
-	for (const h of handlers) {
+	for (const h of handlers.values()) {
 		try {
 			const r = await h(from, to);
 			total.changed += r.changed;

@@ -5184,5 +5184,9 @@
   "tags.renamed": "Renamed \"{{from}}\" to \"{{to}}\" on {{count}} items",
   "tags.removed": "Removed \"{{tag}}\" from {{count}} items",
   "tags.some_failed": "{{count}} items could not be changed (for example in a vault you can only read)",
-  "tags.remove_one": "移除 {{tag}}"
+  "tags.remove_one": "移除 {{tag}}",
+  "tags.edit": "标签…",
+  "tags.dialog_title": "{{name}} 的标签",
+  "tags.dialog_placeholder": "Type a tag and press Enter",
+  "tags.dialog_hint": "Give tags a marker and colour in Settings → Tags."
 }

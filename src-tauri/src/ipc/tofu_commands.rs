@@ -41,6 +41,21 @@ pub async fn tofu_list_projects(state: State<'_, AppState>) -> Result<Vec<crate:
     store.list().await
 }
 
+/// Set a project's tags.
+#[tauri::command]
+pub async fn tofu_set_project_tags(
+    state: State<'_, AppState>,
+    project_id: String,
+    tags: Vec<String>,
+) -> Result<TofuProject, String> {
+    devops::require(Tool::Tofu)?;
+    let store = projects(&state).await?;
+    let mut project = store.get::<TofuProject>(&project_id).await?;
+    project.tags = crate::ipc::tag_style_commands::clean_tags(tags);
+    store.update(&project_id, &project).await?;
+    Ok(project)
+}
+
 /// Create a new tofu project: scaffold directory + persist to vault.
 #[tauri::command]
 pub async fn tofu_create_project(
@@ -100,6 +115,7 @@ pub async fn tofu_create_project(
         locals: vec![],
         modules: vec![],
         encryption: None,
+        tags: vec![],
     };
 
     store.add(&project.id, &project.name, &project).await?;

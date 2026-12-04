@@ -73,6 +73,7 @@ pub async fn ansible_create_project(
         inventory_hosts: vec![],
         inventory_groups: vec![],
         vault_password: None,
+        tags: vec![],
     };
 
     store.add(&project.id, &project.name, &project).await?;
@@ -98,6 +99,21 @@ pub async fn ansible_open_project(
     let store = projects(&state).await?;
     let mut project = store.get::<AnsibleProject>(&project_id).await?;
     project.last_opened_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    store.update(&project_id, &project).await?;
+    Ok(project)
+}
+
+/// Set a project's tags.
+#[tauri::command]
+pub async fn ansible_set_project_tags(
+    state: State<'_, AppState>,
+    project_id: String,
+    tags: Vec<String>,
+) -> Result<AnsibleProject, String> {
+    devops::require(Tool::Ansible)?;
+    let store = projects(&state).await?;
+    let mut project = store.get::<AnsibleProject>(&project_id).await?;
+    project.tags = crate::ipc::tag_style_commands::clean_tags(tags);
     store.update(&project_id, &project).await?;
     Ok(project)
 }

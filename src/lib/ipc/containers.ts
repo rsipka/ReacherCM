@@ -25,6 +25,8 @@ export interface ContainerHost {
 	environment: Environment;
 	readOnly: boolean;
 	lastUsedAt: number;
+	/** Set with ctrHostSetTags; saving the host keeps them. */
+	tags?: string[];
 }
 
 export interface HostInfo {
@@ -96,6 +98,7 @@ export type RemovableKind = 'image' | 'volume' | 'network';
 
 export const ctrHosts = () => invoke<ContainerHost[]>('ctr_hosts');
 export const ctrHostSave = (host: ContainerHost) => invoke<ContainerHost>('ctr_host_save', { host });
+export const ctrHostSetTags = (id: string, tags: string[]) => invoke<ContainerHost>('ctr_host_set_tags', { id, tags });
 export const ctrHostDelete = (id: string) => invoke<void>('ctr_host_delete', { id });
 
 export const ctrOpen = (hostId: string, signal?: AbortSignal) => explainUntrustedRefs(

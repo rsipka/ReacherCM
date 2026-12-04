@@ -98,6 +98,19 @@ pub(crate) fn clean(styles: Vec<TagStyle>) -> Result<Vec<TagStyle>, String> {
     Ok(out)
 }
 
+/// An item's tags as saved: trimmed, empty ones and case duplicates
+/// dropped, commas taken out, at most 64 characters each.
+pub(crate) fn clean_tags(tags: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for t in tags {
+        let t: String = t.replace(',', " ").trim().chars().take(MAX_NAME).collect();
+        if !t.is_empty() && !out.iter().any(|o| o.to_lowercase() == t.to_lowercase()) {
+            out.push(t);
+        }
+    }
+    out
+}
+
 /// Every vault's tag looks: this device's own first, then each shared or
 /// user vault that has any.
 #[tauri::command]
@@ -182,6 +195,11 @@ mod tests {
         assert!(clean(vec![style("x", TagShape::Circle, Some("#12345"))]).is_err());
         assert!(clean(vec![style("x", TagShape::Circle, Some("url(x)"))]).is_err());
         assert!(clean(vec![style("x", TagShape::None, Some("  "))]).unwrap()[0].color.is_none());
+    }
+
+    #[test]
+    fn item_tags_are_cleaned() {
+        assert_eq!(clean_tags(vec![" prod ".into(), "".into(), "Prod".into(), "a,b".into()]), vec!["prod", "a b"]);
     }
 
     #[test]

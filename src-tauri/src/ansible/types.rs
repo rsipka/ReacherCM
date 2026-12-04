@@ -16,6 +16,9 @@ pub struct AnsibleProject {
     pub inventory_groups: Vec<AnsibleInventoryGroup>,
     #[serde(default)]
     pub vault_password: Option<String>,
+    /// Tags, as on sessions; see `ipc::tag_style_commands`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 /// A host entry in an Ansible inventory.

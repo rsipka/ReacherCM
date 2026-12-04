@@ -2990,7 +2990,7 @@
 				<div class="ungrouped-drop" data-folder-id="__ungrouped__">
 					{#each folderTree.ungrouped as session (session.id)}{@render sessionRow(session, -1)}{/each}
 				</div>
-				{#if !selecting}<DevopsGroup search={searchQuery} />{/if}
+				{#if !selecting}<DevopsGroup search={searchQuery} {filterTags} />{/if}
 			</div>
 		{/if}
 		{/if}

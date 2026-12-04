@@ -5184,5 +5184,9 @@
   "tags.renamed": "Štítek „{{from}}“ přejmenován na „{{to}}“ u {{count}} položek",
   "tags.removed": "Štítek „{{tag}}“ odebrán z {{count}} položek",
   "tags.some_failed": "{{count}} položek nešlo změnit (například v trezoru jen pro čtení)",
-  "tags.remove_one": "Odebrat {{tag}}"
+  "tags.remove_one": "Odebrat {{tag}}",
+  "tags.edit": "Štítky…",
+  "tags.dialog_title": "Štítky: {{name}}",
+  "tags.dialog_placeholder": "Napište štítek a stiskněte Enter",
+  "tags.dialog_hint": "Značku a barvu štítků nastavíte v Nastavení → Štítky."
 }

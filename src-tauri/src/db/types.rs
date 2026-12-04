@@ -117,6 +117,9 @@ pub struct DbConnection {
     pub production: bool,
     #[serde(default)]
     pub last_used_at: u64,
+    /// Tags, as on sessions; see `ipc::tag_style_commands`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 /// A connection as the frontend lists it: everything but the password.
