@@ -15,6 +15,7 @@
 	import { longPress } from '#lib/utils/longPress.js';
 	import { formatHops, formatProxyAddress, ROUTE_ICON } from '#lib/utils/route.js';
 	import { wireguardName, wireguardProfiles } from '#lib/state/wireguard.svelte.js';
+	import TagMarkers from '#lib/components/tags/TagMarkers.svelte';
 
 	const settings = getSettings();
 
@@ -84,7 +85,11 @@
 	let mainTitle = $derived.by(() => {
 		if (unavailable && !selecting) return t(unavailableKey!);
 		if (selecting) return t('session.select_name', { name: session.name });
-		return t(needsDouble ? 'session.double_click_connect_to' : 'session.connect_to', { name: session.name });
+		const connect = t(needsDouble ? 'session.double_click_connect_to' : 'session.connect_to', { name: session.name });
+		// Tags without a marker show nowhere else in the row.
+		return session.kind !== 'wsl' && session.tags.length > 0
+			? `${connect}\n${t('session.tooltip_tags', { tags: session.tags.join(', ') })}`
+			: connect;
 	});
 
 	function onMainDouble(e: MouseEvent): void {
@@ -242,18 +247,6 @@
 		<div class="session-info">
 			<span class="session-name-row">
 				<span class="session-name">{session.name}</span>
-				{#if connected}
-					<!-- Connected: a green dot right by the name, so it stays in
-					     Compact layout and on phones. -->
-					<span class="mark-tip" title={t('session.connected_mark')}><span class="live-mark" role="img" aria-label={t('session.connected_mark')}></span></span>
-				{:else if open}
-					<span class="visually-hidden">{t('session.open_mark')}</span>
-				{/if}
-				{#if session.favorite}
-					<span class="mark-tip" title={t('session.favorite')}><svg class="fav-mark" width="11" height="11" viewBox="0 0 24 24" fill="currentColor" role="img" aria-label={t('session.favorite')}>
-						<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z" />
-					</svg></span>
-				{/if}
 				<!-- Not a direct connection: a route for jump hosts, a globe for a
 				     proxy. Small marks by the name, so they stay in Compact layout
 				     and on phones, where the other chips are hidden. -->
@@ -272,19 +265,23 @@
 						<path d={ROUTE_ICON.wireguard} />
 					</svg></span>
 				{/if}
+				{#if connected}
+					<!-- Connected: a green dot right by the name, so it stays in
+					     Compact layout and on phones. -->
+					<span class="mark-tip" title={t('session.connected_mark')}><span class="live-mark" role="img" aria-label={t('session.connected_mark')}></span></span>
+				{:else if open}
+					<span class="visually-hidden">{t('session.open_mark')}</span>
+				{/if}
+				{#if session.favorite}
+					<span class="mark-tip" title={t('session.favorite')}><svg class="fav-mark" width="11" height="11" viewBox="0 0 24 24" fill="currentColor" role="img" aria-label={t('session.favorite')}>
+						<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z" />
+					</svg></span>
+				{/if}
 				<!-- Beside the name, which is short, so the address below has the
 				     row's width to itself. -->
-				{#if session.kind !== 'wsl' && session.tags.length > 0}
-					<!-- One line that clips rather than wraps: a second line of tags
-					     made one row taller than its neighbours. All are in the tooltip. -->
-					<span class="tags" title={session.tags.join(', ')}>
-						{#each session.tags.slice(0, 2) as tag (tag)}
-							<span class="tag-chip">{tag}</span>
-						{/each}
-						{#if session.tags.length > 2}
-							<span class="tag-chip more">+{session.tags.length - 2}</span>
-						{/if}
-					</span>
+				{#if session.kind !== 'wsl'}
+					<!-- Only tags with a marker show; all are in the tooltip. -->
+					<TagMarkers tags={session.tags} vaultId={session.vault_id ?? null} />
 				{/if}
 				{#if vault}
 					<span class="vault-chip" class:shared={vault.vaultType === 'shared'} title={vault.name}>
@@ -615,39 +612,6 @@
 		min-width: 0;
 	}
 
-	/* Tags: the words people file sessions under, small enough not to compete
-	   with the name. */
-	/* A zero basis: it always fits on the name's line and takes what is left. */
-	.tags {
-		flex: 1 1 0;
-		min-width: 0;
-		display: flex;
-		gap: 4px;
-		overflow: hidden;
-		white-space: nowrap;
-	}
-
-	.tag-chip {
-		flex-shrink: 0;
-		max-width: 80px;
-		padding: 0 5px;
-		border-radius: 999px;
-		/* Outlined, not filled: a filled grey chip read as a button. */
-		border: 1px solid var(--color-border-strong);
-		background: transparent;
-		color: var(--color-text-secondary);
-		font-size: var(--text-2xs);
-		line-height: 15px;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
-	.tag-chip.more {
-		border-color: transparent;
-		background: transparent;
-		color: var(--color-text-tertiary);
-	}
 
 	.auth-mark {
 		flex-shrink: 0;
@@ -815,7 +779,6 @@
 		flex-wrap: nowrap;
 	}
 
-	.names-only .tags,
 	.names-only .vault-chip,
 	.names-only .session-detail,
 	.names-only .session-meta,

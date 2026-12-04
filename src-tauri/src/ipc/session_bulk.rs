@@ -457,13 +457,15 @@ fn apply_patch(s: &mut SessionConfig, patch: &SessionPatch, uses_credential: imp
         }
     }
 
+    // Tags match without regard to case. Removed first, so a rename that
+    // only changes case (remove "prod", add "Prod") keeps the tag.
+    if !patch.tags_remove.is_empty() {
+        s.tags.retain(|t| !patch.tags_remove.iter().any(|r| r.trim().to_lowercase() == t.to_lowercase()));
+    }
     for tag in patch.tags_add.iter().map(|t| t.trim()).filter(|t| !t.is_empty()) {
-        if !s.tags.iter().any(|t| t == tag) {
+        if !s.tags.iter().any(|t| t.to_lowercase() == tag.to_lowercase()) {
             s.tags.push(tag.to_string());
         }
-    }
-    if !patch.tags_remove.is_empty() {
-        s.tags.retain(|t| !patch.tags_remove.iter().any(|r| r.trim() == t));
     }
     match &patch.notes {
         None => {}
@@ -1244,6 +1246,16 @@ mod tests {
         let mut s = session(serde_json::json!({ "tags": ["prod", "db", "eu"] }));
         apply_patch(&mut s, &patch(serde_json::json!({ "tags_add": ["eu", " web "], "tags_remove": ["db"] })), NO_CREDENTIAL);
         assert_eq!(s.tags, vec!["prod", "eu", "web"]);
+    }
+
+    #[test]
+    fn tags_match_without_case() {
+        let mut s = session(serde_json::json!({ "tags": ["Prod", "web"] }));
+        apply_patch(&mut s, &patch(serde_json::json!({ "tags_add": ["WEB"], "tags_remove": ["prod"] })), NO_CREDENTIAL);
+        assert_eq!(s.tags, vec!["web"]);
+        // A rename that only changes case keeps the tag.
+        apply_patch(&mut s, &patch(serde_json::json!({ "tags_add": ["Web"], "tags_remove": ["web"] })), NO_CREDENTIAL);
+        assert_eq!(s.tags, vec!["Web"]);
     }
 
     #[test]

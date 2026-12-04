@@ -1,4 +1,7 @@
 <script lang="ts">
+	import TagMarkers from '#lib/components/tags/TagMarkers.svelte';
+	import { hasTag, matchesTagQuery, parseTagQuery, uniqueTags } from '#lib/sessions/tags.js';
+	import { reportTags } from '#lib/state/tags.svelte.js';
 	import DevopsGroup from './DevopsGroup.svelte';
 	import PasswordField from '#lib/components/shared/PasswordField.svelte';
 	import { openHistoryPanel } from '#lib/state/history.svelte.js';
@@ -335,7 +338,9 @@
 	let filterKinds = $state<SessionKind[]>(initialView.kinds);
 	let filterTags = $state<string[]>(initialView.tags);
 	let filtering = $derived(filterFavorites || filterKinds.length > 0 || filterTags.length > 0);
-	let allTags = $derived([...new Set(sessions.flatMap(s => s.tags))].sort((a, b) => a.localeCompare(b)));
+	let allTags = $derived(uniqueTags(sessions.flatMap(s => s.tags)).sort((a, b) => a.localeCompare(b)));
+	// Settings > Tags and the tag fields count and suggest these.
+	$effect(() => reportTags('sessions', sessions.map(s => s.tags)));
 	/** The sort or filter menu under its toolbar button. */
 	let viewMenu = $state<{ kind: 'sort' | 'filter'; x: number; y: number } | null>(null);
 
@@ -398,8 +403,11 @@
 		});
 		if (filterFavorites) result = result.filter(s => s.favorite);
 		if (filterKinds.length) result = result.filter(s => filterKinds.includes(sessionKind(s)));
-		if (filterTags.length) result = result.filter(s => s.tags.some(tag => filterTags.includes(tag)));
-		const raw = searchQuery.trim();
+		if (filterTags.length) result = result.filter(s => filterTags.some(tag => hasTag(s.tags, tag)));
+		// tag:x, -tag:x terms; the rest is searched as text.
+		const tagQuery = parseTagQuery(searchQuery);
+		if (tagQuery.include.length || tagQuery.exclude.length) result = result.filter(s => matchesTagQuery(tagQuery, s.tags));
+		const raw = tagQuery.text;
 		const re = searchRegex.re;
 		if (re) {
 			result = result.filter(s => {
@@ -2897,7 +2905,7 @@
 						<div class="context-folders">
 							{#each allTags as tag (tag)}
 								<button class="context-item check-item" role="menuitemcheckbox" aria-checked={filterTags.includes(tag)} type="button" onclick={() => (filterTags = toggleIn(filterTags, tag))}>
-									<span class="check">{#if filterTags.includes(tag)}<FaIcon icon={faCheck} size={10} />{/if}</span>{tag}
+									<span class="check">{#if filterTags.includes(tag)}<FaIcon icon={faCheck} size={10} />{/if}</span><TagMarkers tags={[tag]} /> {tag}
 								</button>
 							{/each}
 						</div>

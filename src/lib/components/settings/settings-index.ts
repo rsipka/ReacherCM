@@ -28,6 +28,7 @@ export interface IndexedRow {
 }
 
 export const SETTINGS_INDEX: IndexedRow[] = [
+	{ page: 'tags', label: 'tags.page', desc: 'tags.page_hint', words: 'label marker colour color circle square hexagon production dev' },
 	{ page: 'sync', label: 'sync_account.device_approvals', words: 'approve link phone tablet compare code' },
 	{ page: 'sync', label: 'sync_account.server', words: 'self hosted sign in login devices pair QR' },
 	{ page: 'sync', label: 'sync_account.sync_preferences', desc: 'sync_account.sync_preferences_desc', words: 'keep local skip device' },

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import TagInput from '#lib/components/tags/TagInput.svelte';
 	import SessionOptions from '#lib/components/sessions/SessionOptions.svelte';
 	import ConnectThrough, { routeRows, rowsToRoute, type RouteRow } from '#lib/components/sessions/ConnectThrough.svelte';
 	import { getEnabledDevopsTools, type DevopsToolId } from '#lib/state/devops.svelte.js';
@@ -760,7 +761,7 @@
 	/** Key sessions: also offer the agent's keys if this key is refused. Off by default: see build_auth. */
 	let tryAgentKeys = $state(false);
 	let shell = $state('');
-	let tagsStr = $state('');
+	let tags = $state<string[]>([]);
 	let folderIdStr = $state('');
 	/** Documentation: free notes and named fields, like RDM's Documentation tab. */
 	let notes = $state('');
@@ -958,7 +959,7 @@
 			tryAgentKeys = editSession.try_agent_keys === true;
 			shell = editSession.shell ?? '';
 			sshOptions = editSession.ssh_options ?? {};
-			tagsStr = editSession.tags.join(', ');
+			tags = [...editSession.tags];
 			folderIdStr = editSession.folder_id ?? '';
 			notes = editSession.notes ?? '';
 			wolMac = editSession.wol?.mac ?? '';
@@ -1042,7 +1043,7 @@
 			tryAgentKeys = false;
 			shell = '';
 			sshOptions = {};
-			tagsStr = '';
+			tags = [];
 			folderIdStr = folderId ?? '';
 			notes = '';
 			wolMac = '';
@@ -1155,7 +1156,7 @@
 						passphrase_ref: keyId ? undefined : (keyPassphraseRef ?? undefined)
 					}
 				: { type: 'Agent' };
-		const tags = tagsStr.split(',').map(t => t.trim()).filter(Boolean);
+		
 		const notesToSave = notes.trim() ? notes : null;
 		// Remote desktops paint their own screen, and WinBox is its own
 		// program: no terminal colours.
@@ -2508,7 +2509,7 @@
 		</div>
 		<div class="column">
 		{#if wide}<span class="column-title">{opensTerminal ? t('session.column_terminal') : t('session.column_organising')}</span>{/if}
-		<Input label={t('session.tags')} bind:value={tagsStr} placeholder={kind === 'rdp' ? 'office, windows' : 'production, web, linux'} disabled={saving} />
+		<TagInput label={t('session.tags')} bind:tags vaultId={sessionVault} placeholder={kind === 'rdp' ? 'office, windows' : 'production, web, linux'} disabled={saving} />
 
 		{#if kind === 'ssh' || kind === 'telnet' || kind === 'vnc' || kind === 'spice' || kind === 'winbox' || kind === 'bmc' || kind === 'web'}
 			<div class="folder-section">

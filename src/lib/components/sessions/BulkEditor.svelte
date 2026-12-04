@@ -1,4 +1,6 @@
 <script lang="ts">
+	import TagInput from '#lib/components/tags/TagInput.svelte';
+	import { tagKey, uniqueTags } from '#lib/sessions/tags.js';
 	import PasswordField from '#lib/components/shared/PasswordField.svelte';
 	// Editing many sessions at once. Every field starts as "keep": it shows
 	// the value the sessions share, or "Mixed", and nothing is sent for it.
@@ -39,7 +41,6 @@
 		countApplying,
 		describeCounts,
 		hasOwnPassword,
-		parseTags,
 		summarize,
 		vaultsOf,
 		type BulkField
@@ -71,8 +72,8 @@
 	let port = $state<string | null>(null);
 	let domain = $state<string | null>(null);
 	let domainClear = $state(false);
-	let tagsAdd = $state('');
-	let tagsRemove = $state('');
+	let tagsAdd = $state<string[]>([]);
+	let tagsRemove = $state<string[]>([]);
 	let notesOp = $state<'keep' | 'replace' | 'append' | 'clear'>('keep');
 	let notesText = $state('');
 	let theme = $state<string | null>(null);
@@ -169,7 +170,9 @@
 		rdpSel = Object.fromEntries(rdpRows.map((r) => [r.key, KEEP]));
 		gatewayHost = gatewayUser = gatewayPass = '';
 		gatewayDetect = gatewayRpc = gatewayOwnLogin = false;
-		tagsAdd = tagsRemove = notesText = '';
+		tagsAdd = [];
+		tagsRemove = [];
+		notesText = '';
 		notesOp = 'keep';
 		phase = 'edit';
 		error = '';
@@ -299,6 +302,11 @@
 	let fieldNames = $derived(summarize(sessions.flatMap((s) => (s.custom_fields ?? []).map((f) => ({ name: f.name }))), (x) => x.name));
 	let withPassword = $derived(sessions.filter((s) => appliesTo('password', s) && hasOwnPassword(s)).length);
 	let withNotes = $derived(sessions.filter((s) => s.notes?.trim()).length);
+	/** The vault all selected sessions are in, for tag looks (own when mixed). */
+	let commonTagVault = $derived.by(() => {
+		const v = new Set(sessions.map((s) => s.vault_id ?? null));
+		return v.size === 1 ? [...v][0] : null;
+	});
 	let allTags = $derived(summarize(sessions.flatMap((s) => s.tags.map((tag) => ({ tag }))), (x) => x.tag));
 
 	// ---- Phase 3: summaries and the RDP rows ----------------------------------
@@ -434,8 +442,9 @@
 		if (n > 0 && n < 65536) p.port = n;
 		if (domainClear) p.domain = 'clear';
 		else if (domain !== null && domain.trim()) p.domain = { set: domain.trim() };
-		const add = parseTags(tagsAdd);
-		const remove = parseTags(tagsRemove);
+		const add = uniqueTags(tagsAdd);
+		// Every spelling the sessions have of a tag to take off (case ignored).
+		const remove = [...new Set([...sessions.flatMap((s) => s.tags).filter((x) => tagsRemove.some((r) => tagKey(r) === tagKey(x))), ...tagsRemove])];
 		if (add.length) p.tags_add = add;
 		if (remove.length) p.tags_remove = remove;
 		if (notesOp === 'clear') p.notes = { op: 'clear' };
@@ -1534,30 +1543,14 @@
 
 			<h3 class="section">{t('session.docs')}</h3>
 
-			<div class="row" class:changed={!!tagsAdd.trim() || !!tagsRemove.trim()}>
+			<div class="row" class:changed={tagsAdd.length > 0 || tagsRemove.length > 0}>
 				<span class="label">{t('bulk.tags')}</span>
-				<div class="field">
-					<input
-						type="text"
-						autocomplete="off"
-						value={tagsAdd}
-						oninput={(e) => (tagsAdd = e.currentTarget.value)}
-						placeholder={t('bulk.tags_add')}
-						aria-label={t('bulk.tags_add')}
-					/>
-					<input
-						class="sub-input"
-						type="text"
-						autocomplete="off"
-						value={tagsRemove}
-						oninput={(e) => (tagsRemove = e.currentTarget.value)}
-						placeholder={t('bulk.tags_remove')}
-						aria-label={t('bulk.tags_remove')}
-						title={describeCounts(allTags, '')}
-					/>
+				<div class="field tag-fields" title={describeCounts(allTags, '')}>
+					<TagInput bind:tags={tagsAdd} vaultId={commonTagVault} placeholder={t('bulk.tags_add')} />
+					<TagInput bind:tags={tagsRemove} vaultId={commonTagVault} placeholder={t('bulk.tags_remove')} />
 				</div>
-				{#if tagsAdd || tagsRemove}
-					<button class="revert" type="button" onclick={() => { tagsAdd = ''; tagsRemove = ''; }} title={t('bulk.revert')} aria-label={t('bulk.revert')}>↺</button>
+				{#if tagsAdd.length || tagsRemove.length}
+					<button class="revert" type="button" onclick={() => { tagsAdd = []; tagsRemove = []; }} title={t('bulk.revert')} aria-label={t('bulk.revert')}>↺</button>
 				{/if}
 			</div>
 
@@ -1881,5 +1874,11 @@
 			grid-column: 1 / -1;
 			padding-top: 0;
 		}
+	}
+
+	.tag-fields {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
 	}
 </style>

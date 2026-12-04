@@ -96,6 +96,7 @@ use ipc::telnet_commands::*;
 use ipc::zmodem_commands::*;
 use ipc::saved_credential_commands::*;
 use ipc::credential_folder_commands::*;
+use ipc::tag_style_commands::*;
 use ipc::personal_login_commands::*;
 use ipc::session_commands::*;
 use ipc::sftp_commands::*;
@@ -825,6 +826,8 @@ pub fn run() {
             credential_folder_move,
             credential_folder_set_icon,
             credential_folder_delete,
+            tag_styles_list,
+            tag_styles_save,
             session_update_folder_parent,
             session_delete_folder,
             session_share,
@@ -1520,6 +1523,8 @@ pub fn run() {
             credential_folder_move,
             credential_folder_set_icon,
             credential_folder_delete,
+            tag_styles_list,
+            tag_styles_save,
             session_update_folder_parent,
             session_delete_folder,
             session_share,

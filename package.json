@@ -55,6 +55,7 @@
     "layouts:test": "node scripts/layouts-test.mjs",
     "float-windows:test": "node --import ./scripts/resolve-lib.mjs scripts/float-windows-test.mjs",
     "broadcast:test": "node scripts/broadcast-test.mjs",
+    "tags:test": "node scripts/tags-test.mjs",
     "release:test": "node scripts/release-test.mjs",
     "webkit:test": "node --import ./scripts/resolve-lib.mjs scripts/webkit-input-test.mjs",
     "webkit:live": "node scripts/webkit-live-test.mjs",
