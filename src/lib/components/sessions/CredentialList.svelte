@@ -16,7 +16,7 @@
 	import FolderIcon from './FolderIcon.svelte';
 	import FolderIconPicker from './FolderIconPicker.svelte';
 	import ContextMenuBackdrop from '#lib/components/shared/ContextMenuBackdrop.svelte';
-	import { faPlus, faFolderPlus, faChevronRight } from '@fortawesome/free-solid-svg-icons';
+	import { faPlus, faFolderPlus, faChevronRight, faTrashCan } from '@fortawesome/free-solid-svg-icons';
 	import { positionMenu } from '#lib/utils/positionMenu.js';
 	import { longPress } from '#lib/utils/longPress.js';
 	import { isMobile } from '#lib/platform.js';
@@ -467,7 +467,7 @@
 							</span>
 							<span class="cred-usage">{t('credential.used_by', { count: String(used) })}</span>
 						</button>
-						<button class="cred-delete" onclick={() => (deleting = c)} title={t('common.delete')} aria-label={t('common.delete')}>×</button>
+						<button class="cred-delete" onclick={() => (deleting = c)} title={t('common.delete')} aria-label={t('common.delete')}><FaIcon icon={faTrashCan} size={12} /></button>
 					</div>
 				{/if}
 			{/each}
@@ -734,7 +734,6 @@
 		border: none;
 		background: transparent;
 		color: var(--color-text-secondary);
-		font-size: 16px;
 		cursor: pointer;
 		opacity: 0;
 	}
@@ -746,6 +745,12 @@
 
 	.cred-delete:hover {
 		color: var(--color-danger, #ef4444);
+	}
+
+	@media (hover: none) {
+		.cred-delete {
+			opacity: 1;
+		}
 	}
 
 	.cred-empty {
