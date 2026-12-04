@@ -236,17 +236,25 @@
 		menu = { x: e.clientX, y: e.clientY, items };
 	}
 
+	/**
+	 * A tool's row is a folder: a click folds or unfolds what it holds, as a
+	 * session folder does. With nothing beneath it there is nothing to fold, so
+	 * the click opens the tool's tab (where its first item is added).
+	 */
+	function toolClick(tool: DevopsTool, count: number): void {
+		if (count > 0) fold(tool.id);
+		else openTool(tool);
+	}
+
 	function toolMenu(e: MouseEvent, tool: DevopsTool): void {
 		const id = tool.id;
-		if (!hasMenu(id)) return;
-		showMenu(e, [
-			{ label: t('devops.open_item', { name: tool.label() }), action: () => openTool(tool) },
-			{ label: t(createLabels[id]), action: () => {
-				if (id === 'databases') editor = { tool: id, connection: null };
-				else if (id === 'containers') editor = { tool: id, host: null };
-				else editor = { tool: id };
-			} }
-		]);
+		const items: MenuItem[] = [{ label: t('devops.open_item', { name: tool.label() }), action: () => openTool(tool) }];
+		if (hasMenu(id)) items.push({ label: t(createLabels[id]), action: () => {
+			if (id === 'databases') editor = { tool: id, connection: null };
+			else if (id === 'containers') editor = { tool: id, host: null };
+			else editor = { tool: id };
+		} });
+		showMenu(e, items);
 	}
 
 	function closeHostTab(id: string): void {
@@ -384,20 +392,18 @@
 		{#if !isFolded('group')}
 			{#each rows as { tool, all, items } (tool.id)}
 				{@const st = toolState(tool)}
-				<div class="row-line" data-tool={tool.id}>
-					<button class="row" class:open={st.open} class:current={st.current} onclick={() => openTool(tool)} oncontextmenu={(e) => toolMenu(e, tool)} use:longPress={hasMenu(tool.id)} title={tool.description()}>
-						<svg class="row-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-							<path d={tool.icon} stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-						</svg>
-						<span class="row-name">{tool.label()}</span>
-					</button>
+				<button class="row tool" data-tool={tool.id} class:open={st.open} class:current={st.current} onclick={() => toolClick(tool, all.length)} oncontextmenu={(e) => toolMenu(e, tool)} use:longPress title={all.length > 0 ? t('devops.items_toggle', { name: tool.label() }) : tool.description()} aria-expanded={all.length > 0 ? !isFolded(tool.id) : undefined}>
 					{#if all.length > 0}
-						<button class="fold-btn" onclick={() => fold(tool.id)} aria-expanded={!isFolded(tool.id)} aria-label={t('devops.items_toggle', { name: tool.label() })} title={t('devops.items_toggle', { name: tool.label() })}>
-							<svg width="10" height="10" viewBox="0 0 10 10" fill="none" class="chevron" class:collapsed={isFolded(tool.id)} aria-hidden="true"><path d="M3 2l4 3-4 3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" /></svg>
-							<span class="group-count">{all.length}</span>
-						</button>
+						<svg width="10" height="10" viewBox="0 0 10 10" fill="none" class="chevron" class:collapsed={isFolded(tool.id)} aria-hidden="true"><path d="M3 2l4 3-4 3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" /></svg>
+					{:else}
+						<span class="chevron-space" aria-hidden="true"></span>
 					{/if}
-				</div>
+					<svg class="row-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+						<path d={tool.icon} stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+					</svg>
+					<span class="row-name">{tool.label()}</span>
+					{#if all.length > 0}<span class="group-count">{all.length}</span>{/if}
+				</button>
 				{#if !isFolded(tool.id)}
 					{#each items as item (item.id)}
 						<button class="row item" data-tool={tool.id} class:open={item.open} class:current={item.current} onclick={() => void openItem(tool.id, item)} oncontextmenu={(e) => itemMenu(e, tool, item)} use:longPress={hasMenu(tool.id)} title={t('devops.open_item', { name: item.name })}>
@@ -436,8 +442,7 @@
 		border-top: 1px solid var(--color-border);
 	}
 
-	.group-header,
-	.fold-btn {
+	.group-header {
 		display: flex;
 		align-items: center;
 		gap: 5px;
@@ -455,13 +460,7 @@
 		padding: 7px 10px;
 	}
 
-	.fold-btn {
-		padding: 4px 6px;
-		flex-shrink: 0;
-	}
-
-	.group-header:hover,
-	.fold-btn:hover {
+	.group-header:hover {
 		background-color: var(--color-surface-hover);
 	}
 
@@ -484,11 +483,6 @@
 		opacity: 0.6;
 	}
 
-	.row-line {
-		display: flex;
-		align-items: center;
-	}
-
 	.row {
 		flex: 1;
 		min-width: 0;
@@ -506,6 +500,23 @@
 		text-align: left;
 		cursor: pointer;
 		transition: background-color var(--duration-default) var(--ease-default);
+	}
+
+	.row.tool {
+		gap: 6px;
+		padding-left: 14px;
+	}
+
+	.row.tool .chevron,
+	.chevron-space {
+		flex-shrink: 0;
+		width: 10px;
+		color: var(--color-text-secondary);
+	}
+
+	.row.tool .group-count {
+		margin-left: auto;
+		color: var(--color-text-secondary);
 	}
 
 	.row.item {
