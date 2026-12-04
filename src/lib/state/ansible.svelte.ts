@@ -2,9 +2,7 @@ import { projectGeneration, projectSummary, type ProjectSummary } from '#lib/ipc
 import type {
 	AnsibleProject,
 	AnsibleRole,
-	AnsibleCollection,
-	AnsibleInventoryHost,
-	AnsibleInventoryGroup
+	AnsibleCollection
 } from '#lib/ipc/ansible.js';
 import { ansibleEngines, ansibleRemoteEngine, type AnsibleEngineInfo } from '#lib/ipc/ansible.js';
 import { splitLines } from '#lib/tofu/ui-json.js';
@@ -17,8 +15,6 @@ import {
 	ansibleRunCommand,
 	ansibleListFiles,
 	ansibleUpdateInventory,
-	ansibleGenerateInventory,
-	ansibleWriteInventory,
 	ansibleListRoles,
 	ansibleListCollections,
 	type AnsibleCommandRequest,
@@ -195,6 +191,7 @@ export function closeProject(): void {
 	currentRunId = null;
 	commandRunning = false;
 	workspaceTab = 'playbooks';
+	inventoryDirty = false;
 	roles = [];
 	collections = [];
 	rolesLoading = false;
@@ -215,27 +212,23 @@ function updateLocalProject(updated: AnsibleProject): void {
 	projects = projects.map((p) => (p.id === updated.id ? projectSummary(updated) : p));
 }
 
-export async function saveInventory(
-	hosts: AnsibleInventoryHost[],
-	groups: AnsibleInventoryGroup[]
-): Promise<void> {
+/** Empty the host list earlier versions kept in the app, once it is in a file. */
+export async function clearLegacyInventory(): Promise<void> {
 	const project = getActiveProject();
 	if (!project) return;
-	const updated = await ansibleUpdateInventory(project.id, hosts, groups);
+	const updated = await ansibleUpdateInventory(project.id, [], []);
 	updateLocalProject(updated);
 }
 
-export async function generateInventory(): Promise<string> {
-	const project = getActiveProject();
-	if (!project) throw new Error('No active project');
-	return ansibleGenerateInventory(project.id);
+// Unsaved edits in the inventory editor, so leaving it can ask first.
+let inventoryDirty = $state(false);
+
+export function isInventoryDirty(): boolean {
+	return inventoryDirty;
 }
 
-export async function writeInventory(content: string, filename?: string): Promise<void> {
-	const project = getActiveProject();
-	if (!project) return;
-	await ansibleWriteInventory(project.id, content, filename);
-	await refreshFiles();
+export function setInventoryDirty(dirty: boolean): void {
+	inventoryDirty = dirty;
 }
 
 export async function runCommand(request: AnsibleCommandRequest): Promise<string> {

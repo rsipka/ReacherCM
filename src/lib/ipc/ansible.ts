@@ -139,18 +139,6 @@ export async function ansibleRunCommand(request: AnsibleCommandRequest): Promise
 	return invoke<string>('ansible_run_command', { request });
 }
 
-export async function ansibleGenerateInventory(projectId: string): Promise<string> {
-	return invoke<string>('ansible_generate_inventory', { projectId });
-}
-
-export async function ansibleWriteInventory(
-	projectId: string,
-	content: string,
-	filename?: string
-): Promise<void> {
-	return invoke<void>('ansible_write_inventory', { projectId, content, filename });
-}
-
 export async function ansibleListRoles(projectId: string): Promise<AnsibleRole[]> {
 	return invoke<AnsibleRole[]>('ansible_list_roles', { projectId });
 }

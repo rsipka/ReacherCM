@@ -230,7 +230,7 @@ pub fn remote_dir(project_id: &str) -> String {
 }
 
 /// Directories that are never part of a project's payload.
-const SKIP_DIRS: &[&str] = &[".git", ".venv", "venv", "__pycache__", "node_modules", ".reach-sync"];
+pub const SKIP_DIRS: &[&str] = &[".git", ".venv", "venv", "__pycache__", "node_modules", ".reach-sync"];
 
 /// A gzip'd tar of the project, in memory. Returns the bytes and the file
 /// count. Projects are playbooks and roles — kilobytes, not gigabytes.

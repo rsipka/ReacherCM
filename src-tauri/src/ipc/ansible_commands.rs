@@ -125,36 +125,67 @@ pub async fn ansible_list_files(
 ) -> Result<Vec<String>, String> {
     devops::require(Tool::Ansible)?;
     let project = projects(&state).await?.get::<AnsibleProject>(&project_id).await?;
+    let dir = std::path::PathBuf::from(&project.path);
+    tokio::task::spawn_blocking(move || Ok(list_project_files(&dir)))
+        .await
+        .map_err(|e| e.to_string())?
+}
 
-    let dir = std::path::Path::new(&project.path);
-    if !dir.exists() {
-        return Ok(vec![]);
-    }
-
+/// Text files a project is made of, as slash-separated paths relative to
+/// its folder: playbooks, inventories, group_vars, roles. Installed
+/// collections, virtualenvs and VCS folders are left out.
+pub(crate) fn list_project_files(dir: &std::path::Path) -> Vec<String> {
+    const MAX_FILES: usize = 5000;
+    const MAX_DEPTH: usize = 8;
+    const EXTS: &[&str] = &[
+        "yml", "yaml", "ini", "cfg", "j2", "json", "txt", "md", "toml", "conf", "sh", "py", "ps1",
+    ];
     let mut files = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(dir) {
+    let mut stack = vec![(dir.to_path_buf(), 0usize)];
+    while let Some((d, depth)) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&d) else { continue };
         for entry in entries.flatten() {
-            if let Ok(ft) = entry.file_type() {
-                if ft.is_file() {
-                    if let Some(name) = entry.file_name().to_str() {
-                        let ext = std::path::Path::new(name)
-                            .extension()
-                            .and_then(|e| e.to_str())
-                            .unwrap_or("");
-                        match ext {
-                            "yml" | "yaml" | "ini" | "cfg" | "j2" | "json" | "txt" | "md" => {
-                                files.push(name.to_string());
-                            }
-                            _ => {}
-                        }
-                    }
+            let Ok(ft) = entry.file_type() else { continue };
+            let name = entry.file_name().to_string_lossy().to_string();
+            let path = entry.path();
+            if ft.is_dir() {
+                if depth < MAX_DEPTH && !name.starts_with('.') && !engine::SKIP_DIRS.contains(&name.as_str()) && name != "ansible_collections" {
+                    stack.push((path, depth + 1));
+                }
+                continue;
+            }
+            if !ft.is_file() {
+                continue;
+            }
+            let Ok(rel) = path.strip_prefix(dir) else { continue };
+            let rel = rel.to_string_lossy().replace('\\', "/");
+            let ext = std::path::Path::new(&name).extension().and_then(|e| e.to_str()).unwrap_or("");
+            // group_vars/host_vars files and plain `hosts` often have no extension.
+            let in_vars = rel.starts_with("group_vars/") || rel.starts_with("host_vars/") || rel.contains("/group_vars/") || rel.contains("/host_vars/");
+            let known = EXTS.contains(&ext.to_ascii_lowercase().as_str()) || name == "hosts" || (ext.is_empty() && in_vars);
+            if known && !name.starts_with('.') {
+                files.push(rel);
+                if files.len() >= MAX_FILES {
+                    files.sort();
+                    return files;
                 }
             }
         }
     }
-
     files.sort();
-    Ok(files)
+    files
+}
+
+/// A path inside the project folder, from a relative path the UI sent.
+/// Absolute paths and `..` are refused, so nothing outside the folder is
+/// read or written.
+pub(crate) fn project_file(base: &str, rel: &str) -> Result<std::path::PathBuf, String> {
+    use std::path::Component;
+    let p = std::path::Path::new(rel);
+    if rel.trim().is_empty() || p.components().any(|c| !matches!(c, Component::Normal(_))) {
+        return Err(format!("Not a file inside the project: {}", rel));
+    }
+    Ok(std::path::Path::new(base).join(p))
 }
 
 #[tauri::command]
@@ -166,7 +197,7 @@ pub async fn ansible_read_file(
     devops::require(Tool::Ansible)?;
     let project = projects(&state).await?.get::<AnsibleProject>(&project_id).await?;
 
-    let file_path = std::path::Path::new(&project.path).join(&filename);
+    let file_path = project_file(&project.path, &filename)?;
     std::fs::read_to_string(&file_path)
         .map_err(|e| format!("Failed to read file: {}", e))
 }
@@ -181,7 +212,10 @@ pub async fn ansible_write_file(
     devops::require(Tool::Ansible)?;
     let project = projects(&state).await?.get::<AnsibleProject>(&project_id).await?;
 
-    let file_path = std::path::Path::new(&project.path).join(&filename);
+    let file_path = project_file(&project.path, &filename)?;
+    if let Some(parent) = file_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("Failed to create folder: {}", e))?;
+    }
     std::fs::write(&file_path, content)
         .map_err(|e| format!("Failed to write file: {}", e))
 }
@@ -343,121 +377,6 @@ pub async fn ansible_remote_engine(
 }
 
 #[tauri::command]
-pub async fn ansible_generate_inventory(
-    state: State<'_, AppState>,
-    project_id: String,
-) -> Result<String, String> {
-    devops::require(Tool::Ansible)?;
-    let project = projects(&state).await?.get::<AnsibleProject>(&project_id).await?;
-
-    let mut ini = String::new();
-
-    // Build a map of groups to their hosts
-    let mut group_hosts: std::collections::HashMap<String, Vec<&AnsibleInventoryHost>> =
-        std::collections::HashMap::new();
-    let mut ungrouped: Vec<&AnsibleInventoryHost> = vec![];
-
-    for host in &project.inventory_hosts {
-        if host.groups.is_empty() {
-            ungrouped.push(host);
-        } else {
-            for group in &host.groups {
-                group_hosts.entry(group.clone()).or_default().push(host);
-            }
-        }
-    }
-
-    // Write ungrouped hosts
-    if !ungrouped.is_empty() {
-        ini.push_str("[all]\n");
-        for host in &ungrouped {
-            ini.push_str(&format_host_line(host));
-        }
-        ini.push('\n');
-    }
-
-    // Write grouped hosts
-    for group in &project.inventory_groups {
-        ini.push_str(&format!("[{}]\n", group.name));
-        if let Some(hosts) = group_hosts.get(&group.name) {
-            for host in hosts {
-                ini.push_str(&format_host_line(host));
-            }
-        }
-        ini.push('\n');
-
-        // Group variables
-        if !group.variables.is_empty() {
-            ini.push_str(&format!("[{}:vars]\n", group.name));
-            for (k, v) in &group.variables {
-                ini.push_str(&format!("{}={}\n", k, v));
-            }
-            ini.push('\n');
-        }
-
-        // Group children
-        if !group.children.is_empty() {
-            ini.push_str(&format!("[{}:children]\n", group.name));
-            for child in &group.children {
-                ini.push_str(&format!("{}\n", child));
-            }
-            ini.push('\n');
-        }
-    }
-
-    // Write any group hosts that don't have a matching group definition
-    for (group_name, hosts) in &group_hosts {
-        if !project
-            .inventory_groups
-            .iter()
-            .any(|g| &g.name == group_name)
-        {
-            ini.push_str(&format!("[{}]\n", group_name));
-            for host in hosts {
-                ini.push_str(&format_host_line(host));
-            }
-            ini.push('\n');
-        }
-    }
-
-    Ok(ini)
-}
-
-fn format_host_line(host: &AnsibleInventoryHost) -> String {
-    let mut line = host.name.clone();
-    if let Some(ref h) = host.ansible_host {
-        line.push_str(&format!(" ansible_host={}", h));
-    }
-    if let Some(port) = host.ansible_port {
-        line.push_str(&format!(" ansible_port={}", port));
-    }
-    if let Some(ref user) = host.ansible_user {
-        line.push_str(&format!(" ansible_user={}", user));
-    }
-    for (k, v) in &host.variables {
-        line.push_str(&format!(" {}={}", k, v));
-    }
-    line.push('\n');
-    line
-}
-
-#[tauri::command]
-pub async fn ansible_write_inventory(
-    state: State<'_, AppState>,
-    project_id: String,
-    content: String,
-    filename: Option<String>,
-) -> Result<(), String> {
-    devops::require(Tool::Ansible)?;
-    let project = projects(&state).await?.get::<AnsibleProject>(&project_id).await?;
-
-    let fname = filename.unwrap_or_else(|| "inventory.ini".to_string());
-    let file_path = std::path::Path::new(&project.path).join(&fname);
-    std::fs::write(&file_path, content)
-        .map_err(|e| format!("Failed to write inventory: {}", e))
-}
-
-#[tauri::command]
 pub async fn ansible_list_roles(
     state: State<'_, AppState>,
     project_id: String,
@@ -542,7 +461,7 @@ pub async fn ansible_vault_view(
     devops::require(Tool::Ansible)?;
     let project = projects(&state).await?.get::<AnsibleProject>(&project_id).await?;
 
-    let file_path = std::path::Path::new(&project.path).join(&vault_file);
+    let file_path = project_file(&project.path, &vault_file)?;
     if !file_path.exists() {
         return Err("File not found".to_string());
     }
@@ -550,4 +469,44 @@ pub async fn ansible_vault_view(
     // Read raw file content (viewing encrypted content)
     std::fs::read_to_string(&file_path)
         .map_err(|e| format!("Failed to read vault file: {}", e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{list_project_files, project_file};
+
+    #[test]
+    fn project_files_stay_inside_the_project() {
+        assert!(project_file("/p", "inventory.ini").is_ok());
+        assert!(project_file("/p", "inventories/prod/hosts.yml").is_ok());
+        assert!(project_file("/p", "../etc/passwd").is_err());
+        assert!(project_file("/p", "a/../../b").is_err());
+        assert!(project_file("/p", "/etc/passwd").is_err());
+        assert!(project_file("/p", "").is_err());
+    }
+
+    #[test]
+    fn lists_nested_project_files_and_skips_the_rest() {
+        let dir = std::env::temp_dir().join(format!("reach-ansible-list-{}", uuid::Uuid::new_v4()));
+        for (path, body) in [
+            ("site.yml", "---\n"),
+            ("hosts", "a\n"),
+            ("inventories/prod/hosts.yml", "all: {}\n"),
+            ("group_vars/web", "x: 1\n"),
+            ("roles/r/tasks/main.yml", "---\n"),
+            (".git/config", ""),
+            ("collections/ansible_collections/ns/c/galaxy.yml", ""),
+            ("image.png", ""),
+        ] {
+            let p = dir.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, body).unwrap();
+        }
+        let files = list_project_files(&dir);
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(
+            files,
+            vec!["group_vars/web", "hosts", "inventories/prod/hosts.yml", "roles/r/tasks/main.yml", "site.yml"]
+        );
+    }
 }
