@@ -23,6 +23,7 @@ pub async fn session_list(state: State<'_, AppState>) -> Result<Vec<SessionConfi
         return Ok(Vec::new());
     }
 
+    trash::purge_now_and_then(&manager).await;
     let mut sessions = Vec::new();
     let logins = creds::logins(&manager).await;
 
@@ -1248,6 +1249,10 @@ pub use hostkeys::*;
 mod password_history_cmds;
 pub use password_history_cmds::*;
 
+#[path = "session_trash_cmds.rs"]
+pub(crate) mod trash;
+pub use trash::{session_trash_delete, session_trash_list, session_trash_restore};
+
 /// Move many sessions into a folder (`None`: out of any folder) in one
 /// go. Only `folder_id` changes: each stored session is read and written
 /// back with every other field as it was, including fields a newer Reach
@@ -1404,7 +1409,8 @@ fn set_order_field(obj: &mut serde_json::Map<String, serde_json::Value>, order: 
     true
 }
 
-/// Delete a session by ID. O(1) delete.
+/// Delete a session: it goes to the Trash of its vault (see
+/// `session_trash_cmds`), where it stays for 30 days and can be restored.
 #[tauri::command]
 #[tracing::instrument(skip(state))]
 pub async fn session_delete(
@@ -1417,24 +1423,7 @@ pub async fn session_delete(
         return Err("Vault is locked".to_string());
     }
 
-    // Find which vault contains this session
-    let loc = match locate_session(&manager, &session_id).await {
-        Some(loc) => loc,
-        None => {
-            // Already deleted, or never stored. Say so: a silent success left
-            // the session on screen and looked like the click did nothing.
-            tracing::warn!("session_delete: session {session_id} is not in any open vault");
-            return Ok(());
-        }
-    };
-
-    // O(1) delete by primary key
-    manager
-        .delete_secret(&loc.vault_id, &loc.secret_id)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    tracing::info!("Deleted session: {} from vault: {}", session_id, loc.vault_id);
+    trash::trash_session(&manager, &session_id, chrono::Utc::now().timestamp()).await?;
     Ok(())
 }
 
@@ -2071,14 +2060,14 @@ pub(crate) async fn all_folders(manager: &crate::vault::VaultManager) -> Vec<Fol
 pub(crate) async fn unlink_credential(manager: &crate::vault::VaultManager, credential_id: &str) -> Result<u32, String> {
     let mut vaults: Vec<(String, &[&str])> = Vec::new();
     if let Some(v) = get_sessions_vault_id_if_exists(manager) {
-        vaults.push((v, &["session", "custom:session"]));
+        vaults.push((v, &["session", "custom:session", trash::TRASH_CATEGORY]));
     }
     if let Some(v) = get_folders_vault_id_if_exists(manager) {
         vaults.push((v, &["folder"]));
     }
     for v in manager.list_vaults().await.unwrap_or_default() {
         if !v.name.starts_with("__") {
-            vaults.push((v.id, &["session", "custom:session", "folder"]));
+            vaults.push((v.id, &["session", "custom:session", trash::TRASH_CATEGORY, "folder"]));
         }
     }
     let mut changed = 0u32;

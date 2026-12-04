@@ -674,8 +674,39 @@ export async function sessionApproveSecretRefs(asked: UntrustedRefs): Promise<Se
   });
 }
 
+/** Delete a session: it goes to its vault's Trash for 30 days. */
 export async function sessionDelete(sessionId: string): Promise<void> {
   return invoke('session_delete', { sessionId });
+}
+
+/** How long a deleted session stays in the Trash. */
+export const TRASH_DAYS = 30;
+
+/** A session in the Trash. */
+export interface TrashedSession {
+  /** As stored: `folder_id` is the folder it was in, which may be gone. */
+  session: SessionConfig;
+  /** When it was deleted, ms since the epoch. */
+  trashed_at: number;
+  /** When it goes for good, ms since the epoch. */
+  purge_at: number;
+  /** The path of the folder it was in when deleted ("Servers / Lab"). */
+  folder_path: string | null;
+}
+
+/** Every open vault's Trash, newest first; what is older than 30 days is deleted first. */
+export async function sessionTrashList(): Promise<TrashedSession[]> {
+  return invoke<TrashedSession[]>('session_trash_list');
+}
+
+/** Put a session back, into a folder of its own vault (null: no folder). */
+export async function sessionTrashRestore(sessionId: string, folderId: string | null): Promise<void> {
+  return invoke('session_trash_restore', { sessionId, folderId });
+}
+
+/** Delete sessions in the Trash for good; returns how many went. */
+export async function sessionTrashDelete(sessionIds: string[]): Promise<number> {
+  return invoke<number>('session_trash_delete', { sessionIds });
 }
 
 /** Move sessions into a folder (`null`: out of any folder) in one call.

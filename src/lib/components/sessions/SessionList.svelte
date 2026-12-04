@@ -53,13 +53,14 @@
 	import Button from '#lib/components/shared/Button.svelte';
 	import FolderIcon from './FolderIcon.svelte';
 	import FolderIconPicker from './FolderIconPicker.svelte';
+	import TrashDialog from './TrashDialog.svelte';
 	import UntrustedRefsDialog from '#lib/components/pwmanager/UntrustedRefsDialog.svelte';
 	import { sessionUntrustedSecretRefs, sessionApproveSecretRefs, untrustedRefsFromError, type UntrustedRefs } from '#lib/ipc/sessions.js';
 	import type { FolderSessionSort, SessionKind, JumpHostConfig } from '#lib/ipc/sessions.js';
 	import { webSessionOpen, webSessionUrl } from '#lib/ipc/sessions.js';
 	import { openUrl } from '@tauri-apps/plugin-opener';
 	import { sessionKind, sessionGet, sessionList, sessionDelete, sessionUpdate, sessionListFolders, sessionCreateFolder, sessionUpdateFolderParent, sessionDeleteFolder, sessionRenameFolder, sessionMoveToFolder, sessionSetFavorite, sessionSetOrder, sessionSetFolderCredential, sessionSetFolderTmux,
-		sessionSetFolderIcon, sessionSetFolderSort, sessionBulkUndo, type BulkResult, type SessionConfig, type Folder } from '#lib/ipc/sessions.js';
+		sessionSetFolderIcon, sessionSetFolderSort, sessionBulkUndo, sessionTrashRestore, type BulkResult, type SessionConfig, type Folder } from '#lib/ipc/sessions.js';
 	import { setActivePage } from '#lib/state/navigation.svelte.js';
 	import * as share from '#lib/state/share.svelte.js';
 	import { DEFAULT_TELNET_OPTIONS } from '#lib/ipc/telnet.js';
@@ -821,6 +822,27 @@
 	}
 
 	let folderDeleteConfirm = $state<Folder | null>(null);
+	let showTrash = $state(false);
+
+	/** Sessions just moved to the Trash: say so, with Undo putting each
+	 *  back where it was. */
+	function toastTrashed(moved: SessionConfig[]): void {
+		if (!moved.length) return;
+		const message = moved.length === 1
+			? t('trash.moved_one', { name: moved[0].name })
+			: t('trash.moved_n', { count: String(moved.length) });
+		addToast(message, 'success', 6000, {
+			label: t('trash.undo'),
+			run: () => void (async () => {
+				try {
+					for (const s of moved) await sessionTrashRestore(s.id, s.folder_id ?? null);
+				} catch (err) {
+					addToast(String(err), 'error');
+				}
+				await loadSessions();
+			})()
+		});
+	}
 
 	function askDeleteFolder(folder: Folder): void {
 		closeContextMenu();
@@ -842,17 +864,19 @@
 	async function deleteSelected(): Promise<void> {
 		const ids = [...selected];
 		bulkDeleteConfirm = false;
-		let done = 0;
+		const moved: SessionConfig[] = [];
 		try {
 			for (const id of ids) {
 				await sessionDelete(id);
-				done++;
+				forgetSession(id);
+				const s = sessions.find(item => item.id === id);
+				if (s) moved.push(s);
 			}
 		} catch (err) {
 			addToast(String(err), 'error');
 		}
 		await loadSessions();
-		addToast(t('session.deleted_n', { count: String(done) }), 'success');
+		toastTrashed(moved);
 		clearSelection();
 	}
 
@@ -2475,6 +2499,7 @@
 			forgetSession(session.id);
 			deleteConfirm = null;
 			await loadSessions();
+			toastTrashed([session]);
 		} catch (err) {
 			console.error('Delete failed:', err);
 			addToast(String(err), 'error');
@@ -2834,6 +2859,9 @@
 				</button>
 				<button class="tb-btn" type="button" onclick={() => openImport(lastImportSource)} title={t('session.import_sessions_menu')} aria-label={t('session.import_sessions_menu')}>
 					<FaIcon icon={faFileImport} size={13} />
+				</button>
+				<button class="tb-btn" type="button" onclick={() => (showTrash = true)} title={t('trash.title')} aria-label={t('trash.title')}>
+					<FaIcon icon={faTrashCan} size={12} />
 				</button>
 			</div>
 			{#if filtering}
@@ -3216,6 +3244,7 @@
 				<button class="context-item" onclick={() => { closeContextMenu(); handleNewSession(); }} type="button">{t('session.new_session')}</button>
 				<button class="context-item" onclick={() => contextNewFolder()} type="button">{t('session.new_folder')}</button>
 				<button class="context-item" onclick={() => { closeContextMenu(); openImport(lastImportSource); }} type="button">{t('session.import_sessions_menu')}</button>
+				<button class="context-item" onclick={() => { closeContextMenu(); showTrash = true; }} type="button">{t('trash.open')}</button>
 				<div class="context-sep"></div>
 				<button class="context-item" onclick={() => { closeContextMenu(); selectMode = true; }} type="button">{t('session.select_sessions')}</button>
 				<button class="context-item" onclick={() => { closeContextMenu(); selectAllShown(); }} type="button">{t('session.select_all')}</button>
@@ -3347,11 +3376,13 @@
 		where={selectedVaultId === ALL_VAULTS ? t('vault.all_vaults') : selectedVaultId ? (vaultState.vaults.get(selectedVaultId)?.name ?? t('vault.private')) : t('vault.private')}
 		environment="none"
 		confirmLabel={t('session.delete_n', { count: String(selected.size) })}
-		typeToConfirm={t('session.delete_n_typed', { count: String(selected.size) })}
+		typeToConfirm=""
 		onconfirm={() => void deleteSelected()}
 		onclose={() => (bulkDeleteConfirm = false)}
 	/>
 {/if}
+
+<TrashDialog open={showTrash} onclose={() => (showTrash = false)} vaultFilter={selectedVaultId} {folders} onrestored={() => void loadSessions()} />
 
 {#if openAllConfirm}
 	<ConfirmAction
