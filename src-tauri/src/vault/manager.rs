@@ -2760,6 +2760,48 @@ impl VaultManager {
         Ok(())
     }
 
+    /// Write a secret's payload and its category together, in one write, so
+    /// a sync never sends one without the other (moving a session to the
+    /// Trash and back changes both).
+    pub async fn update_secret_as(
+        &self,
+        vault_id: &str,
+        secret_id: &str,
+        category: &str,
+        plaintext: SecretBox<Vec<u8>>,
+    ) -> Result<(), VaultError> {
+        let vault = self
+            .vaults
+            .get(vault_id)
+            .ok_or_else(|| VaultError::NotFound(vault_id.to_string()))?;
+        vault.ensure_organization_writable().await?;
+        let master_dek = vault
+            .master_dek
+            .as_ref()
+            .ok_or_else(|| VaultError::NotUnlocked(vault_id.to_string()))?;
+
+        let payload = encrypt_secret(master_dek, plaintext.expose_secret())?;
+        let wrapped_dek_json = serde_json::to_string(&payload.wrapped_dek)?;
+        let changed = vault
+            .execute(
+                "UPDATE secrets SET category = ?, nonce = ?, ciphertext = ?, wrapped_dek = ?, updated_at = ? WHERE id = ?",
+                (
+                    category,
+                    payload.nonce.as_slice(),
+                    payload.ciphertext.as_slice(),
+                    wrapped_dek_json,
+                    now_timestamp(),
+                    secret_id,
+                ),
+            )
+            .await?;
+        if changed == 0 {
+            return Err(VaultError::SecretNotFound(secret_id.to_string()));
+        }
+        vault.changed();
+        Ok(())
+    }
+
     /// Change a secret's name, leaving its ciphertext alone. Renaming an
     /// imported key must not re-encrypt the key.
     pub async fn rename_secret(
