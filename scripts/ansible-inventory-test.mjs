@@ -135,3 +135,13 @@ test('inventories and playbooks are told apart by the usual layouts', async () =
 	for (const f of ['requirements.yml', 'inventory.yml', 'roles/r/tasks/main.yml', 'group_vars/all.yml', 'collections/requirements.yml', 'inventories/prod/group_vars/all.yml'])
 		assert.equal(isPlaybookFile(f), false, f);
 });
+
+test('line diff marks what was removed and added', async () => {
+	const { diffLines, foldContext } = await import('../src/lib/ansible/diff.ts');
+	const d = diffLines('a\nb\nc\nd\n', 'a\nB\nc\nd\ne\n');
+	assert.deepEqual(d.map((l) => `${l.kind}:${l.text}`), ['same:a', 'del:b', 'add:B', 'same:c', 'same:d', 'add:e']);
+	assert.deepEqual(diffLines(null, 'x\n'), [{ kind: 'add', text: 'x' }]);
+	const many = Array.from({ length: 20 }, (_, i) => `l${i}`).join('\n');
+	const f = foldContext(diffLines(many, many.replace('l10', 'L10')), 2);
+	assert.deepEqual(f.map((l) => l.kind), ['fold', 'same', 'same', 'del', 'add', 'same', 'same', 'fold']);
+});

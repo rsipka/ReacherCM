@@ -18,6 +18,9 @@
 		getWorkspaceTab,
 		setWorkspaceTab,
 		isInventoryDirty,
+		refreshSync,
+		getSyncReport,
+		syncCounts,
 		type AnsibleTab
 	} from '#lib/state/ansible.svelte.js';
 	import { ansibleReadFile, ansibleWriteFile } from '#lib/ipc/ansible.js';
@@ -33,6 +36,7 @@
 	import AnsibleCollectionsPanel from './AnsibleCollectionsPanel.svelte';
 	import AnsibleAdHocPanel from './AnsibleAdHocPanel.svelte';
 	import AnsibleVaultPanel from './AnsibleVaultPanel.svelte';
+	import AnsibleSyncPanel from './AnsibleSyncPanel.svelte';
 
 	let project = $derived(getActiveProject());
 	let files = $derived(getProjectFiles());
@@ -48,8 +52,17 @@
 	let fileLoading = $state(false);
 	let leftPanelCollapsed = $state(false);
 
+	let counts = $derived(syncCounts());
+	let syncBadge = $derived(counts.conflict + counts.outgoing + counts.incoming);
+
 	onMount(() => {
 		refreshFiles();
+		// A project made on another computer has no folder here yet: the
+		// Sync tab is where it gets one.
+		void refreshSync().then(() => {
+			const r = getSyncReport();
+			if (r && !r.dirExists) setWorkspaceTab('sync');
+		});
 	});
 
 	// The open file can be edited in place; these say whether it was.
@@ -102,6 +115,7 @@
 		try {
 			await ansibleWriteFile(project.id, selectedFile, fileDraft);
 			fileContent = fileDraft;
+			void refreshSync();
 		} catch (e) {
 			fileError = String(e);
 		} finally {
@@ -202,6 +216,10 @@
 			<button class="tab" class:active={activeTab === 'inventory'} onclick={() => goTab('inventory')}>{t('ansible.tab_inventory')}</button>
 			<button class="tab" class:active={activeTab === 'dependencies'} onclick={() => goTab('dependencies')}>{t('ansible.tab_dependencies')}</button>
 			<button class="tab" class:active={activeTab === 'vault'} onclick={() => goTab('vault')}>{t('ansible.tab_vault')}</button>
+			<button class="tab" class:active={activeTab === 'sync'} onclick={() => goTab('sync')} title={t('ansible.sync_tab_title')}>
+				{t('ansible.tab_sync')}
+				{#if syncBadge > 0}<span class="tab-badge" class:conflict={counts.conflict > 0}>{syncBadge}</span>{/if}
+			</button>
 		</div>
 
 		<!-- The run bar: engine first, because nothing runs without one. -->
@@ -270,6 +288,8 @@
 					<AnsibleCollectionsPanel {target} />
 				</section>
 			</div>
+		{:else if activeTab === 'sync'}
+			<div class="tab-content"><AnsibleSyncPanel /></div>
 		{:else if activeTab === 'vault'}
 			<div class="tab-content-split">
 				<div class="tab-panel"><AnsibleVaultPanel {target} /></div>
@@ -687,6 +707,23 @@
 		line-height: 1.6;
 		color: var(--color-text-primary);
 		tab-size: 2;
+	}
+
+	.tab-badge {
+		display: inline-block;
+		min-width: 16px;
+		margin-left: 4px;
+		padding: 0 5px;
+		border-radius: 8px;
+		font-size: 0.625rem;
+		line-height: 16px;
+		text-align: center;
+		background: var(--color-accent);
+		color: #fff;
+	}
+
+	.tab-badge.conflict {
+		background: var(--color-danger, #ef4444);
 	}
 
 	.file-dirty {

@@ -17,6 +17,12 @@ import {
 	ansibleUpdateInventory,
 	ansibleListRoles,
 	ansibleListCollections,
+	ansibleSyncStatus,
+	ansibleSyncSave,
+	ansibleSyncGet,
+	ansibleSetProjectDir,
+	ansibleSyncVaultNow,
+	type AnsibleSyncReport,
 	type AnsibleCommandRequest,
 	type AnsibleCommandEvent,
 	type AnsibleExecutionTarget
@@ -42,7 +48,7 @@ let collections = $state<AnsibleCollection[]>([]);
 let rolesLoading = $state(false);
 let collectionsLoading = $state(false);
 // Four tabs. Roles and collections are dependencies; ad hoc is an action.
-export type AnsibleTab = 'playbooks' | 'inventory' | 'dependencies' | 'vault';
+export type AnsibleTab = 'playbooks' | 'inventory' | 'dependencies' | 'vault' | 'sync';
 let workspaceTab = $state<AnsibleTab>('playbooks');
 
 // --- Getters ---
@@ -192,6 +198,8 @@ export function closeProject(): void {
 	commandRunning = false;
 	workspaceTab = 'playbooks';
 	inventoryDirty = false;
+	syncReport = null;
+	syncError = null;
 	roles = [];
 	collections = [];
 	rolesLoading = false;
@@ -371,4 +379,88 @@ export async function checkRemoteEngine(connectionId: string): Promise<void> {
 			[connectionId]: { kind: 'remote', available: false, version: null, reason: String(e), unofficial: false, detail: null }
 		};
 	}
+}
+
+// ==================== FILES IN THE VAULT ====================
+// The project's files are kept in the vault so the project opens on another
+// computer. Nothing moves by itself: the person saves to the vault or gets
+// from it, and this says what is different.
+
+let syncReport = $state<AnsibleSyncReport | null>(null);
+let syncBusy = $state(false);
+let syncError = $state<string | null>(null);
+
+export function getSyncReport(): AnsibleSyncReport | null {
+	return syncReport;
+}
+
+export function isSyncBusy(): boolean {
+	return syncBusy;
+}
+
+export function getSyncError(): string | null {
+	return syncError;
+}
+
+/** Counts for the tab badge. */
+export function syncCounts(): { outgoing: number; incoming: number; conflict: number } {
+	const files = syncReport?.files ?? [];
+	return {
+		outgoing: files.filter((f) => f.state === 'outgoing').length,
+		incoming: files.filter((f) => f.state === 'incoming').length,
+		conflict: files.filter((f) => f.state === 'conflict').length
+	};
+}
+
+export async function refreshSync(): Promise<void> {
+	const project = getActiveProject();
+	if (!project) return;
+	const generation = projectGeneration();
+	try {
+		const report = await ansibleSyncStatus(project.id);
+		if (generation !== projectGeneration() || getActiveProject()?.id !== project.id) return;
+		syncReport = report;
+		syncError = null;
+	} catch (e) {
+		syncError = String(e);
+	}
+}
+
+async function syncAction(run: (projectId: string) => Promise<unknown>): Promise<void> {
+	const project = getActiveProject();
+	if (!project || syncBusy) return;
+	syncBusy = true;
+	syncError = null;
+	try {
+		await run(project.id);
+	} catch (e) {
+		syncError = String(e);
+	} finally {
+		syncBusy = false;
+	}
+	await refreshFiles();
+	await refreshSync();
+}
+
+/** Save this folder's changes (or only `paths`) to the vault. */
+export function saveToVault(paths?: string[]): Promise<void> {
+	return syncAction((id) => ansibleSyncSave(id, paths));
+}
+
+/** Bring the vault's changes (or only `paths`) into this folder. */
+export function getFromVault(paths?: string[]): Promise<void> {
+	return syncAction((id) => ansibleSyncGet(id, paths));
+}
+
+/** Sync the vault with other devices, then compare again. */
+export function syncVaultNow(): Promise<void> {
+	return syncAction(() => ansibleSyncVaultNow());
+}
+
+/** Put this project in a folder on this computer (for one made elsewhere). */
+export async function setProjectDir(dir: string): Promise<void> {
+	const project = getActiveProject();
+	if (!project) return;
+	await syncAction((id) => ansibleSetProjectDir(id, dir));
+	if (activeProject?.id === project.id) activeProject = { ...activeProject, path: dir };
 }

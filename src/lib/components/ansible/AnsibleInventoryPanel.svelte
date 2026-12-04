@@ -12,7 +12,8 @@
 		getProjectFiles,
 		refreshFiles,
 		clearLegacyInventory,
-		setInventoryDirty
+		setInventoryDirty,
+		refreshSync
 	} from '#lib/state/ansible.svelte.js';
 	import { ansibleReadFile, ansibleWriteFile } from '#lib/ipc/ansible.js';
 	import Button from '#lib/components/shared/Button.svelte';
@@ -156,6 +157,7 @@
 		try {
 			await ansibleWriteFile(project.id, file, content);
 			if (legacyMerged) await clearLegacyInventory();
+			void refreshSync();
 			const keepMode = mode;
 			load(file, content);
 			if (!parseError) mode = keepMode;
@@ -191,6 +193,7 @@
 			await ansibleWriteFile(project.id, path, content);
 			showNew = false;
 			await refreshFiles();
+			void refreshSync();
 			load(path, content);
 			mode = 'editor';
 		} catch (e) {

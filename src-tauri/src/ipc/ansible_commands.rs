@@ -9,7 +9,13 @@ use crate::ansible::types::{
 use crate::devops::{self, Tool};
 use crate::state::AppState;
 
-async fn projects(state: &AppState) -> Result<crate::devops_projects::ProjectStore<'_>, String> {
+/// The project's folder on this computer: where it was made, or where it
+/// was downloaded to from the vault.
+pub(crate) async fn here(project: &AnsibleProject) -> std::path::PathBuf {
+    crate::ansible::sync::project_dir(&project.id, &project.path).await
+}
+
+pub(crate) async fn projects(state: &AppState) -> Result<crate::devops_projects::ProjectStore<'_>, String> {
     crate::devops_projects::ProjectStore::open(&state.vault_manager, crate::vault::manager::ANSIBLE_PROJECTS_VAULT, "ansible_project").await
 }
 
@@ -86,7 +92,12 @@ pub async fn ansible_delete_project(
 ) -> Result<(), String> {
     devops::require(Tool::Ansible)?;
     let store = projects(&state).await?;
-    store.remove(&project_id).await
+    store.remove(&project_id).await?;
+    drop(store);
+    // Its files in the vault go with it; the folder on disk stays.
+    crate::ipc::ansible_sync_commands::delete_file_records(&state, &project_id).await?;
+    crate::ansible::sync::forget_local_project(&project_id).await;
+    Ok(())
 }
 
 #[tauri::command]
@@ -99,6 +110,9 @@ pub async fn ansible_open_project(
     let mut project = store.get::<AnsibleProject>(&project_id).await?;
     project.last_opened_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     store.update(&project_id, &project).await?;
+    drop(store);
+    // The folder on this computer, which may not be the one it was made in.
+    project.path = here(&project).await.to_string_lossy().to_string();
     Ok(project)
 }
 
@@ -125,7 +139,7 @@ pub async fn ansible_list_files(
 ) -> Result<Vec<String>, String> {
     devops::require(Tool::Ansible)?;
     let project = projects(&state).await?.get::<AnsibleProject>(&project_id).await?;
-    let dir = std::path::PathBuf::from(&project.path);
+    let dir = here(&project).await;
     tokio::task::spawn_blocking(move || Ok(list_project_files(&dir)))
         .await
         .map_err(|e| e.to_string())?
@@ -197,7 +211,7 @@ pub async fn ansible_read_file(
     devops::require(Tool::Ansible)?;
     let project = projects(&state).await?.get::<AnsibleProject>(&project_id).await?;
 
-    let file_path = project_file(&project.path, &filename)?;
+    let file_path = project_file(&here(&project).await.to_string_lossy(), &filename)?;
     std::fs::read_to_string(&file_path)
         .map_err(|e| format!("Failed to read file: {}", e))
 }
@@ -212,7 +226,7 @@ pub async fn ansible_write_file(
     devops::require(Tool::Ansible)?;
     let project = projects(&state).await?.get::<AnsibleProject>(&project_id).await?;
 
-    let file_path = project_file(&project.path, &filename)?;
+    let file_path = project_file(&here(&project).await.to_string_lossy(), &filename)?;
     if let Some(parent) = file_path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("Failed to create folder: {}", e))?;
     }
@@ -231,7 +245,7 @@ pub async fn ansible_run_command(
 
     let project = projects(&state).await?.get::<AnsibleProject>(&request.project_id).await?;
 
-    let working_dir = project.path;
+    let working_dir = here(&project).await.to_string_lossy().to_string();
     let vault_password = project.vault_password;
     let project_id = project.id;
     let target = request.target.clone();
@@ -385,7 +399,7 @@ pub async fn ansible_list_roles(
     let project = projects(&state).await?.get::<AnsibleProject>(&project_id).await?;
 
     // Try to list roles from the project's roles directory
-    let roles_dir = std::path::Path::new(&project.path).join("roles");
+    let roles_dir = here(&project).await.join("roles");
     let mut roles = Vec::new();
     if roles_dir.exists() {
         if let Ok(entries) = std::fs::read_dir(&roles_dir) {
@@ -416,7 +430,7 @@ pub async fn ansible_list_collections(
     let project = projects(&state).await?.get::<AnsibleProject>(&project_id).await?;
 
     // Try to list collections from the project's collections directory
-    let collections_dir = std::path::Path::new(&project.path).join("collections");
+    let collections_dir = here(&project).await.join("collections");
     let mut collections = Vec::new();
     if collections_dir.exists() {
         let ansible_collections = collections_dir.join("ansible_collections");
@@ -461,7 +475,7 @@ pub async fn ansible_vault_view(
     devops::require(Tool::Ansible)?;
     let project = projects(&state).await?.get::<AnsibleProject>(&project_id).await?;
 
-    let file_path = project_file(&project.path, &vault_file)?;
+    let file_path = project_file(&here(&project).await.to_string_lossy(), &vault_file)?;
     if !file_path.exists() {
         return Err("File not found".to_string());
     }
