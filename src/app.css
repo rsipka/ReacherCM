@@ -216,6 +216,45 @@ select:not([multiple]):disabled {
   animation: select-menu-in 120ms var(--ease-default);
 }
 
+/* A long list: a search field on top, the rows scrolling under it. */
+.select-menu.searchable {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.select-menu-search {
+  flex: none;
+  box-sizing: border-box;
+  margin: 4px 4px 0;
+  padding: 6px 8px;
+  font: inherit;
+  color: var(--color-text-primary);
+  background-color: var(--color-bg-primary);
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  outline: none;
+  user-select: text;
+}
+
+.select-menu-search:focus {
+  border-color: var(--color-accent);
+}
+
+.select-menu-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.select-menu-empty {
+  padding: 6px 10px;
+  color: var(--color-text-tertiary);
+}
+
 .select-menu-row {
   position: relative;
   padding: 6px 28px 6px 10px;

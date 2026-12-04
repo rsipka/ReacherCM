@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SessionOptions from '#lib/components/sessions/SessionOptions.svelte';
 	/**
 	 * Add or edit a container host: which server (a saved SSH session, or
 	 * this computer), which engine, and what it is for. Production turns
@@ -115,13 +116,7 @@
 				{:else}
 					<option value="direct">{t('ctr.this_computer')}</option>
 				{/if}
-				{#if sessions.length > 0}
-					<optgroup label={t('ctr.saved_sessions')}>
-						{#each sessions as s (s.id)}
-							<option value={`s:${s.id}`}>{s.name} ({s.username}@{s.host})</option>
-						{/each}
-					</optgroup>
-				{/if}
+				<SessionOptions {sessions} prefix="s:" heading={t('ctr.saved_sessions')} />
 			</select>
 			<small>{via === 'direct' ? t('ctr.this_computer_hint') : t('ctr.session_hint')}</small>
 		</label>

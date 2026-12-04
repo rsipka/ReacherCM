@@ -7,7 +7,7 @@
  * Run: node scripts/select-test.mjs
  */
 
-import { stepRow, findRow } from '../src/lib/utils/selectMenu.ts';
+import { stepRow, findRow, filterRows, wantsSearch, SEARCH_MIN } from '../src/lib/utils/selectMenu.ts';
 
 let failures = 0;
 const check = (name, cond, extra = '') => {
@@ -49,6 +49,33 @@ check('a word matches from the current row', findRow(rows, 'err', 4) === 5);
 check('disabled rows and headings are never found', findRow(rows, 'd', 0) === -1 && findRow(rows, 'g', 0) === -1);
 check('no match gives -1', findRow(rows, 'z', 0) === -1);
 check('non-Latin labels match', findRow([row('Ελληνικά', 0), row('中文', 1)], '中', 0) === 1);
+
+section('search');
+const opt = (label, index, text, inGroup = false, disabled = false) => ({ label, index, disabled, group: false, inGroup, text: `${label} ${text}`.toLowerCase() });
+const head = (label) => ({ label, index: -1, disabled: true, group: true, inGroup: false, text: label.toLowerCase() });
+const sessionRows = [
+	opt('Choose…', 0, '', false, true),
+	head('Apps'),
+	opt('web (root@web.example.com)', 1, 'apps root web.example.com', true),
+	opt('api (root@api.example.com)', 2, 'apps root api.example.com prod', true),
+	head('No folder'),
+	opt('db', 3, 'no folder db.example.com', true)
+];
+const labels = (q) => filterRows(sessionRows, q).map((r) => r.label).join('|');
+check('nothing typed shows every row', filterRows(sessionRows, '  ').length === sessionRows.length);
+check('a match keeps its heading', labels('web') === 'Apps|web (root@web.example.com)');
+check('every word must match, in any order', labels('example prod') === 'Apps|api (root@api.example.com)');
+check('a heading with no match goes', labels('db') === 'No folder|db');
+check('the folder name finds its sessions', labels('apps').split('|').length === 3);
+check('data-search text is searched (tags)', labels('prod').includes('api'));
+check('disabled prompts drop out once typing', !labels('choose').includes('Choose'));
+check('case does not matter', labels('WEB') === labels('web'));
+check('no match leaves nothing', filterRows(sessionRows, 'zzz').length === 0);
+const many = Array.from({ length: SEARCH_MIN }, (_, i) => row(`o${i}`, i));
+check('a long list gets a search', wantsSearch(null, many));
+check('a short one does not', !wantsSearch(null, many.slice(1)));
+check('data-search forces it on', wantsSearch('', rows));
+check('data-search="off" turns it off', !wantsSearch('off', many));
 
 console.log(failures ? `\n${failures} failed` : '\nall passed');
 process.exit(failures ? 1 : 0);

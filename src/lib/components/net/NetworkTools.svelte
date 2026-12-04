@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SessionOptions from '#lib/components/sessions/SessionOptions.svelte';
 	import { onMount, untrack } from 'svelte';
 	import { sessionList, type SessionConfig } from '#lib/ipc/sessions.js';
 	import { netPing, netResolve, netScanCancel, netScanPorts, netWake, type PingMethod } from '#lib/ipc/net.js';
@@ -254,9 +255,7 @@
 			<span>{t('net.session')}</span>
 			<select value={sessionId} onchange={(e) => (e.currentTarget.value ? pickSession(e.currentTarget.value) : (sessionId = ''))}>
 				<option value="">{t('net.no_session')}</option>
-				{#each sessions as s (s.id)}
-					<option value={s.id}>{s.name}</option>
-				{/each}
+				<SessionOptions {sessions} />
 			</select>
 		</label>
 		{#if addresses.length > 1}

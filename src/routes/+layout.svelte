@@ -77,7 +77,7 @@
 		onSettingsSaved(() => {
 			if (!quiet) announceSettings();
 		});
-		const stopSelectMenus = installSelectMenus();
+		const stopSelectMenus = installSelectMenus({ search: () => t('select.search'), noMatches: () => t('select.no_matches') });
 		const stopTooltips = installTooltips();
 		void startWindows();
 		window.dispatchEvent(new CustomEvent('app-ready'));
@@ -130,7 +130,7 @@
 		loadAISettings();
 		initShortcuts();
 		// Every <select> opens a theme-drawn list, not the platform popup (#110).
-		const stopSelectMenus = installSelectMenus();
+		const stopSelectMenus = installSelectMenus({ search: () => t('select.search'), noMatches: () => t('select.no_matches') });
 		// Every title shows in a theme-drawn tooltip, not the platform's yellow one.
 		const stopTooltips = installTooltips();
 		// Android's status bar, navigation bar and camera cutout, for --safe-*.

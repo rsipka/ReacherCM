@@ -64,6 +64,8 @@
   "snippets.delete_confirm": "Supprimer « {{name}} » ?",
   "common.drag_to_reorder": "Glisser pour réorganiser",
   "common.clear_search": "Effacer la recherche",
+  "select.search": "Rechercher",
+  "select.no_matches": "Aucun résultat",
   "explorer.close_preview": "Fermer l’aperçu",
   "vault.pubkey_placeholder": "Clé publique encodée en base64",
   "vault.secret_example": "Mon secret",
