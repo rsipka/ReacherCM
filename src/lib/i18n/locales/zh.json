@@ -5138,5 +5138,20 @@
   "trash.deleted_forever": "已永久删除：{{count}}",
   "trash.moved_one": "“{{name}}”已移至回收站",
   "trash.moved_n": "已移至回收站：{{count}}",
-  "trash.undo": "撤销"
+  "trash.undo": "撤销",
+  "route.title": "连接途径",
+  "route.direct": "直接连接",
+  "route.hint": "按顺序到达服务器的各个步骤：每一步都通过前面的步骤到达。WireGuard 隧道只能作为第一步。",
+  "route.hint_jumps": "下方的跳板机位于这些步骤之后。",
+  "route.step_wireguard": "WireGuard 隧道",
+  "route.step_proxy": "代理",
+  "route.step_ssh": "SSH 跳板机",
+  "route.add": "添加步骤：",
+  "route.remove": "移除此步骤",
+  "route.pick_session": "选择已保存的 SSH 会话",
+  "route.session_missing": "SSH 会话已不存在",
+  "route.ssh_first_hint": "此会话的服务器负责打开到下一步的连接。按其自身设置（自己的连接途径和跳板机）连接到它。",
+  "route.ssh_hint": "此会话的服务器负责打开到下一步的连接。通过上面的步骤连接到它，而不是它自己的路径。",
+  "route.socks4_user": "用户 ID（可选）",
+  "route.freerdp_note": "FreeRDP 暂不支持连接途径。两者同时设置时将拒绝连接：请使用内置客户端，或移除这些步骤。"
 }

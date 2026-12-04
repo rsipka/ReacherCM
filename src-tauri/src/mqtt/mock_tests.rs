@@ -47,7 +47,7 @@ fn params(port: u16, transport: Transport) -> Params {
         password: Some("secret".into()),
         client_auth: None,
         trusted: Vec::new(),
-        wireguard: None,
+        route: None,
         filters: vec!["sensors/#".into()],
     }
 }

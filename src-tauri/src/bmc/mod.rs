@@ -71,8 +71,8 @@ pub struct BmcConn {
     chassis: Option<String>,
     /// Paths found by this connection that the window may name back.
     known: std::sync::Mutex<HashSet<String>>,
-    /// Keeps the session's WireGuard tunnel on while it is open.
-    _tunnel: Option<crate::wireguard::manager::Hold>,
+    /// Keeps the session's route in use while it is open.
+    _tunnel: Option<crate::route::Socks>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -91,7 +91,7 @@ fn first(v: &Value, key: &str) -> Option<String> {
 /// A Redfish session may already exist when its discovery is cancelled.
 struct OpeningBmc {
     client: Option<Redfish>,
-    tunnel: Option<crate::wireguard::manager::Hold>,
+    tunnel: Option<crate::route::Socks>,
 }
 
 impl Drop for OpeningBmc {

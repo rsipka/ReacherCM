@@ -68,7 +68,7 @@ pub async fn web_session_open(state: State<'_, AppState>, app: tauri::AppHandle,
     if opts.login_mode() != "off" && !crate::web::window::is_open(&session_id) {
         if let AuthMethod::Password { password: own, password_ref } = &stored.auth_method {
             if password_ref.is_some() {
-                require_trusted_refs(&stored, via.as_ref(), &["password".to_string()])?;
+                require_trusted_refs(&stored, &via, &["password".to_string()])?;
                 let reason = crate::pwmanager::Reason::Connect(stored.name.clone());
                 let entry = desktop_ref(&stored)?;
                 password = Some(
@@ -81,21 +81,19 @@ pub async fn web_session_open(state: State<'_, AppState>, app: tauri::AppHandle,
             }
         }
     }
-    // Through the session's WireGuard tunnel, by a local SOCKS5 proxy. An
-    // open window already has its proxy.
+    // Through the session's route (a WireGuard tunnel, proxies, SSH
+    // sessions), by a local SOCKS5 proxy. An open window already has its
+    // proxy. Without Tauri's `macos-proxy` feature (macOS 14 and later) the
+    // proxy would be ignored and the page loaded straight, outside the
+    // route: refused before anything is built.
+    let routed = !crate::route::session::steps_for(&stored, &stored.host, stored.port).is_empty();
+    if routed && cfg!(target_os = "macos") && !crate::web::window::is_open(&session_id) {
+        return Err("Web sessions with a Connect through route are not available on macOS yet.".into());
+    }
     let socks = if crate::web::window::is_open(&session_id) {
         None
     } else {
-        crate::ipc::wireguard_commands::session_socks(&state, Some(&session_id), &stored.host, stored.port).await?
-    };
-    // Without Tauri's `macos-proxy` feature (macOS 14 and later) the proxy
-    // would be ignored and the page loaded straight, outside the tunnel.
-    if socks.is_some() && cfg!(target_os = "macos") {
-        return Err("Web sessions through a WireGuard tunnel are not available on macOS yet.".into());
-    }
-    let socks = match socks {
-        Some((port, tunnel)) => Some((port, crate::wireguard::manager::hold(&tunnel).await.ok_or("The WireGuard tunnel for this session is off. Open it again to turn it on.")?)),
-        None => None,
+        crate::route::session::socks_for_session(&app, &state, Some(&session_id), &stored.host, stored.port, Some((&stored, &via))).await?
     };
     crate::web::window::open(&app, &stored, password, socks)
 }

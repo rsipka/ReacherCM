@@ -5138,5 +5138,20 @@
   "trash.deleted_forever": "Eliminadas para siempre: {{count}}",
   "trash.moved_one": "\"{{name}}\" movida a la papelera",
   "trash.moved_n": "Movidas a la papelera: {{count}}",
-  "trash.undo": "Deshacer"
+  "trash.undo": "Deshacer",
+  "route.title": "Conectar a través de",
+  "route.direct": "Directamente",
+  "route.hint": "Los pasos hasta el servidor, en orden: a cada uno se llega a través de los anteriores. Un túnel WireGuard solo puede ser el primer paso.",
+  "route.hint_jumps": "Los hosts de salto de abajo van después de estos pasos.",
+  "route.step_wireguard": "Túnel WireGuard",
+  "route.step_proxy": "Proxy",
+  "route.step_ssh": "Host de salto SSH",
+  "route.add": "Añadir un paso:",
+  "route.remove": "Quitar este paso",
+  "route.pick_session": "Elija una sesión SSH guardada",
+  "route.session_missing": "La sesión SSH ya no existe",
+  "route.ssh_first_hint": "El servidor de esta sesión abre la conexión al siguiente paso. Se llega a él como está configurado (su propio Conectar a través de y hosts de salto).",
+  "route.ssh_hint": "El servidor de esta sesión abre la conexión al siguiente paso. Se llega a él a través de los pasos de arriba, no por su propia ruta.",
+  "route.socks4_user": "ID de usuario (opcional)",
+  "route.freerdp_note": "FreeRDP aún no puede usar Conectar a través de. Mientras ambos estén activos, la conexión se rechaza: use el cliente integrado o quite los pasos."
 }

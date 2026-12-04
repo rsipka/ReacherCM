@@ -1,5 +1,6 @@
 <script lang="ts">
 	import SessionOptions from '#lib/components/sessions/SessionOptions.svelte';
+	import ConnectThrough, { routeRows, rowsToRoute, type RouteRow } from '#lib/components/sessions/ConnectThrough.svelte';
 	import { getEnabledDevopsTools, type DevopsToolId } from '#lib/state/devops.svelte.js';
 	import { openDevopsTab } from '#lib/state/navigation.svelte.js';
 	import { clustersChanged } from '#lib/state/k8s.svelte.js';
@@ -23,7 +24,7 @@
 	import { RDP_INTERVALS, RDP_KEYBOARDS, RDP_RESOLUTIONS, RDP_SCALES, rdpIntervalLabel } from '#lib/sessions/rdp-choices.js';
 	import { osChoices } from '#lib/data/distro-icons.js';
 	import Input from '#lib/components/shared/Input.svelte';
-	import { sessionCreate, sessionList, sessionUpdate, sessionKind, wslListDistros, type SessionConfig, type SessionKind, type AuthMethod, type JumpHostConfig, type Folder, type SshOptions, type CustomField, type TmuxSetting, type X11DesktopKind, X11_DESKTOPS, type TerminalOptions, TERMINAL_TYPES, TERMINAL_ENCODINGS, type ConnectMode, type SessionAddress, type WebOptions, type WebLogin, type WebCert, type WakeOnLan, type FilesProtocol, type FtpOptions, type VncOptions, type BmcVnc, webSessionCertAdd, webSessionCertRemove, webSessionClearData } from '#lib/ipc/sessions.js';
+	import { sessionCreate, sessionList, sessionUpdate, sessionKind, wslListDistros, type SessionConfig, type SessionKind, type AuthMethod, type JumpHostConfig, type Folder, type SshOptions, type CustomField, type TmuxSetting, type X11DesktopKind, X11_DESKTOPS, type TerminalOptions, TERMINAL_TYPES, TERMINAL_ENCODINGS, type ConnectMode, type SessionAddress, type RouteStep, type ProxySessionConfig, type WebOptions, type WebLogin, type WebCert, type WakeOnLan, type FilesProtocol, type FtpOptions, type VncOptions, type BmcVnc, webSessionCertAdd, webSessionCertRemove, webSessionClearData } from '#lib/ipc/sessions.js';
 	import { BMC_VNC_PORT } from '#lib/sessions/bmc-console.js';
 	import { formatMac, parseMac } from '#lib/net/tools.js';
 	import { defaultSessionName, folderTmux, tmuxTool, validTmuxName, type TmuxTool } from '#lib/terminal/tmux.js';
@@ -60,7 +61,7 @@
 	import { parseResolution, type RdpOptions } from '#lib/ipc/rdp.js';
 	import type { HistoryMode } from '#lib/ipc/history.js';
 	import type { CursorStyle } from '#lib/terminal/cursor.js';
-	import { jumpChainToSave } from '#lib/utils/route.js';
+	import { jumpChainToSave, routeOf, routeToSave, ROUTE_KINDS } from '#lib/utils/route.js';
 
 	interface Props {
 		open: boolean;
@@ -343,8 +344,6 @@
 		};
 		return Object.values(o).some((v) => v !== null) ? o : null;
 	}
-	/** VNC only: the saved SSH session to go through, or '' for direct. */
-	let viaSessionId = $state('');
 	/** VNC only: `vencrypt`, `tls` or '' for none. */
 	let vncEncryption = $state<'' | 'vencrypt' | 'tls'>('');
 	let wslDistro = $state('');
@@ -814,19 +813,10 @@
 		findTerminalTheme(terminalTheme)?.name ?? (terminalTheme ? t('termtheme.missing') : t('termtheme.session_default'))
 	);
 	let jumpEnabled = $state(false);
-	/** The WireGuard profile the connection goes through; '' for none. SSH and Telnet. */
-	let wireguardId = $state('');
+	/** "Connect through": the steps to the server, in order (see ConnectThrough). */
+	let routeSteps = $state<RouteRow[]>([]);
 	const wgProfiles = $derived(wireguardProfiles().map((p) => ({ id: p.id, name: p.name })));
-	const wireguardKinds = ['ssh', 'telnet', 'rdp', 'vnc', 'spice', 'web', 'winbox', 'ftp', 'bmc', 'mqtt', 's3'];
-	const wireguardToSave = () => (wireguardKinds.includes(kind) && wireguardId ? wireguardId : null);
 	let jumpHops = $state<Array<{host: string; port: string; username: string; authType: 'Password' | 'Key' | 'Agent' | 'Manager'; password: string; keyPath: string; keyPassphrase: string; passwordRef: SecretRef | null; keyPassphraseRef: SecretRef | null; credentialId: string; read: JumpHostConfig | null}>>([]);
-	let proxyEnabled = $state(false);
-	let proxyType = $state<'socks5' | 'socks4' | 'http'>('socks5');
-	let proxyHost = $state('127.0.0.1');
-	let proxyPort = $state('9050');
-	let proxyUsername = $state('');
-	let proxyPassword = $state('');
-	let proxyPasswordRef = $state<SecretRef | null>(null);
 	/** ssh_config settings: imported files, lines set here, approvals. */
 	let sshOptions = $state<SshOptions>({});
 	let sshSection = $state<ReturnType<typeof SshOptionsSection> | undefined>();
@@ -934,7 +924,6 @@
 			rdpClient = editSession.rdp_use_freerdp ? 'freerdp' : 'ironrdp';
 			rdpForwardLockKeys = editSession.rdp_forward_lock_keys ?? true;
 			fillRdpOptions(editSession.rdp);
-			viaSessionId = editSession.via_session_id ?? '';
 			vncEncryption = editSession.vnc?.encryption ?? '';
 			wslDistro = editSession.wsl_distro ?? '';
 			telnetOptions = { ...DEFAULT_TELNET_OPTIONS, ...(editSession.telnet ?? {}) };
@@ -1008,19 +997,7 @@
 				jumpEnabled = false;
 				jumpHops = [];
 			}
-		wireguardId = editSession.wireguard_id ?? '';
-		if (editSession.proxy) {
-			proxyEnabled = true;
-			proxyType = (editSession.proxy.proxy_type as 'socks5' | 'socks4' | 'http') ?? 'socks5';
-			proxyHost = editSession.proxy.host ?? '127.0.0.1';
-			proxyPort = String(editSession.proxy.port ?? 9050);
-			proxyUsername = editSession.proxy.username ?? '';
-			proxyPassword = editSession.proxy.password ?? '';
-			proxyPasswordRef = editSession.proxy.password_ref ?? null;
-		} else {
-			proxyEnabled = false;
-			proxyPasswordRef = null;
-		}
+		routeSteps = routeRows(routeOf(editSession) as RouteStep[]);
 		} else {
 			kind = 'ssh';
 			filesProto = '';
@@ -1035,7 +1012,6 @@
 			rdpClient = 'ironrdp';
 			rdpForwardLockKeys = true;
 			fillRdpOptions(null);
-			viaSessionId = '';
 			vncEncryption = '';
 			telnetOptions = { ...DEFAULT_TELNET_OPTIONS };
 			serialOptions = { ...DEFAULT_SERIAL_OPTIONS };
@@ -1087,15 +1063,8 @@
 			colorsOpen = false;
 			jumpEnabled = false;
 			jumpHops = [];
-			wireguardId = '';
-			proxyEnabled = false;
-			proxyType = 'socks5';
-			proxyHost = '127.0.0.1';
-			proxyPort = '9050';
-			proxyUsername = '';
-			proxyPassword = '';
+			routeSteps = [];
 			wslDistro = '';
-			proxyPasswordRef = null;
 		}
 		error = undefined;
 	}
@@ -1141,7 +1110,9 @@
 		const filesToSave = kind === 'ssh' && filesProto ? filesProto : null;
 		const ftpToSave: FtpOptions | null = ftp ? { tls: ftpTls || null } : null;
 		const vncToSave: VncOptions | null = vnc && vncEncryption ? { encryption: vncEncryption } : null;
-		const via = vnc || spice ? viaSessionId || null : null;
+		// The route, and the fields older builds read it from.
+		const routeSaved = routeToSave(kind, rowsToRoute(routeSteps));
+		const via = routeSaved.via_session_id;
 		const tlsPort = parseInt(spiceTlsPort, 10);
 		const spiceToSave: SpiceOptions | null = spice
 			? {
@@ -1261,14 +1232,8 @@
 		const hasOptions = !desktop && (!!finalOptions.imported || (finalOptions.lines ?? []).length > 0);
 		const sshOptionsToSave = hasOptions ? finalOptions : null;
 
-		const proxyConfig = !desktop && proxyEnabled ? {
-			proxy_type: proxyType,
-			host: proxyHost.trim(),
-			port: parseInt(proxyPort, 10) || 9050,
-			username: proxyUsername.trim() || null,
-			password: proxyPasswordRef ? null : (proxyPassword || null),
-			password_ref: proxyPasswordRef ?? undefined,
-		} : null;
+		const proxyConfig = !desktop && routeSaved.proxy ? (({ type: _, ...p }) => p as ProxySessionConfig)(routeSaved.proxy) : null;
+		const routeToStore = (routeSaved.route as RouteStep[] | null) ?? null;
 
 		const altToSave = addressesToSave();
 		try {
@@ -1287,7 +1252,8 @@
 					tags,
 					jump_chain: jumpChain,
 					proxy: proxyConfig,
-					wireguard_id: wireguardToSave(),
+					wireguard_id: routeSaved.wireguard_id,
+					route: routeToStore,
 					shell: desktop ? null : (shell.trim() || null),
 					kind,
 					domain: filled ? (editSession.domain ?? null) : rdp ? (domain.trim() || null) : null,
@@ -1351,7 +1317,8 @@
 					vaultId: sessionVault,
 					jumpChain,
 					proxy: proxyConfig,
-					wireguardId: wireguardToSave(),
+					wireguardId: routeSaved.wireguard_id,
+					route: routeToStore,
 					shell: desktop ? null : (shell.trim() || null),
 					kind,
 					domain: rdp ? domain : null,
@@ -1617,22 +1584,13 @@
 				</div>
 			</div>
 			{#if kind === 'ssh'}
-				<SessionAddresses bind:mainLabel={hostLabel} bind:rows={addressRows} bind:mode={addressMode} bind:check={addressCheck} checkByDefault={getSettings().checkAddresses} jumpSessions={sshSessions.filter((s) => s.id !== editSession?.id)} wireguardProfiles={wgProfiles} routed={jumpEnabled || proxyEnabled} port={portStr} disabled={saving} />
+				<SessionAddresses bind:mainLabel={hostLabel} bind:rows={addressRows} bind:mode={addressMode} bind:check={addressCheck} checkByDefault={getSettings().checkAddresses} jumpSessions={sshSessions.filter((s) => s.id !== editSession?.id)} wireguardProfiles={wgProfiles} routed={jumpEnabled || routeSteps.length > 0} port={portStr} disabled={saving} />
 			{/if}
-			{#if wireguardKinds.includes(kind) && (wgProfiles.length || wireguardId)}
-				<div class="shell-field">
-					<label class="via-label" for="session-wireguard">{t('wireguard.session_route')}</label>
-					<select id="session-wireguard" class="via-select" bind:value={wireguardId} disabled={saving}>
-						<option value="">{t('wireguard.none')}</option>
-						{#each wgProfiles as wg (wg.id)}
-							<option value={wg.id}>{wg.name}</option>
-						{/each}
-						{#if wireguardId && !wgProfiles.some((wg) => wg.id === wireguardId)}
-							<option value={wireguardId}>{t('wireguard.missing')}</option>
-						{/if}
-					</select>
-					<p class="shell-hint">{jumpEnabled ? t('wireguard.session_route_jump_hint') : t('wireguard.session_route_hint')}</p>
-				</div>
+			{#if ROUTE_KINDS.includes(kind)}
+				<ConnectThrough bind:rows={routeSteps} wireguardProfiles={wgProfiles} sshSessions={sshSessions.filter((s) => s.id !== editSession?.id)} withJumps={kind === 'ssh'} disabled={saving} />
+				{#if kind === 'rdp' && rdpClient === 'freerdp' && routeSteps.length > 0}
+					<p class="shell-hint">{t('route.freerdp_note')}</p>
+				{/if}
 			{/if}
 		{/if}
 
@@ -1972,14 +1930,6 @@
 				{@render pastPasswords()}
 				<p class="shell-hint">{username.trim() ? (vncEncryption === 'vencrypt' ? t('session.vnc_vencrypt_password_hint') : t('session.vnc_mac_password_hint')) : t('session.vnc_password_hint')}</p>
 			</div>
-			<div class="shell-field">
-				<label class="via-label" for="vnc-via">{t('session.vnc_via')}</label>
-				<select id="vnc-via" class="via-select" bind:value={viaSessionId} disabled={saving}>
-					<option value="">{t('session.vnc_via_none')}</option>
-					<SessionOptions sessions={sshSessions} />
-				</select>
-				<p class="shell-hint">{t('session.vnc_via_hint')}</p>
-			</div>
 		{:else if kind === 'spice'}
 			<div class="shell-field">
 				<SecretRefField approvable label={t('session.password_optional')} bind:value={password} bind:secretRef={passwordRef} placeholder={t('session.stored_encrypted')} disabled={saving} />
@@ -2001,14 +1951,6 @@
 					<p class="shell-hint">{t('spice.host_subject_hint')}</p>
 				</div>
 			{/if}
-			<div class="shell-field">
-				<label class="via-label" for="spice-via">{t('session.vnc_via')}</label>
-				<select id="spice-via" class="via-select" bind:value={viaSessionId} disabled={saving}>
-					<option value="">{t('session.vnc_via_none')}</option>
-					<SessionOptions sessions={sshSessions} />
-				</select>
-				<p class="shell-hint">{t('spice.via_hint')}</p>
-			</div>
 		{:else if kind === 'telnet'}
 			<!-- Telnet has no login of its own: what is saved here is typed in
 			     when the device prompts for it. No keys, jump hosts or proxies. -->
@@ -2538,48 +2480,6 @@
 				<button type="button" class="jump-add-btn" onclick={addHop} disabled={saving}>
 					+ {t('session.jump_add_hop')}
 				</button>
-			{/if}
-		</div>
-
-		<div class="proxy-section">
-			<label class="proxy-toggle">
-				<input type="checkbox" bind:checked={proxyEnabled} disabled={saving} />
-				<span class="proxy-toggle-text">{t('proxy.connect_via')}</span>
-			</label>
-
-			{#if proxyEnabled}
-				<div class="proxy-fields">
-					<div class="proxy-type-row">
-						<button type="button" class="proxy-type-btn" class:active={proxyType === 'socks5'} onclick={() => (proxyType = 'socks5')} disabled={saving}>SOCKS5</button>
-						<button type="button" class="proxy-type-btn" class:active={proxyType === 'socks4'} onclick={() => (proxyType = 'socks4')} disabled={saving}>SOCKS4</button>
-						<button type="button" class="proxy-type-btn" class:active={proxyType === 'http'} onclick={() => (proxyType = 'http')} disabled={saving}>HTTP</button>
-					</div>
-					<div class="row">
-						<div class="field-host">
-							<Input label={t('proxy.host')} bind:value={proxyHost} placeholder="127.0.0.1" disabled={saving} />
-						</div>
-						<div class="field-port">
-							<Input label={t('session.port')} bind:value={proxyPort} type="number" placeholder="9050" disabled={saving} />
-						</div>
-					</div>
-					<div class="row">
-						<div class="field-host">
-							<Input label={t('proxy.username_optional')} bind:value={proxyUsername} placeholder="" disabled={saving} />
-						</div>
-						<div class="field-host">
-							<SecretRefField approvable label={t('session.password_optional')} bind:value={proxyPassword} bind:secretRef={proxyPasswordRef} disabled={saving} onpick={(e) => { if (!proxyUsername.trim() && e.username) proxyUsername = e.username; }} />
-						</div>
-					</div>
-					<p class="proxy-hint">
-						{#if proxyType === 'socks5'}
-							{t('proxy.hint_socks5')}
-						{:else if proxyType === 'http'}
-							{t('proxy.hint_http')}
-						{:else}
-							{t('proxy.hint_socks4')}
-						{/if}
-					</p>
-				</div>
 			{/if}
 		</div>
 
@@ -3229,80 +3129,6 @@
 		to {
 			transform: rotate(360deg);
 		}
-	}
-
-	.proxy-section {
-		display: flex;
-		flex-direction: column;
-		gap: 10px;
-		padding-top: 4px;
-	}
-
-	.proxy-toggle {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		cursor: pointer;
-	}
-
-	.proxy-toggle input[type="checkbox"] {
-		width: 14px;
-		height: 14px;
-		accent-color: var(--color-accent);
-		cursor: pointer;
-	}
-
-	.proxy-toggle-text {
-		font-size: 0.75rem;
-		font-weight: 500;
-		color: var(--color-text-primary);
-	}
-
-	.proxy-fields {
-		display: flex;
-		flex-direction: column;
-		gap: 10px;
-		padding: 10px;
-		background: var(--color-surface-hover);
-		border: 1px solid var(--color-border);
-		border-radius: 8px;
-	}
-
-	.proxy-type-row {
-		display: flex;
-		gap: 0;
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-btn);
-		overflow: hidden;
-	}
-
-	.proxy-type-btn {
-		flex: 1;
-		padding: 5px 8px;
-		font-family: var(--font-sans);
-		font-size: 0.6875rem;
-		font-weight: 500;
-		border: none;
-		background: transparent;
-		color: var(--color-text-secondary);
-		cursor: pointer;
-		transition: background-color var(--duration-default) var(--ease-default), color var(--duration-default) var(--ease-default);
-	}
-
-	.proxy-type-btn.active {
-		background-color: var(--color-accent-fill);
-		color: #fff;
-	}
-
-	.proxy-type-btn:not(.active):hover {
-		background-color: var(--color-surface-hover);
-	}
-
-	.proxy-hint {
-		margin: 0;
-		font-size: 0.625rem;
-		color: var(--color-text-secondary);
-		opacity: 0.7;
 	}
 
 	.rdp-more summary {

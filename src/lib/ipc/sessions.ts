@@ -58,6 +58,10 @@ export interface SessionConfig {
   /** A WireGuard profile whose tunnel carries the connection to the main
    *  address (or the first jump host). SSH and Telnet. */
   wireguard_id?: string | null;
+  /** "Connect through": the steps to the server in order, each reached
+   *  through the ones before it. Set, it is the session's route; the
+   *  fields above are then only kept for older builds. */
+  route?: RouteStep[] | null;
   shell?: string | null; // Optional per-session login shell (e.g. "fish -l")
   /** What the session connects with. Absent means SSH: older saves have no kind. */
   kind?: SessionKind;
@@ -432,6 +436,12 @@ export interface ProxySessionConfig {
   password_ref?: SecretRef | null;
 }
 
+/** One step of a session's route ("Connect through"). WireGuard only first. */
+export type RouteStep =
+  | { type: 'wireguard'; id: string }
+  | ({ type: 'proxy' } & ProxySessionConfig)
+  | { type: 'ssh'; session_id: string };
+
 export type FolderSessionSort = 'manual' | 'name' | 'host';
 
 export interface Folder {
@@ -471,6 +481,7 @@ export async function sessionCreate(params: {
   jumpChain?: JumpHostConfig[] | null;
   proxy?: ProxySessionConfig | null;
   wireguardId?: string | null;
+  route?: RouteStep[] | null;
   shell?: string | null;
   kind?: SessionKind;
   domain?: string | null;
@@ -526,6 +537,7 @@ export async function sessionCreate(params: {
     jumpChain: params.jumpChain ?? null,
     proxy: params.proxy ?? null,
     wireguardId: params.wireguardId || null,
+    route: params.route?.length ? params.route : null,
     shell: params.shell?.trim() ? params.shell.trim() : null,
     kind: params.kind ?? 'ssh',
     domain: params.domain?.trim() ? params.domain.trim() : null,
@@ -602,6 +614,8 @@ export interface UntrustedRefs {
   route_lines: string[];
   /** The SSH session a VNC session goes through, as stored now. */
   via?: ViaRoute | null;
+  /** The session's route ("Connect through"), one step per line. */
+  route?: string[];
   refs: RefSlot[];
 }
 

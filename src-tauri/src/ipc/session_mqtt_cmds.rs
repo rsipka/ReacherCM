@@ -42,7 +42,7 @@ pub async fn mqtt_connect(
     let key = crate::ipc::connect_attempt::ConnectKind::Mqtt.key(&id);
     let attempt = state.pending_connects.start(&key, reservation)?;
     let (conn, opened) = attempt.run(async {
-        let stored = stored_session(&state, &session_id).await?;
+        let (stored, vias) = crate::ipc::session_commands::stored_session_and_via(&state, &session_id).await?;
         if stored.kind != crate::state::SessionKind::Mqtt {
             return Err("Not an MQTT session".into());
         }
@@ -52,7 +52,7 @@ pub async fn mqtt_connect(
             Some(p) => p,
             None => match &stored.auth_method {
                 AuthMethod::Password { password_ref: Some(_), .. } => {
-                    require_trusted_refs(&stored, None, &["password".to_string()])?;
+                    require_trusted_refs(&stored, &vias, &["password".to_string()])?;
                     let reason = crate::pwmanager::Reason::Connect(stored.name.clone());
                     let entry = desktop_ref(&stored)?;
                     crate::pwmanager::with_prompt(&app, reason, crate::pwmanager::resolve_to_string(&state, entry)).await?
@@ -79,15 +79,12 @@ pub async fn mqtt_connect(
             password: Some(password.clone()).filter(|p| !p.is_empty()),
             client_auth,
             trusted: opts.certs.clone(),
-            wireguard: None,
+            route: None,
             filters: filters.clone(),
         };
-        // Through the session's WireGuard tunnel when the window turned it on.
-        if let Some(wg) = stored.wireguard_id.clone().filter(|w| !w.is_empty()) {
-            if crate::wireguard::manager::is_up(&wg).await {
-                params.wireguard = Some(wg);
-            }
-        }
+        // Through the session's route (a WireGuard tunnel the window turned
+        // on, proxies, SSH sessions).
+        params.route = crate::route::session::for_session(&app, &state, Some(&session_id), &stored.host, stored.port, Some((&stored, &vias))).await?;
         let event = format!("mqtt-event-{id}");
         let emitter = app.clone();
         let emit: std::sync::Arc<dyn Fn(crate::mqtt::Event) + Send + Sync> = std::sync::Arc::new(move |e| {

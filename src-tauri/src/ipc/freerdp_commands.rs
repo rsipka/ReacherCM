@@ -389,6 +389,14 @@ async fn launch(
     attempt: &crate::ipc::connect_attempt::Attempt<'_>,
     reservation: Option<uuid::Uuid>,
 ) -> Result<(), String> {
+    // FreeRDP opens its own connection to the address it is given; a
+    // session's route ("Connect through") is not passed to it yet, and
+    // going straight instead would bypass what the session asks for.
+    if let Ok(stored) = crate::ipc::session_commands::stored_session(state, &session_id).await {
+        if stored.route.as_ref().is_some_and(|r| !r.is_empty()) {
+            return Err("FreeRDP cannot use this session's Connect through route yet. Turn off Open in FreeRDP for it, or remove the route.".into());
+        }
+    }
     let remote_app = params.rdp.as_ref().is_some_and(crate::rdp::options::RdpOptions::is_remote_app);
     let program = find_program(params.program.as_deref(), remote_app).ok_or_else(|| {
         "FreeRDP was not found. Install a FreeRDP 3 desktop client or set its executable in Settings > Remote desktop.".to_string()

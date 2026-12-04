@@ -51,6 +51,7 @@ pub mod toolchain;
 pub mod tunnel;
 pub mod vault;
 pub mod web;
+pub mod route;
 pub mod wireguard;
 pub mod wsl;
 pub mod zmodem;

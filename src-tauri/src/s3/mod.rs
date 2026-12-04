@@ -92,7 +92,7 @@ pub struct Params {
     pub access_key: String,
     pub secret_key: String,
     pub trusted: Vec<String>,
-    /// A local SOCKS port into the session's WireGuard tunnel.
+    /// A local SOCKS port into the session's route ("Connect through").
     pub socks: Option<u16>,
 }
 
@@ -109,6 +109,8 @@ pub struct S3Conn {
     access_key: String,
     secret_key: String,
     refused: crate::ftp::tls::RefusedSlot,
+    /// The local SOCKS proxy `socks` named, kept while the session is open.
+    _route: Option<crate::route::Socks>,
 }
 
 /// A request's body: bytes in memory, signed by their hash.
@@ -178,7 +180,14 @@ impl S3Conn {
             access_key: p.access_key.trim().to_string(),
             secret_key: p.secret_key.clone(),
             refused,
+            _route: None,
         })
+    }
+
+    /// Keep the local SOCKS proxy `Params::socks` named while this is open.
+    pub(crate) fn keep_route(mut self, socks: Option<crate::route::Socks>) -> Self {
+        self._route = socks;
+        self
     }
 
     fn region(&self) -> String {

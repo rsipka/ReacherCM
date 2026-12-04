@@ -35,6 +35,7 @@
 	import { osc52Text } from '#lib/terminal/osc52.js';
 	import { rightClickAction, wordSeparator, MIDDLE_CLICK_PASTE_MS } from '#lib/terminal/mouse.js';
 	import { shouldRearmIme, nudgeCaret, REARM_SETTLE_MS } from '#lib/terminal/ime.js';
+	import { domTextScale, htmlFontPx, fixCompositionView } from '#lib/terminal/dom-text-scale.js';
 	import { installWebkitInputFix } from '#lib/terminal/webkit-input-fix.js';
 	import { deferLinuxSelectionSync } from '#lib/terminal/selection-sync.js';
 	import { isMac, isMobile, isWebKit, hasWebgl2 } from '#lib/platform.js';
@@ -731,6 +732,16 @@
 
 	let ghostEl: HTMLDivElement | undefined;
 
+	/** How much larger the phone draws HTML text than the terminal's canvas
+	 *  (#lib/terminal/dom-text-scale); 1 off a phone. */
+	let domScale = $state(1);
+	let stopCompositionFix: (() => void) | undefined;
+
+	function measureDomScale(term: Terminal): void {
+		if (!onPhone || !term.element) return;
+		domScale = domTextScale(term.element, term.options.fontFamily || 'monospace');
+	}
+
 	/** A cell's size and where the cells start inside the terminal element. */
 	function cellBox(term: Terminal): { cellW: number; cellH: number; left: number; top: number } | null {
 		const screen = term.element?.querySelector('.xterm-screen') as HTMLElement | null;
@@ -788,7 +799,7 @@
 		el.style.top = `${box.top + cursorY * cellH}px`;
 		el.style.height = `${cellH}px`;
 		el.style.lineHeight = `${cellH}px`;
-		el.style.fontSize = `${term.options.fontSize ?? 14}px`;
+		el.style.fontSize = htmlFontPx(term.options.fontSize ?? 14, domScale);
 		el.style.fontFamily = term.options.fontFamily || 'monospace';
 		el.style.letterSpacing = '0px';
 		// Set from JS, so it never followed the theme; read the token instead.
@@ -1527,6 +1538,14 @@
 			if (!containerEl) return;
 			term.open(containerEl);
 
+			// The word a phone keyboard is composing, at the terminal's size.
+			measureDomScale(term);
+			stopCompositionFix = fixCompositionView(
+				term.element!,
+				() => domScale,
+				() => term.options.fontSize ?? 14
+			);
+
 			clock = new LineClock(term, term.options.scrollback ?? 0);
 			clock.update(Date.now());
 			term.onWriteParsed(() => {
@@ -1798,6 +1817,8 @@
 			unlistenMenuCopy?.();
 			unlistenMenuPaste?.();
 			unlistenMoved?.();
+			stopCompositionFix?.();
+			stopCompositionFix = undefined;
 			unlistenResized?.();
 			unlistenSelectEnd?.();
 			detachTouch?.();
@@ -1834,6 +1855,7 @@
 		loadFont(family, term.options.fontSize ?? 14).catch(() => {}).finally(() => {
 			term.options.fontFamily = family;
 			term.clearTextureAtlas();
+			measureDomScale(term);
 			safeFitAndResize(term, fit, el);
 		});
 	});
@@ -2030,7 +2052,7 @@
 				aria-hidden="true"
 				style:padding-top="{gutterTop}px"
 				style:font-family={terminalFont(appSettings.fontFamily)}
-				style:font-size="{Math.max(8, gutterFontSize - 2)}px"
+				style:font-size={htmlFontPx(Math.max(8, gutterFontSize - 2), domScale)}
 				style:--gutter-row="{gutterRowHeight}px"
 				style:color={palette.foreground}
 			>
@@ -2193,15 +2215,6 @@
 		height: 100%;
 		background: var(--bg-primary, var(--color-bg-primary));
 		position: relative;
-		/* Android's WebView applies the phone's font size (textZoom, see
-		   MainActivity.kt) through Chromium's text autosizer, which enlarges
-		   a block only once it holds "enough" text. xterm's rows and its
-		   hidden measuring span crossed that line while typing, so the
-		   terminal's letters and cells grew and shrank as you wrote. The
-		   terminal has its own font size (pinch, A−/A+), so the autosizer
-		   is kept out of it. */
-		-webkit-text-size-adjust: none;
-		text-size-adjust: none;
 	}
 
 	/* Takes what the key bar leaves, on a phone; all of it elsewhere. */

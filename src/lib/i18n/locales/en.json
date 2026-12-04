@@ -5138,5 +5138,20 @@
   "trash.deleted_forever": "Deleted for good: {{count}}",
   "trash.moved_one": "\"{{name}}\" moved to Trash",
   "trash.moved_n": "Moved to Trash: {{count}}",
-  "trash.undo": "Undo"
+  "trash.undo": "Undo",
+  "route.title": "Connect through",
+  "route.direct": "Directly",
+  "route.hint": "The steps to the server, in order: each one is reached through the steps before it. A WireGuard tunnel can only be the first step.",
+  "route.hint_jumps": "The jump hosts below come after these steps.",
+  "route.step_wireguard": "WireGuard tunnel",
+  "route.step_proxy": "Proxy",
+  "route.step_ssh": "SSH jump host",
+  "route.add": "Add a step:",
+  "route.remove": "Remove this step",
+  "route.pick_session": "Choose a saved SSH session",
+  "route.session_missing": "SSH session no longer exists",
+  "route.ssh_first_hint": "This session's server opens the connection to the next step. It is reached the way it is set up to be (its own Connect through and jump hosts).",
+  "route.ssh_hint": "This session's server opens the connection to the next step. It is reached through the steps above, not its own route.",
+  "route.socks4_user": "User ID (optional)",
+  "route.freerdp_note": "FreeRDP cannot use Connect through yet. Connecting is refused while both are set: use the built-in client, or remove the steps."
 }

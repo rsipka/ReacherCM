@@ -37,3 +37,69 @@ export const ROUTE_ICON = {
 export function jumpChainToSave<T>(desktop: boolean, enabled: boolean, hops: T[]): T[] | null {
 	return !desktop && enabled && hops.length > 0 ? hops : null;
 }
+
+/** A session's route ("Connect through") step, as the editor and the
+ *  backend keep it (see `RouteStep` in `#lib/ipc/sessions`). */
+export type RouteStepLike =
+	| { type: 'wireguard'; id: string }
+	| ({ type: 'proxy' } & ProxyLike & { username?: string | null; password?: string | null; password_ref?: unknown })
+	| { type: 'ssh'; session_id: string };
+
+interface RouteSource {
+	kind?: string | null;
+	route?: RouteStepLike[] | null;
+	wireguard_id?: string | null;
+	proxy?: (ProxyLike & { username?: string | null; password?: string | null; password_ref?: unknown }) | null;
+	via_session_id?: string | null;
+	jump_chain?: unknown[] | null;
+}
+
+/** The session types that open a network connection of their own, and so
+ *  can go through a route. */
+export const ROUTE_KINDS = ['ssh', 'telnet', 'rdp', 'vnc', 'spice', 'web', 'winbox', 'ftp', 'bmc', 'mqtt', 's3'];
+
+/** A session's route as the editor shows it: its "Connect through", or for
+ *  a session saved before that existed, what it had then (a WireGuard
+ *  tunnel; an SSH session's proxy, which it used only without jump hosts;
+ *  a VNC or SPICE session's SSH session). */
+export function routeOf(s: RouteSource): RouteStepLike[] {
+	if (s.route?.length) return s.route.map((step) => ({ ...step }));
+	const kind = s.kind ?? 'ssh';
+	if ((kind === 'vnc' || kind === 'spice') && s.via_session_id) return [{ type: 'ssh', session_id: s.via_session_id }];
+	const out: RouteStepLike[] = [];
+	if (s.wireguard_id) out.push({ type: 'wireguard', id: s.wireguard_id });
+	if (kind === 'ssh' && s.proxy && !s.jump_chain?.length) out.push({ type: 'proxy', ...s.proxy });
+	return out;
+}
+
+/** What the editor saves for a route: the route itself, and the fields older
+ *  builds read. A route those fields say exactly is saved as them alone, so
+ *  a session that did not change reads as it did before; any other is saved
+ *  as `route`, with those fields set as near as they come (the tunnel to
+ *  turn on), and an older build follows only that part. */
+export function routeToSave(kind: string, steps: RouteStepLike[]): {
+	route: RouteStepLike[] | null;
+	wireguard_id: string | null;
+	proxy: Extract<RouteStepLike, { type: 'proxy' }> | null;
+	via_session_id: string | null;
+} {
+	const usable = ROUTE_KINDS.includes(kind) ? tidyRoute(steps) : [];
+	const wg = usable[0]?.type === 'wireguard' ? usable[0].id : null;
+	const rest = wg ? usable.slice(1) : usable;
+	const none = { route: null, wireguard_id: wg, proxy: null, via_session_id: null };
+	if (rest.length === 0) return none;
+	const only = rest.length === 1 ? rest[0] : null;
+	if (!wg && only?.type === 'proxy' && kind === 'ssh') return { ...none, proxy: only };
+	if (!wg && only?.type === 'ssh' && (kind === 'vnc' || kind === 'spice')) return { ...none, via_session_id: only.session_id };
+	return { ...none, route: usable };
+}
+
+/** The steps that can be used, as the backend keeps them: WireGuard only
+ *  first, a proxy with a host and port, an SSH step with a session. */
+export function tidyRoute(steps: RouteStepLike[]): RouteStepLike[] {
+	return steps.filter((step, i) => {
+		if (step.type === 'wireguard') return i === 0 && !!step.id;
+		if (step.type === 'proxy') return !!step.host.trim() && step.port > 0;
+		return !!step.session_id;
+	});
+}

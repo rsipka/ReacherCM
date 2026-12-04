@@ -28,13 +28,14 @@ pub async fn rdp_connect(
     let attempt = state.desktop_connects.start(&id, reservation)?;
     attempt.run(Box::pin(async {
         let mut params = params;
+        let mut checked = None;
         // A password held by a password manager, fetched now; not for a panel
         // that only re-attaches to a running desktop. The entry is the stored
         // session's, approved by the connecting person for this server (see
         // `session_commands::require_trusted_refs`); the reference sent here only
         // says to use it.
         if params.password_ref.is_some() && !state.rdp_manager.lock().await.running(&id) {
-            let (stored, _) = crate::ipc::session_commands::stored_session_for_desktop(
+            let (stored, vias) = crate::ipc::session_commands::stored_session_for_desktop(
                 &state,
                 session_id.as_deref(),
                 crate::state::SessionKind::Rdp,
@@ -49,11 +50,20 @@ pub async fn rdp_connect(
             params.password = crate::pwmanager::with_prompt(&app_handle, reason, crate::pwmanager::resolve_to_string(&state, entry))
                 .await
                 .inspect_err(|e| tracing::warn!("RDP {id}: {e}"))?;
+            checked = Some((stored, vias));
         }
-        // A saved session routed through a WireGuard tunnel connects to a
-        // local port into it; the server's name stays for TLS and CredSSP.
+        // A saved session with a route ("Connect through": a WireGuard
+        // tunnel, proxies, SSH sessions) connects to a local port into it;
+        // the server's name stays for TLS and CredSSP.
         if !state.rdp_manager.lock().await.running(&id) {
-            params.connect_port = crate::ipc::wireguard_commands::session_forward(&state, session_id.as_deref(), &params.host, params.port).await?;
+            let checked = checked.as_ref().map(|(s, v)| (s, v.as_slice()));
+            let forward = crate::route::session::forward_for_session(&app_handle, &state, session_id.as_deref(), &params.host, params.port, params.port, checked)
+                .await
+                .inspect_err(|e| tracing::warn!("RDP {id}: route failed: {e}"))?;
+            if let Some(f) = forward {
+                params.connect_port = Some(f.port);
+                params.route = Some(crate::route::Held::new(f));
+            }
         }
         // Kerberos: the KDC to get the ticket from, looked up before the
         // session is started (the lookup is a network round trip).

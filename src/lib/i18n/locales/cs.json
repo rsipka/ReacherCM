@@ -5138,5 +5138,20 @@
   "trash.deleted_forever": "Natrvalo smazáno: {{count}}",
   "trash.moved_one": "„{{name}}“ přesunuto do koše",
   "trash.moved_n": "Přesunuto do koše: {{count}}",
-  "trash.undo": "Zpět"
+  "trash.undo": "Zpět",
+  "route.title": "Připojit přes",
+  "route.direct": "Přímo",
+  "route.hint": "Kroky k serveru v daném pořadí: ke každému se jde přes kroky před ním. Tunel WireGuard může být jen prvním krokem.",
+  "route.hint_jumps": "Skokové servery níže následují až po těchto krocích.",
+  "route.step_wireguard": "Tunel WireGuard",
+  "route.step_proxy": "Proxy",
+  "route.step_ssh": "Skokový server SSH",
+  "route.add": "Přidat krok:",
+  "route.remove": "Odebrat tento krok",
+  "route.pick_session": "Vyberte uloženou relaci SSH",
+  "route.session_missing": "Relace SSH už neexistuje",
+  "route.ssh_first_hint": "Server této relace otevře spojení k dalšímu kroku. Připojí se k němu tak, jak má nastaveno (vlastní Připojit přes a skokové servery).",
+  "route.ssh_hint": "Server této relace otevře spojení k dalšímu kroku. Připojí se k němu přes kroky výše, ne vlastní cestou.",
+  "route.socks4_user": "ID uživatele (nepovinné)",
+  "route.freerdp_note": "FreeRDP zatím neumí Připojit přes. Dokud je nastaveno obojí, připojení se odmítne: použijte vestavěného klienta, nebo kroky odeberte."
 }

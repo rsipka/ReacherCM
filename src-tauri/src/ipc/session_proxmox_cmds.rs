@@ -44,7 +44,7 @@ async fn password_for(state: &AppState, app: &tauri::AppHandle, stored: &crate::
     }
     Ok(match &stored.auth_method {
         AuthMethod::Password { password_ref: Some(_), .. } => {
-            require_trusted_refs(stored, None, &["password".to_string()])?;
+            require_trusted_refs(stored, &[], &["password".to_string()])?;
             let reason = crate::pwmanager::Reason::Connect(stored.name.clone());
             let entry = desktop_ref(stored)?;
             crate::pwmanager::with_prompt(app, reason, crate::pwmanager::resolve_to_string(state, entry)).await?

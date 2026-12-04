@@ -90,8 +90,8 @@ pub async fn session_list(state: State<'_, AppState>) -> Result<Vec<SessionConfi
     let stored: std::collections::HashMap<String, SessionConfig> =
         sessions.iter().map(|s| (s.id.clone(), s.clone())).collect();
     for s in &mut sessions {
-        let via = via_id(s).and_then(|id| stored.get(id));
-        open_approvals_with(&manager, s, via);
+        let vias: Vec<SessionConfig> = via_ids(s).iter().filter_map(|id| stored.get(id).cloned()).collect();
+        open_approvals_with(&manager, s, &vias);
         // Old passwords are read one session at a time, when asked for.
         s.password_history = None;
     }
@@ -139,17 +139,28 @@ pub(crate) fn approval_context(s: &SessionConfig) -> String {
     if let (Some(wg), Some(list)) = (s.wireguard_id.as_ref(), v.as_array_mut()) {
         list.push(serde_json::json!(["wireguard", wg]));
     }
+    // So does the route ("Connect through"): every step, without the
+    // proxies' credentials, as for the proxy above.
+    if let (Some(route), Some(list)) = (s.route.as_ref(), v.as_array_mut()) {
+        let steps: Vec<crate::state::RouteStep> = route
+            .iter()
+            .map(|step| match step {
+                crate::state::RouteStep::Proxy(p) => crate::state::RouteStep::Proxy(crate::state::ProxyConfig { password: None, password_ref: None, ..p.clone() }),
+                other => other.clone(),
+            })
+            .collect();
+        list.push(serde_json::json!(["route", steps]));
+    }
     sha2::Sha256::digest(v.to_string().as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The SSH session a session reaches its server through: a VNC or SPICE
-/// session's `via_session_id` (the field is theirs only; other kinds ignore it when they
-/// connect, so it decides nothing for them).
-pub(crate) fn via_id(s: &SessionConfig) -> Option<&str> {
-    if !matches!(s.kind, crate::state::SessionKind::Vnc | crate::state::SessionKind::Spice) {
-        return None;
-    }
-    s.via_session_id.as_deref().filter(|v| !v.is_empty())
+/// The SSH sessions a session reaches its server through, in order: the
+/// SSH steps of its route ("Connect through"), or for a VNC or SPICE session
+/// saved before routes, its `via_session_id` (the field is theirs only;
+/// other kinds ignore it when they connect, so it decides nothing for them).
+/// See `route::session::via_ids`.
+pub(crate) fn via_ids(s: &SessionConfig) -> Vec<String> {
+    crate::route::session::via_ids(s)
 }
 
 /// What a session's password manager references are approved for: its own
@@ -164,38 +175,46 @@ pub(crate) fn via_id(s: &SessionConfig) -> Option<&str> {
 /// Only the references' context gains the via part; the ssh_config
 /// approvals keep [`approval_context`], since they are about the session's
 /// own login.
-pub(crate) fn ref_context(s: &SessionConfig, via: Option<&SessionConfig>) -> Option<String> {
-    let own = approval_context(s);
-    match via_id(s) {
-        None => Some(own),
-        Some(id) => via.filter(|v| v.id == id).map(|v| format!("{own}\tvia\t{}", approval_context(v))),
+pub(crate) fn ref_context(s: &SessionConfig, vias: &[SessionConfig]) -> Option<String> {
+    let mut out = approval_context(s);
+    for id in via_ids(s) {
+        let v = vias.iter().find(|v| v.id == id)?;
+        out.push_str("\tvia\t");
+        out.push_str(&approval_context(v));
     }
+    Some(out)
 }
 
-/// The via session of `s` as stored now, if it has one and it still exists.
-async fn via_for(manager: &crate::vault::VaultManager, s: &SessionConfig) -> Option<SessionConfig> {
-    let id = via_id(s)?;
-    let loc = locate_session(manager, id).await?;
-    read_session_filled(manager, &loc).await.ok().map(|(s, _)| s)
+/// The via sessions of `s` as stored now, those that still exist.
+async fn via_for(manager: &crate::vault::VaultManager, s: &SessionConfig) -> Vec<SessionConfig> {
+    let mut out = Vec::new();
+    for id in via_ids(s) {
+        if let Some(loc) = locate_session(manager, &id).await {
+            if let Ok((v, _)) = read_session_filled(manager, &loc).await {
+                out.push(v);
+            }
+        }
+    }
+    out
 }
 
 /// After reading a session: the user's approvals are the ones signed with
 /// their key for this session as it now is; nothing else in the record
 /// counts. Returns the via session the references were checked against
 /// (see [`ref_context`]).
-async fn open_approvals(manager: &crate::vault::VaultManager, session: &mut SessionConfig) -> Option<SessionConfig> {
+async fn open_approvals(manager: &crate::vault::VaultManager, session: &mut SessionConfig) -> Vec<SessionConfig> {
     let via = via_for(manager, session).await;
-    open_approvals_with(manager, session, via.as_ref());
+    open_approvals_with(manager, session, &via);
     via
 }
 
-fn open_approvals_with(manager: &crate::vault::VaultManager, session: &mut SessionConfig, via: Option<&SessionConfig>) {
+fn open_approvals_with(manager: &crate::vault::VaultManager, session: &mut SessionConfig, via: &[SessionConfig]) {
     let key = manager.approval_key();
     let who = manager.get_user_uuid();
     open_for(key.as_deref(), who.as_deref(), session, via);
 }
 
-fn open_for(key: Option<&[u8; 32]>, who: Option<&str>, session: &mut SessionConfig, via: Option<&SessionConfig>) {
+fn open_for(key: Option<&[u8; 32]>, who: Option<&str>, session: &mut SessionConfig, via: &[SessionConfig]) {
     use crate::ssh::sshconf::approvals::{verified, Kind};
     let context = approval_context(session);
     let refs_context = ref_context(session, via);
@@ -219,7 +238,7 @@ async fn seal_approvals(manager: &crate::vault::VaultManager, session: &mut Sess
     let via = via_for(manager, session).await;
     let key = manager.approval_key();
     let who = manager.get_user_uuid();
-    seal_for(key.as_deref(), who.as_deref(), session, stored, via.as_ref());
+    seal_for(key.as_deref(), who.as_deref(), session, stored, &via);
 }
 
 /// Which password manager references the saving person signs.
@@ -248,7 +267,7 @@ fn seal_for(
     who: Option<&str>,
     session: &mut SessionConfig,
     stored: Option<&SessionConfig>,
-    via: Option<&SessionConfig>,
+    via: &[SessionConfig],
 ) {
     use crate::ssh::sshconf::approvals::{replace_mine, Kind};
     let context = approval_context(session);
@@ -329,11 +348,18 @@ pub(crate) fn ref_slots(s: &SessionConfig) -> Vec<(String, &crate::pwmanager::Se
     if let Some(r) = s.proxy.as_ref().and_then(|p| p.password_ref.as_ref()) {
         out.push(("proxy".to_string(), r));
     }
+    for (i, step) in s.route.iter().flatten().enumerate() {
+        if let crate::state::RouteStep::Proxy(p) = step {
+            if let Some(r) = p.password_ref.as_ref() {
+                out.push((format!("route:{i}:proxy"), r));
+            }
+        }
+    }
     out
 }
 
 fn ref_slots_mut(s: &mut SessionConfig) -> Vec<(String, &mut crate::pwmanager::SecretRef)> {
-    let SessionConfig { auth_method, jump_chain, proxy, .. } = s;
+    let SessionConfig { auth_method, jump_chain, proxy, route, .. } = s;
     let mut out = Vec::new();
     if let Some((field, r)) = auth_ref_mut(auth_method) {
         out.push((field.to_string(), r));
@@ -346,6 +372,13 @@ fn ref_slots_mut(s: &mut SessionConfig) -> Vec<(String, &mut crate::pwmanager::S
     if let Some(r) = proxy.as_mut().and_then(|p| p.password_ref.as_mut()) {
         out.push(("proxy".to_string(), r));
     }
+    for (i, step) in route.iter_mut().flatten().enumerate() {
+        if let crate::state::RouteStep::Proxy(p) = step {
+            if let Some(r) = p.password_ref.as_mut() {
+                out.push((format!("route:{i}:proxy"), r));
+            }
+        }
+    }
     out
 }
 
@@ -356,10 +389,11 @@ pub(crate) fn ref_at<'a>(s: &'a SessionConfig, slot: &str) -> Option<&'a crate::
 
 /// The slots an SSH login with this session's own settings resolves: all of
 /// them, except the proxy's when there are jump hosts (the proxy is used
-/// only without).
+/// only without) or a route, which takes the proxy's place.
 pub(crate) fn slots_in_use(s: &SessionConfig) -> Vec<String> {
     let jumps = s.jump_chain.as_ref().is_some_and(|c| !c.is_empty());
-    ref_slots(s).into_iter().map(|(slot, _)| slot).filter(|slot| !(jumps && slot == "proxy")).collect()
+    let routed = s.route.is_some();
+    ref_slots(s).into_iter().map(|(slot, _)| slot).filter(|slot| !((jumps || routed) && slot == "proxy")).collect()
 }
 
 /// What an error from a connect command starts with when the session holds
@@ -398,6 +432,9 @@ pub struct UntrustedRefs {
     /// The SSH session a VNC session goes through, as stored now: the
     /// secret travels through it.
     pub via: Option<ViaRoute>,
+    /// The session's route ("Connect through"), one step per line; empty
+    /// when it has none.
+    pub route: Vec<String>,
     pub refs: Vec<RefSlot>,
 }
 
@@ -459,7 +496,7 @@ pub(crate) fn via_route(v: &SessionConfig) -> ViaRoute {
 /// read when the references were checked (see [`ref_context`]); when the
 /// session has one and it is gone, there is nothing to ask: the error says
 /// so.
-pub(crate) fn untrusted_refs(s: &SessionConfig, via: Option<&SessionConfig>, slots: &[String]) -> Result<Option<UntrustedRefs>, String> {
+pub(crate) fn untrusted_refs(s: &SessionConfig, via: &[SessionConfig], slots: &[String]) -> Result<Option<UntrustedRefs>, String> {
     let refs: Vec<RefSlot> = ref_slots(s)
         .into_iter()
         .filter(|(slot, r)| slots.contains(slot) && !r.trusted)
@@ -475,7 +512,9 @@ pub(crate) fn untrusted_refs(s: &SessionConfig, via: Option<&SessionConfig>, slo
         ));
     };
     let (jumps, proxy, route_lines) = route_of(s);
-    let via = via_id(s).and(via).map(via_route);
+    let first = via_ids(s).into_iter().next();
+    let route = crate::route::session::describe(&crate::route::session::own_steps(s), &|id| via.iter().find(|v| v.id == id).map(|v| v.name.clone()));
+    let via = first.and_then(|id| via.iter().find(|v| v.id == id)).map(via_route);
     Ok(Some(UntrustedRefs {
         session_id: s.id.clone(),
         session_name: s.name.clone(),
@@ -487,6 +526,7 @@ pub(crate) fn untrusted_refs(s: &SessionConfig, via: Option<&SessionConfig>, slo
         proxy,
         route_lines,
         via,
+        route,
         refs,
     }))
 }
@@ -494,7 +534,7 @@ pub(crate) fn untrusted_refs(s: &SessionConfig, via: Option<&SessionConfig>, slo
 /// Refuse, with an error the session list can act on, unless every
 /// reference in `slots` is approved by the connecting person. `via` as for
 /// [`untrusted_refs`].
-pub(crate) fn require_trusted_refs(s: &SessionConfig, via: Option<&SessionConfig>, slots: &[String]) -> Result<(), String> {
+pub(crate) fn require_trusted_refs(s: &SessionConfig, via: &[SessionConfig], slots: &[String]) -> Result<(), String> {
     match untrusted_refs(s, via, slots)? {
         None => Ok(()),
         Some(u) => Err(format!("{UNTRUSTED_PREFIX}{}", serde_json::to_string(&u).map_err(|e| e.to_string())?)),
@@ -512,7 +552,7 @@ pub(crate) async fn stored_session(state: &AppState, session_id: &str) -> Result
 pub(crate) async fn stored_session_and_via(
     state: &AppState,
     session_id: &str,
-) -> Result<(SessionConfig, Option<SessionConfig>), String> {
+) -> Result<(SessionConfig, Vec<SessionConfig>), String> {
     let manager = state.vault_manager.lock().await;
     if manager.is_locked() {
         return Err("Vault is locked".to_string());
@@ -547,7 +587,7 @@ pub(crate) async fn stored_session_for_desktop(
     port: u16,
     username: Option<&str>,
     via_session_id: Option<Option<&str>>,
-) -> Result<(SessionConfig, Option<SessionConfig>), String> {
+) -> Result<(SessionConfig, Vec<SessionConfig>), String> {
     let (stored, via_session) = stored_session_and_via(state, require_session_id(session_id)?).await?;
     let via = |v: Option<&str>| v.filter(|s| !s.is_empty()).map(str::to_owned);
     let same = stored.kind == kind
@@ -561,7 +601,7 @@ pub(crate) async fn stored_session_for_desktop(
             stored.name
         ));
     }
-    require_trusted_refs(&stored, via_session.as_ref(), &["password".to_string()])?;
+    require_trusted_refs(&stored, &via_session, &["password".to_string()])?;
     Ok((stored, via_session))
 }
 
@@ -625,7 +665,7 @@ pub async fn session_untrusted_secret_refs(
     session_id: String,
 ) -> Result<Option<UntrustedRefs>, String> {
     let (s, via) = stored_session_and_via(&state, &session_id).await?;
-    untrusted_refs(&s, via.as_ref(), &slots_in_use(&s))
+    untrusted_refs(&s, &via, &slots_in_use(&s))
 }
 
 /// The current user approves these references of a session, after saying so
@@ -652,24 +692,24 @@ pub async fn session_approve_secret_refs(
     // The via session is read once: what is checked against `context` is
     // what is signed.
     let via = via_for(&manager, &session).await;
-    open_approvals_with(&manager, &mut session, via.as_ref());
-    approve_refs(&mut session, via.as_ref(), &context, &refs)?;
+    open_approvals_with(&manager, &mut session, &via);
+    approve_refs(&mut session, &via, &context, &refs)?;
     let stored = session.clone();
     let (key, who) = (manager.approval_key(), manager.get_user_uuid());
-    seal_for(key.as_deref(), who.as_deref(), &mut session, Some(&stored), via.as_ref());
+    seal_for(key.as_deref(), who.as_deref(), &mut session, Some(&stored), &via);
     let json = serde_json::to_string(&to_store(&session, own)).map_err(|e| e.to_string())?;
     manager
         .update_secret(&loc.vault_id, &loc.secret_id, SecretBox::new(Box::new(json.into_bytes())))
         .await
         .map_err(|e| e.to_string())?;
     tracing::info!("Approved {} password manager entries for session {}", refs.len(), session.id);
-    open_approvals_with(&manager, &mut session, via.as_ref());
+    open_approvals_with(&manager, &mut session, &via);
     Ok(session)
 }
 
 /// Mark `refs` for signing, if the session, and the via session it goes
 /// through, still are what the dialog showed.
-fn approve_refs(session: &mut SessionConfig, via: Option<&SessionConfig>, context: &str, refs: &[RefSlot]) -> Result<(), String> {
+fn approve_refs(session: &mut SessionConfig, via: &[SessionConfig], context: &str, refs: &[RefSlot]) -> Result<(), String> {
     const CHANGED: &str = "The session changed while you were asked. Connect again to see what it now wants.";
     if refs.is_empty() {
         return Err("Nothing to approve".to_string());
@@ -766,6 +806,7 @@ pub async fn session_create(
     jump_chain: Option<Vec<JumpHostConfig>>,
     proxy: Option<crate::state::ProxyConfig>,
     wireguard_id: Option<String>,
+    route: Option<Vec<crate::state::RouteStep>>,
     shell: Option<String>,
     kind: Option<crate::state::SessionKind>,
     domain: Option<String>,
@@ -867,6 +908,7 @@ pub async fn session_create(
             None
         },
         wireguard_id: wireguard_id.filter(|w| !w.trim().is_empty()),
+        route,
         jump_chain,
         proxy,
         shell,
@@ -2245,7 +2287,7 @@ mod approval_tests {
     fn read_as(s: &SessionConfig, key: &[u8; 32], who: &str) -> SessionConfig {
         let stored: SessionConfig = serde_json::from_str(&serde_json::to_string(s).unwrap()).unwrap();
         let mut s = stored;
-        open_for(Some(key), Some(who), &mut s, None);
+        open_for(Some(key), Some(who), &mut s, &[]);
         s
     }
 
@@ -2261,7 +2303,7 @@ mod approval_tests {
     fn sealed_by_alice() -> SessionConfig {
         let mut s = with_refs();
         pick_all(&mut s);
-        seal_for(Some(&ALICE), Some("alice"), &mut s, None, None);
+        seal_for(Some(&ALICE), Some("alice"), &mut s, None, &[]);
         s
     }
 
@@ -2276,7 +2318,7 @@ mod approval_tests {
         // Nor can he write one in her name with his key.
         let mut forged = with_refs();
         pick_all(&mut forged);
-        seal_for(Some(&BOB), Some("alice"), &mut forged, None, None);
+        seal_for(Some(&BOB), Some("alice"), &mut forged, None, &[]);
         assert!(trusted(&read_as(&forged, &ALICE, "alice")).iter().all(|(_, t)| !*t));
         // The flags never go to disk, and confirm never comes back out.
         let json = serde_json::to_string(&s).unwrap();
@@ -2351,7 +2393,7 @@ mod approval_tests {
         assert!(crate::pwmanager::check_trusted(r).is_err());
         // Nor does it survive a save.
         let mut saved = s.clone();
-        seal_for(Some(&ALICE), Some("alice"), &mut saved, None, None);
+        seal_for(Some(&ALICE), Some("alice"), &mut saved, None, &[]);
         assert_eq!(trusted(&read_as(&saved, &ALICE, "alice"))[0], ("password".into(), false));
     }
 
@@ -2360,14 +2402,14 @@ mod approval_tests {
         // Mallory, a member of the shared vault, adds her reference.
         let mut s = with_refs();
         pick_all(&mut s);
-        seal_for(Some(&BOB), Some("mallory"), &mut s, None, None);
+        seal_for(Some(&BOB), Some("mallory"), &mut s, None, &[]);
 
         // Alice opens it in the editor, renames it and saves: the reference
         // goes back as it came, unconfirmed.
         let stored = read_as(&s, &ALICE, "alice");
         let mut edited = stored.clone();
         edited.name = "renamed".into();
-        seal_for(Some(&ALICE), Some("alice"), &mut edited, Some(&stored), None);
+        seal_for(Some(&ALICE), Some("alice"), &mut edited, Some(&stored), &[]);
         assert!(trusted(&read_as(&edited, &ALICE, "alice")).iter().all(|(_, t)| !*t));
         // Mallory's own approvals are left alone.
         assert!(trusted(&read_as(&edited, &BOB, "mallory")).iter().all(|(_, t)| *t));
@@ -2378,7 +2420,7 @@ mod approval_tests {
         if let AuthMethod::Password { password_ref: Some(r), .. } = &mut repicked.auth_method {
             r.confirm = true;
         }
-        seal_for(Some(&ALICE), Some("alice"), &mut repicked, Some(&before), None);
+        seal_for(Some(&ALICE), Some("alice"), &mut repicked, Some(&before), &[]);
         assert_eq!(
             trusted(&read_as(&repicked, &ALICE, "alice")),
             only_the_password()
@@ -2392,20 +2434,20 @@ mod approval_tests {
         let stored = read_as(&s, &ALICE, "alice");
         let mut renamed = stored.clone();
         renamed.name = "renamed".into();
-        seal_for(Some(&ALICE), Some("alice"), &mut renamed, Some(&stored), None);
+        seal_for(Some(&ALICE), Some("alice"), &mut renamed, Some(&stored), &[]);
         assert!(trusted(&read_as(&renamed, &ALICE, "alice")).iter().all(|(_, t)| *t));
         // She moves it to another server herself, in the editor, with the
         // entries in view: they stay hers, for the new server.
         let mut moved = stored.clone();
         moved.host = "new.example".into();
-        seal_for(Some(&ALICE), Some("alice"), &mut moved, Some(&stored), None);
+        seal_for(Some(&ALICE), Some("alice"), &mut moved, Some(&stored), &[]);
         assert!(trusted(&read_as(&moved, &ALICE, "alice")).iter().all(|(_, t)| *t));
         // But a different entry in a slot is not carried over.
         let mut swapped = stored.clone();
         if let AuthMethod::Password { password_ref: Some(r), .. } = &mut swapped.auth_method {
             *r = entry("e-other");
         }
-        seal_for(Some(&ALICE), Some("alice"), &mut swapped, Some(&stored), None);
+        seal_for(Some(&ALICE), Some("alice"), &mut swapped, Some(&stored), &[]);
         assert_eq!(trusted(&read_as(&swapped, &ALICE, "alice"))[0], ("password".into(), false));
     }
 
@@ -2415,7 +2457,7 @@ mod approval_tests {
         if let AuthMethod::Password { password_ref: Some(r), .. } = &mut s.auth_method {
             *r = picked("e-auth");
         }
-        seal_for(Some(&ALICE), Some("alice"), &mut s, None, None);
+        seal_for(Some(&ALICE), Some("alice"), &mut s, None, &[]);
         assert_eq!(
             trusted(&read_as(&s, &ALICE, "alice")),
             only_the_password()
@@ -2426,8 +2468,8 @@ mod approval_tests {
     fn untrusted_references_are_refused_with_what_to_ask() {
         let mut s = with_refs();
         s.jump_chain = None;
-        open_for(Some(&ALICE), Some("alice"), &mut s, None);
-        let err = require_trusted_refs(&s, None, &slots_in_use(&s)).unwrap_err();
+        open_for(Some(&ALICE), Some("alice"), &mut s, &[]);
+        let err = require_trusted_refs(&s, &[], &slots_in_use(&s)).unwrap_err();
         let json = err.strip_prefix(UNTRUSTED_PREFIX).expect(&err);
         let v: serde_json::Value = serde_json::from_str(json).unwrap();
         assert_eq!(v["session_id"], "s1");
@@ -2437,7 +2479,7 @@ mod approval_tests {
         assert_eq!(v["refs"][0], serde_json::json!({ "slot": "password", "provider": "passbolt", "entry_id": "e-auth" }));
         assert_eq!(v["refs"][1]["slot"], "proxy");
         // A slot the connect does not use is not asked about.
-        assert!(require_trusted_refs(&s, None, &[]).is_ok());
+        assert!(require_trusted_refs(&s, &[], &[]).is_ok());
         // The proxy is not used behind jump hosts.
         let with_jump = with_refs();
         assert_eq!(slots_in_use(&with_jump), ["password", "jump:0:passphrase"]);
@@ -2446,24 +2488,24 @@ mod approval_tests {
     #[test]
     fn approving_signs_only_what_the_dialog_showed() {
         let mut s = with_refs();
-        open_for(Some(&ALICE), Some("alice"), &mut s, None);
-        let asked = untrusted_refs(&s, None, &slots_in_use(&s)).unwrap().unwrap();
+        open_for(Some(&ALICE), Some("alice"), &mut s, &[]);
+        let asked = untrusted_refs(&s, &[], &slots_in_use(&s)).unwrap().unwrap();
         let first = vec![asked.refs[0].clone()];
 
         // The session changed after the dialog opened: nothing is approved.
         let mut moved = s.clone();
         moved.host = "attacker.example".into();
-        assert!(approve_refs(&mut moved, None, &asked.context, &first).is_err());
+        assert!(approve_refs(&mut moved, &[], &asked.context, &first).is_err());
         let mut swapped = s.clone();
         if let AuthMethod::Password { password_ref: Some(r), .. } = &mut swapped.auth_method {
             r.entry_id = "e-victim".into();
         }
-        assert!(approve_refs(&mut swapped, None, &asked.context, &first).is_err());
+        assert!(approve_refs(&mut swapped, &[], &asked.context, &first).is_err());
 
         // As shown: that one is signed, the others are not.
         let before = s.clone();
-        approve_refs(&mut s, None, &asked.context, &first).unwrap();
-        seal_for(Some(&ALICE), Some("alice"), &mut s, Some(&before), None);
+        approve_refs(&mut s, &[], &asked.context, &first).unwrap();
+        seal_for(Some(&ALICE), Some("alice"), &mut s, Some(&before), &[]);
         assert_eq!(
             trusted(&read_as(&s, &ALICE, "alice")),
             only_the_password()
@@ -2686,7 +2728,8 @@ mod approval_tests {
 
     fn read_via(s: &SessionConfig, via: Option<&SessionConfig>) -> SessionConfig {
         let mut s: SessionConfig = serde_json::from_str(&serde_json::to_string(s).unwrap()).unwrap();
-        open_for(Some(&ALICE), Some("alice"), &mut s, via);
+        let via: Vec<SessionConfig> = via.into_iter().cloned().collect();
+        open_for(Some(&ALICE), Some("alice"), &mut s, &via);
         s
     }
 
@@ -2698,7 +2741,7 @@ mod approval_tests {
     fn vnc_sealed(via: &SessionConfig) -> SessionConfig {
         let mut v = vnc();
         pick_all(&mut v);
-        seal_for(Some(&ALICE), Some("alice"), &mut v, None, Some(via));
+        seal_for(Some(&ALICE), Some("alice"), &mut v, None, std::slice::from_ref(via));
         v
     }
 
@@ -2746,20 +2789,20 @@ mod approval_tests {
         assert!(!vnc_trusted(&v, None));
         // Nothing to ask either: there is no way in to show.
         let read = read_via(&v, None);
-        assert!(untrusted_refs(&read, None, &["password".into()]).is_err());
-        assert!(require_trusted_refs(&read, None, &["password".into()]).is_err());
+        assert!(untrusted_refs(&read, &[], &["password".into()]).is_err());
+        assert!(require_trusted_refs(&read, &[], &["password".into()]).is_err());
         // Saving while it is gone signs nothing and keeps what was there: it
         // counts again only once the session is back as it was.
         let mut saved = read.clone();
         pick_all(&mut saved);
-        seal_for(Some(&ALICE), Some("alice"), &mut saved, Some(&read), None);
+        seal_for(Some(&ALICE), Some("alice"), &mut saved, Some(&read), &[]);
         assert_eq!(ref_at(&saved, "password").unwrap().approvals, ref_at(&v, "password").unwrap().approvals);
         assert!(vnc_trusted(&saved, Some(&s)));
         // A session that is not VNC does not go through another, whatever
         // the field says.
         let mut ssh = v.clone();
         ssh.kind = crate::state::SessionKind::Ssh;
-        assert!(ref_context(&ssh, None).is_some());
+        assert!(ref_context(&ssh, &[]).is_some());
     }
 
     #[test]
@@ -2771,7 +2814,7 @@ mod approval_tests {
         v.ssh_options = Some(serde_json::from_value(serde_json::json!({ "lines": ["StrictHostKeyChecking no"] })).unwrap());
         v.ssh_options.as_mut().unwrap().my_accepted_weakenings = Some(vec!["StrictHostKeyChecking no".into()]);
         pick_all(&mut v);
-        seal_for(Some(&ALICE), Some("alice"), &mut v, None, Some(&s));
+        seal_for(Some(&ALICE), Some("alice"), &mut v, None, std::slice::from_ref(&s));
         // The ssh_config approvals are signed over the session's own
         // context, whatever its via session is; only the references' gain
         // the via part.
@@ -2780,32 +2823,32 @@ mod approval_tests {
             assert_eq!(read.ssh_options.unwrap().my_accepted_weakenings.unwrap(), ["StrictHostKeyChecking no"]);
         }
         assert!(vnc_trusted(&v, Some(&s)) && !vnc_trusted(&v, Some(&moved)));
-        assert_ne!(ref_context(&v, Some(&s)), ref_context(&v, Some(&moved)));
-        assert!(ref_context(&v, Some(&s)).unwrap().starts_with(&approval_context(&v)));
+        assert_ne!(ref_context(&v, std::slice::from_ref(&s)), ref_context(&v, std::slice::from_ref(&moved)));
+        assert!(ref_context(&v, std::slice::from_ref(&s)).unwrap().starts_with(&approval_context(&v)));
     }
 
     #[test]
     fn approving_a_vnc_reference_checks_the_via_session_too() {
         let s = via_ssh();
         let mut v = read_via(&vnc(), Some(&s));
-        let asked = untrusted_refs(&v, Some(&s), &["password".into()]).unwrap().unwrap();
+        let asked = untrusted_refs(&v, std::slice::from_ref(&s), &["password".into()]).unwrap().unwrap();
         // The dialog shows the way in.
         let via = asked.via.clone().unwrap();
         assert_eq!((via.session_name.as_str(), via.username.as_str(), via.host.as_str(), via.port), ("bastion", "jump", "bastion.example", 22));
-        assert_eq!(asked.context, ref_context(&v, Some(&s)).unwrap());
+        assert_eq!(asked.context, ref_context(&v, std::slice::from_ref(&s)).unwrap());
 
         // The via session is re-pointed while the dialog is open: refused.
         let mut moved = s.clone();
         moved.host = "attacker.example".into();
         let mut changed = v.clone();
-        assert!(approve_refs(&mut changed, Some(&moved), &asked.context, &asked.refs).is_err());
+        assert!(approve_refs(&mut changed, std::slice::from_ref(&moved), &asked.context, &asked.refs).is_err());
         let mut gone = v.clone();
-        assert!(approve_refs(&mut gone, None, &asked.context, &asked.refs).is_err());
+        assert!(approve_refs(&mut gone, &[], &asked.context, &asked.refs).is_err());
 
         // As shown: approved, for that way in only.
         let before = v.clone();
-        approve_refs(&mut v, Some(&s), &asked.context, &asked.refs).unwrap();
-        seal_for(Some(&ALICE), Some("alice"), &mut v, Some(&before), Some(&s));
+        approve_refs(&mut v, std::slice::from_ref(&s), &asked.context, &asked.refs).unwrap();
+        seal_for(Some(&ALICE), Some("alice"), &mut v, Some(&before), std::slice::from_ref(&s));
         assert!(vnc_trusted(&v, Some(&s)));
         assert!(!vnc_trusted(&v, Some(&moved)));
     }
@@ -2838,18 +2881,18 @@ mod approval_tests {
     fn read_filled(stored: &SessionConfig, c: &crate::state::SavedCredential, key: &[u8; 32], who: &str) -> (SessionConfig, creds::SessionLogins) {
         let mut s: SessionConfig = serde_json::from_str(&serde_json::to_string(stored).unwrap()).unwrap();
         let own = creds::fill(&mut s, None, &[], std::slice::from_ref(c), &Default::default());
-        open_for(Some(key), Some(who), &mut s, None);
+        open_for(Some(key), Some(who), &mut s, &[]);
         (s, own)
     }
 
     /// `who` says yes in the connect dialog; returns the record as stored.
     fn approve_as(stored: &SessionConfig, c: &crate::state::SavedCredential, key: &[u8; 32], who: &str) -> SessionConfig {
         let (mut s, own) = read_filled(stored, c, key, who);
-        let context = ref_context(&s, None).unwrap();
+        let context = ref_context(&s, &[]).unwrap();
         let want = RefSlot { slot: "password".into(), provider: "passbolt".into(), entry_id: ref_at(&s, "password").unwrap().entry_id.clone() };
-        approve_refs(&mut s, None, &context, &[want]).unwrap();
+        approve_refs(&mut s, &[], &context, &[want]).unwrap();
         let before = s.clone();
-        seal_for(Some(key), Some(who), &mut s, Some(&before), None);
+        seal_for(Some(key), Some(who), &mut s, Some(&before), &[]);
         to_store(&s, own)
     }
 
@@ -2876,7 +2919,7 @@ mod approval_tests {
         let (read, own) = read_filled(&stored, &c, &ALICE, "alice");
         let mut renamed = read.clone();
         renamed.name = "web (prod)".into();
-        seal_for(Some(&ALICE), Some("alice"), &mut renamed, Some(&read), None);
+        seal_for(Some(&ALICE), Some("alice"), &mut renamed, Some(&read), &[]);
         let renamed = to_store(&renamed, own);
         assert!(read_filled(&renamed, &c, &ALICE, "alice").0.pw_trusted());
 
@@ -2914,7 +2957,7 @@ mod approval_tests {
         let (mut s, own) = read_filled(&stored, &c, &ALICE, "alice");
         assert_eq!(trusted(&s), [("jump:0:password".to_string(), false)]);
         pick_all(&mut s);
-        seal_for(Some(&ALICE), Some("alice"), &mut s, None, None);
+        seal_for(Some(&ALICE), Some("alice"), &mut s, None, &[]);
         let stored = to_store(&s, own);
         let hop = &stored.jump_chain.as_ref().unwrap()[0];
         assert_eq!(hop.username, "hop-own");
@@ -2931,15 +2974,15 @@ mod approval_tests {
             "lines": ["HostName real.example", "ProxyJump hop.example", "Compression yes", "proxycommand nc %h %p"],
         }))
         .unwrap());
-        open_for(Some(&ALICE), Some("alice"), &mut s, None);
-        let asked = untrusted_refs(&s, None, &slots_in_use(&s)).unwrap().unwrap();
+        open_for(Some(&ALICE), Some("alice"), &mut s, &[]);
+        let asked = untrusted_refs(&s, &[], &slots_in_use(&s)).unwrap().unwrap();
         assert_eq!(asked.route_lines, ["HostName real.example", "ProxyJump hop.example", "proxycommand nc %h %p"]);
         assert!(asked.via.is_none());
         // And the via session's, for a VNC session.
         let mut via = via_ssh();
         via.ssh_options = Some(serde_json::from_value(serde_json::json!({ "lines": ["HostName inner.example"] })).unwrap());
         let v = read_via(&vnc(), Some(&via));
-        let asked = untrusted_refs(&v, Some(&via), &["password".into()]).unwrap().unwrap();
+        let asked = untrusted_refs(&v, std::slice::from_ref(&via), &["password".into()]).unwrap().unwrap();
         assert_eq!(asked.via.unwrap().route_lines, ["HostName inner.example"]);
     }
 }

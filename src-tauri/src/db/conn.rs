@@ -47,13 +47,20 @@ pub struct Forward {
     pub port: u16,
     task: Option<tokio::task::JoinHandle<()>>,
     _ssh: Option<HeadlessConnection>,
+    /// A route's logins, kept open while the port is (see `crate::route`).
+    _route: Option<crate::route::Dialer>,
 }
 
 impl Forward {
     /// A local port someone else keeps open (a WireGuard tunnel's forward,
     /// closed with the tunnel).
     pub(crate) fn borrowed(port: u16) -> Self {
-        Self { port, task: None, _ssh: None }
+        Self { port, task: None, _ssh: None, _route: None }
+    }
+
+    /// A local port relaying through a route (see `crate::route::forward`).
+    pub(crate) fn routed(port: u16, task: tokio::task::JoinHandle<()>, route: crate::route::Dialer) -> Self {
+        Self { port, task: Some(task), _ssh: None, _route: Some(route) }
     }
 }
 
@@ -88,7 +95,7 @@ pub(crate) async fn open_forward(
             });
         }
     });
-    Ok(Forward { port: local, task: Some(task), _ssh: keep })
+    Ok(Forward { port: local, task: Some(task), _ssh: keep, _route: None })
 }
 
 // ---------------------------------------------------------------------------
