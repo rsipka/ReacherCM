@@ -35,6 +35,14 @@ impl Drop for JumpHostConnectParams {
     }
 }
 
+impl JumpHostConnectParams {
+    /// Saved secrets come from the window as handles (see `secret_handles`).
+    pub fn resolve_handles(&mut self) -> Result<(), String> {
+        crate::secret_handles::resolve_opt(&mut self.password)?;
+        crate::secret_handles::resolve_opt(&mut self.key_passphrase)
+    }
+}
+
 /// Which secret of a login a password manager reference stands in for, if
 /// the login method uses one: the session slot's field name (see
 /// `session_commands::ref_slots`).
@@ -520,6 +528,15 @@ pub async fn ssh_connect(
         let mut key_passphrase = key_passphrase;
         let mut jump_chain = jump_chain;
         let mut proxy = proxy;
+        // Saved secrets come from the window as handles (see `secret_handles`).
+        crate::secret_handles::resolve_opt(&mut password)?;
+        crate::secret_handles::resolve_opt(&mut key_passphrase)?;
+        for hop in jump_chain.iter_mut().flatten() {
+            hop.resolve_handles()?;
+        }
+        if let Some(p) = &mut proxy {
+            crate::secret_handles::Secrets::resolve_secrets(p)?;
+        }
         let wanted = wanted_slots(&auth_method, password_ref.is_some(), key_passphrase_ref.is_some(), jump_chain.as_deref(), proxy.as_ref());
         if !wanted.is_empty() {
             let sid = crate::ipc::session_commands::require_session_id(session_id.as_deref())?;

@@ -10,6 +10,7 @@
 	import { getProjectFiles, getActiveProject, isCommandRunning, runCommand } from '#lib/state/ansible.svelte.js';
 	import type { AnsibleCommandRequest, AnsibleExecutionTarget } from '#lib/ipc/ansible.js';
 	import Button from '#lib/components/shared/Button.svelte';
+	import { isInventoryFile, isPlaybookFile } from '#lib/ansible/files.js';
 
 	interface Props {
 		target: AnsibleExecutionTarget | null;
@@ -21,8 +22,8 @@
 	let project = $derived(getActiveProject());
 	let running = $derived(isCommandRunning());
 
-	let playbooks = $derived(files.filter((f) => f.endsWith('.yml') || f.endsWith('.yaml')));
-	let inventoryFiles = $derived(files.filter((f) => f.endsWith('.ini') || f.endsWith('.cfg') || f === 'hosts'));
+	let playbooks = $derived(files.filter(isPlaybookFile));
+	let inventoryFiles = $derived(files.filter(isInventoryFile));
 
 	let selectedPlaybook = $state<string | null>(null);
 	let selectedInventory = $state<string | null>(null);

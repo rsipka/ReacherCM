@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isInventoryFile } from '#lib/ansible/files.js';
 	import { t } from '#lib/state/i18n.svelte.js';
 	import { getActiveProject, getProjectFiles, isCommandRunning, runCommand } from '#lib/state/ansible.svelte.js';
 	import type { AnsibleExecutionTarget } from '#lib/ipc/ansible.js';
@@ -16,7 +17,7 @@
 	let files = $derived(getProjectFiles());
 	let running = $derived(isCommandRunning());
 
-	let inventoryFiles = $derived(files.filter((f) => f.endsWith('.ini') || f.endsWith('.cfg') || f === 'hosts'));
+	let inventoryFiles = $derived(files.filter(isInventoryFile));
 
 	let hostPattern = $state('all');
 	let moduleName = $state('ping');

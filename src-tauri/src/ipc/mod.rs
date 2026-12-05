@@ -44,6 +44,7 @@ pub mod import_commands;
 pub mod x11server_commands;
 pub mod sshkey_commands;
 pub mod ansible_commands;
+pub mod ansible_sync_commands;
 pub mod container_commands;
 pub mod db_commands;
 pub mod k8s_commands;

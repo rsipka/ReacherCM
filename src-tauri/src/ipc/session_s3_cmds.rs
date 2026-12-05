@@ -31,6 +31,9 @@ pub async fn s3_connect(
     secret: Option<String>,
     reservation: Option<uuid::Uuid>,
 ) -> Result<S3Opened, String> {
+    // Saved secrets come from the window as handles (see `secret_handles`).
+    let mut secret = secret;
+    crate::secret_handles::resolve_opt(&mut secret)?;
     let key = crate::ipc::connect_attempt::ConnectKind::S3.key(&id);
     let attempt = state.pending_connects.start(&key, reservation)?;
     let (conn, opened) = attempt.run(async {

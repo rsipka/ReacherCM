@@ -39,6 +39,9 @@ pub async fn bmc_connect(
     password: Option<String>,
     reservation: Option<uuid::Uuid>,
 ) -> Result<Opened, String> {
+    // Saved secrets come from the window as handles (see `secret_handles`).
+    let mut password = password;
+    crate::secret_handles::resolve_opt(&mut password)?;
     let key = crate::ipc::connect_attempt::ConnectKind::Bmc.key(&id);
     let attempt = state.pending_connects.start(&key, reservation)?;
     let (conn, opened) = attempt.run(async {
@@ -122,6 +125,11 @@ pub async fn bmc_session_cert_trust(state: State<'_, AppState>, session_id: Stri
 #[tauri::command]
 #[tracing::instrument(skip(state, vnc))]
 pub async fn bmc_session_vnc_save(state: State<'_, AppState>, session_id: String, vnc: Option<crate::bmc::BmcVnc>) -> Result<(), String> {
+    // Saved secrets come from the window as handles (see `secret_handles`).
+    let mut vnc = vnc;
+    if let Some(v) = &mut vnc {
+        crate::secret_handles::resolve_opt(&mut v.password)?;
+    }
     super::ftp::set_session_option(&state, &session_id, "bmc", "vnc", match vnc {
         Some(v) => serde_json::to_value(v).map_err(|e| e.to_string())?,
         None => serde_json::Value::Null,

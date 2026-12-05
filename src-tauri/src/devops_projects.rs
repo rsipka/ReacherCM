@@ -106,6 +106,42 @@ impl<'a> ProjectStore<'a> {
             .map_err(|e| e.to_string())
     }
 
+    /// Every record of this store's category, as raw bytes; records that
+    /// cannot be read are left out.
+    pub async fn records(&self) -> Result<Vec<(String, Vec<u8>)>, String> {
+        let category = self.category.to_string();
+        let records = self
+            .vault
+            .read_secrets_in(&self.id, &[&category])
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(records
+            .into_iter()
+            .filter_map(|(meta, bytes)| Some((meta.id, bytes.ok()?.expose_secret().clone())))
+            .collect())
+    }
+
+    /// Write a record by id, creating it when it is not there yet.
+    pub async fn put(&self, id: &str, value: &impl Serialize) -> Result<(), String> {
+        let bytes = serde_json::to_vec(value).map_err(|e| e.to_string())?;
+        if self.vault.secret_exists(&self.id, id).await {
+            self.vault
+                .update_secret(&self.id, id, SecretBox::new(Box::new(bytes)))
+                .await
+                .map_err(|e| e.to_string())
+        } else {
+            self.vault
+                .create_secret_with_id(&self.id, id, id, self.category.clone(), SecretBox::new(Box::new(bytes)))
+                .await
+                .map_err(|e| e.to_string())
+        }
+    }
+
+    /// Delete a record by id, whatever it holds.
+    pub async fn delete(&self, id: &str) -> Result<(), String> {
+        self.vault.delete_secret(&self.id, id).await.map_err(|e| e.to_string())
+    }
+
     pub async fn remove(&self, id: &str) -> Result<(), String> {
         self.get::<ProjectSummary>(id).await?;
         self.vault

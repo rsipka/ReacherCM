@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { HTMLInputAttributes } from 'svelte/elements';
 	import RevealButton from './RevealButton.svelte';
+	import { isSecretHandle, revealSecret } from '#lib/ipc/secret-handles.js';
 
 	interface Props extends Pick<HTMLInputAttributes, 'required' | 'maxlength' | 'autocomplete' | 'spellcheck' | 'autocapitalize' | 'inputmode'> {
 		label?: string;
@@ -33,6 +34,24 @@
 	// Password fields get an eye button that shows what was typed.
 	let shown = $state(false);
 	let isPassword = $derived(type === 'password');
+	// A saved secret comes as a handle (#lib/ipc/secret-handles): it is shown
+	// as dots until the eye asks the backend for it, and typing replaces it.
+	let held = $derived(isSecretHandle(value));
+	$effect(() => {
+		if (!shown || !held) return;
+		const handle = value;
+		revealSecret(handle)
+			.then((secret) => {
+				if (value === handle) value = secret;
+			})
+			.catch(() => (shown = false));
+	});
+
+	function replaceHandle(e: InputEvent & { currentTarget: HTMLInputElement }): void {
+		if (!held) return;
+		e.currentTarget.value = '';
+		value = '';
+	}
 </script>
 
 <div class="input-wrapper" class:disabled>
@@ -47,7 +66,7 @@
 		class="input-field"
 		class:has-label={!!label}
 		class:has-reveal={isPassword}
-		type={isPassword && shown ? 'text' : type}
+		type={isPassword && shown && !held ? 'text' : held ? 'password' : type}
 		placeholder={label && !focused ? '' : placeholder}
 		{disabled}
 		{required}
@@ -57,6 +76,7 @@
 		{autocapitalize}
 		{inputmode}
 		bind:value
+		onbeforeinput={replaceHandle}
 		{oninput}
 		onfocus={() => (focused = true)}
 		onblur={() => (focused = false)}

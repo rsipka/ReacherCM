@@ -13,6 +13,9 @@ pub async fn telnet_connect(
     session_id: Option<String>,
     reservation: Option<uuid::Uuid>,
 ) -> Result<(), String> {
+    // Saved secrets come from the window as handles (see `secret_handles`).
+    let mut params = params;
+    crate::secret_handles::resolve_opt(&mut params.password)?;
     let key = crate::ipc::connect_attempt::ConnectKind::Telnet.key(&params.id);
     let attempt = state.pending_connects.start(&key, reservation)?;
     let (params, stream) = attempt.run(open(&state, &app_handle, params, session_id.as_deref())).await?;
