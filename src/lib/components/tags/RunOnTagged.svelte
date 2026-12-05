@@ -16,10 +16,12 @@
 		open: boolean;
 		tag: string;
 		sessions: SessionConfig[];
+		/** The title, when the sessions come from a search, not a tag. */
+		title?: string;
 		onclose: () => void;
 	}
 
-	let { open, tag, sessions, onclose }: Props = $props();
+	let { open, tag, sessions, title, onclose }: Props = $props();
 
 	type State = 'waiting' | 'running' | 'done' | 'failed';
 	interface Row {
@@ -41,7 +43,10 @@
 
 	/** Production by its tag, or because one of the sessions says so. */
 	let production = $derived(['production', 'prod'].some((p) => hasTag([tag], p) || sessions.some((s) => hasTag(s.tags, p))));
-	let ready = $derived(!!command.trim() && !running && (!production || typed.trim() === tag));
+	/** What to type first: the tag, or for a search the production tag
+	 *  its sessions carry. */
+	let confirmName = $derived(title ? (['production', 'prod'].find((p) => sessions.some((s) => hasTag(s.tags, p))) ?? tag) : tag);
+	let ready = $derived(!!command.trim() && !running && (!production || typed.trim() === confirmName));
 
 	$effect(() => {
 		if (open) {
@@ -104,7 +109,7 @@
 	}
 </script>
 
-<Modal {open} onclose={() => { stop(); onclose(); }} title={t('tags.run_title', { tag })} maxWidth="720px">
+<Modal {open} onclose={() => { stop(); onclose(); }} title={title ?? t('tags.run_title', { tag })} maxWidth="720px">
 	<div class="run">
 		<p class="hint">{t('tags.run_hint', { count: String(sessions.length) })}</p>
 		<textarea
@@ -128,7 +133,7 @@
 			</label>
 			{#if production}
 				<label class="type">
-					{t('confirm.type_to_confirm', { name: tag })}
+					{t('confirm.type_to_confirm', { name: confirmName })}
 					<input bind:value={typed} spellcheck="false" autocomplete="off" disabled={running} />
 				</label>
 			{/if}

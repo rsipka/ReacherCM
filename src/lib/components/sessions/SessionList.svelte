@@ -254,6 +254,15 @@
 				openTagged(r.tag);
 			} else if (r.kind === 'run-tagged') {
 				runTagged(r.tag);
+			} else if (r.kind === 'open-matching' || r.kind === 'run-matching') {
+				const ids = new Set(r.sessionIds);
+				const found = sessions.filter((s) => ids.has(s.id));
+				if (r.kind === 'open-matching') openMatching(found, r.query);
+				else runMatching(found, r.query);
+			} else if (r.kind === 'search') {
+				tab = 'sessions';
+				if (selectedVaultId !== ALL_VAULTS) vaultSelector?.select(ALL_VAULTS);
+				searchQuery = r.query;
 			} else if (r.kind === 'connect-many') {
 				setActivePage('terminal');
 				void (async () => {
@@ -921,7 +930,8 @@
 	}
 
 	// ---- Open all sessions with a tag -------------------------------------------
-	let openTaggedConfirm = $state<{ tag: string; sessions: SessionConfig[]; broadcast: boolean } | null>(null);
+	/** `query`: the sessions come from a search, not the tag. */
+	let openTaggedConfirm = $state<{ tag: string; query?: string; sessions: SessionConfig[]; broadcast: boolean } | null>(null);
 
 	function openTagged(tag: string): void {
 		closeContextMenu();
@@ -933,7 +943,26 @@
 		openTaggedConfirm = { tag, sessions: sortSessions(list), broadcast: false };
 	}
 
-	let runTaggedOn = $state<{ tag: string; sessions: SessionConfig[] } | null>(null);
+	let runTaggedOn = $state<{ tag: string; query?: string; sessions: SessionConfig[] } | null>(null);
+
+	// ---- The same for the sessions a search found (top bar search) -------------
+	function openMatching(found: SessionConfig[], query: string): void {
+		const list = found.filter((s) => !unsupported(s));
+		if (!list.length) {
+			addToast(t('palette.open_matching_none'), 'info');
+			return;
+		}
+		openTaggedConfirm = { tag: '', query, sessions: sortSessions(list), broadcast: false };
+	}
+
+	function runMatching(found: SessionConfig[], query: string): void {
+		const list = found.filter((s) => sessionKind(s) === 'ssh' && !unsupported(s));
+		if (!list.length) {
+			addToast(t('palette.run_matching_none'), 'info');
+			return;
+		}
+		runTaggedOn = { tag: '', query, sessions: sortSessions(list) };
+	}
 
 	/** SSH sessions with this tag: a command runs on each without a tab. */
 	function sshTagged(tag: string): SessionConfig[] {
@@ -3701,17 +3730,27 @@
 	<AuthorizedKeysOverview initial={keysOverview.ids} label={keysOverview.label} autoRead onclose={() => (keysOverview = null)} />
 {/if}
 {#if runTaggedOn}
-	<RunOnTagged open tag={runTaggedOn.tag} sessions={runTaggedOn.sessions} onclose={() => (runTaggedOn = null)} />
+	<RunOnTagged
+		open
+		tag={runTaggedOn.tag}
+		sessions={runTaggedOn.sessions}
+		title={runTaggedOn.query !== undefined ? t('palette.run_matching_title', { query: runTaggedOn.query }) : undefined}
+		onclose={() => (runTaggedOn = null)}
+	/>
 {/if}
 
 {#if openTaggedConfirm}
 	{@const terminals = openTaggedConfirm.sessions.filter((s) => ['ssh', 'telnet', 'serial', 'wsl'].includes(sessionKind(s))).length}
 	<ConfirmAction
 		open={!!openTaggedConfirm}
-		title={t('tags.open_title', { count: String(openTaggedConfirm.sessions.length), tag: openTaggedConfirm.tag })}
-		message={t('tags.open_message', { tag: openTaggedConfirm.tag })}
+		title={openTaggedConfirm.query !== undefined
+			? t('palette.open_matching_title', { count: String(openTaggedConfirm.sessions.length), query: openTaggedConfirm.query })
+			: t('tags.open_title', { count: String(openTaggedConfirm.sessions.length), tag: openTaggedConfirm.tag })}
+		message={openTaggedConfirm.query !== undefined
+			? t('palette.open_matching_message')
+			: t('tags.open_message', { tag: openTaggedConfirm.tag })}
 		items={openTaggedConfirm.sessions.map(s => s.name)}
-		where={openTaggedConfirm.tag}
+		where={openTaggedConfirm.query ?? openTaggedConfirm.tag}
 		environment="none"
 		confirmLabel={t('folder.open_all_confirm', { count: String(openTaggedConfirm.sessions.length) })}
 		typeToConfirm=""
