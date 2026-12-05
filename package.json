@@ -87,6 +87,7 @@
     "keybindings:test": "node --import ./scripts/resolve-lib.mjs scripts/keybindings-test.mjs",
     "prompt-line:test": "node --import ./scripts/resolve-lib.mjs scripts/prompt-line-test.mjs",
     "ansible-inventory:test": "node --experimental-strip-types scripts/ansible-inventory-test.mjs",
+    "ansible-requirements:test": "node --experimental-strip-types scripts/ansible-requirements-test.mjs",
     "mask-pattern:test": "node --experimental-strip-types scripts/mask-pattern-test.mjs",
     "snapshot:test": "node --import ./scripts/resolve-lib.mjs scripts/snapshot-test.mjs",
     "settings-persist:test": "node --import ./scripts/resolve-lib.mjs scripts/settings-persist-test.mjs",

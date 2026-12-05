@@ -234,3 +234,35 @@ export async function ansibleSetProjectDir(projectId: string, dir: string): Prom
 export async function ansibleSyncVaultNow(): Promise<void> {
 	return invoke<void>('ansible_sync_vault_now');
 }
+
+/** What an import brought in, as paths in the project. */
+export interface AnsibleImportReport {
+	copied: string[];
+	/** Left out: the project already has a file there. */
+	existing: string[];
+}
+
+/** Copy files or folders from this computer into the project (`into`: a folder in it, '' for the top). */
+export async function ansibleImportPaths(projectId: string, paths: string[], into: string): Promise<AnsibleImportReport> {
+	return invoke<AnsibleImportReport>('ansible_import_paths', { projectId, paths, into });
+}
+
+/** Copy a Git repository's files (no history) into the project. */
+export async function ansibleImportGit(projectId: string, url: string, branch: string | null, into: string): Promise<AnsibleImportReport> {
+	return invoke<AnsibleImportReport>('ansible_import_git', { projectId, url, branch, into });
+}
+
+/** A role or collection on Ansible Galaxy. */
+export interface GalaxyItem {
+	/** `namespace.name`, as ansible-galaxy installs it. */
+	fqn: string;
+	description: string;
+	version: string | null;
+	downloads: number | null;
+	signed: boolean;
+	url: string;
+}
+
+export async function ansibleGalaxySearch(kind: 'role' | 'collection', query: string): Promise<GalaxyItem[]> {
+	return invoke<GalaxyItem[]>('ansible_galaxy_search', { kind, query });
+}

@@ -47,7 +47,7 @@ fn first_line(s: &str) -> Option<String> {
     s.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_string)
 }
 
-fn silent(program: &str) -> std::process::Command {
+pub(crate) fn silent(program: &str) -> std::process::Command {
     let cmd = std::process::Command::new(program);
     // Windows alone needs the flag, so no console window flashes up.
     #[cfg(windows)]
