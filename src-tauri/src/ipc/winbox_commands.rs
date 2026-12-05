@@ -248,7 +248,6 @@ pub async fn winbox_launch(
     // Saved secrets come from the window as handles (see `secret_handles`).
     let mut params = params;
     crate::secret_handles::resolve_opt(&mut params.password)?;
-    let mut params = params;
     let wants_password = params.password_mode != PasswordMode::None;
     // A password held by a password manager, fetched now, and only when it
     // is passed on (see `telnet_connect`).
