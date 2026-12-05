@@ -95,6 +95,8 @@ pub async fn session_list(state: State<'_, AppState>) -> Result<Vec<SessionConfi
         // Old passwords are read one session at a time, when asked for.
         s.password_history = None;
     }
+    // The window gets handles, not the secrets (see `secret_handles`).
+    crate::secret_handles::conceal_sessions(&mut sessions);
     Ok(sessions)
 }
 
@@ -704,6 +706,7 @@ pub async fn session_approve_secret_refs(
         .map_err(|e| e.to_string())?;
     tracing::info!("Approved {} password manager entries for session {}", refs.len(), session.id);
     open_approvals_with(&manager, &mut session, &via);
+    crate::secret_handles::conceal_session(&mut session);
     Ok(session)
 }
 
@@ -775,6 +778,7 @@ pub async fn session_get(
     let (mut session, _) = read_session_filled(&manager, &loc).await?;
     open_approvals(&manager, &mut session).await;
     session.password_history = None;
+    crate::secret_handles::conceal_session(&mut session);
     Ok(session)
 }
 
@@ -1000,6 +1004,8 @@ pub async fn session_create(
     // read; what is stored as its own is what the editor sent, unless that
     // is the credential's (then only its username: a credential's password
     // is not copied into the session).
+    // A copy of a saved session (clone, import) brings its handles.
+    crate::secret_handles::Secrets::resolve_secrets(&mut session)?;
     let logins = creds::logins(&manager).await;
     let vault = session.vault_id.clone();
     creds::check_links(&logins.creds, &session, vault.as_deref())?;
@@ -1026,6 +1032,7 @@ pub async fn session_create(
 
     tracing::info!("Created session: {} in storage vault: {}", session.id, storage_vault_id);
     open_approvals(&manager, &mut session).await;
+    crate::secret_handles::conceal_session(&mut session);
     Ok(session)
 }
 
@@ -1042,6 +1049,9 @@ pub async fn session_update(
     if manager.is_locked() {
         return Err("Vault is locked".to_string());
     }
+    // Saved secrets the editor left alone come back as handles.
+    let mut session = session;
+    crate::secret_handles::Secrets::resolve_secrets(&mut session)?;
     let (loc, stored) = prepare_update(&manager, session).await?;
     let json = serde_json::to_string(&stored.record).map_err(|e| e.to_string())?;
     let plaintext = SecretBox::new(Box::new(json.into_bytes()));
@@ -1055,6 +1065,7 @@ pub async fn session_update(
     tracing::info!("Updated session: {} in vault: {}", stored.session.id, loc.vault_id);
     let mut session = stored.session;
     open_approvals(&manager, &mut session).await;
+    crate::secret_handles::conceal_session(&mut session);
     Ok(session)
 }
 

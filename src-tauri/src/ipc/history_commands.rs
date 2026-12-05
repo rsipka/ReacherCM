@@ -7,7 +7,10 @@ use crate::history::{TapConfig, TapStatus};
 /// Starts recording a terminal stream (a PTY id, a Telnet id, an SSH
 /// connection id). Called before the stream's data flows.
 #[tauri::command]
-pub fn history_start(stream: String, config: TapConfig) -> Result<TapStatus, String> {
+pub fn history_start(stream: String, mut config: TapConfig) -> Result<TapStatus, String> {
+    // The secrets to mask come as handles when they are saved ones (see
+    // `secret_handles`); one that cannot be opened is left out.
+    config.secrets.retain_mut(|s| crate::secret_handles::resolve(s).is_ok());
     crate::history::start(&stream, config)
 }
 

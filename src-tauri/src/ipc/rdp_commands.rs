@@ -29,6 +29,11 @@ pub async fn rdp_connect(
     attempt.run(Box::pin(async {
         let mut params = params;
         let mut checked = None;
+        // Saved secrets come from the window as handles (see `secret_handles`).
+        crate::secret_handles::resolve(&mut params.password)?;
+        if let Some(o) = &mut params.options {
+            crate::secret_handles::resolve_opt(&mut o.gateway_password)?;
+        }
         // A password held by a password manager, fetched now; not for a panel
         // that only re-attaches to a running desktop. The entry is the stored
         // session's, approved by the connecting person for this server (see

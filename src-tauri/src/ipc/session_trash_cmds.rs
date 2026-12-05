@@ -262,7 +262,12 @@ pub async fn session_trash_list(state: State<'_, AppState>) -> Result<Vec<Trashe
         return Ok(Vec::new());
     }
     purge_expired(&manager, now_secs()).await;
-    Ok(list_trash(&manager).await)
+    let mut list = list_trash(&manager).await;
+    // The window gets handles, not the secrets (see `secret_handles`).
+    for t in &mut list {
+        crate::secret_handles::conceal_session(&mut t.session);
+    }
+    Ok(list)
 }
 
 /// Take a session out of the Trash, into a folder of its vault or none.

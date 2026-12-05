@@ -52,6 +52,7 @@ pub mod tunnel;
 pub mod vault;
 pub mod web;
 pub mod route;
+pub mod secret_handles;
 pub mod wireguard;
 pub mod wsl;
 pub mod zmodem;
@@ -464,6 +465,7 @@ pub fn run() {
     #[cfg(desktop)]
     {
         builder = builder.invoke_handler(refuse_web_pages(tauri::generate_handler![
+            secret_handles::secret_reveal,
             vault_enable_account_sync,
             vault_account_sync_enabled,
             vault_organizations,
@@ -1167,6 +1169,7 @@ pub fn run() {
     #[cfg(not(desktop))]
     {
         builder = builder.invoke_handler(refuse_web_pages(tauri::generate_handler![
+            secret_handles::secret_reveal,
             vault_enable_account_sync,
             vault_account_sync_enabled,
             vault_organizations,

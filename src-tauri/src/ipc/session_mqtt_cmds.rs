@@ -39,6 +39,9 @@ pub async fn mqtt_connect(
     password: Option<String>,
     reservation: Option<uuid::Uuid>,
 ) -> Result<MqttOpened, String> {
+    // Saved secrets come from the window as handles (see `secret_handles`).
+    let mut password = password;
+    crate::secret_handles::resolve_opt(&mut password)?;
     let key = crate::ipc::connect_attempt::ConnectKind::Mqtt.key(&id);
     let attempt = state.pending_connects.start(&key, reservation)?;
     let (conn, opened) = attempt.run(async {
