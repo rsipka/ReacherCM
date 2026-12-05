@@ -19,6 +19,7 @@ pub mod spice;
 pub mod container;
 pub mod db;
 pub mod devops;
+pub mod devops_server;
 mod devops_projects;
 pub mod devops_store;
 pub mod k8s;
@@ -117,6 +118,7 @@ use ipc::x11server_commands::*;
 use ipc::sshkey_commands::*;
 use ipc::tofu_commands::*;
 use ipc::tofu_sync_commands::*;
+use ipc::devops_server_commands::*;
 use ipc::theme_commands::*;
 use ipc::toolchain_commands::*;
 use ipc::tunnel_commands::*;
@@ -982,6 +984,7 @@ pub fn run() {
             ansible_open_project,
             ansible_update_inventory,
             ansible_set_project_tags,
+            ansible_set_run_server,
             ansible_update_settings,
             ansible_import_paths,
             ansible_import_git,
@@ -1017,6 +1020,7 @@ pub fn run() {
             tofu_list_files,
             tofu_delete_file,
             tofu_set_engine,
+            tofu_set_run_server,
             tofu_update_secret_env,
             tofu_sync_status,
             tofu_sync_save,
@@ -1024,6 +1028,8 @@ pub fn run() {
             tofu_sync_diff,
             tofu_set_project_dir,
             tofu_sync_vault_now,
+            devops_server_check,
+            devops_device_folder,
             tofu_get_provider_catalog,
             tofu_update_providers,
             tofu_update_variables,
@@ -1680,6 +1686,7 @@ pub fn run() {
             ansible_open_project,
             ansible_update_inventory,
             ansible_set_project_tags,
+            ansible_set_run_server,
             ansible_update_settings,
             ansible_import_paths,
             ansible_import_git,
@@ -1715,6 +1722,7 @@ pub fn run() {
             tofu_list_files,
             tofu_delete_file,
             tofu_set_engine,
+            tofu_set_run_server,
             tofu_update_secret_env,
             tofu_sync_status,
             tofu_sync_save,
@@ -1722,6 +1730,8 @@ pub fn run() {
             tofu_sync_diff,
             tofu_set_project_dir,
             tofu_sync_vault_now,
+            devops_server_check,
+            devops_device_folder,
             tofu_get_provider_catalog,
             tofu_update_providers,
             tofu_update_variables,

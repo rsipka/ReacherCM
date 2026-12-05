@@ -10,7 +10,10 @@
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { faEllipsis } from '@fortawesome/free-solid-svg-icons';
+	import { faEllipsis, faGear } from '@fortawesome/free-solid-svg-icons';
+	import { isMobile } from '#lib/platform.js';
+	import RunServerDialog from '#lib/components/devops/RunServerDialog.svelte';
+	import { sessionList, type SessionConfig } from '#lib/ipc/sessions.js';
 	import { t } from '#lib/state/i18n.svelte.js';
 	import {
 		getActiveProject,
@@ -43,6 +46,8 @@
 		getFromVault,
 		syncVaultNow,
 		setProjectDir,
+		setRunServer,
+		keepOnDevice,
 		type TofuTab,
 		type TofuCodeSection,
 		type TofuStateSection
@@ -77,8 +82,56 @@
 	let fmtRunning = $derived(isFmtRunning());
 
 	let connections = $state<ConnectionInfo[]>([]);
-	// 'local' or an SSH connection id.
+	// 'local', 'server' (the project's server) or an open SSH connection's id.
 	let engine = $state('local');
+	/** A phone or tablet: nothing runs here, only on a server. */
+	const mobile = isMobile();
+	let serverDialog = $state(false);
+	let savedSessions = $state<SessionConfig[]>([]);
+	let serverName = $derived.by(() => {
+		const id = project?.runServer?.sessionId;
+		if (!id) return null;
+		return savedSessions.find((s) => s.id === id)?.name ?? t('devops.server_unknown');
+	});
+	// Each project opens on where it runs: its server when it has one, and
+	// always on a phone.
+	let engineFor = $state<string | null>(null);
+	$effect(() => {
+		const p = project;
+		if (!p || engineFor === p.id) return;
+		engineFor = p.id;
+		engine = p.runServer || mobile ? 'server' : 'local';
+	});
+
+	function onEngine(e: Event) {
+		const v = (e.currentTarget as HTMLSelectElement).value;
+		if (v === 'server' && !project?.runServer) {
+			// Nothing chosen yet: ask, and stay where it was until saved.
+			(e.currentTarget as HTMLSelectElement).value = engine;
+			serverDialog = true;
+			return;
+		}
+		engine = v;
+	}
+
+	async function saveServer(server: import('#lib/ipc/devops-server.js').RunServer | null) {
+		await setRunServer(server);
+		engine = server ? 'server' : mobile ? 'server' : 'local';
+	}
+
+	let keepBusy = $state(false);
+	let keepError = $state<string | null>(null);
+	async function keepHere() {
+		keepBusy = true;
+		keepError = null;
+		try {
+			await keepOnDevice();
+		} catch (e) {
+			keepError = String(e);
+		} finally {
+			keepBusy = false;
+		}
+	}
 	let autoApprove = $state(false);
 
 	let activeTab = $derived(getWorkspaceTab());
@@ -152,6 +205,9 @@
 		refreshFiles();
 		loadConnections();
 		loadBinaryStatus();
+		sessionList()
+			.then((all) => (savedSessions = all))
+			.catch(() => {});
 		void refreshSync();
 	});
 
@@ -180,6 +236,7 @@
 	}
 
 	function buildTarget(): TofuExecutionTarget {
+		if (engine === 'server') return { type: 'server' };
 		if (engine !== 'local' && connections.some((c) => c.id === engine)) {
 			return { type: 'ssh', connectionId: engine };
 		}
@@ -425,13 +482,18 @@
 				{#if syncBadge > 0}<span class="tab-badge" class:conflict={counts.conflict > 0}>{syncBadge}</span>{/if}
 			</button>
 			<div class="tab-spacer"></div>
-			<div class="tab-side"><TofuVersionControl /></div>
+			{#if !mobile}<div class="tab-side"><TofuVersionControl /></div>{/if}
 		</div>
 
 		{#if syncReport && !syncReport.dirExists && activeTab !== 'sync'}
 			<div class="folder-missing" role="alert">
-				<span>{t('ansible.folder_missing_banner', { path: syncReport.dir })}</span>
-				<Button variant="primary" size="sm" onclick={() => goTab('sync')}>{t('ansible.sync_choose_folder')}</Button>
+				<span>{t(mobile ? 'devops.folder_missing_mobile' : 'ansible.folder_missing_banner', { path: syncReport.dir })}</span>
+				{#if mobile}
+					<Button variant="primary" size="sm" disabled={keepBusy} onclick={keepHere}>{t('devops.keep_on_device')}</Button>
+				{:else}
+					<Button variant="primary" size="sm" onclick={() => goTab('sync')}>{t('ansible.sync_choose_folder')}</Button>
+				{/if}
+				{#if keepError}<span class="keep-error">{keepError}</span>{/if}
 			</div>
 		{/if}
 
@@ -441,12 +503,22 @@
 				<div class="what">
 					<span class="what-name">{activeEnvName ?? t('tofu.env_default')}</span>
 					<span class="what-detail mono">{whatLine}</span>
-					<select class="engine-select" bind:value={engine} onfocus={loadConnections} title={t('tofu.execution_target')}>
-						<option value="local">{t('tofu.target_local')}</option>
-						{#each connections as conn (conn.id)}
-							<option value={conn.id}>{t('tofu.target_remote')} · {conn.username}@{conn.host}</option>
-						{/each}
+					<select class="engine-select" value={engine} onchange={onEngine} onfocus={loadConnections} title={t('tofu.execution_target')}>
+						{#if !mobile}
+							<option value="local">{t('tofu.target_local')}</option>
+						{/if}
+						<option value="server">{serverName ? t('devops.server_option', { name: serverName }) : t('devops.server_option_choose')}</option>
+						{#if !mobile}
+							{#each connections as conn (conn.id)}
+								<option value={conn.id}>{t('tofu.target_remote')} · {conn.username}@{conn.host}</option>
+							{/each}
+						{/if}
 					</select>
+					{#if engine === 'server'}
+						<button class="server-gear" onclick={() => (serverDialog = true)} title={t('devops.server_title')} aria-label={t('devops.server_title')}>
+							<FaIcon icon={faGear} />
+						</button>
+					{/if}
 				</div>
 				<div class="acts">
 					<Button variant="secondary" size="sm" disabled={running} onclick={() => handleRunCommand('validate')}>
@@ -619,7 +691,35 @@
 	<TofuHclPreview onclose={() => showHclPreview = false} />
 {/if}
 
+{#if project}
+	<RunServerDialog open={serverDialog} tool="tofu" projectId={project.id} server={project.runServer ?? null} onclose={() => (serverDialog = false)} onsave={saveServer} />
+{/if}
+
 <style>
+	.server-gear {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 28px;
+		height: 28px;
+		padding: 0;
+		background: none;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-btn);
+		color: var(--color-text-secondary);
+		cursor: pointer;
+	}
+
+	.server-gear:hover {
+		color: var(--color-text-primary);
+		background: var(--color-bg-hover, var(--color-bg-secondary));
+	}
+
+	.keep-error {
+		color: var(--color-danger);
+		font-size: 0.75rem;
+	}
+
 	.workspace {
 		display: flex;
 		width: 100%;

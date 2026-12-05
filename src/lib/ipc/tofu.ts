@@ -1,3 +1,4 @@
+import type { RunServer } from './devops-server.js';
 import { invokeProject as invoke, type ProjectSummary } from './devops-projects.js';
 import type { AnsibleSyncReport } from './ansible.js';
 
@@ -17,6 +18,8 @@ export interface TofuProject extends ProjectSummary {
 	engine?: TofuEngine;
 	/** Environment variables filled from saved credentials at run time. */
 	secretEnv?: TofuSecretEnv[];
+	/** Where runs go when not on this computer. */
+	runServer?: RunServer | null;
 }
 
 /** auto: the app's OpenTofu, else `tofu`, else `terraform` on this computer. */
@@ -293,7 +296,8 @@ export type TofuCommand =
 	| 'workspaceDelete';
 
 export interface TofuExecutionTarget {
-	type: 'local' | 'ssh';
+	/** server: the project's own server (`runServer`). */
+	type: 'local' | 'ssh' | 'server';
 	connectionId?: string;
 }
 
@@ -322,6 +326,11 @@ export async function tofuCreateProject(
 	existing = false
 ): Promise<TofuProject> {
 	return invoke<TofuProject>('tofu_create_project', { name, path, description, existing });
+}
+
+/** Choose the server the project runs on; null for none. */
+export async function tofuSetRunServer(projectId: string, server: RunServer | null): Promise<TofuProject> {
+	return invoke<TofuProject>('tofu_set_run_server', { projectId, server });
 }
 
 export async function tofuSetEngine(projectId: string, engine: TofuEngine): Promise<TofuProject> {

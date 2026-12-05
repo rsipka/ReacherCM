@@ -88,6 +88,7 @@ pub async fn ansible_create_project(
         tags: vec![],
         logins: vec![],
         vault_password_credential: None,
+        run_server: None,
     };
 
     store.add(&project.id, &project.name, &project).await?;
@@ -137,6 +138,25 @@ pub async fn ansible_set_project_tags(
     let mut project = store.get::<AnsibleProject>(&project_id).await?;
     project.tags = crate::ipc::tag_style_commands::clean_tags(tags);
     store.update(&project_id, &project).await?;
+    Ok(project)
+}
+
+/// Choose the server the project runs on (`None`: none).
+#[tauri::command]
+pub async fn ansible_set_run_server(
+    state: State<'_, AppState>,
+    project_id: String,
+    server: Option<crate::devops_server::RunServer>,
+) -> Result<AnsibleProject, String> {
+    devops::require(Tool::Ansible)?;
+    let store = projects(&state).await?;
+    let mut project = store.get::<AnsibleProject>(&project_id).await?;
+    project.run_server = server.filter(|s| !s.session_id.trim().is_empty()).map(|mut s| {
+        s.folder = s.folder.trim().to_string();
+        s
+    });
+    store.update(&project_id, &project).await?;
+    project.path = here(&project).await.to_string_lossy().to_string();
     Ok(project)
 }
 
@@ -400,6 +420,16 @@ pub async fn ansible_run_command(
         _ => Vec::new(),
     };
     let logins_skipped = uses_logins && inventory.is_none();
+    // A run on the project's server connects with its saved session here,
+    // where the app's state is at hand.
+    let server = match request.target {
+        AnsibleExecutionTarget::Server => {
+            let server = project.run_server.as_ref().filter(|s| !s.session_id.is_empty()).ok_or("Choose the server this project runs on first.")?;
+            let handle = crate::devops_server::connect(&app_handle, &state, &server.session_id).await?;
+            Some((handle, crate::devops_server::folder_expr(server, "ansible", &project.id)))
+        }
+        _ => None,
+    };
     let project_id = project.id;
     let target = request.target.clone();
     let rid = run_id.clone();
@@ -553,28 +583,48 @@ pub async fn ansible_run_command(
                     let _ = std::fs::remove_dir_all(d);
                 }
             }
-            AnsibleExecutionTarget::Ssh { connection_id } => {
-                let handle = {
-                    let ssh = ssh_mgr.lock().await;
-                    match ssh.get_handle(&connection_id) {
-                        Ok(h) => h,
+            AnsibleExecutionTarget::Ssh { .. } | AnsibleExecutionTarget::Server => {
+                // The project goes first, every time: what runs is what is
+                // on disk here, not whatever was synced last week.
+                let (handle, remote_dir) = if let Some((handle, dir)) = server {
+                    // The project's own folder there: only the files a
+                    // copy put there are replaced or removed, so what the
+                    // server keeps (installed roles, its own files) stays.
+                    system(&app_handle, &rid, "Copying the project's files to the server…".to_string());
+                    let copied = match engine::collect_project(std::path::Path::new(&working_dir)) {
+                        Ok(files) => crate::devops_server::upload(&handle, &dir, &files).await,
+                        Err(e) => Err(e),
+                    };
+                    match copied {
+                        Ok((files, bytes)) => system(&app_handle, &rid, format!("Copied {} files ({} KB).", files, bytes.div_ceil(1024))),
                         Err(e) => {
-                            runner::fail_run(&rid, &app_handle, &format!("Connection is not open: {}", e));
+                            runner::fail_run(&rid, &app_handle, &e);
                             return;
                         }
                     }
-                };
-                // The project goes first, every time: what runs is what is
-                // on disk here, not whatever was synced last week.
-                system(&app_handle, &rid, "Syncing project to the remote host…".to_string());
-                let remote_dir = match engine::sync_project(&handle, std::path::Path::new(&working_dir), &project_id).await {
-                    Ok((dir, files, bytes)) => {
-                        system(&app_handle, &rid, format!("Synced {} files ({} KB) to {}", files, bytes.div_ceil(1024), dir));
-                        dir
-                    }
-                    Err(e) => {
-                        runner::fail_run(&rid, &app_handle, &e);
-                        return;
+                    (handle, dir)
+                } else {
+                    let AnsibleExecutionTarget::Ssh { connection_id } = &target else { return };
+                    let handle = {
+                        let ssh = ssh_mgr.lock().await;
+                        match ssh.get_handle(connection_id) {
+                            Ok(h) => h,
+                            Err(e) => {
+                                runner::fail_run(&rid, &app_handle, &format!("Connection is not open: {}", e));
+                                return;
+                            }
+                        }
+                    };
+                    system(&app_handle, &rid, "Syncing project to the remote host…".to_string());
+                    match engine::sync_project(&handle, std::path::Path::new(&working_dir), &project_id).await {
+                        Ok((dir, files, bytes)) => {
+                            system(&app_handle, &rid, format!("Synced {} files ({} KB) to {}", files, bytes.div_ceil(1024), dir));
+                            (handle, dir)
+                        }
+                        Err(e) => {
+                            runner::fail_run(&rid, &app_handle, &e);
+                            return;
+                        }
                     }
                 };
                 let pass_path = format!("{}/.vault-pass", remote_dir);
@@ -607,9 +657,15 @@ pub async fn ansible_run_command(
                         system(&app_handle, &rid, SSHPASS_NOTE.to_string());
                     }
                 }
-                let mut ssh = ssh_mgr.lock().await;
-                let _ = runner::run_remote(&connection_id, &remote_dir, &binary, &args, &rid, &app_handle, &mut ssh).await;
-                drop(ssh);
+                let cmd = if matches!(target, AnsibleExecutionTarget::Server) {
+                    runner::server_command(&remote_dir, &binary, &args)
+                } else {
+                    let escaped: Vec<String> = args.iter().map(|a| runner::shell_escape(a)).collect();
+                    format!("cd {} && ANSIBLE_FORCE_COLOR=0 ANSIBLE_NOCOLOR=1 {} {}", remote_dir, binary, escaped.join(" "))
+                };
+                if let Err(e) = runner::run_on_handle(&handle, &cmd, &rid, &app_handle).await {
+                    runner::fail_run(&rid, &app_handle, &e);
+                }
                 if pass_arg.is_some() {
                     engine::remove_remote_file(&handle, &pass_path).await;
                 }

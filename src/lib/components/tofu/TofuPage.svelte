@@ -3,18 +3,29 @@
 	import { t } from '#lib/state/i18n.svelte.js';
 	import { checkTool, getToolStatus, isToolInstalled, getActiveProjectId } from '#lib/state/tofu.svelte.js';
 	import TofuToolchainSetup from './TofuToolchainSetup.svelte';
+	import { isMobile } from '#lib/platform.js';
+
+	// A phone or tablet can't install OpenTofu: its projects run on a
+	// server, so there is nothing to check or set up here.
+	const mobile = isMobile();
 	import TofuProjectList from './TofuProjectList.svelte';
 	import TofuWorkspace from './TofuWorkspace.svelte';
 
 	// One check when the page opens; the setup screen never re-checks on
 	// mount, or the spinner and the setup screen would remount each other.
 	onMount(() => {
-		checkTool();
+		if (!mobile) checkTool();
 	});
 </script>
 
 <div class="tofu-page">
-	{#if getToolStatus() === null}
+	{#if mobile}
+		{#if !getActiveProjectId()}
+			<TofuProjectList />
+		{:else}
+			<TofuWorkspace />
+		{/if}
+	{:else if getToolStatus() === null}
 		<div class="checking-state">
 			<div class="spinner"></div>
 			<span class="checking-text">{t('tofu.checking')}</span>

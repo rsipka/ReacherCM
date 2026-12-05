@@ -1,3 +1,4 @@
+import { devopsDeviceFolder, type RunServer } from '#lib/ipc/devops-server.js';
 import { projectGeneration, projectSummary, type ProjectSummary } from '#lib/ipc/devops-projects.js';
 import type {
 	AnsibleProject,
@@ -24,6 +25,7 @@ import {
 	ansibleSyncSave,
 	ansibleSyncGet,
 	ansibleSetProjectDir,
+	ansibleSetRunServer,
 	ansibleSyncVaultNow,
 	type AnsibleSyncReport,
 	type AnsibleCommandRequest,
@@ -475,3 +477,25 @@ export async function setProjectDir(dir: string): Promise<void> {
 	await syncAction((id) => ansibleSetProjectDir(id, dir));
 	if (activeProject?.id === project.id) activeProject = { ...activeProject, path: dir };
 }
+
+// ==================== RUNS ON A SERVER ====================
+
+/** Choose the server the project runs on; null for none. */
+export async function setRunServer(server: RunServer | null): Promise<void> {
+	const project = getActiveProject();
+	if (!project) return;
+	updateLocalProject(await ansibleSetRunServer(project.id, server));
+}
+
+/**
+ * Keep the project's files in the app's own storage on this device (a
+ * phone or tablet, where no other folder can be chosen), and get them from
+ * the vault.
+ */
+export async function keepOnDevice(): Promise<void> {
+	const project = getActiveProject();
+	if (!project) return;
+	await setProjectDir(await devopsDeviceFolder('ansible', project.id));
+	await getFromVault();
+}
+

@@ -78,8 +78,20 @@ if (!up) {
 
 
 const browser = await chromium.launch({ args: ['--disable-webgl', '--disable-3d-apis'] });
-const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark', deviceScaleFactor: process.env.SHOT_DIR ? 2 : 1 });
+// MOBILE=1: an iPad (its WebView says Macintosh, and has a touch screen),
+// where nothing can be installed and projects run on a server.
+const MOBILE = !!process.env.MOBILE;
+const ctx = await browser.newContext({
+	viewport: MOBILE ? { width: 1180, height: 820 } : { width: 1280, height: 800 },
+	colorScheme: 'dark',
+	deviceScaleFactor: process.env.SHOT_DIR ? 2 : 1,
+	...(MOBILE
+		? { hasTouch: true, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15' }
+		: {})
+});
 const page = await ctx.newPage();
+// An iPad reports five touch points; Chromium's touch emulation says one.
+if (MOBILE) await page.addInitScript(() => Object.defineProperty(Navigator.prototype, 'maxTouchPoints', { get: () => 5 }));
 await page.addInitScript(() => {
 	localStorage.setItem(
 		'reach-settings',
@@ -108,7 +120,11 @@ const FILES = {
 	'modules/vm/main.tf': 'resource "proxmox_virtual_environment_vm" "this" {}\n',
 	'.terraform.lock.hcl': '# lock\n'
 };
-let dirExists = true;
+let dirExists = !MOBILE;
+const SESSIONS = [
+	{ id: 's1', name: 'build-box', host: 'build.example.com', port: 22, username: 'ops', tags: [], folder_id: null, auth_method: { type: 'Agent' } },
+	{ id: 's2', name: 'desktop', host: '10.0.0.5', port: 3389, username: 'me', kind: 'rdp', tags: [], folder_id: null, auth_method: { type: 'Password', password: '' } }
+];
 const tfBin = { path: '/usr/local/bin/terraform', version: '1.9.5', source: 'path', engine: 'terraform' };
 const tofuBin = { path: '/home/user/.local/share/reach/tools/opentofu/1.11.4/tofu', version: '1.11.4', source: 'managed', engine: 'opentofu' };
 const binStatus = () => ({
@@ -173,6 +189,22 @@ await page.exposeBinding('__bridge', async (_src, { cmd, args }) => {
 		case 'saved_credential_list':
 			return CREDS;
 		case 'session_list':
+			return SESSIONS;
+		case 'tofu_set_run_server':
+			project = { ...project, runServer: args.server };
+			return project;
+		case 'devops_server_check':
+			return { server: 'build-box', found: [{ program: 'tofu', version: 'OpenTofu v1.11.4' }] };
+		case 'devops_device_folder':
+			return `/data/app/projects/${args.tool}/${args.projectId}`;
+		case 'tofu_set_project_dir':
+			project = { ...project, path: args.dir };
+			dirExists = true;
+			return null;
+		case 'tofu_sync_get':
+			return 3;
+		case 'tofu_run_command':
+			return 'run-1';
 		case 'session_list_folders':
 		case 'vault_list':
 		case 'vault_duplicates':
@@ -254,6 +286,32 @@ try {
 	await item.click();
 	check('the workspace opens', await until(async () => (await ws().count()) === 1));
 
+	if (MOBILE) {
+		console.log('\nphone or tablet');
+		check('nothing asks to install OpenTofu', !calls.some((c) => c.cmd === 'toolchain_check' && c.args.tool === 'tofu'));
+		check('no program menu for this device', (await ws().locator('select.program-select').count()) === 0);
+		const runOn = ws().locator('.run-bar select.engine-select');
+		const values = await runOn.locator('option').evaluateAll((os) => os.map((o) => o.value));
+		check('runs can only go to a server', JSON.stringify(values) === '["server"]', JSON.stringify(values));
+		check('the files are not here yet', await until(async () => (await ws().locator('.folder-missing').count()) === 1));
+		await shot('mobile-missing');
+		await ws().locator('.folder-missing button', { hasText: 'Get the files onto this device' }).click();
+		check('they go into the app\'s own storage', await until(async () => last('tofu_set_project_dir')?.args.dir === '/data/app/projects/tofu/p1'));
+		check('fetched from the vault', await until(async () => calls.some((c) => c.cmd === 'tofu_sync_get')));
+		check('and the banner goes', await until(async () => (await ws().locator('.folder-missing').count()) === 0));
+		await ws().locator('.server-gear').click().catch(() => {});
+		await runOn.selectOption('server').catch(() => {});
+		const dialog = page.locator('.server-form');
+		check('choosing the server asks which', await until(async () => (await dialog.count()) === 1));
+		await dialog.locator('select.server-session').selectOption('s1');
+		await page.locator('.modal-actions button', { hasText: 'Save' }).click();
+		check('saved on the project', await until(async () => last('tofu_set_run_server')?.args.server?.sessionId === 's1'));
+		await ws().locator('.run-bar button', { hasText: 'Plan' }).click();
+		check('Plan runs on the server', await until(async () => last('tofu_run_command')?.args.request.target.type === 'server'));
+		await shot('mobile-server');
+		throw 'done';
+	}
+
 	console.log('\nprogram');
 	const engine = ws().locator('select.program-select');
 	check('the program menu starts on Automatic', (await engine.inputValue()) === 'auto');
@@ -328,6 +386,28 @@ try {
 		check('the generate dialog opens', false);
 	}
 
+	console.log('\nruns on a server');
+	await ws().locator('.tab-bar .tab', { hasText: 'Overview' }).click();
+	const runOn = ws().locator('.run-bar select.engine-select');
+	await runOn.selectOption('server');
+	const dialog = page.locator('.server-form');
+	check('choosing Server with none set asks which', await until(async () => (await dialog.count()) === 1));
+	check('the run stays on this computer until saved', (await runOn.inputValue()) === 'local');
+	const options = (await dialog.locator('select.server-session option').allInnerTexts()).map((x) => x.trim());
+	check('only saved SSH sessions are offered', options.some((o) => o.startsWith('build-box')) && !options.some((o) => o.startsWith('desktop')), JSON.stringify(options));
+	await dialog.locator('select.server-session').selectOption('s1');
+	await dialog.locator('input.server-folder').fill('~/infra/homelab');
+	await dialog.locator('button', { hasText: 'Check the server' }).click();
+	check('Check says what the server has', await until(async () => (await dialog.locator('.chip.ok', { hasText: 'OpenTofu v1.11.4' }).count()) === 1 && (await dialog.locator('.chip.bad', { hasText: 'terraform' }).count()) === 1));
+	await shot('server-dialog');
+	await page.locator('.modal-actions button', { hasText: 'Save' }).click();
+	check('the server is saved on the project', await until(async () => last('tofu_set_run_server')?.args.server?.sessionId === 's1' && last('tofu_set_run_server')?.args.server?.folder === '~/infra/homelab'));
+	check('and runs go there', await until(async () => (await runOn.inputValue()) === 'server'));
+	check('the menu names it', (await runOn.locator('option:checked').innerText()).includes('build-box'));
+	await ws().locator('.run-bar button', { hasText: 'Plan' }).click();
+	check('Plan runs on the server', await until(async () => last('tofu_run_command')?.args.request.target.type === 'server'));
+	await shot('server-run-bar');
+
 	console.log('\nfolder not on this computer');
 	dirExists = false;
 	await ws().locator('.tab-bar .tab', { hasText: 'Sync' }).click();
@@ -336,9 +416,13 @@ try {
 	check('a banner says the folder is missing', await until(async () => (await ws().locator('.folder-missing').count()) === 1));
 	await shot('folder-missing');
 } catch (e) {
+	if (e === 'done') {
+		// The mobile pass ends here.
+	} else {
 	failures++;
 	console.log('  FAIL  ' + (e?.stack ?? e));
 	await page.screenshot({ path: "/tmp/tofu-fail.png" }).catch(() => {});
+	}
 } finally {
 	await browser.close();
 	vite.kill();

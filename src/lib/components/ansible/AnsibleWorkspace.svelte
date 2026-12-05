@@ -12,6 +12,8 @@
 	import { t } from '#lib/state/i18n.svelte.js';
 	import {
 		getActiveProject,
+		setRunServer,
+		keepOnDevice,
 		getProjectFiles,
 		refreshFiles,
 		closeProject,
@@ -29,6 +31,7 @@
 	import FaIcon from '#lib/components/shared/FaIcon.svelte';
 	import Modal from '#lib/components/shared/Modal.svelte';
 	import AnsibleEnginePicker from './AnsibleEnginePicker.svelte';
+	import { isMobile } from '#lib/platform.js';
 	import AnsibleRunView from './AnsibleRunView.svelte';
 	import AnsiblePlaybookPanel from './AnsiblePlaybookPanel.svelte';
 	import AnsibleLoginsPanel from './AnsibleLoginsPanel.svelte';
@@ -46,6 +49,21 @@
 
 	// Null until the picker settles on something that can run.
 	let target = $state<AnsibleExecutionTarget | null>(null);
+	/** A phone or tablet: the project's files live in the app's own storage. */
+	const mobile = isMobile();
+	let keepBusy = $state(false);
+	let keepError = $state<string | null>(null);
+	async function keepHere() {
+		keepBusy = true;
+		keepError = null;
+		try {
+			await keepOnDevice();
+		} catch (e) {
+			keepError = String(e);
+		} finally {
+			keepBusy = false;
+		}
+	}
 
 	let activeTab = $derived(getWorkspaceTab());
 	let showAdHoc = $state(false);
@@ -234,7 +252,11 @@
 		<div class="run-bar">
 			<div class="engine-row">
 				<span class="run-label">{t('ansible.engine')}</span>
-				<AnsibleEnginePicker onchange={(t2) => (target = t2)} />
+				{#if project}
+					{#key project.id}
+						<AnsibleEnginePicker onchange={(t2) => (target = t2)} projectId={project.id} runServer={project.runServer ?? null} onsaveServer={setRunServer} />
+					{/key}
+				{/if}
 				<button
 					type="button"
 					class="adhoc-btn"
@@ -254,8 +276,13 @@
 
 		{#if syncReport && !syncReport.dirExists && activeTab !== 'sync'}
 			<div class="folder-missing" role="alert">
-				<span>{t('ansible.folder_missing_banner', { path: syncReport.dir })}</span>
-				<Button variant="primary" size="sm" onclick={() => goTab('sync')}>{t('ansible.sync_choose_folder')}</Button>
+				<span>{t(mobile ? 'devops.folder_missing_mobile' : 'ansible.folder_missing_banner', { path: syncReport.dir })}</span>
+				{#if mobile}
+					<Button variant="primary" size="sm" disabled={keepBusy} onclick={keepHere}>{t('devops.keep_on_device')}</Button>
+				{:else}
+					<Button variant="primary" size="sm" onclick={() => goTab('sync')}>{t('ansible.sync_choose_folder')}</Button>
+				{/if}
+				{#if keepError}<span class="keep-error">{keepError}</span>{/if}
 			</div>
 		{/if}
 		{#if activeTab === 'playbooks'}
@@ -334,6 +361,11 @@
 {/if}
 
 <style>
+	.keep-error {
+		color: var(--color-danger);
+		font-size: 0.75rem;
+	}
+
 	.workspace {
 		display: flex;
 		width: 100%;

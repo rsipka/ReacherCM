@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { isMobile } from '#lib/platform.js';
+	import { devopsDeviceFolder } from '#lib/ipc/devops-server.js';
 	import type { TofuProject } from '#lib/ipc/tofu.js';
 	import { createProject } from '#lib/state/tofu.svelte.js';
 	import { t } from '#lib/state/i18n.svelte.js';
@@ -25,7 +27,10 @@
 	let existing = $state(false);
 	let error = $state<string | null>(null);
 
-	let canSubmit = $derived(name.trim().length > 0 && path.trim().length > 0 && !loading);
+	// A phone or tablet keeps a new project's files in the app's own
+	// storage: there is no folder to choose.
+	const mobile = isMobile();
+	let canSubmit = $derived(name.trim().length > 0 && (mobile || path.trim().length > 0) && !loading);
 
 	function resetForm() {
 		name = '';
@@ -60,7 +65,8 @@
 		loading = true;
 		error = null;
 		try {
-			const project = await createProject(name.trim(), path.trim(), description.trim(), existing);
+			const where = mobile ? await devopsDeviceFolder('tofu', crypto.randomUUID()) : path.trim();
+			const project = await createProject(name.trim(), where, description.trim(), existing);
 			resetForm();
 			oncreate(project);
 		} catch (e) {
@@ -74,6 +80,7 @@
 	<form class="form" onsubmit={handleSubmit}>
 		<Input label={t('tofu.project_name')} bind:value={name} placeholder={t('tofu.project_name')} />
 
+		{#if !mobile}
 		<div class="path-row">
 			<div class="path-input">
 				<Input label={t('tofu.project_path')} bind:value={path} placeholder={t('tofu.project_path')} />
@@ -82,7 +89,9 @@
 				{t('tofu.browse')}
 			</Button>
 		</div>
+		{/if}
 
+		{#if !mobile}
 		<label class="existing">
 			<input type="checkbox" bind:checked={existing} />
 			<span>
@@ -90,6 +99,7 @@
 				<span class="existing-hint">{t('tofu.project_existing_hint')}</span>
 			</span>
 		</label>
+		{/if}
 
 		<Input
 			label={t('tofu.project_description')}

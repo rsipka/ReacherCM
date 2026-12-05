@@ -1,3 +1,4 @@
+import { devopsDeviceFolder, type RunServer } from '#lib/ipc/devops-server.js';
 import { projectGeneration, projectSummary, type ProjectSummary } from '#lib/ipc/devops-projects.js';
 import type {
 	TofuCommand,
@@ -29,6 +30,7 @@ import { parseTofuUiLine, applyTofuUiMessage, emptyRunView, splitLines, type Tof
 import { tofuBinaryStatus, tofuBinaryInstall, tofuBinaryPin, tofuUpdateEncryption, tofuDiscardPlan, type TofuBinaryStatus, type TofuEncryptionConfig } from '#lib/ipc/tofu.js';
 import {
 	tofuSetEngine,
+	tofuSetRunServer,
 	tofuUpdateSecretEnv,
 	tofuSyncStatus,
 	tofuSyncSave,
@@ -1036,3 +1038,25 @@ export async function setProjectDir(dir: string): Promise<void> {
 	if (activeProject?.id === project.id) activeProject = { ...activeProject, path: dir };
 	await loadBinaryStatus();
 }
+
+// ==================== RUNS ON A SERVER ====================
+
+/** Choose the server the project runs on; null for none. */
+export async function setRunServer(server: RunServer | null): Promise<void> {
+	const project = getActiveProject();
+	if (!project) return;
+	updateLocalProject(await tofuSetRunServer(project.id, server));
+}
+
+/**
+ * Keep the project's files in the app's own storage on this device (a
+ * phone or tablet, where no other folder can be chosen), and get them from
+ * the vault.
+ */
+export async function keepOnDevice(): Promise<void> {
+	const project = getActiveProject();
+	if (!project) return;
+	await setProjectDir(await devopsDeviceFolder('tofu', project.id));
+	await getFromVault();
+}
+

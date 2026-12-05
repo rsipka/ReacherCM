@@ -13,10 +13,12 @@
 	import { toolchainCheck, type ToolStatus } from '#lib/ipc/toolchain.js';
 	import { getSwitchableDevopsTools, isDevopsEnabled, setDevopsEnabled, type DevopsTool } from '#lib/state/devops.svelte.js';
 	import { t } from '#lib/state/i18n.svelte.js';
+	import { isMobile } from '#lib/platform.js';
 
 	let found = $state<Record<string, ToolStatus | null>>({});
 
 	onMount(() => {
+		if (isMobile()) return;
 		for (const tool of getSwitchableDevopsTools().filter((d) => d.binary)) {
 			toolchainCheck(tool.binary)
 				.then((status) => {
@@ -30,6 +32,8 @@
 
 	function status(tool: DevopsTool): string {
 		if (isDevopsEnabled(tool.id) && tool.isBusy()) return t('devops.busy');
+		// Nothing is installed on a phone or tablet: projects run on a server.
+		if (isMobile()) return t('devops.runs_on_server');
 		const s = found[tool.id];
 		if (s === undefined) return '';
 		if (!s?.installed) return t('devops.not_installed');

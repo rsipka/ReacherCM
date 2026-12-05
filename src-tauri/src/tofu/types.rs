@@ -45,6 +45,10 @@ pub struct TofuProject {
     /// (provider logins and tokens), never written into a file.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub secret_env: Vec<TofuSecretEnv>,
+    /// Where runs go when not on this computer: a saved SSH session and a
+    /// folder there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_server: Option<crate::devops_server::RunServer>,
 }
 
 /// The program a project runs. Automatic: the app's OpenTofu, else
@@ -451,6 +455,9 @@ pub struct TofuOutputValue {
 pub enum TofuExecutionTarget {
     Local,
     Ssh { connection_id: String },
+    /// The project's server (`TofuProject::run_server`), connected to with
+    /// its saved session.
+    Server,
 }
 
 /// Full request to execute a tofu command.

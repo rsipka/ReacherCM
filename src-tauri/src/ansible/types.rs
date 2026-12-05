@@ -26,6 +26,9 @@ pub struct AnsibleProject {
     /// it wins over `vault_password`.
     #[serde(default)]
     pub vault_password_credential: Option<String>,
+    /// The server runs go to when not on this computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_server: Option<crate::devops_server::RunServer>,
 }
 
 /// A host entry in an Ansible inventory.
@@ -97,6 +100,9 @@ pub enum AnsibleExecutionTarget {
     Container,
     /// A remote Linux host over an open SSH connection.
     Ssh { connection_id: String },
+    /// The project's server (`AnsibleProject::run_server`), connected to
+    /// with its saved session.
+    Server,
 }
 
 /// Full request to execute an Ansible command.

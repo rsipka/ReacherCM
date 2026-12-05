@@ -388,6 +388,67 @@ pub async fn run_remote(
     Ok(exit_code)
 }
 
+/// The command line a run on a project's server uses: the automation
+/// variables, the extra ones, the program and its arguments, each quoted,
+/// in a login shell in the project's folder there.
+pub fn server_command(dir: &str, engine: TofuEngine, args: &[String], extra_env: &[(String, String)]) -> String {
+    let mut line = automation_prefix();
+    for (k, v) in extra_env {
+        line.push(' ');
+        line.push_str(k);
+        line.push('=');
+        line.push_str(&shell_quote(v));
+    }
+    line.push(' ');
+    line.push_str(engine.remote_program());
+    for a in args {
+        line.push(' ');
+        line.push_str(&shell_quote(a));
+    }
+    crate::devops_server::in_folder(dir, &line)
+}
+
+/// A line of the app's own in a run's output ("Copying files…").
+pub fn system_line(app_handle: &tauri::AppHandle, run_id: &str, line: String) {
+    let _ = app_handle.emit(
+        &format!("tofu-output-{}", run_id),
+        TofuCommandEvent { run_id: run_id.to_string(), stream: "system".to_string(), line, done: false, exit_code: None },
+    );
+}
+
+/// End a run that could not start, with the reason.
+pub fn fail(app_handle: &tauri::AppHandle, run_id: &str, message: &str) {
+    let _ = app_handle.emit(
+        &format!("tofu-output-{}", run_id),
+        TofuCommandEvent { run_id: run_id.to_string(), stream: "stderr".to_string(), line: message.to_string(), done: true, exit_code: Some(1) },
+    );
+}
+
+/// Run on the project's server over a connection already open, streaming
+/// the output as a local run does.
+pub async fn run_on_server(
+    handle: &crate::ssh::client::SharedHandle,
+    command: &str,
+    args: &[String],
+    run_id: &str,
+    app_handle: &tauri::AppHandle,
+) -> Result<i32, String> {
+    let exit_code = exec_on_connection_streaming(handle, command, run_id, "tofu-output", app_handle)
+        .await
+        .map_err(|e| e.to_string())?;
+    let _ = app_handle.emit(
+        &format!("tofu-output-{}", run_id),
+        TofuCommandEvent {
+            run_id: run_id.to_string(),
+            stream: "system".to_string(),
+            line: done_message(args, exit_code),
+            done: true,
+            exit_code: Some(exit_code),
+        },
+    );
+    Ok(exit_code)
+}
+
 /// Always single-quoted, for values (passphrases) where `$`, `;` or `&`
 /// must reach the program as typed.
 pub fn shell_quote(s: &str) -> String {
@@ -407,6 +468,14 @@ pub fn shell_escape(s: &str) -> String {
 mod tests {
     use super::*;
     use crate::tofu::types::TofuExecutionTarget;
+
+    #[test]
+    fn a_server_run_quotes_every_word() {
+        let cmd = server_command("\"$HOME\"/p", TofuEngine::Terraform, &["state".into(), "show".into(), "a[\"x\"]".into()], &[("TF_VAR_k".into(), "it's".into())]);
+        assert!(cmd.starts_with("sh -lc 'cd \"$HOME\"/p && "), "{cmd}");
+        assert!(cmd.contains("terraform"), "{cmd}");
+        assert!(cmd.contains("TF_VAR_k="), "{cmd}");
+    }
 
     #[test]
     fn shell_quote_keeps_metacharacters_literal() {
