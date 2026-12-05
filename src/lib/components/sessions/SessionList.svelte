@@ -1,6 +1,7 @@
 <script lang="ts">
 	import TagMarkers from '#lib/components/tags/TagMarkers.svelte';
 	import RunOnTagged from '#lib/components/tags/RunOnTagged.svelte';
+	import AuthorizedKeysOverview from '#lib/components/vault/AuthorizedKeysOverview.svelte';
 	import { hasTag, uniqueTags } from '#lib/sessions/tags.js';
 	import { reportTags, knownTags } from '#lib/state/tags.svelte.js';
 	import { parseSearch, suggest, allKeys, applySuggestion, buildSuggestContext, matchesTerm as matchesSearchTerm, type SearchTerm, type Suggestion, type Token } from '#lib/sessions/search-query.js';
@@ -947,6 +948,22 @@
 			return;
 		}
 		runTaggedOn = { tag, sessions: sortSessions(list) };
+	}
+
+	/** The authorized keys of these SSH sessions, read without tabs. */
+	let keysOverview = $state<{ ids: string[]; label?: string } | null>(null);
+
+	function authorizedKeysOn(list: SessionConfig[], label?: string): void {
+		closeContextMenu();
+		const ssh = list.filter((s) => sessionKind(s) === 'ssh' && !unsupported(s));
+		if (!ssh.length) return;
+		keysOverview = { ids: ssh.map((s) => s.id), label };
+	}
+
+	/** The SSH sessions a menu on this row acts on: the selection when it is in it. */
+	function sshForMenu(s: SessionConfig): SessionConfig[] {
+		const list = selected.has(s.id) && selected.size > 1 ? sessions.filter((x) => selected.has(x.id)) : [s];
+		return list.filter((x) => sessionKind(x) === 'ssh' && !unsupported(x));
 	}
 
 	function confirmOpenTagged(): void {
@@ -3324,6 +3341,10 @@
 							<TagMarkers tags={[tag]} vaultId={contextMenu.session.vault_id ?? null} />
 							<span>{t('tags.run_on_tagged', { tag })}</span>
 						</button>
+						<button class="context-item context-tag-item" onclick={() => authorizedKeysOn(sshTagged(tag), tag)} type="button">
+							<TagMarkers tags={[tag]} vaultId={contextMenu.session.vault_id ?? null} />
+							<span>{t('sshkeys.overview_on_tagged', { tag })}</span>
+						</button>
 					{/if}
 				{/each}
 				{#if hasConnectChoices(contextMenu.session)}
@@ -3352,6 +3373,12 @@
 				{#if contextMenu.session.kind !== 'rdp' && contextMenu.session.kind !== 'vnc' && contextMenu.session.kind !== 'spice'}
 					<button class="context-item" onclick={() => { if (contextMenu?.session) openHistoryPanel({ sessionId: contextMenu.session.id, sessionName: contextMenu.session.name }); closeContextMenu(); }} type="button">
 						{t('history.session_menu')}
+					</button>
+				{/if}
+				{#if sshForMenu(contextMenu.session).length > 0}
+					{@const keysFor = sshForMenu(contextMenu.session)}
+					<button class="context-item" onclick={() => authorizedKeysOn(keysFor, keysFor.length === 1 ? keysFor[0].name : undefined)} type="button" title={t('sshkeys.overview_menu_hint')}>
+						{keysFor.length > 1 ? t('sshkeys.overview_menu_n', { count: String(keysFor.length) }) : t('sshkeys.authorized_menu')}
 					</button>
 				{/if}
 				{#if hasNetworkAddress(contextMenu.session) && !(selected.has(contextMenu.session.id) && selected.size > 1)}
@@ -3629,6 +3656,9 @@
 
 <TrashDialog open={showTrash} onclose={() => (showTrash = false)} vaultFilter={selectedVaultId} {folders} onrestored={() => void loadSessions()} />
 
+{#if keysOverview}
+	<AuthorizedKeysOverview initial={keysOverview.ids} label={keysOverview.label} autoRead onclose={() => (keysOverview = null)} />
+{/if}
 {#if runTaggedOn}
 	<RunOnTagged open tag={runTaggedOn.tag} sessions={runTaggedOn.sessions} onclose={() => (runTaggedOn = null)} />
 {/if}
