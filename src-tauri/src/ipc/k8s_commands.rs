@@ -91,14 +91,33 @@ pub async fn k8s_cluster_save(
         read_only,
         namespace: namespace.filter(|n| !n.is_empty()),
         last_used_at: now_ms(),
+        tags: Vec::new(),
     };
-    // A changed setting (read-only, route) takes effect on the next open.
-    let view = cluster.view();
     let mut vault = state.vault_manager.lock().await;
     let mut store = state.devops_store.lock().await;
     store.ensure_loaded(&mut vault).await?;
+    // Tags are set from the Sessions list (k8s_cluster_set_tags); the editor
+    // keeps them as they are.
+    let tags = store.cluster(&cluster.id).map(|c| c.tags.clone()).unwrap_or_default();
+    let cluster = SavedCluster { tags, ..cluster };
+    let view = cluster.view();
     store.save_cluster(cluster, &mut vault).await?;
+    // A changed setting (read-only, route) takes effect on the next open.
     state.k8s.lock().await.close(&view.id);
+    Ok(view)
+}
+
+/// Set a saved cluster's tags.
+#[tauri::command]
+pub async fn k8s_cluster_set_tags(state: State<'_, AppState>, id: String, tags: Vec<String>) -> Result<ClusterView, String> {
+    devops::require(Tool::Kubernetes)?;
+    let mut vault = state.vault_manager.lock().await;
+    let mut store = state.devops_store.lock().await;
+    store.ensure_loaded(&mut vault).await?;
+    let mut cluster = store.cluster(&id).cloned().ok_or_else(|| "That cluster is no longer saved".to_string())?;
+    cluster.tags = crate::ipc::tag_style_commands::clean_tags(tags);
+    let view = cluster.view();
+    store.save_cluster(cluster, &mut vault).await?;
     Ok(view)
 }
 

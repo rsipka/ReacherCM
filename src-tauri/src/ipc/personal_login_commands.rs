@@ -151,6 +151,7 @@ mod tests {
             vault_id: vault.map(Into::into),
             password_history: None,
             folder_id: None,
+            tags: Vec::new(),
         }
     }
 

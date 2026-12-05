@@ -541,6 +541,7 @@ pub async fn saved_credential_create(
         vault_id: vault_id.clone(),
         password_history: None,
         folder_id: crate::ipc::credential_folder_commands::folder_to_keep(&manager, folder_id, vault_id.as_deref()).await,
+        tags: Vec::new(),
     };
     let json = serde_json::to_vec(&cred).map_err(|e| e.to_string())?;
     manager
@@ -592,6 +593,8 @@ pub async fn saved_credential_update(
         vault_id,
         password_history,
         folder_id,
+        // Set with saved_credential_set_tags; the editor keeps them.
+        tags: stored.as_ref().map(|c| c.tags.clone()).unwrap_or_default(),
         ..credential
     };
     let json = serde_json::to_vec(&cred).map_err(|e| e.to_string())?;
@@ -600,6 +603,37 @@ pub async fn saved_credential_update(
     cred.password_history = None;
     crate::secret_handles::conceal_credential(&mut cred);
     Ok(cred)
+}
+
+/// Set a credential's tags. It stays in its vault; a vault the user may only
+/// read refuses.
+#[tauri::command]
+#[tracing::instrument(skip(state))]
+pub async fn saved_credential_set_tags(
+    state: State<'_, AppState>,
+    credential_id: String,
+    tags: Vec<String>,
+) -> Result<Vec<String>, String> {
+    let manager = state.vault_manager.lock().await;
+    if manager.is_locked() {
+        return Err("Vault is locked".to_string());
+    }
+    let (vault, row) = locate(&manager, &credential_id)
+        .await
+        .ok_or_else(|| format!("Credential not found: {credential_id}"))?;
+    let plaintext = manager.read_secret(&vault, &row).await.map_err(|e| e.to_string())?;
+    // Edited as stored, so fields a newer version added stay.
+    let mut value: serde_json::Value = serde_json::from_slice(plaintext.expose_secret()).map_err(|e| e.to_string())?;
+    let tags = crate::ipc::tag_style_commands::clean_tags(tags);
+    let obj = value.as_object_mut().ok_or("Credential record is not an object")?;
+    if tags.is_empty() {
+        obj.remove("tags");
+    } else {
+        obj.insert("tags".into(), serde_json::json!(tags));
+    }
+    let json = serde_json::to_vec(&value).map_err(|e| e.to_string())?;
+    manager.update_secret(&vault, &row, SecretBox::new(Box::new(json))).await.map_err(|e| e.to_string())?;
+    Ok(tags)
 }
 
 /// Delete a credential. Sessions and folders that name it stop naming it,
@@ -977,6 +1011,7 @@ mod tests {
             vault_id: vault.map(Into::into),
             password_history: None,
             folder_id: None,
+            tags: Vec::new(),
         }
     }
 

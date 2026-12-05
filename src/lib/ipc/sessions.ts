@@ -938,3 +938,17 @@ export async function sessionBulkUpdate(sessionIds: string[], patch: SessionPatc
 export async function sessionBulkUndo(token: string): Promise<{ restored: number; kept: string[] }> {
   return invoke<{ restored: number; kept: string[] }>('session_bulk_undo', { token });
 }
+
+/** What running one command on a saved SSH session gave back. */
+export interface RunOutcome {
+  /** -1 when the command never reported one. */
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  millis: number;
+}
+
+/** Connect to a saved SSH session, run one command, disconnect. */
+export async function sessionRunCommand(sessionId: string, command: string): Promise<RunOutcome> {
+  return invoke<RunOutcome>('session_run_command', { sessionId, command });
+}

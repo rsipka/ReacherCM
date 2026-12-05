@@ -14,6 +14,8 @@ export interface SavedCredential {
   vault_id?: string | null;
   /** The credential folder it is filed in (absent: the top of the list). */
   folder_id?: string | null;
+  /** Set with savedCredentialSetTags; saving the credential keeps them. */
+  tags?: string[];
 }
 
 /** A folder in the credentials list, kept in the vault of its credentials. */
@@ -47,6 +49,10 @@ export async function savedCredentialCreate(params: {
     vaultId: params.vaultId ?? null,
     folderId: params.folderId ?? null,
   });
+}
+
+export async function savedCredentialSetTags(credentialId: string, tags: string[]): Promise<string[]> {
+  return invoke<string[]>('saved_credential_set_tags', { credentialId, tags });
 }
 
 export async function savedCredentialUpdate(credential: SavedCredential): Promise<SavedCredential> {

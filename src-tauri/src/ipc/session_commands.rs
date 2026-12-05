@@ -2896,6 +2896,7 @@ mod approval_tests {
             vault_id: None,
             password_history: None,
             folder_id: None,
+            tags: Vec::new(),
         }
     }
 

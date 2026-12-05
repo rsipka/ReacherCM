@@ -290,6 +290,10 @@ export interface TofuCommandRequest {
 	extraArgs: string[];
 }
 
+export async function tofuSetProjectTags(projectId: string, tags: string[]): Promise<TofuProject> {
+	return invoke<TofuProject>('tofu_set_project_tags', { projectId, tags });
+}
+
 export async function tofuListProjects(): Promise<ProjectSummary[]> {
 	return invoke<ProjectSummary[]>('tofu_list_projects');
 }

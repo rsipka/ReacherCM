@@ -35,6 +35,9 @@ pub struct TofuProject {
     /// and reaches OpenTofu as an environment variable — never in a file.
     #[serde(default)]
     pub encryption: Option<TofuEncryptionConfig>,
+    /// Tags, as on sessions; see `ipc::tag_style_commands`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 /// OpenTofu's state encryption (1.7+): AES-256-GCM under a key derived

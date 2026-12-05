@@ -42,6 +42,9 @@ pub struct ContainerHost {
     pub read_only: bool,
     #[serde(default)]
     pub last_used_at: u64,
+    /// Tags, as on sessions; see `ipc::tag_style_commands`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -60,6 +63,9 @@ pub struct Cluster {
     pub namespace: Option<String>,
     #[serde(default)]
     pub last_used_at: u64,
+    /// Tags, as on sessions; see `ipc::tag_style_commands`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 /// A cluster as the webview sees it: everything but the kubeconfig.
@@ -76,6 +82,7 @@ pub struct ClusterView {
     pub read_only: bool,
     pub namespace: Option<String>,
     pub last_used_at: u64,
+    pub tags: Vec<String>,
 }
 
 impl Cluster {
@@ -94,6 +101,7 @@ impl Cluster {
             read_only: self.read_only,
             namespace: self.namespace.clone(),
             last_used_at: self.last_used_at,
+            tags: self.tags.clone(),
         }
     }
 }
@@ -272,6 +280,7 @@ mod tests {
             read_only: true,
             namespace: None,
             last_used_at: 0,
+            tags: vec!["prod".into()],
         };
         let v = c.view();
         assert_eq!(v.server, "https://k:6443");
@@ -289,6 +298,7 @@ mod tests {
             environment: Environment::Staging,
             read_only: false,
             last_used_at: 7,
+            tags: vec!["web".into()],
         };
         let json = serde_json::to_vec(&Entry::Host(h.clone())).unwrap();
         match serde_json::from_slice::<Entry>(&json).unwrap() {

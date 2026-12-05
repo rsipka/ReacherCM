@@ -98,6 +98,8 @@ use ipc::telnet_commands::*;
 use ipc::zmodem_commands::*;
 use ipc::saved_credential_commands::*;
 use ipc::credential_folder_commands::*;
+use ipc::tag_style_commands::*;
+use ipc::session_run_commands::*;
 use ipc::personal_login_commands::*;
 use ipc::session_commands::*;
 use ipc::sftp_commands::*;
@@ -600,6 +602,7 @@ pub fn run() {
             ctr_open_live,
             ctr_hosts,
             ctr_host_save,
+            ctr_host_set_tags,
             ctr_host_delete,
             ctr_close,
             ctr_containers,
@@ -622,6 +625,7 @@ pub fn run() {
             k8s_contexts,
             k8s_clusters,
             k8s_cluster_save,
+            k8s_cluster_set_tags,
             k8s_cluster_delete,
             k8s_open,
             k8s_close,
@@ -673,6 +677,7 @@ pub fn run() {
             ssh_key_import,
             ssh_key_list,
             ssh_key_update,
+            ssh_key_set_tags,
             ssh_key_delete,
             ssh_key_public,
             ssh_key_generate,
@@ -821,6 +826,7 @@ pub fn run() {
             credential_keys_biometric_forget,
             saved_credential_create,
             saved_credential_update,
+            saved_credential_set_tags,
             saved_credential_delete,
             saved_credential_move,
             credential_folder_list,
@@ -829,6 +835,9 @@ pub fn run() {
             credential_folder_move,
             credential_folder_set_icon,
             credential_folder_delete,
+            tag_styles_list,
+            tag_styles_save,
+            session_run_command,
             session_update_folder_parent,
             session_delete_folder,
             session_share,
@@ -969,6 +978,7 @@ pub fn run() {
             ansible_delete_project,
             ansible_open_project,
             ansible_update_inventory,
+            ansible_set_project_tags,
             ansible_update_settings,
             ansible_list_files,
             ansible_read_file,
@@ -988,6 +998,7 @@ pub fn run() {
             // OpenTofu commands
             tofu_list_projects,
             tofu_create_project,
+            tofu_set_project_tags,
             tofu_delete_project,
             tofu_open_project,
             tofu_run_command,
@@ -1121,6 +1132,7 @@ pub fn run() {
             // Databases
             db_list_connections,
             db_save_connection,
+            db_set_connection_tags,
             db_delete_connection,
             db_test_connection,
             db_route_preview,
@@ -1304,6 +1316,7 @@ pub fn run() {
             ctr_open_live,
             ctr_hosts,
             ctr_host_save,
+            ctr_host_set_tags,
             ctr_host_delete,
             ctr_close,
             ctr_containers,
@@ -1326,6 +1339,7 @@ pub fn run() {
             k8s_contexts,
             k8s_clusters,
             k8s_cluster_save,
+            k8s_cluster_set_tags,
             k8s_cluster_delete,
             k8s_open,
             k8s_close,
@@ -1377,6 +1391,7 @@ pub fn run() {
             ssh_key_import,
             ssh_key_list,
             ssh_key_update,
+            ssh_key_set_tags,
             ssh_key_delete,
             ssh_key_public,
             ssh_key_generate,
@@ -1523,6 +1538,7 @@ pub fn run() {
             credential_keys_biometric_forget,
             saved_credential_create,
             saved_credential_update,
+            saved_credential_set_tags,
             saved_credential_delete,
             saved_credential_move,
             credential_folder_list,
@@ -1531,6 +1547,9 @@ pub fn run() {
             credential_folder_move,
             credential_folder_set_icon,
             credential_folder_delete,
+            tag_styles_list,
+            tag_styles_save,
+            session_run_command,
             session_update_folder_parent,
             session_delete_folder,
             session_share,
@@ -1644,6 +1663,7 @@ pub fn run() {
             ansible_delete_project,
             ansible_open_project,
             ansible_update_inventory,
+            ansible_set_project_tags,
             ansible_update_settings,
             ansible_list_files,
             ansible_read_file,
@@ -1663,6 +1683,7 @@ pub fn run() {
             // OpenTofu commands
             tofu_list_projects,
             tofu_create_project,
+            tofu_set_project_tags,
             tofu_delete_project,
             tofu_open_project,
             tofu_run_command,
@@ -1783,6 +1804,7 @@ pub fn run() {
             // Databases
             db_list_connections,
             db_save_connection,
+            db_set_connection_tags,
             db_delete_connection,
             db_test_connection,
             db_route_preview,

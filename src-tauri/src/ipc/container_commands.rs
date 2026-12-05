@@ -47,6 +47,22 @@ pub async fn ctr_host_save(state: State<'_, AppState>, mut host: ContainerHost) 
     let mut vault = state.vault_manager.lock().await;
     let mut store = state.devops_store.lock().await;
     store.ensure_loaded(&mut vault).await?;
+    // Tags are set from the Sessions list (ctr_host_set_tags); the editor
+    // keeps them as they are.
+    host.tags = store.host(&host.id).map(|h| h.tags.clone()).unwrap_or_default();
+    store.save_host(host.clone(), &mut vault).await?;
+    Ok(host)
+}
+
+/// Set a saved host's tags.
+#[tauri::command]
+pub async fn ctr_host_set_tags(state: State<'_, AppState>, id: String, tags: Vec<String>) -> Result<ContainerHost, String> {
+    devops::require(Tool::Containers)?;
+    let mut vault = state.vault_manager.lock().await;
+    let mut store = state.devops_store.lock().await;
+    store.ensure_loaded(&mut vault).await?;
+    let mut host = store.host(&id).cloned().ok_or_else(|| "That host is no longer saved".to_string())?;
+    host.tags = crate::ipc::tag_style_commands::clean_tags(tags);
     store.save_host(host.clone(), &mut vault).await?;
     Ok(host)
 }

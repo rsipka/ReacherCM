@@ -10,10 +10,10 @@
 	import { getEnabledDevopsTools, type DevopsTool, type DevopsToolId } from '#lib/state/devops.svelte.js';
 	import { openDevopsTab, tabTarget } from '#lib/state/navigation.svelte.js';
 	import { closeTab, getActiveTab, getTabs } from '#lib/state/tabs.svelte.js';
-	import { getClustersVersion } from '#lib/state/k8s.svelte.js';
+	import { clustersChanged, getClustersVersion } from '#lib/state/k8s.svelte.js';
 	import { getHostsVersion, hostsChanged } from '#lib/state/containers.svelte.js';
 	import { k8sClusters } from '#lib/ipc/k8s.js';
-	import { ctrHostDelete, ctrHosts, type ContainerHost, type Environment } from '#lib/ipc/containers.js';
+	import { ctrHostDelete, ctrHostSetTags, ctrHosts, type ContainerHost, type Environment } from '#lib/ipc/containers.js';
 	import type { DbConnectionView } from '#lib/ipc/db.js';
 	import * as dbState from '#lib/state/db.svelte.js';
 	import * as ansible from '#lib/state/ansible.svelte.js';
@@ -28,19 +28,31 @@
 	import AnsibleProjectEditor from '#lib/components/ansible/AnsibleProjectEditor.svelte';
 	import EnvBadge from '#lib/components/devops/EnvBadge.svelte';
 	import { t } from '#lib/state/i18n.svelte.js';
+	import TagMarkers from '#lib/components/tags/TagMarkers.svelte';
+	import TagsDialog from '#lib/components/tags/TagsDialog.svelte';
+	import { hasTag, matchesTagQuery, parseTagQuery, removeFrom, renameIn } from '#lib/sessions/tags.js';
+	import { reportTags } from '#lib/state/tags.svelte.js';
+	import { registerTagHandler } from '#lib/state/tag-actions.js';
+	import { k8sClusterSetTags } from '#lib/ipc/k8s.js';
+	import { dbSetConnectionTags } from '#lib/ipc/db.js';
+	import { ansibleSetProjectTags } from '#lib/ipc/ansible.js';
+	import { tofuSetProjectTags } from '#lib/ipc/tofu.js';
 
 	interface Props {
 		/** The Sessions list's search: rows that do not match it are hidden. */
 		search?: string;
+		/** The Sessions list's tag filter (View menu): items with any of them. */
+		filterTags?: string[];
 	}
 
-	let { search = '' }: Props = $props();
+	let { search = '', filterTags = [] }: Props = $props();
 
 	/** One thing a tool holds: a cluster, a host, a connection, a project. */
 	interface Item {
 		id: string;
 		name: string;
 		environment?: Environment;
+		tags: string[];
 		/** Open somewhere now, and that tab in front. */
 		open: boolean;
 		current: boolean;
@@ -78,7 +90,7 @@
 
 	// ---- What each tool holds ----------------------------------------------
 
-	let clusters = $state<{ id: string; name: string; environment: Environment }[]>([]);
+	let clusters = $state<{ id: string; name: string; environment: Environment; tags: string[] }[]>([]);
 	$effect(() => {
 		void getClustersVersion();
 		if (!on.has('kubernetes')) {
@@ -86,7 +98,7 @@
 			return;
 		}
 		k8sClusters()
-			.then((list) => (clusters = (list ?? []).map((c) => ({ id: c.id, name: c.name, environment: c.environment }))))
+			.then((list) => (clusters = (list ?? []).map((c) => ({ id: c.id, name: c.name, environment: c.environment, tags: c.tags ?? [] }))))
 			.catch(() => (clusters = []));
 	});
 
@@ -132,12 +144,14 @@
 			case 'containers':
 				return [...(tool === 'kubernetes' ? clusters : hosts)].sort(byName).map((x) => {
 					const its = mine.filter((tab) => tabTarget(tab) === x.id);
-					return { id: x.id, name: x.name, environment: x.environment, open: its.length > 0, current: its.some((tab) => tab.id === active?.id) };
+					return { id: x.id, name: x.name, environment: x.environment, tags: x.tags ?? [], open: its.length > 0, current: its.some((tab) => tab.id === active?.id) };
 				});
 			case 'databases':
 				return [...(dbState.getConnections() ?? [])].sort(byName).map((c) => ({
 					id: c.id,
 					name: c.name,
+					tags: c.tags ?? [],
+					environment: c.production ? 'production' as const : undefined,
 					open: !!dbState.getOpen(c.id),
 					current: inFront && !!dbState.getOpen(c.id)
 				}));
@@ -148,6 +162,7 @@
 				return [...(st.getProjects() ?? [])].sort(byName).map((p) => ({
 					id: p.id,
 					name: p.name,
+					tags: p.tags ?? [],
 					open: mine.length > 0 && p.id === shown,
 					current: inFront && p.id === shown
 				}));
@@ -327,6 +342,7 @@
 					...items,
 					{ separator: true, label: '' },
 					{ label: t('db.edit_connection'), disabled: connecting, action: () => (editor = { tool: 'databases', connection }) },
+					tagsItem(tool.id, item),
 					{ label: t('db.delete_connection'), disabled: connecting, danger: true, action: () => void dbState.confirmRemove(connection) }
 				]);
 				return;
@@ -340,6 +356,7 @@
 					...items,
 					{ separator: true, label: '' },
 					{ label: t('ctr.edit_host'), action: () => (editor = { tool: 'containers', host }) },
+					tagsItem(tool.id, item),
 					{ label: t('ctr.remove_host'), danger: true, action: () => void removeHost(host) }
 				]);
 				return;
@@ -357,25 +374,104 @@
 				showMenu(e, [
 					...items,
 					{ separator: true, label: '' },
+					tagsItem(tool.id, item),
 					{ label: t('ansible.delete'), disabled: busy, danger: true, action: () => void removeProject(item) }
 				]);
+				return;
 			}
+			case 'kubernetes':
+			case 'tofu':
+				showMenu(e, [{ label, action: openItemAction }, { separator: true, label: '' }, tagsItem(tool.id, item)]);
 		}
 	}
+
+	// ---- Tags ----------------------------------------------------------------------
+
+	let tagging = $state<{ tool: DevopsToolId; item: Item } | null>(null);
+
+	function tagsItem(tool: DevopsToolId, item: Item): MenuItem {
+		return { label: t('tags.edit'), action: () => (tagging = { tool, item }) };
+	}
+
+	async function saveTags(tool: DevopsToolId, id: string, tags: string[]): Promise<void> {
+		switch (tool) {
+			case 'kubernetes':
+				await k8sClusterSetTags(id, tags);
+				clustersChanged();
+				return;
+			case 'containers':
+				await ctrHostSetTags(id, tags);
+				hostsChanged();
+				return;
+			case 'databases':
+				await dbSetConnectionTags(id, tags);
+				await dbState.loadConnections();
+				return;
+			case 'ansible':
+				await ansibleSetProjectTags(id, tags);
+				await ansible.loadProjects();
+				return;
+			case 'tofu':
+				await tofuSetProjectTags(id, tags);
+				await tofu.loadProjects();
+		}
+	}
+
+	async function saveTagging(tags: string[]): Promise<void> {
+		if (!tagging) return;
+		try {
+			await saveTags(tagging.tool, tagging.item.id, tags);
+			tagging = null;
+		} catch (e) {
+			addToast(String(e), 'error');
+		}
+	}
+
+	// Rename or remove a tag everywhere (Settings > Tags) reaches these too.
+	registerTagHandler('devops', async (from, to) => {
+		let changed = 0;
+		let failed = 0;
+		for (const tool of tools) {
+			for (const item of itemsOf(tool.id)) {
+				if (!hasTag(item.tags, from)) continue;
+				try {
+					await saveTags(tool.id, item.id, to ? renameIn(item.tags, from, to) : removeFrom(item.tags, from));
+					changed++;
+				} catch {
+					failed++;
+				}
+			}
+		}
+		return { changed, failed };
+	});
+
+	$effect(() => reportTags('devops', tools.flatMap((tool) => itemsOf(tool.id).map((i) => i.tags))));
 
 	// ---- Search ------------------------------------------------------------------
 
 	let query = $derived(search.trim().toLowerCase());
-	function matches(text: string): boolean {
-		return !query || text.toLowerCase().includes(query);
+	/** tag:x and -tag:x terms, and the text left over. */
+	let tagQuery = $derived(parseTagQuery(search));
+	let text = $derived(tagQuery.text.toLowerCase());
+	let byTags = $derived(tagQuery.include.length > 0 || tagQuery.exclude.length > 0 || filterTags.length > 0);
+	function matches(value: string): boolean {
+		return !text || value.toLowerCase().includes(text);
+	}
+
+	function itemMatches(i: Item): boolean {
+		if (filterTags.length && !filterTags.some((tag) => hasTag(i.tags, tag))) return false;
+		if (!matchesTagQuery(tagQuery, i.tags)) return false;
+		// The environment is found by name too (production, staging…).
+		return matches(i.name) || (!!i.environment && i.environment !== 'none' && matches(i.environment)) || (!!text && i.tags.some((tag) => matches(tag)));
 	}
 
 	let rows = $derived(
 		tools
 			.map((tool) => {
 				const all = itemsOf(tool.id);
-				const toolMatches = matches(tool.label());
-				const items = toolMatches ? all : all.filter((i) => matches(i.name));
+				// The tool's own name shows all it holds, unless tags narrow it.
+				const toolMatches = !byTags && matches(tool.label());
+				const items = toolMatches ? all : all.filter(itemMatches);
 				return { tool, all, items, shown: toolMatches || items.length > 0 };
 			})
 			.filter((r) => r.shown)
@@ -406,10 +502,11 @@
 				</button>
 				{#if !isFolded(tool.id)}
 					{#each items as item (item.id)}
-						<button class="row item" data-tool={tool.id} class:open={item.open} class:current={item.current} onclick={() => void openItem(tool.id, item)} oncontextmenu={(e) => itemMenu(e, tool, item)} use:longPress={hasMenu(tool.id)} title={t('devops.open_item', { name: item.name })}>
+						<button class="row item" data-tool={tool.id} class:open={item.open} class:current={item.current} onclick={() => void openItem(tool.id, item)} oncontextmenu={(e) => itemMenu(e, tool, item)} use:longPress title={t('devops.open_item', { name: item.name })}>
 							<span class="dot" class:on={item.open} aria-hidden="true"></span>
 							<span class="row-name">{item.name}</span>
-							{#if item.environment}<EnvBadge environment={item.environment} />{/if}
+							<TagMarkers tags={item.tags} />
+							{#if item.environment && tool.id !== 'databases'}<EnvBadge environment={item.environment} />{/if}
 						</button>
 					{/each}
 				{/if}
@@ -420,6 +517,10 @@
 
 {#if menu}
 	<DbMenu x={menu.x} y={menu.y} items={menu.items} onclose={() => (menu = null)} />
+{/if}
+
+{#if tagging}
+	<TagsDialog open name={tagging.item.name} tags={tagging.item.tags} onclose={() => (tagging = null)} onsave={saveTagging} />
 {/if}
 
 {#if editor?.tool === 'databases'}

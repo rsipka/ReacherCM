@@ -46,6 +46,12 @@ export function broadcastToAll(groupId?: string): void {
 	chosen = rules.add(getBroadcastTargets(), ids);
 }
 
+/** Add these tabs (the terminals among them) to the broadcast. */
+export function addBroadcastTargets(tabIds: string[]): void {
+	const terminals = new Set(getTabs().filter(isTerminalTab).map((t) => t.id));
+	chosen = rules.add(getBroadcastTargets(), tabIds.filter((id) => terminals.has(id)));
+}
+
 export function stopBroadcast(): void {
 	chosen = [];
 }

@@ -27,6 +27,7 @@ export interface ClusterView {
 	readOnly: boolean;
 	namespace: string | null;
 	lastUsedAt: number;
+	tags?: string[];
 }
 
 export interface OpenedCluster {
@@ -127,6 +128,7 @@ export const k8sClusterSave = (c: {
 	readOnly: boolean;
 	namespace: string | null;
 }) => invoke<ClusterView>('k8s_cluster_save', c);
+export const k8sClusterSetTags = (id: string, tags: string[]) => invoke<ClusterView>('k8s_cluster_set_tags', { id, tags });
 export const k8sClusterDelete = (id: string) => invoke<void>('k8s_cluster_delete', { id });
 
 export const k8sOpen = (clusterId: string) => explainUntrustedRefs(invoke<OpenedCluster>('k8s_open', { clusterId }));

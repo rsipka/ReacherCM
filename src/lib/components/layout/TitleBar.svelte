@@ -44,6 +44,13 @@
 
 	registerSettingsOpener(openSettings);
 
+	// A Settings page that starts something in the main window (Settings →
+	// Tags → Open) closes Settings so its dialog shows.
+	$effect(() => {
+		window.addEventListener('reach:close-settings', closeSettings);
+		return () => window.removeEventListener('reach:close-settings', closeSettings);
+	});
+
 	onMount(() => {
 		if (!macWindow) return;
 		const unlisten = getCurrentWebviewWindow().listen<string>('app-menu-action', ({ payload }) => {

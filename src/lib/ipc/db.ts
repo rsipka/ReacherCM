@@ -33,6 +33,8 @@ export interface DbConnection {
 	readOnly: boolean;
 	production: boolean;
 	lastUsedAt: number;
+	/** Set with dbSetConnectionTags; saving the connection keeps them. */
+	tags?: string[];
 }
 
 export interface DbConnectionView extends DbConnection {
@@ -297,6 +299,8 @@ export const routePreview = (sessionId: string) => invoke<RoutePreview>('db_rout
 export const listConnections = () => invoke<DbConnectionView[]>('db_list_connections');
 export const saveConnection = (connection: DbConnection, keepPassword: boolean) =>
 	explainRouteChanged(invoke<DbConnectionView>('db_save_connection', { connection, keepPassword }));
+export const dbSetConnectionTags = (id: string, tags: string[]) => invoke<DbConnectionView>('db_set_connection_tags', { id, tags });
+
 export const deleteConnection = (id: string) => invoke<void>('db_delete_connection', { id });
 export const testConnection = (connection: DbConnection, keepPassword: boolean) =>
 	explainRouteChanged(explainUntrustedRefs(invoke<ServerInfo>('db_test_connection', { connection, keepPassword })));

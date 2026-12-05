@@ -1,4 +1,9 @@
 <script lang="ts">
+	import TagMarkers from '#lib/components/tags/TagMarkers.svelte';
+	import RunOnTagged from '#lib/components/tags/RunOnTagged.svelte';
+	import { hasTag, matchesTagQuery, parseTagQuery, uniqueTags } from '#lib/sessions/tags.js';
+	import { reportTags } from '#lib/state/tags.svelte.js';
+	import { addBroadcastTargets, isTerminalTab } from '#lib/state/broadcast.svelte.js';
 	import DevopsGroup from './DevopsGroup.svelte';
 	import PasswordField from '#lib/components/shared/PasswordField.svelte';
 	import { openHistoryPanel } from '#lib/state/history.svelte.js';
@@ -242,6 +247,10 @@
 				void sessionGet(r.sessionId)
 					.then((s) => openBmcVnc(s, { ask: r.ask, failedTabId: r.failedTabId }))
 					.catch((err) => addToast(String(err), 'error'));
+			} else if (r.kind === 'open-tagged') {
+				openTagged(r.tag);
+			} else if (r.kind === 'run-tagged') {
+				runTagged(r.tag);
 			} else if (r.kind === 'connect-many') {
 				setActivePage('terminal');
 				void (async () => {
@@ -335,7 +344,9 @@
 	let filterKinds = $state<SessionKind[]>(initialView.kinds);
 	let filterTags = $state<string[]>(initialView.tags);
 	let filtering = $derived(filterFavorites || filterKinds.length > 0 || filterTags.length > 0);
-	let allTags = $derived([...new Set(sessions.flatMap(s => s.tags))].sort((a, b) => a.localeCompare(b)));
+	let allTags = $derived(uniqueTags(sessions.flatMap(s => s.tags)).sort((a, b) => a.localeCompare(b)));
+	// Settings > Tags and the tag fields count and suggest these.
+	$effect(() => reportTags('sessions', sessions.map(s => s.tags)));
 	/** The sort or filter menu under its toolbar button. */
 	let viewMenu = $state<{ kind: 'sort' | 'filter'; x: number; y: number } | null>(null);
 
@@ -398,8 +409,11 @@
 		});
 		if (filterFavorites) result = result.filter(s => s.favorite);
 		if (filterKinds.length) result = result.filter(s => filterKinds.includes(sessionKind(s)));
-		if (filterTags.length) result = result.filter(s => s.tags.some(tag => filterTags.includes(tag)));
-		const raw = searchQuery.trim();
+		if (filterTags.length) result = result.filter(s => filterTags.some(tag => hasTag(s.tags, tag)));
+		// tag:x, -tag:x terms; the rest is searched as text.
+		const tagQuery = parseTagQuery(searchQuery);
+		if (tagQuery.include.length || tagQuery.exclude.length) result = result.filter(s => matchesTagQuery(tagQuery, s.tags));
+		const raw = tagQuery.text;
 		const re = searchRegex.re;
 		if (re) {
 			result = result.filter(s => {
@@ -780,6 +794,56 @@
 		openAllConfirm = null;
 		// Ones this device cannot open (WinBox on a phone) are left out.
 		for (const session of list) if (!unsupported(session)) void handleConnect(session);
+	}
+
+	// ---- Open all sessions with a tag -------------------------------------------
+	let openTaggedConfirm = $state<{ tag: string; sessions: SessionConfig[]; broadcast: boolean } | null>(null);
+
+	function openTagged(tag: string): void {
+		closeContextMenu();
+		const list = sessions.filter((s) => hasTag(s.tags, tag) && !unsupported(s));
+		if (!list.length) {
+			addToast(t('tags.open_none', { tag }), 'info');
+			return;
+		}
+		openTaggedConfirm = { tag, sessions: sortSessions(list), broadcast: false };
+	}
+
+	let runTaggedOn = $state<{ tag: string; sessions: SessionConfig[] } | null>(null);
+
+	/** SSH sessions with this tag: a command runs on each without a tab. */
+	function sshTagged(tag: string): SessionConfig[] {
+		return sessions.filter((s) => hasTag(s.tags, tag) && sessionKind(s) === 'ssh' && !unsupported(s));
+	}
+
+	function runTagged(tag: string): void {
+		closeContextMenu();
+		const list = sshTagged(tag);
+		if (!list.length) {
+			addToast(t('tags.run_none', { tag }), 'info');
+			return;
+		}
+		runTaggedOn = { tag, sessions: sortSessions(list) };
+	}
+
+	function confirmOpenTagged(): void {
+		const c = openTaggedConfirm;
+		if (!c) return;
+		openTaggedConfirm = null;
+		setActivePage('terminal');
+		openSessions(c.sessions);
+		if (c.broadcast) broadcastWhenOpen(new Set(c.sessions.map((s) => s.id)));
+	}
+
+	/** Adds the terminals of these sessions to the broadcast as their tabs
+	 *  open: connecting (and asking for passwords) takes a while. */
+	function broadcastWhenOpen(ids: Set<string>): void {
+		const started = Date.now();
+		const tick = () => {
+			addBroadcastTargets(getTabs().filter((tab) => isTerminalTab(tab) && ids.has(tabSessionId(tab) ?? '')).map((tab) => tab.id));
+			if (Date.now() - started < 30_000) setTimeout(tick, 700);
+		};
+		tick();
 	}
 
 	/** The folder a session made with "New session here" starts in. */
@@ -2897,7 +2961,7 @@
 						<div class="context-folders">
 							{#each allTags as tag (tag)}
 								<button class="context-item check-item" role="menuitemcheckbox" aria-checked={filterTags.includes(tag)} type="button" onclick={() => (filterTags = toggleIn(filterTags, tag))}>
-									<span class="check">{#if filterTags.includes(tag)}<FaIcon icon={faCheck} size={10} />{/if}</span>{tag}
+									<span class="check">{#if filterTags.includes(tag)}<FaIcon icon={faCheck} size={10} />{/if}</span><TagMarkers tags={[tag]} /> {tag}
 								</button>
 							{/each}
 						</div>
@@ -2982,7 +3046,7 @@
 				<div class="ungrouped-drop" data-folder-id="__ungrouped__">
 					{#each folderTree.ungrouped as session (session.id)}{@render sessionRow(session, -1)}{/each}
 				</div>
-				{#if !selecting}<DevopsGroup search={searchQuery} />{/if}
+				{#if !selecting}<DevopsGroup search={searchQuery} {filterTags} />{/if}
 			</div>
 		{/if}
 		{/if}
@@ -3080,6 +3144,18 @@
 					<button class="context-item" title={t('credential.personal_menu_hint')} onclick={() => { closeContextMenu(); if (hop.credential?.personal_target) void askPersonalLogin(hop.credential.personal_target, hopName(hop), hop.credential.own_username ?? hop.username, false); }} type="button">
 						{t('credential.personal_menu_hop', { host: hop.host })}
 					</button>
+				{/each}
+				{#each uniqueTags(contextMenu.session.tags).slice(0, 5) as tag (tag)}
+					<button class="context-item context-tag-item" onclick={() => openTagged(tag)} type="button">
+						<TagMarkers tags={[tag]} vaultId={contextMenu.session.vault_id ?? null} />
+						<span>{t('tags.open_all_tagged', { tag })}</span>
+					</button>
+					{#if sshTagged(tag).length > 0}
+						<button class="context-item context-tag-item" onclick={() => runTagged(tag)} type="button">
+							<TagMarkers tags={[tag]} vaultId={contextMenu.session.vault_id ?? null} />
+							<span>{t('tags.run_on_tagged', { tag })}</span>
+						</button>
+					{/if}
 				{/each}
 				{#if hasConnectChoices(contextMenu.session)}
 					{@const menuSession = contextMenu.session}
@@ -3383,6 +3459,33 @@
 {/if}
 
 <TrashDialog open={showTrash} onclose={() => (showTrash = false)} vaultFilter={selectedVaultId} {folders} onrestored={() => void loadSessions()} />
+
+{#if runTaggedOn}
+	<RunOnTagged open tag={runTaggedOn.tag} sessions={runTaggedOn.sessions} onclose={() => (runTaggedOn = null)} />
+{/if}
+
+{#if openTaggedConfirm}
+	{@const terminals = openTaggedConfirm.sessions.filter((s) => ['ssh', 'telnet', 'serial', 'wsl'].includes(sessionKind(s))).length}
+	<ConfirmAction
+		open={!!openTaggedConfirm}
+		title={t('tags.open_title', { count: String(openTaggedConfirm.sessions.length), tag: openTaggedConfirm.tag })}
+		message={t('tags.open_message', { tag: openTaggedConfirm.tag })}
+		items={openTaggedConfirm.sessions.map(s => s.name)}
+		where={openTaggedConfirm.tag}
+		environment="none"
+		confirmLabel={t('folder.open_all_confirm', { count: String(openTaggedConfirm.sessions.length) })}
+		typeToConfirm=""
+		onconfirm={confirmOpenTagged}
+		onclose={() => (openTaggedConfirm = null)}
+	>
+		{#if terminals > 1}
+			<label class="tagged-broadcast">
+				<input type="checkbox" bind:checked={openTaggedConfirm.broadcast} />
+				{t('tags.open_broadcast', { count: String(terminals) })}
+			</label>
+		{/if}
+	</ConfirmAction>
+{/if}
 
 {#if openAllConfirm}
 	<ConfirmAction
@@ -4892,5 +4995,20 @@
 		font-size: 12px;
 		color: var(--color-text-secondary);
 		word-break: break-word;
+	}
+
+	.tagged-broadcast {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin-top: 10px;
+		font-size: var(--text-xs);
+		color: var(--color-text-primary);
+	}
+
+	.context-tag-item {
+		display: flex;
+		align-items: center;
+		gap: 6px;
 	}
 </style>

@@ -79,6 +79,7 @@ pub async fn ansible_create_project(
         inventory_hosts: vec![],
         inventory_groups: vec![],
         vault_password: None,
+        tags: vec![],
         logins: vec![],
         vault_password_credential: None,
     };
@@ -115,6 +116,21 @@ pub async fn ansible_open_project(
     drop(store);
     // The folder on this computer, which may not be the one it was made in.
     project.path = here(&project).await.to_string_lossy().to_string();
+    Ok(project)
+}
+
+/// Set a project's tags.
+#[tauri::command]
+pub async fn ansible_set_project_tags(
+    state: State<'_, AppState>,
+    project_id: String,
+    tags: Vec<String>,
+) -> Result<AnsibleProject, String> {
+    devops::require(Tool::Ansible)?;
+    let store = projects(&state).await?;
+    let mut project = store.get::<AnsibleProject>(&project_id).await?;
+    project.tags = crate::ipc::tag_style_commands::clean_tags(tags);
+    store.update(&project_id, &project).await?;
     Ok(project)
 }
 

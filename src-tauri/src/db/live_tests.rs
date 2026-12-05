@@ -42,6 +42,7 @@ fn config(var: &str, engine: Engine) -> Option<DbConnection> {
         read_only: false,
         production: false,
         last_used_at: 0,
+        tags: Vec::new(),
     })
 }
 
@@ -279,6 +280,7 @@ async fn sqlite_end_to_end() {
         read_only: false,
         production: false,
         last_used_at: 0,
+        tags: Vec::new(),
     };
     roundtrip(conn).await;
     let _ = std::fs::remove_dir_all(dir);

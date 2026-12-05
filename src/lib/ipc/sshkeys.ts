@@ -26,6 +26,7 @@ export interface StoredKeyInfo {
 	devices: string[];
 	/** False for a key sealed for other devices only: listed, not usable here. */
 	available: boolean;
+	tags?: string[];
 }
 
 export type KeyScope = 'all' | 'device' | 'selected';
@@ -76,6 +77,10 @@ export async function sshKeyImport(params: {
 
 export async function sshKeyList(): Promise<StoredKeyInfo[]> {
 	return invoke<StoredKeyInfo[]>('ssh_key_list');
+}
+
+export async function sshKeySetTags(id: string, tags: string[]): Promise<string[]> {
+	return invoke<string[]>('ssh_key_set_tags', { id, tags });
 }
 
 export async function sshKeyUpdate(params: {

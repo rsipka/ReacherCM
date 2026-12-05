@@ -93,6 +93,22 @@ pub async fn db_save_connection(
     let mut vault = state.vault_manager.lock().await;
     let mut db = state.db.lock().await;
     db.store.ensure_loaded(&mut vault).await?;
+    // Tags are set from the Sessions list (db_set_connection_tags); the
+    // editor keeps them as they are.
+    conn.tags = db.store.get(&conn.id).map(|c| c.tags.clone()).unwrap_or_default();
+    db.store.save(conn.clone(), &mut vault).await?;
+    Ok(DbConnectionView::from(&conn))
+}
+
+/// Set a saved connection's tags.
+#[tauri::command]
+pub async fn db_set_connection_tags(state: State<'_, AppState>, id: String, tags: Vec<String>) -> Result<DbConnectionView, String> {
+    devops::require(Tool::Databases)?;
+    let mut vault = state.vault_manager.lock().await;
+    let mut db = state.db.lock().await;
+    db.store.ensure_loaded(&mut vault).await?;
+    let mut conn = db.store.get(&id).cloned().ok_or_else(|| "That connection is no longer saved".to_string())?;
+    conn.tags = crate::ipc::tag_style_commands::clean_tags(tags);
     db.store.save(conn.clone(), &mut vault).await?;
     Ok(DbConnectionView::from(&conn))
 }
@@ -1315,7 +1331,7 @@ mod tests {
         DbConnection {
             id: "c".into(), name: "c".into(), engine: Engine::Postgres, host: String::new(), port: 0,
             username: String::new(), password: None, password_ref: None, route_approval: None, route_context: None, database: None, file_path: None, route: Route::Direct,
-            tls: TlsMode::Prefer, color: None, read_only, production, last_used_at: 0,
+            tls: TlsMode::Prefer, color: None, read_only, production, last_used_at: 0, tags: Vec::new(),
         }
     }
 

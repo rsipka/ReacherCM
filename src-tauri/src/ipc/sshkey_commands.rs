@@ -348,8 +348,71 @@ pub async fn ssh_key_list(state: State<'_, AppState>) -> Result<Vec<StoredKeyInf
         return Ok(Vec::new());
     }
     let mut keys: Vec<StoredKeyInfo> = store::find_all(&mut manager).await.iter().map(|f| f.info()).collect();
+    let tags = key_tags(&manager).await;
+    for k in &mut keys {
+        k.tags = tags.get(&k.id).cloned().unwrap_or_default();
+    }
     keys.sort_by_cached_key(|k| k.name.to_lowercase());
     Ok(keys)
+}
+
+// ---- Tags --------------------------------------------------------------------
+// A key's tags are a record of their own in the synced keys vault, one per
+// key (`custom:ssh_key_tags`, id `tags-<key id>`), so a key's material, and a
+// key sealed for other devices, are never rewritten for them.
+
+const KEY_TAGS: &str = "ssh_key_tags";
+
+fn key_tags_id(key_id: &str) -> String {
+    format!("tags-{key_id}")
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct KeyTags {
+    key_id: String,
+    tags: Vec<String>,
+}
+
+async fn key_tags(manager: &crate::vault::VaultManager) -> std::collections::HashMap<String, Vec<String>> {
+    let Some(vault_id) = manager.get_vault_id_by_name(SSH_KEYS_VAULT) else { return Default::default() };
+    let cat = crate::vault::types::SecretCategory::Custom(KEY_TAGS.into()).to_string();
+    let Ok(rows) = manager.read_secrets_in(&vault_id, &[cat.as_str()]).await else { return Default::default() };
+    rows.into_iter()
+        .filter_map(|(_, b)| serde_json::from_slice::<KeyTags>(secrecy::ExposeSecret::expose_secret(&b.ok()?)).ok())
+        .map(|k| (k.key_id, k.tags))
+        .collect()
+}
+
+/// Set a key's tags (none: the record goes).
+#[tauri::command]
+#[tracing::instrument(skip(state))]
+pub async fn ssh_key_set_tags(state: State<'_, AppState>, id: String, tags: Vec<String>) -> Result<Vec<String>, String> {
+    let mut manager = state.vault_manager.lock().await;
+    if manager.is_locked() {
+        return Err("Vault is locked.".into());
+    }
+    store::find(&mut manager, &id).await.ok_or("That key is not in the vault.")?;
+    let tags = crate::ipc::tag_style_commands::clean_tags(tags);
+    let vault_id = ensure_vault(&mut manager).await?;
+    let row = key_tags_id(&id);
+    let exists = manager.secret_exists(&vault_id, &row).await;
+    if tags.is_empty() {
+        if exists {
+            manager.delete_secret(&vault_id, &row).await.map_err(|e| e.to_string())?;
+        }
+        return Ok(tags);
+    }
+    let bytes = serde_json::to_vec(&KeyTags { key_id: id.clone(), tags: tags.clone() }).map_err(|e| e.to_string())?;
+    let plaintext = secrecy::SecretBox::new(Box::new(bytes));
+    if exists {
+        manager.update_secret(&vault_id, &row, plaintext).await.map_err(|e| e.to_string())?;
+    } else {
+        manager
+            .create_secret_with_id(&vault_id, &row, &row, crate::vault::types::SecretCategory::Custom(KEY_TAGS.into()), plaintext)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(tags)
 }
 
 /// Every key this device can open, with its material, by id, for unlocking
@@ -404,6 +467,9 @@ pub async fn ssh_key_delete(state: State<'_, AppState>, id: String) -> Result<()
         return Ok(());
     };
     let _ = manager.delete_secret(&found.vault_id, &id).await;
+    if let Some(vault_id) = manager.get_vault_id_by_name(SSH_KEYS_VAULT) {
+        let _ = manager.delete_secret(&vault_id, &key_tags_id(&id)).await;
+    }
     tracing::info!("Deleted SSH key {}", id);
     Ok(())
 }

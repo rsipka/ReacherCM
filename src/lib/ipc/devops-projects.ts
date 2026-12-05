@@ -7,6 +7,7 @@ export interface ProjectSummary {
 	description: string;
 	createdAt: string;
 	lastOpenedAt: string;
+	tags?: string[];
 }
 
 // A response issued before lock or identity replacement may reach the webview
@@ -24,6 +25,6 @@ export async function invokeProject<T>(command: string, args?: Record<string, un
 	return result;
 }
 
-export function projectSummary({ id, name, path, description, createdAt, lastOpenedAt }: ProjectSummary): ProjectSummary {
-	return { id, name, path, description, createdAt, lastOpenedAt };
+export function projectSummary({ id, name, path, description, createdAt, lastOpenedAt, tags }: ProjectSummary): ProjectSummary {
+	return { id, name, path, description, createdAt, lastOpenedAt, ...(tags?.length ? { tags } : {}) };
 }

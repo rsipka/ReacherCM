@@ -13,6 +13,7 @@ export type PageId =
 	| 'shortcuts'
 	| 'terminal'
 	| 'sessions'
+	| 'tags'
 	| 'remote'
 	| 'security'
 	| 'pwmanagers'
@@ -49,6 +50,7 @@ const ICON = {
 	keyboard: 'M3 6h18a1 1 0 011 1v10a1 1 0 01-1 1H3a1 1 0 01-1-1V7a1 1 0 011-1zM6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10',
 	terminal: 'M4 5h16a1 1 0 011 1v12a1 1 0 01-1 1H4a1 1 0 01-1-1V6a1 1 0 011-1zM7 10l3 2-3 2M12 15h5',
 	sessions: 'M4 6h16M4 12h16M4 18h10',
+	tag: 'M3 12V4a1 1 0 011-1h8l9 9-9 9zM7.5 7.5h.01',
 	monitor: 'M3 4h18v12H3zM8 20h8M12 16v4',
 	shield: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z',
 	key: 'M21 2l-2 2m-7.61 7.61a5.5 5.5 0 11-7.778 7.778 5.5 5.5 0 017.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4',
@@ -66,6 +68,7 @@ export const PAGES: SettingsPage[] = [
 	{ id: 'shortcuts', label: 'shortcuts.page', group: 'app', icon: ICON.keyboard, desktopOnly: true },
 	{ id: 'terminal', label: 'settings.page_terminal', group: 'connections', icon: ICON.terminal },
 	{ id: 'sessions', label: 'settings.page_sessions', group: 'connections', icon: ICON.sessions },
+	{ id: 'tags', label: 'tags.page', group: 'connections', icon: ICON.tag },
 	{ id: 'remote', label: 'settings.rdp_section', group: 'connections', icon: ICON.monitor },
 	{ id: 'security', label: 'settings.security', group: 'data', icon: ICON.shield },
 	{ id: 'pwmanagers', label: 'settings.password_managers', group: 'data', icon: ICON.key },
