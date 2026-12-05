@@ -11,7 +11,7 @@
 	import Button from '#lib/components/shared/Button.svelte';
 	import Toggle from '#lib/components/shared/Toggle.svelte';
 	import type { TofuBackendConfig, BackendCatalogEntry } from '#lib/ipc/tofu.js';
-	import { getActiveEncryption, saveEncryption } from '#lib/state/tofu.svelte.js';
+	import { getActiveEncryption, saveEncryption, getActiveProject } from '#lib/state/tofu.svelte.js';
 
 	let backend = $derived(getActiveBackend());
 	let catalog = $derived(getBackendCatalog());
@@ -26,6 +26,8 @@
 	// lives in Reach's vault with the project and reaches OpenTofu as an
 	// environment variable; the generated HCL only ever names the variable.
 	let encryption = $derived(getActiveEncryption());
+	// Terraform has no state encryption; the block is left out for it.
+	let terraform = $derived(getActiveProject()?.engine === 'terraform');
 	let encEnabled = $state(false);
 	let encPassphrase = $state('');
 	let encShow = $state(false);
@@ -279,6 +281,7 @@
 			<h2 class="title">{t('tofu.encryption_title')}</h2>
 		</header>
 		<p class="enc-desc">{t('tofu.encryption_desc')}</p>
+		{#if terraform}<p class="enc-warn">{t('tofu.encryption_terraform')}</p>{/if}
 		<div class="enc-row">
 			<Toggle hideLabel checked={encEnabled} label={t('tofu.encryption_enable')} onchange={(v) => (encEnabled = v)} />
 			<span class="enc-label">{t('tofu.encryption_enable')}</span>

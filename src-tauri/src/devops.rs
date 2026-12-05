@@ -33,7 +33,7 @@ impl Tool {
     fn name(self) -> &'static str {
         match self {
             Tool::Ansible => "Ansible",
-            Tool::Tofu => "OpenTofu",
+            Tool::Tofu => "OpenTofu / Terraform",
             Tool::Databases => "Databases",
             Tool::Containers => "Containers",
             Tool::Kubernetes => "Kubernetes",

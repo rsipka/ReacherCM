@@ -48,7 +48,7 @@ export interface TofuUiOutput {
 }
 
 export type TofuUiMessage =
-	| { type: 'version'; tofu: string; ui: string }
+	| { type: 'version'; tofu: string; ui: string; terraform?: boolean }
 	| { type: 'log'; message: string; level: string }
 	| { type: 'diagnostic'; diagnostic: TofuUiDiagnostic }
 	| { type: 'planned_change'; resource: TofuUiResource; action: TofuChangeAction; reason: string | null }
@@ -133,7 +133,11 @@ export function parseTofuUiLine(line: string): TofuUiMessage | null {
 
 	switch (root.type) {
 		case 'version':
-			return { type: 'version', tofu: str(root.tofu ?? root.terraform), ui: str(root.ui) };
+			// Terraform's version message names itself instead of `tofu`.
+			if (root.tofu === undefined && root.terraform !== undefined) {
+				return { type: 'version', tofu: str(root.terraform), ui: str(root.ui), terraform: true };
+			}
+			return { type: 'version', tofu: str(root.tofu), ui: str(root.ui) };
 		case 'log':
 			return { type: 'log', message, level };
 		case 'diagnostic': {
@@ -243,6 +247,8 @@ export interface TofuRunView {
 	/** Any UI message seen at all — the switch between structured and raw. */
 	structured: boolean;
 	tofuVersion: string | null;
+	/** Which program ran: Terraform's version message names itself. */
+	tofuProgram: 'OpenTofu' | 'Terraform';
 	summary: TofuUiChangeSummary | null;
 	planned: { resource: TofuUiResource; action: TofuChangeAction; reason: string | null }[];
 	drift: { resource: TofuUiResource; action: TofuChangeAction }[];
@@ -258,6 +264,7 @@ export function emptyRunView(): TofuRunView {
 	return {
 		structured: false,
 		tofuVersion: null,
+		tofuProgram: 'OpenTofu',
 		summary: null,
 		planned: [],
 		drift: [],
@@ -274,6 +281,7 @@ export function applyTofuUiMessage(view: TofuRunView, m: TofuUiMessage): TofuRun
 	switch (m.type) {
 		case 'version':
 			view.tofuVersion = m.tofu || null;
+			view.tofuProgram = m.terraform ? 'Terraform' : 'OpenTofu';
 			break;
 		case 'change_summary':
 			view.summary = m.changes;

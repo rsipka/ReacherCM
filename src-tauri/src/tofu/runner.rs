@@ -17,7 +17,7 @@ pub(super) fn silent_async_command(program: impl AsRef<std::ffi::OsStr>) -> toki
 
 use crate::ssh::client::{exec_on_connection_streaming, SshManager};
 use crate::tofu::binary;
-use crate::tofu::types::{TofuCommand, TofuCommandEvent, TofuCommandRequest};
+use crate::tofu::types::{TofuCommand, TofuCommandEvent, TofuCommandRequest, TofuEngine};
 use std::path::Path;
 
 /// Where `plan` writes what it found, and what `apply` reads back.
@@ -147,6 +147,7 @@ pub fn build_command_args(request: &TofuCommandRequest, saved_plan: bool) -> Vec
 /// Execute a tofu command locally, streaming output via Tauri events.
 pub async fn run_local(
     working_dir: &str,
+    engine: TofuEngine,
     args: &[String],
     run_id: &str,
     app_handle: &tauri::AppHandle,
@@ -169,7 +170,7 @@ pub async fn run_local(
             },
         );
     };
-    let resolved = match binary::resolve(Some(Path::new(working_dir))) {
+    let resolved = match binary::resolve_engine(Some(Path::new(working_dir)), engine) {
         Ok(b) => b,
         Err(binary::ResolveError::PinnedNotInstalled(v)) => {
             system(app_handle, format!("This project pins OpenTofu {}. Installing it…", v));
@@ -201,23 +202,28 @@ pub async fn run_local(
                 );
                 return Err(e);
             }
-            binary::resolve(Some(Path::new(working_dir))).map_err(|_| "OpenTofu was installed but could not be resolved".to_string())?
+            binary::resolve_engine(Some(Path::new(working_dir)), engine)
+                .map_err(|_| "OpenTofu was installed but could not be resolved".to_string())?
         }
-        Err(binary::ResolveError::NotFound) => {
+        Err(e) => {
+            let line = e.message();
             let _ = app_handle.emit(
                 &event_name,
                 TofuCommandEvent {
                     run_id: run_id.to_string(),
                     stream: "stderr".to_string(),
-                    line: "OpenTofu is not installed. Install it from the OpenTofu tab.".to_string(),
+                    line: line.clone(),
                     done: true,
                     exit_code: Some(1),
                 },
             );
-            return Err("OpenTofu CLI not found".to_string());
+            return Err(line);
         }
     };
-    let binary = resolved.path;
+    if resolved.engine == TofuEngine::Terraform && engine == TofuEngine::Auto {
+        system(app_handle, "No OpenTofu found, so this run uses Terraform.".to_string());
+    }
+    let binary = resolved.path.clone();
 
     let mut child = silent_async_command(binary)
         .args(args)
@@ -228,7 +234,7 @@ pub async fn run_local(
         .stderr(Stdio::piped())
         .stdin(Stdio::null())
         .spawn()
-        .map_err(|e| format!("Failed to spawn tofu: {}", e))?;
+        .map_err(|e| format!("Failed to start {}: {}", resolved.engine.label(), e))?;
 
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
@@ -326,9 +332,11 @@ fn done_message(args: &[String], exit_code: i32) -> String {
 }
 
 /// Execute a tofu command on a remote SSH connection, streaming output via Tauri events.
+#[allow(clippy::too_many_arguments)]
 pub async fn run_remote(
     connection_id: &str,
     working_dir: &str,
+    engine: TofuEngine,
     args: &[String],
     run_id: &str,
     app_handle: &tauri::AppHandle,
@@ -346,12 +354,13 @@ pub async fn run_remote(
         prefix.push(' ');
         prefix.push_str(k);
         prefix.push('=');
-        prefix.push_str(&shell_escape(v));
+        prefix.push_str(&shell_quote(v));
     }
     let cmd = format!(
-        "cd {} && {} tofu {}",
+        "cd {} && {} {} {}",
         shell_escape(working_dir),
         prefix,
+        engine.remote_program(),
         args.join(" ")
     );
 
@@ -379,6 +388,73 @@ pub async fn run_remote(
     Ok(exit_code)
 }
 
+/// The command line a run on a project's server uses: the automation
+/// variables, the extra ones, the program and its arguments, each quoted,
+/// in a login shell in the project's folder there.
+pub fn server_command(dir: &str, engine: TofuEngine, args: &[String], extra_env: &[(String, String)]) -> String {
+    let mut line = automation_prefix();
+    for (k, v) in extra_env {
+        line.push(' ');
+        line.push_str(k);
+        line.push('=');
+        line.push_str(&shell_quote(v));
+    }
+    line.push(' ');
+    line.push_str(engine.remote_program());
+    for a in args {
+        line.push(' ');
+        line.push_str(&shell_quote(a));
+    }
+    crate::devops_server::in_folder(dir, &line)
+}
+
+/// A line of the app's own in a run's output ("Copying files…").
+pub fn system_line(app_handle: &tauri::AppHandle, run_id: &str, line: String) {
+    let _ = app_handle.emit(
+        &format!("tofu-output-{}", run_id),
+        TofuCommandEvent { run_id: run_id.to_string(), stream: "system".to_string(), line, done: false, exit_code: None },
+    );
+}
+
+/// End a run that could not start, with the reason.
+pub fn fail(app_handle: &tauri::AppHandle, run_id: &str, message: &str) {
+    let _ = app_handle.emit(
+        &format!("tofu-output-{}", run_id),
+        TofuCommandEvent { run_id: run_id.to_string(), stream: "stderr".to_string(), line: message.to_string(), done: true, exit_code: Some(1) },
+    );
+}
+
+/// Run on the project's server over a connection already open, streaming
+/// the output as a local run does.
+pub async fn run_on_server(
+    handle: &crate::ssh::client::SharedHandle,
+    command: &str,
+    args: &[String],
+    run_id: &str,
+    app_handle: &tauri::AppHandle,
+) -> Result<i32, String> {
+    let exit_code = exec_on_connection_streaming(handle, command, run_id, "tofu-output", app_handle)
+        .await
+        .map_err(|e| e.to_string())?;
+    let _ = app_handle.emit(
+        &format!("tofu-output-{}", run_id),
+        TofuCommandEvent {
+            run_id: run_id.to_string(),
+            stream: "system".to_string(),
+            line: done_message(args, exit_code),
+            done: true,
+            exit_code: Some(exit_code),
+        },
+    );
+    Ok(exit_code)
+}
+
+/// Always single-quoted, for values (passphrases) where `$`, `;` or `&`
+/// must reach the program as typed.
+pub fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
 /// Basic shell escaping for paths in remote commands.
 pub fn shell_escape(s: &str) -> String {
     if s.contains(' ') || s.contains('\'') || s.contains('"') {
@@ -392,6 +468,20 @@ pub fn shell_escape(s: &str) -> String {
 mod tests {
     use super::*;
     use crate::tofu::types::TofuExecutionTarget;
+
+    #[test]
+    fn a_server_run_quotes_every_word() {
+        let cmd = server_command("\"$HOME\"/p", TofuEngine::Terraform, &["state".into(), "show".into(), "a[\"x\"]".into()], &[("TF_VAR_k".into(), "it's".into())]);
+        assert!(cmd.starts_with("sh -lc 'cd \"$HOME\"/p && "), "{cmd}");
+        assert!(cmd.contains("terraform"), "{cmd}");
+        assert!(cmd.contains("TF_VAR_k="), "{cmd}");
+    }
+
+    #[test]
+    fn shell_quote_keeps_metacharacters_literal() {
+        assert_eq!(shell_quote("a$b;c&d"), "'a$b;c&d'");
+        assert_eq!(shell_quote("it's"), "'it'\\''s'");
+    }
 
     fn build_command_args_test(r: &TofuCommandRequest) -> Vec<String> {
         build_command_args(r, false)

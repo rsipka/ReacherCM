@@ -15,7 +15,7 @@ fn silent_async_command(program: impl AsRef<std::ffi::OsStr>) -> tokio::process:
     cmd
 }
 
-use crate::ssh::client::{exec_on_connection_streaming, SshManager};
+use crate::ssh::client::exec_on_connection_streaming;
 use crate::ansible::types::{AnsibleCommand, AnsibleCommandEvent, AnsibleCommandRequest};
 use crate::toolchain::detect::windows_to_wsl_path;
 
@@ -339,32 +339,24 @@ pub async fn run_container(
 }
 
 /// Execute an Ansible command on a remote SSH connection, streaming output via Tauri events.
-pub async fn run_remote(
-    connection_id: &str,
-    working_dir: &str,
-    binary: &str,
-    args: &[String],
+/// The command line of a run on a project's server: a login shell (the
+/// PATH a terminal there has, where pip puts ansible) in its folder.
+pub fn server_command(dir: &str, binary: &str, args: &[String]) -> String {
+    let escaped: Vec<String> = args.iter().map(|a| crate::devops_server::quote(a)).collect();
+    crate::devops_server::in_folder(dir, &format!("ANSIBLE_FORCE_COLOR=0 ANSIBLE_NOCOLOR=1 {} {}", binary, escaped.join(" ")))
+}
+
+/// Run a command line over a connection already open, streaming its
+/// output and ending the run with its exit code.
+pub async fn run_on_handle(
+    handle: &crate::ssh::client::SharedHandle,
+    cmd: &str,
     run_id: &str,
     app_handle: &tauri::AppHandle,
-    ssh_manager: &mut SshManager,
 ) -> Result<i32, String> {
     let event_name = format!("ansible-output-{}", run_id);
-
-    // The project was synced to `working_dir` on the far side already.
-    let escaped_args: Vec<String> = args.iter().map(|a| shell_escape(a)).collect();
-    let cmd = format!(
-        "cd {} && ANSIBLE_FORCE_COLOR=0 ANSIBLE_NOCOLOR=1 {} {}",
-        working_dir,
-        binary,
-        escaped_args.join(" ")
-    );
-
-    let handle = ssh_manager
-        .get_handle(connection_id)
-        .map_err(|e| e.to_string())?;
-
     let exit_code =
-        exec_on_connection_streaming(&handle, &cmd, run_id, "ansible-output", app_handle)
+        exec_on_connection_streaming(handle, cmd, run_id, "ansible-output", app_handle)
             .await
             .map_err(|e| e.to_string())?;
 

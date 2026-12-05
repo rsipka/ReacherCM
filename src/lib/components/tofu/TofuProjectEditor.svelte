@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { isMobile } from '#lib/platform.js';
+	import { devopsDeviceFolder } from '#lib/ipc/devops-server.js';
 	import type { TofuProject } from '#lib/ipc/tofu.js';
 	import { createProject } from '#lib/state/tofu.svelte.js';
 	import { t } from '#lib/state/i18n.svelte.js';
@@ -22,14 +24,21 @@
 	let path = $state('');
 	let description = $state('');
 	let loading = $state(false);
+	let existing = $state(false);
+	let error = $state<string | null>(null);
 
-	let canSubmit = $derived(name.trim().length > 0 && path.trim().length > 0 && !loading);
+	// A phone or tablet keeps a new project's files in the app's own
+	// storage: there is no folder to choose.
+	const mobile = isMobile();
+	let canSubmit = $derived(name.trim().length > 0 && (mobile || path.trim().length > 0) && !loading);
 
 	function resetForm() {
 		name = '';
 		path = '';
 		description = '';
 		loading = false;
+		existing = false;
+		error = null;
 	}
 
 	function handleClose() {
@@ -42,6 +51,8 @@
 			const selected = await open({ directory: true });
 			if (selected) {
 				path = selected as string;
+				// A folder's name is a good project name.
+				if (!name.trim()) name = path.split(/[\\/]/).filter(Boolean).pop() ?? '';
 			}
 		} catch {
 			// User cancelled the dialog
@@ -52,11 +63,14 @@
 		if (!canSubmit) return;
 
 		loading = true;
+		error = null;
 		try {
-			const project = await createProject(name.trim(), path.trim(), description.trim());
+			const where = mobile ? await devopsDeviceFolder('tofu', crypto.randomUUID()) : path.trim();
+			const project = await createProject(name.trim(), where, description.trim(), existing);
 			resetForm();
 			oncreate(project);
-		} catch {
+		} catch (e) {
+			error = String(e);
 			loading = false;
 		}
 	}
@@ -66,6 +80,7 @@
 	<form class="form" onsubmit={handleSubmit}>
 		<Input label={t('tofu.project_name')} bind:value={name} placeholder={t('tofu.project_name')} />
 
+		{#if !mobile}
 		<div class="path-row">
 			<div class="path-input">
 				<Input label={t('tofu.project_path')} bind:value={path} placeholder={t('tofu.project_path')} />
@@ -74,12 +89,24 @@
 				{t('tofu.browse')}
 			</Button>
 		</div>
+		{/if}
+
+		{#if !mobile}
+		<label class="existing">
+			<input type="checkbox" bind:checked={existing} />
+			<span>
+				<span class="existing-title">{t('tofu.project_existing')}</span>
+				<span class="existing-hint">{t('tofu.project_existing_hint')}</span>
+			</span>
+		</label>
+		{/if}
 
 		<Input
 			label={t('tofu.project_description')}
 			bind:value={description}
 			placeholder={t('tofu.project_description')}
 		/>
+		{#if error}<p class="error">{error}</p>{/if}
 	</form>
 
 {/snippet}
@@ -130,5 +157,34 @@
 
 	.path-input {
 		flex: 1;
+	}
+
+	.existing {
+		display: flex;
+		align-items: flex-start;
+		gap: 8px;
+		font-size: 0.8125rem;
+		color: var(--color-text-primary);
+		cursor: pointer;
+	}
+
+	.existing input {
+		margin-top: 2px;
+	}
+
+	.existing-title {
+		display: block;
+	}
+
+	.existing-hint {
+		display: block;
+		font-size: 0.75rem;
+		color: var(--color-text-secondary);
+	}
+
+	.error {
+		margin: 0;
+		font-size: 0.8125rem;
+		color: var(--color-danger, #ef4444);
 	}
 </style>

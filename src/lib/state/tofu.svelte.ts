@@ -1,3 +1,4 @@
+import { devopsDeviceFolder, type RunServer } from '#lib/ipc/devops-server.js';
 import { projectGeneration, projectSummary, type ProjectSummary } from '#lib/ipc/devops-projects.js';
 import type {
 	TofuCommand,
@@ -27,6 +28,19 @@ import type {
 } from '#lib/ipc/tofu.js';
 import { parseTofuUiLine, applyTofuUiMessage, emptyRunView, splitLines, type TofuRunView } from '#lib/tofu/ui-json.js';
 import { tofuBinaryStatus, tofuBinaryInstall, tofuBinaryPin, tofuUpdateEncryption, tofuDiscardPlan, type TofuBinaryStatus, type TofuEncryptionConfig } from '#lib/ipc/tofu.js';
+import {
+	tofuSetEngine,
+	tofuSetRunServer,
+	tofuUpdateSecretEnv,
+	tofuSyncStatus,
+	tofuSyncSave,
+	tofuSyncGet,
+	tofuSyncVaultNow,
+	tofuSetProjectDir,
+	type TofuEngine,
+	type TofuSecretEnv
+} from '#lib/ipc/tofu.js';
+import type { AnsibleSyncReport } from '#lib/ipc/ansible.js';
 import type { ToolInstallEvent } from '#lib/ipc/toolchain.js';
 import {
 	tofuListProjects,
@@ -92,7 +106,7 @@ let providerCatalog = $state<ProviderCatalogEntry[]>([]);
 let resourceCatalog = $state<ResourceCatalogEntry[]>([]);
 // Three tabs a person thinks in. The HCL builders are sections of Code;
 // state, graph, workspaces and backend are sections of State.
-export type TofuTab = 'overview' | 'code' | 'state';
+export type TofuTab = 'overview' | 'code' | 'state' | 'secrets' | 'sync';
 export type TofuCodeSection = 'providers' | 'variables' | 'resources' | 'data_sources' | 'locals' | 'modules' | 'outputs' | 'environments';
 export type TofuStateSection = 'state' | 'graph' | 'workspaces' | 'backend';
 let workspaceTab = $state<TofuTab>('overview');
@@ -420,12 +434,14 @@ export async function loadResourceCatalog(): Promise<void> {
 	}
 }
 
+/** `existing`: open a folder that already holds a configuration. */
 export async function createProject(
 	name: string,
 	path: string,
-	description: string
+	description: string,
+	existing = false
 ): Promise<TofuProject> {
-	const project = await tofuCreateProject(name, path, description);
+	const project = await tofuCreateProject(name, path, description, existing);
 	projects = [...projects, projectSummary(project)];
 	return project;
 }
@@ -443,6 +459,9 @@ export async function deleteProject(projectId: string): Promise<void> {
 export async function openProject(projectId: string): Promise<void> {
 	const project = await tofuOpenProject(projectId);
 	activeProject = project;
+	syncReport = null;
+	syncError = null;
+	void refreshSync();
 
 	projects = projects.map((p) => (p.id === project.id ? projectSummary(project) : p));
 	await refreshFiles();
@@ -455,6 +474,8 @@ export function forgetProjects(): void {
 
 export function closeProject(): void {
 	activeProject = undefined;
+	syncReport = null;
+	syncError = null;
 
 	stateResources = [];
 	binaryStatus = null;
@@ -569,11 +590,15 @@ export async function generateHcl(): Promise<HclGenerationResult> {
 	return tofuGenerateHcl(project.id);
 }
 
-export async function writeGeneratedFiles(files: GeneratedFile[]): Promise<void> {
+/** Returns the files a person wrote that would be replaced; then nothing
+ *  was written, and `overwrite` writes anyway. */
+export async function writeGeneratedFiles(files: GeneratedFile[], overwrite = false): Promise<string[]> {
 	const project = getActiveProject();
-	if (!project) return;
-	await tofuWriteGeneratedFiles(project.id, files);
+	if (!project) return [];
+	const theirs = await tofuWriteGeneratedFiles(project.id, files, overwrite);
 	await refreshFiles();
+	void refreshSync();
+	return theirs;
 }
 
 export async function runCommand(request: TofuCommandRequest): Promise<string> {
@@ -584,7 +609,16 @@ export async function runCommand(request: TofuCommandRequest): Promise<string> {
 	runCommandName = request.command;
 
 	const generation = projectGeneration();
-	const runId = await tofuRunCommand(request);
+	let runId: string;
+	try {
+		runId = await tofuRunCommand(request);
+	} catch (e) {
+		// Refused before it started (a saved credential missing, no program).
+		commandOutput = [{ stream: 'stderr', line: String(e) }];
+		runExitCode = 1;
+		commandRunning = false;
+		return '';
+	}
 	currentRunId = runId;
 
 	const eventName = `tofu-output-${runId}`;
@@ -906,3 +940,123 @@ export function clearOutput(): void {
 	runView = emptyRunView();
 	runExitCode = null;
 }
+
+// ==================== ENGINE AND SECRETS ====================
+
+/** Choose OpenTofu, Terraform or automatic for the open project. */
+export async function setEngine(engine: TofuEngine): Promise<void> {
+	const project = getActiveProject();
+	if (!project) return;
+	updateLocalProject(await tofuSetEngine(project.id, engine));
+	await loadBinaryStatus();
+}
+
+/** Save which saved credentials fill which environment variables. */
+export async function saveSecretEnv(entries: TofuSecretEnv[]): Promise<void> {
+	const project = getActiveProject();
+	if (!project) return;
+	updateLocalProject(await tofuUpdateSecretEnv(project.id, entries));
+}
+
+// ==================== FILES IN THE VAULT ====================
+// As for Ansible: the project's files travel in the vault, and nothing
+// moves until the person saves to it or gets from it.
+
+let syncReport = $state<AnsibleSyncReport | null>(null);
+let syncBusy = $state(false);
+let syncError = $state<string | null>(null);
+
+export function getSyncReport(): AnsibleSyncReport | null {
+	return syncReport;
+}
+
+export function isSyncBusy(): boolean {
+	return syncBusy;
+}
+
+export function getSyncError(): string | null {
+	return syncError;
+}
+
+/** Counts for the tab badge. */
+export function syncCounts(): { outgoing: number; incoming: number; conflict: number } {
+	const files = syncReport?.files ?? [];
+	return {
+		outgoing: files.filter((f) => f.state === 'outgoing').length,
+		incoming: files.filter((f) => f.state === 'incoming').length,
+		conflict: files.filter((f) => f.state === 'conflict').length
+	};
+}
+
+export async function refreshSync(): Promise<void> {
+	const project = getActiveProject();
+	if (!project) return;
+	const generation = projectGeneration();
+	try {
+		const report = await tofuSyncStatus(project.id);
+		if (generation !== projectGeneration() || getActiveProject()?.id !== project.id) return;
+		syncReport = report;
+		syncError = null;
+	} catch (e) {
+		syncError = String(e);
+	}
+}
+
+async function syncAction(run: (projectId: string) => Promise<unknown>): Promise<void> {
+	const project = getActiveProject();
+	if (!project || syncBusy) return;
+	syncBusy = true;
+	syncError = null;
+	try {
+		await run(project.id);
+	} catch (e) {
+		syncError = String(e);
+	} finally {
+		syncBusy = false;
+	}
+	await refreshFiles();
+	await refreshSync();
+}
+
+export function saveToVault(paths?: string[]): Promise<void> {
+	return syncAction((id) => tofuSyncSave(id, paths));
+}
+
+export function getFromVault(paths?: string[]): Promise<void> {
+	return syncAction((id) => tofuSyncGet(id, paths));
+}
+
+export function syncVaultNow(): Promise<void> {
+	return syncAction(() => tofuSyncVaultNow());
+}
+
+/** Put this project in a folder on this computer (for one made elsewhere). */
+export async function setProjectDir(dir: string): Promise<void> {
+	const project = getActiveProject();
+	if (!project) return;
+	await syncAction((id) => tofuSetProjectDir(id, dir));
+	if (activeProject?.id === project.id) activeProject = { ...activeProject, path: dir };
+	await loadBinaryStatus();
+}
+
+// ==================== RUNS ON A SERVER ====================
+
+/** Choose the server the project runs on; null for none. */
+export async function setRunServer(server: RunServer | null): Promise<void> {
+	const project = getActiveProject();
+	if (!project) return;
+	updateLocalProject(await tofuSetRunServer(project.id, server));
+}
+
+/**
+ * Keep the project's files in the app's own storage on this device (a
+ * phone or tablet, where no other folder can be chosen), and get them from
+ * the vault.
+ */
+export async function keepOnDevice(): Promise<void> {
+	const project = getActiveProject();
+	if (!project) return;
+	await setProjectDir(await devopsDeviceFolder('tofu', project.id));
+	await getFromVault();
+}
+
