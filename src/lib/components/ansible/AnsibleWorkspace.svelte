@@ -54,6 +54,7 @@
 	let leftPanelCollapsed = $state(false);
 
 	let counts = $derived(syncCounts());
+	let syncReport = $derived(getSyncReport());
 	let syncBadge = $derived(counts.conflict + counts.outgoing + counts.incoming);
 
 	onMount(() => {
@@ -246,6 +247,12 @@
 			{/if}
 		</div>
 
+		{#if syncReport && !syncReport.dirExists && activeTab !== 'sync'}
+			<div class="folder-missing" role="alert">
+				<span>{t('ansible.folder_missing_banner', { path: syncReport.dir })}</span>
+				<Button variant="primary" size="sm" onclick={() => goTab('sync')}>{t('ansible.sync_choose_folder')}</Button>
+			</div>
+		{/if}
 		{#if activeTab === 'playbooks'}
 			<div class="output-area">
 				{#if selectedFile !== null}
@@ -504,6 +511,24 @@
 		flex-direction: column;
 		overflow: hidden;
 		min-width: 0;
+	}
+
+	.folder-missing {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		margin: 12px 16px 0;
+		padding: 10px 12px;
+		border-radius: var(--radius-btn);
+		border: 1px solid var(--color-warning, #f59e0b);
+		font-size: 0.8125rem;
+		color: var(--color-text-primary);
+	}
+
+	.folder-missing span {
+		flex: 1;
+		min-width: 0;
+		overflow-wrap: anywhere;
 	}
 
 	.tab-bar {

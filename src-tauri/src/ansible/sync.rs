@@ -209,7 +209,7 @@ pub async fn forget_local_project(project_id: &str) {
 pub async fn project_dir(project_id: &str, recorded: &str) -> PathBuf {
     match local_project(project_id).await.dir {
         Some(d) => PathBuf::from(d),
-        None => PathBuf::from(recorded),
+        None => crate::ssh::client::expand_tilde(recorded),
     }
 }
 
