@@ -32,6 +32,8 @@
 	import AnsibleRunView from './AnsibleRunView.svelte';
 	import AnsiblePlaybookPanel from './AnsiblePlaybookPanel.svelte';
 	import AnsibleLoginsPanel from './AnsibleLoginsPanel.svelte';
+	import AnsibleAddFiles from './AnsibleAddFiles.svelte';
+	import AnsibleGalaxySearch from './AnsibleGalaxySearch.svelte';
 	import AnsibleInventoryPanel from './AnsibleInventoryPanel.svelte';
 	import AnsibleRolesPanel from './AnsibleRolesPanel.svelte';
 	import AnsibleCollectionsPanel from './AnsibleCollectionsPanel.svelte';
@@ -177,7 +179,10 @@
 		</div>
 
 		<div class="file-section">
-			<h3 class="section-label">{t('ansible.files')}</h3>
+			<div class="section-head">
+				<h3 class="section-label">{t('ansible.files')}</h3>
+				<AnsibleAddFiles onopen={(path) => handleFileClick(path)} />
+			</div>
 			{#if files.length === 0}
 				<p class="no-files">{t('ansible.no_files')}</p>
 			{:else}
@@ -290,6 +295,10 @@
 			<div class="tab-content"><AnsibleLoginsPanel /></div>
 		{:else if activeTab === 'dependencies'}
 			<div class="tab-content">
+				<section class="dep-section">
+					<h3 class="dep-title">{t('ansible.galaxy_title')}</h3>
+					<AnsibleGalaxySearch {target} />
+				</section>
 				<section class="dep-section">
 					<h3 class="dep-title">{t('ansible.roles_title')}</h3>
 					<AnsibleRolesPanel {target} />
@@ -437,6 +446,19 @@
 		color: var(--color-text-secondary);
 		font-style: italic;
 		opacity: 0.6;
+	}
+
+	.section-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 6px;
+		padding-right: 10px;
+		margin-bottom: 6px;
+	}
+
+	.section-head .section-label {
+		margin-bottom: 0;
 	}
 
 	.file-list {
