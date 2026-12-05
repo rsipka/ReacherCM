@@ -10,7 +10,10 @@
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { faEllipsis } from '@fortawesome/free-solid-svg-icons';
+	import { faEllipsis, faGear } from '@fortawesome/free-solid-svg-icons';
+	import { isMobile } from '#lib/platform.js';
+	import RunServerDialog from '#lib/components/devops/RunServerDialog.svelte';
+	import { sessionList, type SessionConfig } from '#lib/ipc/sessions.js';
 	import { t } from '#lib/state/i18n.svelte.js';
 	import {
 		getActiveProject,
@@ -34,10 +37,24 @@
 		isFmtRunning,
 		loadPlanSummary,
 		loadBinaryStatus,
+		getSyncReport,
+		getSyncError,
+		isSyncBusy,
+		syncCounts,
+		refreshSync,
+		saveToVault,
+		getFromVault,
+		syncVaultNow,
+		setProjectDir,
+		setRunServer,
+		keepOnDevice,
+		type TofuTab,
 		type TofuCodeSection,
 		type TofuStateSection
 	} from '#lib/state/tofu.svelte.js';
-	import { tofuReadFile } from '#lib/ipc/tofu.js';
+	import { tofuReadFile, tofuWriteFile, tofuDeleteFile, tofuSyncDiff } from '#lib/ipc/tofu.js';
+	import ProjectSyncPanel, { type ProjectSyncApi } from '#lib/components/devops/ProjectSyncPanel.svelte';
+	import TofuSecretsPanel from './TofuSecretsPanel.svelte';
 	import type { TofuCommandRequest, TofuExecutionTarget } from '#lib/ipc/tofu.js';
 	import { sshListConnections, type ConnectionInfo } from '#lib/ipc/ssh.js';
 	import Button from '#lib/components/shared/Button.svelte';
@@ -65,8 +82,56 @@
 	let fmtRunning = $derived(isFmtRunning());
 
 	let connections = $state<ConnectionInfo[]>([]);
-	// 'local' or an SSH connection id.
+	// 'local', 'server' (the project's server) or an open SSH connection's id.
 	let engine = $state('local');
+	/** A phone or tablet: nothing runs here, only on a server. */
+	const mobile = isMobile();
+	let serverDialog = $state(false);
+	let savedSessions = $state<SessionConfig[]>([]);
+	let serverName = $derived.by(() => {
+		const id = project?.runServer?.sessionId;
+		if (!id) return null;
+		return savedSessions.find((s) => s.id === id)?.name ?? t('devops.server_unknown');
+	});
+	// Each project opens on where it runs: its server when it has one, and
+	// always on a phone.
+	let engineFor = $state<string | null>(null);
+	$effect(() => {
+		const p = project;
+		if (!p || engineFor === p.id) return;
+		engineFor = p.id;
+		engine = p.runServer || mobile ? 'server' : 'local';
+	});
+
+	function onEngine(e: Event) {
+		const v = (e.currentTarget as HTMLSelectElement).value;
+		if (v === 'server' && !project?.runServer) {
+			// Nothing chosen yet: ask, and stay where it was until saved.
+			(e.currentTarget as HTMLSelectElement).value = engine;
+			serverDialog = true;
+			return;
+		}
+		engine = v;
+	}
+
+	async function saveServer(server: import('#lib/ipc/devops-server.js').RunServer | null) {
+		await setRunServer(server);
+		engine = server ? 'server' : mobile ? 'server' : 'local';
+	}
+
+	let keepBusy = $state(false);
+	let keepError = $state<string | null>(null);
+	async function keepHere() {
+		keepBusy = true;
+		keepError = null;
+		try {
+			await keepOnDevice();
+		} catch (e) {
+			keepError = String(e);
+		} finally {
+			keepBusy = false;
+		}
+	}
 	let autoApprove = $state(false);
 
 	let activeTab = $derived(getWorkspaceTab());
@@ -85,8 +150,38 @@
 
 	let selectedFile = $state<string | null>(null);
 	let fileContent = $state<string | null>(null);
+	let fileDraft = $state('');
 	let fileLoading = $state(false);
+	let fileSaving = $state(false);
+	let fileError = $state<string | null>(null);
+	let fileDirty = $derived(selectedFile !== null && fileContent !== null && fileDraft !== fileContent);
+	/** Another file asked for while this one has unsaved changes. */
+	let pendingFile = $state<string | null>(null);
+	let confirmDelete = $state(false);
+	let newFileOpen = $state(false);
+	let newFileName = $state('');
 	let leftPanelCollapsed = $state(false);
+
+	let syncReport = $derived(getSyncReport());
+	let counts = $derived(syncCounts());
+	let syncBadge = $derived(counts.outgoing + counts.incoming + counts.conflict);
+
+	const syncApi: ProjectSyncApi = {
+		projectId: () => getActiveProject()?.id ?? null,
+		report: getSyncReport,
+		busy: isSyncBusy,
+		error: getSyncError,
+		refresh: refreshSync,
+		save: saveToVault,
+		get: getFromVault,
+		vaultNow: syncVaultNow,
+		setDir: setProjectDir,
+		diff: tofuSyncDiff
+	};
+
+	function goTab(tab: TofuTab) {
+		setWorkspaceTab(tab);
+	}
 
 	const CODE_SECTIONS: { id: TofuCodeSection; key: string }[] = [
 		{ id: 'providers', key: 'tofu.tab_providers' },
@@ -110,6 +205,10 @@
 		refreshFiles();
 		loadConnections();
 		loadBinaryStatus();
+		sessionList()
+			.then((all) => (savedSessions = all))
+			.catch(() => {});
+		void refreshSync();
 	});
 
 	$effect(() => {
@@ -137,6 +236,7 @@
 	}
 
 	function buildTarget(): TofuExecutionTarget {
+		if (engine === 'server') return { type: 'server' };
 		if (engine !== 'local' && connections.some((c) => c.id === engine)) {
 			return { type: 'ssh', connectionId: engine };
 		}
@@ -148,7 +248,7 @@
 		if (!project) return;
 		moreOpen = false;
 		showPlanViewer = false;
-		closeFileViewer();
+		if (!fileDirty) closeFileViewer();
 		setWorkspaceTab('overview');
 		const request: TofuCommandRequest = {
 			projectId: project.id,
@@ -178,24 +278,115 @@
 		showPlanViewer = true;
 	}
 
-	async function handleFileClick(filename: string) {
+	function handleFileClick(filename: string) {
+		if (fileDirty && filename !== selectedFile) {
+			pendingFile = filename;
+			return;
+		}
+		void openFile(filename);
+	}
+
+	async function openFile(filename: string) {
 		if (!project) return;
+		pendingFile = null;
+		confirmDelete = false;
 		selectedFile = filename;
 		fileLoading = true;
 		fileContent = null;
+		fileError = null;
 		setWorkspaceTab('overview');
 		try {
 			fileContent = await tofuReadFile(project.id, filename);
-		} catch {
-			fileContent = '-- Error reading file --';
+			fileDraft = fileContent;
+		} catch (e) {
+			fileContent = null;
+			fileError = String(e);
 		} finally {
 			fileLoading = false;
 		}
 	}
 
+	async function saveFile(): Promise<boolean> {
+		if (!project || !selectedFile || fileSaving) return false;
+		if (!fileDirty) return true;
+		fileSaving = true;
+		fileError = null;
+		try {
+			await tofuWriteFile(project.id, selectedFile, fileDraft);
+			fileContent = fileDraft;
+			void refreshSync();
+			return true;
+		} catch (e) {
+			fileError = String(e);
+			return false;
+		} finally {
+			fileSaving = false;
+		}
+	}
+
+	/** Leave a file with unsaved changes: save them, or throw them away. */
+	async function settlePending(save: boolean) {
+		const next = pendingFile;
+		if (save && !(await saveFile())) return;
+		pendingFile = null;
+		if (next === '') {
+			selectedFile = null;
+			fileContent = null;
+		} else if (next) {
+			await openFile(next);
+		}
+	}
+
+	async function deleteFile() {
+		if (!project || !selectedFile) return;
+		try {
+			await tofuDeleteFile(project.id, selectedFile);
+			selectedFile = null;
+			fileContent = null;
+			confirmDelete = false;
+			await refreshFiles();
+			void refreshSync();
+		} catch (e) {
+			fileError = String(e);
+		}
+	}
+
+	async function createFile() {
+		const name = newFileName.trim().replace(/\\/g, '/');
+		if (!project || !name) return;
+		if (files.includes(name)) {
+			newFileOpen = false;
+			newFileName = '';
+			handleFileClick(name);
+			return;
+		}
+		try {
+			await tofuWriteFile(project.id, name, '');
+			newFileOpen = false;
+			newFileName = '';
+			await refreshFiles();
+			void refreshSync();
+			handleFileClick(name);
+		} catch (e) {
+			fileError = String(e);
+		}
+	}
+
+	function onEditorKeydown(e: KeyboardEvent) {
+		if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+			e.preventDefault();
+			void saveFile();
+		}
+	}
+
 	function closeFileViewer() {
+		if (fileDirty) {
+			pendingFile = '';
+			return;
+		}
 		selectedFile = null;
 		fileContent = null;
+		confirmDelete = false;
 	}
 
 	let whatLine = $derived.by(() => {
@@ -227,7 +418,25 @@
 		</div>
 
 		<div class="file-section">
-			<h3 class="section-label">{t('tofu.files')}</h3>
+			<div class="section-head">
+				<h3 class="section-label">{t('tofu.files')}</h3>
+				<button type="button" class="add-file-btn" title={t('tofu.new_file')} aria-label={t('tofu.new_file')} onclick={() => (newFileOpen = !newFileOpen)}>+</button>
+			</div>
+			{#if newFileOpen}
+				<form class="new-file" onsubmit={(e) => { e.preventDefault(); void createFile(); }}>
+					<!-- svelte-ignore a11y_autofocus -->
+					<input
+						class="new-file-input mono"
+						bind:value={newFileName}
+						placeholder="modules/vm/main.tf"
+						aria-label={t('tofu.new_file')}
+						spellcheck="false"
+						autocomplete="off"
+						autofocus
+						onkeydown={(e) => { if (e.key === 'Escape') { newFileOpen = false; newFileName = ''; } }}
+					/>
+				</form>
+			{/if}
 			{#if files.length === 0}
 				<p class="no-files">{t('tofu.no_files')}</p>
 			{:else}
@@ -267,9 +476,26 @@
 			<button class="tab" class:active={activeTab === 'overview'} onclick={() => setWorkspaceTab('overview')}>{t('tofu.tab_overview')}</button>
 			<button class="tab" class:active={activeTab === 'code'} onclick={() => setWorkspaceTab('code')}>{t('tofu.tab_code')}</button>
 			<button class="tab" class:active={activeTab === 'state'} onclick={() => setWorkspaceTab('state')}>{t('tofu.tab_state')}</button>
+			<button class="tab" class:active={activeTab === 'secrets'} onclick={() => goTab('secrets')} title={t('tofu.secrets_tab_title')}>{t('tofu.tab_secrets')}</button>
+			<button class="tab" class:active={activeTab === 'sync'} onclick={() => goTab('sync')} title={t('ansible.sync_tab_title')}>
+				{t('ansible.tab_sync')}
+				{#if syncBadge > 0}<span class="tab-badge" class:conflict={counts.conflict > 0}>{syncBadge}</span>{/if}
+			</button>
 			<div class="tab-spacer"></div>
-			<div class="tab-side"><TofuVersionControl /></div>
+			{#if !mobile}<div class="tab-side"><TofuVersionControl /></div>{/if}
 		</div>
+
+		{#if syncReport && !syncReport.dirExists && activeTab !== 'sync'}
+			<div class="folder-missing" role="alert">
+				<span>{t(mobile ? 'devops.folder_missing_mobile' : 'ansible.folder_missing_banner', { path: syncReport.dir })}</span>
+				{#if mobile}
+					<Button variant="primary" size="sm" disabled={keepBusy} onclick={keepHere}>{t('devops.keep_on_device')}</Button>
+				{:else}
+					<Button variant="primary" size="sm" onclick={() => goTab('sync')}>{t('ansible.sync_choose_folder')}</Button>
+				{/if}
+				{#if keepError}<span class="keep-error">{keepError}</span>{/if}
+			</div>
+		{/if}
 
 		{#if activeTab === 'overview'}
 			<!-- The run bar: what will run, where, and the two buttons that matter. -->
@@ -277,12 +503,22 @@
 				<div class="what">
 					<span class="what-name">{activeEnvName ?? t('tofu.env_default')}</span>
 					<span class="what-detail mono">{whatLine}</span>
-					<select class="engine-select" bind:value={engine} onfocus={loadConnections} title={t('tofu.execution_target')}>
-						<option value="local">{t('tofu.target_local')}</option>
-						{#each connections as conn (conn.id)}
-							<option value={conn.id}>{t('tofu.target_remote')} · {conn.username}@{conn.host}</option>
-						{/each}
+					<select class="engine-select" value={engine} onchange={onEngine} onfocus={loadConnections} title={t('tofu.execution_target')}>
+						{#if !mobile}
+							<option value="local">{t('tofu.target_local')}</option>
+						{/if}
+						<option value="server">{serverName ? t('devops.server_option', { name: serverName }) : t('devops.server_option_choose')}</option>
+						{#if !mobile}
+							{#each connections as conn (conn.id)}
+								<option value={conn.id}>{t('tofu.target_remote')} · {conn.username}@{conn.host}</option>
+							{/each}
+						{/if}
 					</select>
+					{#if engine === 'server'}
+						<button class="server-gear" onclick={() => (serverDialog = true)} title={t('devops.server_title')} aria-label={t('devops.server_title')}>
+							<FaIcon icon={faGear} />
+						</button>
+					{/if}
 				</div>
 				<div class="acts">
 					<Button variant="secondary" size="sm" disabled={running} onclick={() => handleRunCommand('validate')}>
@@ -327,18 +563,36 @@
 				{#if selectedFile !== null}
 					<div class="file-viewer">
 						<div class="file-viewer-header">
-							<span class="file-viewer-title">{selectedFile}</span>
+							<span class="file-viewer-title">{selectedFile}{#if fileDirty}<span class="file-dirty"> •</span>{/if}</span>
+							<span class="viewer-spacer"></span>
+							{#if pendingFile !== null}
+								<span class="pending-text">{t('tofu.file_unsaved', { file: selectedFile })}</span>
+								<Button variant="ghost" size="sm" onclick={() => settlePending(false)}>{t('tofu.file_discard')}</Button>
+								<Button variant="primary" size="sm" disabled={fileSaving} onclick={() => settlePending(true)}>{t('ansible.save')}</Button>
+							{:else if confirmDelete}
+								<span class="pending-text">{t('tofu.file_delete_confirm')}</span>
+								<Button variant="ghost" size="sm" onclick={() => (confirmDelete = false)}>{t('common.cancel')}</Button>
+								<Button variant="danger" size="sm" onclick={deleteFile}>{t('common.delete')}</Button>
+							{:else if fileDirty}
+								<Button variant="ghost" size="sm" onclick={() => (fileDraft = fileContent ?? '')}>{t('ansible.inv_revert')}</Button>
+								<Button variant="primary" size="sm" disabled={fileSaving} onclick={saveFile}>{t('ansible.save')}</Button>
+							{:else if fileContent !== null}
+								<Button variant="ghost" size="sm" onclick={() => (confirmDelete = true)}>{t('common.delete')}</Button>
+							{/if}
 							<button type="button" class="close-viewer-btn" title={t('tofu.close')} onclick={closeFileViewer}>
 								<svg width="16" height="16" viewBox="0 0 24 24" fill="none">
 									<path d="M18 6L6 18M6 6l12 12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
 								</svg>
 							</button>
 						</div>
+						{#if fileError && fileContent !== null}<p class="file-error">{fileError}</p>{/if}
 						<div class="file-viewer-content">
 							{#if fileLoading}
 								<span class="loading-text">{t('tofu.loading')}</span>
+							{:else if fileError && fileContent === null}
+								<span class="loading-text">{fileError}</span>
 							{:else}
-								<pre>{fileContent ?? ''}</pre>
+								<textarea class="file-editor" bind:value={fileDraft} spellcheck="false" autocomplete="off" aria-label={selectedFile} onkeydown={onEditorKeydown}></textarea>
 							{/if}
 						</div>
 					</div>
@@ -390,6 +644,10 @@
 					<TofuEnvironmentPanel />
 				{/if}
 			</div>
+		{:else if activeTab === 'secrets'}
+			<div class="tab-content"><TofuSecretsPanel /></div>
+		{:else if activeTab === 'sync'}
+			<div class="tab-content"><ProjectSyncPanel api={syncApi} /></div>
 		{:else}
 			<div class="section-nav">
 				{#each STATE_SECTIONS as s (s.id)}
@@ -433,7 +691,35 @@
 	<TofuHclPreview onclose={() => showHclPreview = false} />
 {/if}
 
+{#if project}
+	<RunServerDialog open={serverDialog} tool="tofu" projectId={project.id} server={project.runServer ?? null} onclose={() => (serverDialog = false)} onsave={saveServer} />
+{/if}
+
 <style>
+	.server-gear {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 28px;
+		height: 28px;
+		padding: 0;
+		background: none;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-btn);
+		color: var(--color-text-secondary);
+		cursor: pointer;
+	}
+
+	.server-gear:hover {
+		color: var(--color-text-primary);
+		background: var(--color-bg-hover, var(--color-bg-secondary));
+	}
+
+	.keep-error {
+		color: var(--color-danger);
+		font-size: 0.75rem;
+	}
+
 	.workspace {
 		display: flex;
 		width: 100%;
@@ -979,6 +1265,7 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
+		gap: 8px;
 		padding: 8px 12px;
 		background: var(--color-bg-elevated);
 		border-bottom: 1px solid var(--color-border);
@@ -1018,14 +1305,119 @@
 		background: color-mix(in srgb, var(--color-bg-primary) 90%, black);
 	}
 
-	.file-viewer-content pre {
+	.file-editor {
+		width: 100%;
+		height: 100%;
+		min-height: 240px;
 		margin: 0;
+		padding: 0;
+		border: none;
+		outline: none;
+		resize: none;
+		background: transparent;
+		font-family: var(--font-mono, monospace);
 		font-size: 0.75rem;
 		line-height: 1.6;
 		color: var(--color-text-primary);
-		white-space: pre-wrap;
-		word-break: break-all;
+		tab-size: 2;
 	}
+
+	.file-dirty {
+		color: var(--color-warning, #f59e0b);
+	}
+
+	.viewer-spacer {
+		flex: 1;
+	}
+
+	.pending-text {
+		font-size: 0.75rem;
+		color: var(--color-text-secondary);
+	}
+
+	.file-error {
+		margin: 0;
+		padding: 6px 12px;
+		font-size: 0.75rem;
+		color: var(--color-danger, #ef4444);
+	}
+
+	.section-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 6px;
+		padding-right: 10px;
+		margin-bottom: 6px;
+	}
+
+	.section-head .section-label {
+		margin: 0;
+	}
+
+	.add-file-btn {
+		width: 22px;
+		height: 22px;
+		padding: 0;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-btn);
+		background: transparent;
+		color: var(--color-text-secondary);
+		font-size: 0.875rem;
+		line-height: 1;
+		cursor: pointer;
+	}
+
+	.add-file-btn:hover {
+		color: var(--color-accent);
+		border-color: var(--color-accent);
+	}
+
+	.new-file {
+		padding: 0 12px 8px;
+	}
+
+	.new-file-input {
+		width: 100%;
+		box-sizing: border-box;
+		padding: 5px 8px;
+		font-size: 0.75rem;
+		font-family: var(--font-mono, monospace);
+		border: 1px solid var(--color-border-strong);
+		border-radius: var(--radius-btn);
+		background: var(--color-bg-primary);
+		color: var(--color-text-primary);
+	}
+
+	.tab-badge {
+		display: inline-block;
+		min-width: 16px;
+		margin-left: 4px;
+		padding: 0 5px;
+		border-radius: 8px;
+		font-size: 0.625rem;
+		line-height: 16px;
+		text-align: center;
+		background: var(--color-accent);
+		color: #fff;
+	}
+
+	.tab-badge.conflict {
+		background: var(--color-danger, #ef4444);
+	}
+
+	.folder-missing {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		margin: 12px 16px 0;
+		padding: 10px 12px;
+		border-radius: var(--radius-btn);
+		border: 1px solid var(--color-warning, #f59e0b);
+		font-size: 0.8125rem;
+		color: var(--color-text-primary);
+	}
+
 
 	.loading-text {
 		font-size: 0.8125rem;

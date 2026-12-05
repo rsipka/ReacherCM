@@ -3,7 +3,7 @@ use crate::tofu::types::{
     DataSourceCatalogEntry, GeneratedFile, ProviderCatalogEntry, ProviderFieldType,
     ResourceCatalogEntry, TofuBackendConfig, TofuDataSource, TofuEnvironment, TofuLocal,
     TofuModuleConfig, TofuOutput, TofuProject, TofuProviderConfig, TofuResourceConfig,
-    TofuVariable,
+    TofuVariable, TofuEngine,
 };
 
 /// Generate `providers.tf` content. Sensitive fields become `var.<provider>_<field>` references.
@@ -172,77 +172,70 @@ pub fn generate_variables_tf(
     out
 }
 
-/// Generate a `.tfvars` file for an environment.
-pub fn generate_tfvars(
+/// One value of an environment: its variable, the value as typed (what a
+/// `TF_VAR_` variable takes) and as HCL (what a `.tfvars` line takes).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TfvarEntry {
+    pub name: String,
+    pub raw: String,
+    pub hcl: String,
+    pub sensitive: bool,
+}
+
+/// Every value an environment sets: sensitive provider and resource
+/// fields (from the environment, else the provider or resource itself)
+/// and the project's own variables.
+pub fn tfvars_entries(
     env: &TofuEnvironment,
     variables: &[TofuVariable],
     providers: &[TofuProviderConfig],
     catalog: &[ProviderCatalogEntry],
     resources: &[TofuResourceConfig],
     resource_catalog: &[ResourceCatalogEntry],
-) -> String {
-    let mut out = String::new();
+) -> Vec<TfvarEntry> {
+    let mut out = Vec::new();
+    let string_entry = |name: String, val: &str| TfvarEntry {
+        hcl: format!("\"{}\"", escape_hcl_string(val)),
+        raw: val.to_string(),
+        name,
+        sensitive: true,
+    };
 
     // Sensitive provider field values
     for prov in providers {
         let provider_name = provider_block_name(&prov.source);
-        let catalog_entry = catalog.iter().find(|c| c.id == prov.provider_id);
-
-        if let Some(entry) = catalog_entry {
-            for field in &entry.fields {
-                if matches!(field.field_type, ProviderFieldType::Sensitive) {
-                    let var_name = format!("{}_{}", provider_name, field.name);
-                    // Check if this env has a value for it
-                    if let Some(val) = env.values.get(&var_name) {
-                        out.push_str(&format!(
-                            "{} = \"{}\"\n",
-                            var_name,
-                            escape_hcl_string(val)
-                        ));
-                    } else {
-                        // Check if the provider config has a direct value
-                        if let Some(val) = prov.fields.get(&field.name) {
-                            if let Some(s) = val.as_str() {
-                                if !s.is_empty() {
-                                    out.push_str(&format!(
-                                        "{} = \"{}\"\n",
-                                        var_name,
-                                        escape_hcl_string(s)
-                                    ));
-                                }
-                            }
-                        }
-                    }
-                }
+        let Some(entry) = catalog.iter().find(|c| c.id == prov.provider_id) else { continue };
+        for field in &entry.fields {
+            if !matches!(field.field_type, ProviderFieldType::Sensitive) {
+                continue;
+            }
+            let var_name = format!("{}_{}", provider_name, field.name);
+            let val = env
+                .values
+                .get(&var_name)
+                .cloned()
+                .or_else(|| prov.fields.get(&field.name).and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(str::to_string));
+            if let Some(val) = val {
+                out.push(string_entry(var_name, &val));
             }
         }
     }
 
     // Sensitive resource field values
     for res in resources {
-        let res_entry = resource_catalog.iter().find(|c| c.id == res.resource_type);
-        if let Some(entry) = res_entry {
-            for field in &entry.fields {
-                if matches!(field.field_type, ProviderFieldType::Sensitive) {
-                    let var_name = format!("{}_{}_{}", res.resource_type, res.logical_name, field.name);
-                    if let Some(val) = env.values.get(&var_name) {
-                        out.push_str(&format!(
-                            "{} = \"{}\"\n",
-                            var_name,
-                            escape_hcl_string(val)
-                        ));
-                    } else if let Some(val) = res.fields.get(&field.name) {
-                        if let Some(s) = val.as_str() {
-                            if !s.is_empty() {
-                                out.push_str(&format!(
-                                    "{} = \"{}\"\n",
-                                    var_name,
-                                    escape_hcl_string(s)
-                                ));
-                            }
-                        }
-                    }
-                }
+        let Some(entry) = resource_catalog.iter().find(|c| c.id == res.resource_type) else { continue };
+        for field in &entry.fields {
+            if !matches!(field.field_type, ProviderFieldType::Sensitive) {
+                continue;
+            }
+            let var_name = format!("{}_{}_{}", res.resource_type, res.logical_name, field.name);
+            let val = env
+                .values
+                .get(&var_name)
+                .cloned()
+                .or_else(|| res.fields.get(&field.name).and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(str::to_string));
+            if let Some(val) = val {
+                out.push(string_entry(var_name, &val));
             }
         }
     }
@@ -251,13 +244,49 @@ pub fn generate_tfvars(
     for var in variables {
         if let Some(val) = env.values.get(&var.name) {
             if !val.is_empty() {
-                let formatted = format_default_value(val, &var.var_type);
-                out.push_str(&format!("{} = {}\n", var.name, formatted));
+                let hcl = format_default_value(val, &var.var_type);
+                let raw = match var.var_type {
+                    crate::tofu::types::TofuVarType::String => val.clone(),
+                    _ => hcl.clone(),
+                };
+                out.push(TfvarEntry { name: var.name.clone(), raw, hcl, sensitive: var.sensitive });
             }
         }
     }
 
     out
+}
+
+/// Generate a `.tfvars` file for an environment. Sensitive values are left
+/// out: they reach the run as `TF_VAR_` variables (see [`sensitive_env`]),
+/// so no password or token is written to disk.
+pub fn generate_tfvars(
+    env: &TofuEnvironment,
+    variables: &[TofuVariable],
+    providers: &[TofuProviderConfig],
+    catalog: &[ProviderCatalogEntry],
+    resources: &[TofuResourceConfig],
+    resource_catalog: &[ResourceCatalogEntry],
+) -> String {
+    tfvars_entries(env, variables, providers, catalog, resources, resource_catalog)
+        .into_iter()
+        .filter(|e| !e.sensitive)
+        .map(|e| format!("{} = {}\n", e.name, e.hcl))
+        .collect()
+}
+
+/// The sensitive values of an environment (or, with none, of the project's
+/// providers and resources) as `TF_VAR_` variables for a run.
+pub fn sensitive_env(project: &TofuProject, env_name: Option<&str>) -> Vec<(String, String)> {
+    let empty = TofuEnvironment { name: String::new(), values: Default::default() };
+    let env = env_name.and_then(|n| project.environments.iter().find(|e| e.name == n)).unwrap_or(&empty);
+    let catalog = crate::tofu::catalog::get_provider_catalog();
+    let resource_catalog = crate::tofu::resource_catalog::get_resource_catalog();
+    tfvars_entries(env, &project.variables, &project.providers, &catalog, &project.resources, &resource_catalog)
+        .into_iter()
+        .filter(|e| e.sensitive)
+        .map(|e| (format!("TF_VAR_{}", e.name), e.raw))
+        .collect()
 }
 
 /// Generate `resources.tf` content.
@@ -689,6 +718,15 @@ pub fn generate_modules_tf(modules: &[TofuModuleConfig]) -> String {
     out
 }
 
+/// The first line of every file the app writes from a project's settings,
+/// so it can tell its own files from ones a person wrote.
+pub const GENERATED_HEADER: &str = "# Written by Reacher CM from this project's settings. Changes made here are replaced when the files are written again.\n";
+
+/// Written by the app from the project's settings (see [`GENERATED_HEADER`]).
+pub fn is_generated(text: &str) -> bool {
+    text.starts_with("# Written by Reacher CM from this project's settings.")
+}
+
 /// Generate all files for a project.
 pub fn generate_all(
     project: &TofuProject,
@@ -698,13 +736,15 @@ pub fn generate_all(
 ) -> Vec<GeneratedFile> {
     let mut files = Vec::new();
 
-    let encrypt = project.encryption.as_ref().is_some_and(|e| e.active());
+    // State encryption is OpenTofu's; Terraform refuses the block.
+    let encryption = project.encryption.as_ref().filter(|_| project.engine != TofuEngine::Terraform);
+    let encrypt = encryption.is_some_and(|e| e.active());
     if !project.providers.is_empty() || project.backend.is_some() || encrypt {
         let providers_tf = generate_providers_tf(
             &project.providers,
             catalog,
             project.backend.as_ref(),
-            project.encryption.as_ref(),
+            encryption,
         );
         if !providers_tf.is_empty() {
             files.push(GeneratedFile {
@@ -801,6 +841,10 @@ pub fn generate_all(
         }
     }
 
+    for f in &mut files {
+        f.content.insert_str(0, GENERATED_HEADER);
+    }
+
     files
 }
 
@@ -857,6 +901,59 @@ fn format_default_value(value: &str, var_type: &crate::tofu::types::TofuVarType)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn project_with_env() -> TofuProject {
+        let mut values = std::collections::HashMap::new();
+        values.insert("region".to_string(), "eu-west-1".to_string());
+        values.insert("db_password".to_string(), "p\"w".to_string());
+        values.insert("count".to_string(), "3".to_string());
+        let var = |name: &str, var_type: crate::tofu::types::TofuVarType, sensitive: bool| TofuVariable {
+            name: name.into(),
+            var_type,
+            description: String::new(),
+            default_value: None,
+            sensitive,
+        };
+        serde_json::from_value::<TofuProject>(serde_json::json!({
+            "id": "p", "name": "p", "path": "/tmp/p", "description": "",
+            "createdAt": "", "lastOpenedAt": "",
+        }))
+        .map(|mut p| {
+            p.variables = vec![
+                var("region", crate::tofu::types::TofuVarType::String, false),
+                var("db_password", crate::tofu::types::TofuVarType::String, true),
+                var("count", crate::tofu::types::TofuVarType::Number, false),
+            ];
+            p.environments = vec![TofuEnvironment { name: "prod".into(), values }];
+            p
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn sensitive_values_stay_out_of_tfvars_and_go_to_the_environment() {
+        let p = project_with_env();
+        let tfvars = generate_tfvars(&p.environments[0], &p.variables, &[], &[], &[], &[]);
+        assert!(tfvars.contains("region = \"eu-west-1\""));
+        assert!(tfvars.contains("count = 3"));
+        assert!(!tfvars.contains("db_password"));
+        let env = sensitive_env(&p, Some("prod"));
+        assert_eq!(env, vec![("TF_VAR_db_password".to_string(), "p\"w".to_string())]);
+        assert!(sensitive_env(&p, Some("nope")).is_empty());
+    }
+
+    #[test]
+    fn terraform_projects_get_no_encryption_block_and_files_are_marked() {
+        let mut p = project_with_env();
+        p.encryption = Some(TofuEncryptionConfig { enabled: true, passphrase: "x".into() });
+        let tofu = generate_all(&p, &[], &[], &[]);
+        assert!(tofu.iter().any(|f| f.filename == "providers.tf" && f.content.contains("encryption {")));
+        assert!(tofu.iter().all(|f| is_generated(&f.content)));
+        p.engine = TofuEngine::Terraform;
+        let tf = generate_all(&p, &[], &[], &[]);
+        assert!(tf.iter().all(|f| !f.content.contains("encryption {")));
+        assert!(!is_generated("terraform {}\n"));
+    }
 
     #[test]
     fn encryption_block_names_the_variable_and_enforces() {

@@ -15,6 +15,9 @@
 //! A file is one vault record. Its id and name are derived from the
 //! project and a hash of the path, so neither the path nor the content is
 //! readable outside the encrypted payload.
+//!
+//! OpenTofu/Terraform projects keep their files the same way; `SyncKind`
+//! says whose files, vault and device state a call is about.
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -23,6 +26,52 @@ use std::path::{Path, PathBuf};
 
 /// The vault category of file records.
 pub const FILE_CATEGORY: &str = "ansible_file";
+
+/// Whose project files: each kind has its own vault, record category,
+/// record ids and device state file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncKind {
+    Ansible,
+    Tofu,
+}
+
+impl SyncKind {
+    pub fn category(self) -> &'static str {
+        match self {
+            SyncKind::Ansible => FILE_CATEGORY,
+            SyncKind::Tofu => "tofu_file",
+        }
+    }
+
+    pub fn vault(self) -> &'static str {
+        match self {
+            SyncKind::Ansible => crate::vault::manager::ANSIBLE_PROJECTS_VAULT,
+            SyncKind::Tofu => crate::vault::manager::TOFU_PROJECTS_VAULT,
+        }
+    }
+
+    fn id_prefix(self) -> &'static str {
+        match self {
+            SyncKind::Ansible => "af",
+            SyncKind::Tofu => "tf",
+        }
+    }
+
+    fn state_file(self) -> &'static str {
+        match self {
+            SyncKind::Ansible => "ansible-sync.json",
+            SyncKind::Tofu => "tofu-sync.json",
+        }
+    }
+
+    /// The project's files as the file list shows them.
+    pub fn list_files(self, dir: &Path) -> Vec<String> {
+        match self {
+            SyncKind::Ansible => crate::ipc::ansible_commands::list_project_files(dir),
+            SyncKind::Tofu => crate::tofu::project::list_project_files(dir),
+        }
+    }
+}
 
 /// Files over this size stay on this device; a project is text.
 pub const MAX_FILE_BYTES: u64 = 1024 * 1024;
@@ -34,7 +83,11 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 
 /// The record id of one project file.
 pub fn record_id(project_id: &str, path: &str) -> String {
-    format!("af-{}-{}", project_id, &sha256_hex(path.as_bytes())[..32])
+    record_id_for(SyncKind::Ansible, project_id, path)
+}
+
+pub fn record_id_for(kind: SyncKind, project_id: &str, path: &str) -> String {
+    format!("{}-{}-{}", kind.id_prefix(), project_id, &sha256_hex(path.as_bytes())[..32])
 }
 
 /// One file as the vault holds it.
@@ -159,8 +212,8 @@ pub struct LocalState {
 
 static STATE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-fn state_path() -> PathBuf {
-    crate::app_data_dir().join("ansible-sync.json")
+fn state_path(kind: SyncKind) -> PathBuf {
+    crate::app_data_dir().join(kind.state_file())
 }
 
 pub fn read_state_from(path: &Path) -> LocalState {
@@ -182,14 +235,22 @@ pub fn write_state_to(path: &Path, state: &LocalState) -> Result<(), String> {
 
 /// This device's state of one project.
 pub async fn local_project(project_id: &str) -> LocalProject {
+    local_project_for(SyncKind::Ansible, project_id).await
+}
+
+pub async fn local_project_for(kind: SyncKind, project_id: &str) -> LocalProject {
     let _g = STATE_LOCK.lock().await;
-    read_state_from(&state_path()).projects.get(project_id).cloned().unwrap_or_default()
+    read_state_from(&state_path(kind)).projects.get(project_id).cloned().unwrap_or_default()
 }
 
 /// Change this device's state of one project.
 pub async fn update_local_project(project_id: &str, f: impl FnOnce(&mut LocalProject)) -> Result<(), String> {
+    update_local_project_for(SyncKind::Ansible, project_id, f).await
+}
+
+pub async fn update_local_project_for(kind: SyncKind, project_id: &str, f: impl FnOnce(&mut LocalProject)) -> Result<(), String> {
     let _g = STATE_LOCK.lock().await;
-    let path = state_path();
+    let path = state_path(kind);
     let mut state = read_state_from(&path);
     let entry = state.projects.entry(project_id.to_string()).or_default();
     f(entry);
@@ -197,8 +258,12 @@ pub async fn update_local_project(project_id: &str, f: impl FnOnce(&mut LocalPro
 }
 
 pub async fn forget_local_project(project_id: &str) {
+    forget_local_project_for(SyncKind::Ansible, project_id).await
+}
+
+pub async fn forget_local_project_for(kind: SyncKind, project_id: &str) {
     let _g = STATE_LOCK.lock().await;
-    let path = state_path();
+    let path = state_path(kind);
     let mut state = read_state_from(&path);
     if state.projects.remove(project_id).is_some() {
         let _ = write_state_to(&path, &state);
@@ -207,7 +272,11 @@ pub async fn forget_local_project(project_id: &str) {
 
 /// The project's folder on this computer.
 pub async fn project_dir(project_id: &str, recorded: &str) -> PathBuf {
-    match local_project(project_id).await.dir {
+    project_dir_for(SyncKind::Ansible, project_id, recorded).await
+}
+
+pub async fn project_dir_for(kind: SyncKind, project_id: &str, recorded: &str) -> PathBuf {
+    match local_project_for(kind, project_id).await.dir {
         Some(d) => PathBuf::from(d),
         None => crate::ssh::client::expand_tilde(recorded),
     }
@@ -225,12 +294,16 @@ pub struct LocalFile {
 /// the size limit. Returns the files and the paths left out for size or
 /// for not being text.
 pub fn read_local(dir: &Path) -> (BTreeMap<String, LocalFile>, Vec<String>) {
+    read_local_for(SyncKind::Ansible, dir)
+}
+
+pub fn read_local_for(kind: SyncKind, dir: &Path) -> (BTreeMap<String, LocalFile>, Vec<String>) {
     let mut files = BTreeMap::new();
     let mut skipped = Vec::new();
     if !dir.is_dir() {
         return (files, skipped);
     }
-    for rel in crate::ipc::ansible_commands::list_project_files(dir) {
+    for rel in kind.list_files(dir) {
         let path = dir.join(&rel);
         let too_big = std::fs::metadata(&path).map(|m| m.len() > MAX_FILE_BYTES).unwrap_or(true);
         if too_big {
@@ -311,6 +384,12 @@ mod tests {
         let got = classify(&m(&[("a", "1")]), &r(&[("a", "2")]), &BTreeMap::new());
         assert_eq!(got[0].state, FileState::Conflict);
         assert_eq!((got[0].local_change, got[0].remote_change), (Some(Change::Added), Some(Change::Added)));
+    }
+
+    #[test]
+    fn tofu_record_ids_differ_from_ansible_ones() {
+        assert_eq!(record_id("p", "main.tf"), record_id_for(SyncKind::Ansible, "p", "main.tf"));
+        assert!(record_id_for(SyncKind::Tofu, "p", "main.tf").starts_with("tf-p-"));
     }
 
     #[test]

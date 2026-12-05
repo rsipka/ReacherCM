@@ -10,6 +10,12 @@
 //! (tenv's convention) pins it exactly; an exact `required_version` in the
 //! HCL does the same. Without a pin the newest managed version is used, and
 //! only when nothing is managed at all does a `tofu` on PATH get a turn.
+//!
+//! Terraform is the other engine a project can choose. Its licence (BSL)
+//! does not allow passing it on, so the app never downloads or ships it:
+//! a project set to Terraform runs the `terraform` already installed on
+//! this computer. "Automatic" keeps the old order and ends with a
+//! `terraform` on PATH when there is no OpenTofu at all.
 
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
@@ -18,9 +24,14 @@ use std::time::Duration;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+use crate::tofu::types::TofuEngine;
+
 const RELEASES: &str = "https://github.com/opentofu/opentofu/releases/download";
 const LATEST_API: &str = "https://api.github.com/repos/opentofu/opentofu/releases/latest";
 const PIN_FILE: &str = ".opentofu-version";
+/// tfenv's pin file. Terraform is never downloaded here, so this pin is
+/// only compared with the installed version and reported.
+const TERRAFORM_PIN_FILE: &str = ".terraform-version";
 const SIGNING_WORKFLOW: &str = "https://github.com/opentofu/opentofu/.github/workflows/release.yml@refs/heads";
 const SIGNING_ISSUER: &str = "https://token.actions.githubusercontent.com";
 
@@ -40,6 +51,8 @@ pub struct ResolvedBinary {
     /// Known exactly for a managed binary; read from `--version` for PATH.
     pub version: Option<String>,
     pub source: BinarySource,
+    /// Which program this is: OpenTofu or Terraform (never Auto).
+    pub engine: TofuEngine,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -53,6 +66,12 @@ pub struct BinaryStatus {
     pub pin_source: Option<String>,
     /// A `tofu` on PATH exists, so "use system" is a real choice.
     pub path_available: bool,
+    /// The engine the project chose.
+    pub engine: TofuEngine,
+    /// The `terraform` installed on this computer, if any.
+    pub terraform: Option<ResolvedBinary>,
+    /// The version `.terraform-version` asks for.
+    pub terraform_pin: Option<String>,
 }
 
 #[derive(Debug)]
@@ -60,6 +79,23 @@ pub enum ResolveError {
     /// The project pins a version Reach has not downloaded yet.
     PinnedNotInstalled(String),
     NotFound,
+    /// The project is set to Terraform and none is installed.
+    TerraformNotFound,
+}
+
+impl ResolveError {
+    pub fn message(&self) -> String {
+        match self {
+            ResolveError::PinnedNotInstalled(v) => format!(
+                "This project pins OpenTofu {}, which is not installed yet. Run Plan or install it from the version menu.",
+                v
+            ),
+            ResolveError::NotFound => "Neither OpenTofu nor Terraform was found on this computer.".to_string(),
+            ResolveError::TerraformNotFound => {
+                "This project is set to Terraform, but no terraform program was found on this computer. Install Terraform, or switch the project to OpenTofu.".to_string()
+            }
+        }
+    }
 }
 
 pub fn managed_root() -> PathBuf {
@@ -163,34 +199,93 @@ pub fn exact_required_version(hcl: &str) -> Option<String> {
     None
 }
 
-fn path_binary() -> Option<ResolvedBinary> {
-    let bin = which::which("tofu").or_else(|_| which::which("terraform")).ok()?;
-    let version = std::process::Command::new(&bin)
-        .arg("version")
-        .output()
-        .ok()
-        .and_then(|o| {
-            let s = String::from_utf8_lossy(&o.stdout);
-            s.lines()
-                .next()
-                .and_then(|l| l.split_whitespace().last())
-                .map(|v| v.trim_start_matches('v').to_string())
-        });
-    Some(ResolvedBinary { path: bin, version, source: BinarySource::Path })
+/// Folders programs are often installed in that a desktop app's PATH can
+/// miss (a macOS app gets no shell PATH; tfenv and asdf use shims).
+fn extra_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(home) = dirs_home() {
+        for d in [".tfenv/bin", ".tofuenv/bin", ".asdf/shims", ".local/bin", "bin", ".tenv/bin"] {
+            dirs.push(home.join(d));
+        }
+    }
+    for d in ["/usr/local/bin", "/opt/homebrew/bin", "/home/linuxbrew/.linuxbrew/bin", "/usr/bin", "/snap/bin"] {
+        dirs.push(PathBuf::from(d));
+    }
+    dirs
 }
 
-/// The binary a project should run.
+fn dirs_home() -> Option<PathBuf> {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
+}
+
+/// A program by name: on PATH first, then in the usual install folders.
+pub fn find_program(name: &str) -> Option<PathBuf> {
+    if let Ok(p) = which::which(name) {
+        return Some(p);
+    }
+    let file = if cfg!(windows) { format!("{}.exe", name) } else { name.to_string() };
+    extra_dirs().into_iter().map(|d| d.join(&file)).find(|p| p.is_file())
+}
+
+/// `tofu version` / `terraform version` → "1.9.5".
+fn program_version(bin: &Path) -> Option<String> {
+    let o = std::process::Command::new(bin).arg("version").output().ok()?;
+    let s = String::from_utf8_lossy(&o.stdout);
+    s.lines()
+        .next()
+        .and_then(|l| l.split_whitespace().last())
+        .map(|v| v.trim_start_matches('v').to_string())
+}
+
+fn path_tofu() -> Option<ResolvedBinary> {
+    let bin = find_program("tofu")?;
+    let version = program_version(&bin);
+    Some(ResolvedBinary { path: bin, version, source: BinarySource::Path, engine: TofuEngine::Opentofu })
+}
+
+/// The `terraform` installed on this computer.
+pub fn path_terraform() -> Option<ResolvedBinary> {
+    let bin = find_program("terraform")?;
+    let version = program_version(&bin);
+    Some(ResolvedBinary { path: bin, version, source: BinarySource::Path, engine: TofuEngine::Terraform })
+}
+
+fn path_binary() -> Option<ResolvedBinary> {
+    path_tofu().or_else(path_terraform)
+}
+
+/// What `.terraform-version` asks for.
+pub fn terraform_pin(project_dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(project_dir.join(TERRAFORM_PIN_FILE)).ok()?;
+    let v = text.trim().trim_start_matches('v').to_string();
+    (!v.is_empty()).then_some(v)
+}
+
+/// The binary a project should run, with the old automatic choice.
 pub fn resolve(project_dir: Option<&Path>) -> Result<ResolvedBinary, ResolveError> {
+    resolve_opentofu(project_dir, true)
+}
+
+/// The binary for a project's chosen engine.
+pub fn resolve_engine(project_dir: Option<&Path>, engine: TofuEngine) -> Result<ResolvedBinary, ResolveError> {
+    match engine {
+        TofuEngine::Auto => resolve_opentofu(project_dir, true),
+        TofuEngine::Opentofu => resolve_opentofu(project_dir, false),
+        TofuEngine::Terraform => path_terraform().ok_or(ResolveError::TerraformNotFound),
+    }
+}
+
+fn resolve_opentofu(project_dir: Option<&Path>, terraform_last: bool) -> Result<ResolvedBinary, ResolveError> {
     if let Some((v, _)) = project_dir.and_then(pinned_version) {
         if v.parse::<semver::Version>().is_err() {
             return Err(ResolveError::PinnedNotInstalled(v));
         }
         let p = managed_binary(&v);
         if p.is_file() {
-            return Ok(ResolvedBinary { path: p, version: Some(v), source: BinarySource::Managed });
+            return Ok(ResolvedBinary { path: p, version: Some(v), source: BinarySource::Managed, engine: TofuEngine::Opentofu });
         }
         // A PATH tofu of exactly that version honours the pin too.
-        if let Some(pb) = path_binary() {
+        if let Some(pb) = path_tofu() {
             if pb.version.as_deref() == Some(v.as_str()) {
                 return Ok(pb);
             }
@@ -202,22 +297,31 @@ pub fn resolve(project_dir: Option<&Path>) -> Result<ResolvedBinary, ResolveErro
             path: managed_binary(&v),
             version: Some(v),
             source: BinarySource::Managed,
+            engine: TofuEngine::Opentofu,
         });
     }
-    path_binary().ok_or(ResolveError::NotFound)
+    let found = if terraform_last { path_binary() } else { path_tofu() };
+    found.ok_or(ResolveError::NotFound)
 }
 
 pub fn status(project_dir: Option<&Path>) -> BinaryStatus {
+    status_for(project_dir, TofuEngine::Auto)
+}
+
+pub fn status_for(project_dir: Option<&Path>, engine: TofuEngine) -> BinaryStatus {
     let (pinned, pin_source) = match project_dir.and_then(pinned_version) {
         Some((v, s)) => (Some(v), Some(s.to_string())),
         None => (None, None),
     };
     BinaryStatus {
-        resolved: resolve(project_dir).ok(),
+        resolved: resolve_engine(project_dir, engine).ok(),
         installed: installed_versions(),
         pinned,
         pin_source,
-        path_available: path_binary().is_some(),
+        path_available: path_tofu().is_some(),
+        engine,
+        terraform: path_terraform(),
+        terraform_pin: project_dir.and_then(terraform_pin),
     }
 }
 

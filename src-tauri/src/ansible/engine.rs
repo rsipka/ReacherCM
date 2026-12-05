@@ -269,6 +269,34 @@ pub fn pack_project(dir: &Path) -> Result<(Vec<u8>, usize), String> {
     Ok((bytes, count))
 }
 
+/// Every file of the project with its bytes, for a copy to its server
+/// (`crate::devops_server::upload`). The same files `pack_project` takes.
+pub fn collect_project(dir: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let mut files = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let entries = std::fs::read_dir(&d).map_err(|e| format!("{}: {}", d.display(), e))?;
+        for entry in entries.filter_map(|e| e.ok()) {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_dir() {
+                if !SKIP_DIRS.contains(&name.as_str()) {
+                    stack.push(path);
+                }
+            } else if ft.is_file() {
+                let rel = path.strip_prefix(dir).map_err(|e| e.to_string())?.to_string_lossy().replace('\\', "/");
+                if rel == crate::devops_server::MANIFEST {
+                    continue;
+                }
+                files.push((rel, std::fs::read(&path).map_err(|e| format!("{}: {}", path.display(), e))?));
+            }
+        }
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(files)
+}
+
 /// Put the project on the remote host, replacing what was there. The
 /// tarball travels as the remote command's stdin, so nothing is written
 /// anywhere it could be read on the way.

@@ -1,5 +1,10 @@
 <!--
-	Which OpenTofu this project runs, said plainly and changeable in place.
+	Which program this project runs, said plainly and changeable in place.
+
+	First the engine: Automatic (the app's OpenTofu, else whatever is on
+	the computer), OpenTofu, or Terraform. Terraform is never downloaded by
+	the app (its licence does not allow passing it on): the chip shows the
+	one installed here, and what `.terraform-version` asks for.
 
 	The chip reads "OpenTofu 1.11.4 · managed" (Reach downloaded and verified
 	it) or "· system PATH" (whatever the machine has), with "pinned by
@@ -13,8 +18,11 @@
 		isBinaryInstalling,
 		getBinaryInstallMessage,
 		installBinary,
-		pinBinary
+		pinBinary,
+		getActiveProject,
+		setEngine
 	} from '#lib/state/tofu.svelte.js';
+	import type { TofuEngine } from '#lib/ipc/tofu.js';
 
 	let status = $derived(getBinaryStatus());
 	let installing = $derived(isBinaryInstalling());
@@ -45,6 +53,30 @@
 		await pinBinary(v);
 	}
 
+	let engine = $derived<TofuEngine>(getActiveProject()?.engine ?? 'auto');
+	let engineBusy = $state(false);
+	let engineError = $state<string | null>(null);
+
+	async function onEngine(e: Event) {
+		const v = (e.currentTarget as HTMLSelectElement).value as TofuEngine;
+		engineBusy = true;
+		engineError = null;
+		try {
+			await setEngine(v);
+		} catch (err) {
+			engineError = String(err);
+		} finally {
+			engineBusy = false;
+		}
+	}
+
+	let terraform = $derived(engine === 'terraform');
+	/** `.terraform-version` asks for another version than the one here. */
+	let terraformPinOff = $derived(
+		terraform && !!status?.terraformPin && !!status.terraform?.version && status.terraform.version !== status.terraformPin
+	);
+	let runsName = $derived(status?.resolved?.engine === 'terraform' ? 'Terraform' : 'OpenTofu');
+
 	let sourceLabel = $derived.by(() => {
 		if (!status?.resolved) return t('tofu.version_missing');
 		return status.resolved.source === 'managed' ? t('tofu.version_managed') : t('tofu.version_path');
@@ -52,11 +84,26 @@
 </script>
 
 <div class="version-control">
-	<span class="chip" class:missing={!status?.resolved} title={status?.resolved?.path ?? ''}>
-		<span class="name">OpenTofu</span>
+	<select class="target-select program-select" value={engine} disabled={engineBusy || installing} onchange={onEngine} title={t('tofu.engine_title')} aria-label={t('tofu.engine_title')}>
+		<option value="auto">{t('tofu.engine_auto')}</option>
+		<option value="opentofu">OpenTofu</option>
+		<option value="terraform">Terraform</option>
+	</select>
+	<span class="chip" class:missing={!status?.resolved || terraformPinOff} title={status?.resolved?.path ?? ''}>
+		<span class="name">{terraform ? 'Terraform' : runsName}</span>
 		{#if installing}
 			<span class="spinner"></span>
 			<span class="dim">{installMessage ?? t('tofu.version_installing')}</span>
+		{:else if terraform}
+			{#if status?.resolved}
+				<span class="ver mono">{status.resolved.version ?? '—'}</span>
+				<span class="dim">· {t('tofu.version_path')}</span>
+				{#if terraformPinOff}
+					<span class="dim">· {t('tofu.terraform_pin_off', { version: status.terraformPin ?? '' })}</span>
+				{/if}
+			{:else}
+				<span class="dim">{t('tofu.terraform_missing')}</span>
+			{/if}
 		{:else}
 			<span class="ver mono">{status?.resolved?.version ?? '—'}</span>
 			<span class="dim">· {sourceLabel}</span>
@@ -65,7 +112,7 @@
 			{/if}
 		{/if}
 	</span>
-	{#if status}
+	{#if status && !terraform}
 		<select class="target-select" value={choice} disabled={installing} onchange={onChange}>
 			{#each status.installed as v (v)}
 				<option value={v}>{v}</option>
@@ -77,6 +124,7 @@
 			<option value={LATEST}>{t('tofu.version_install_latest')}</option>
 		</select>
 	{/if}
+	{#if engineError}<span class="engine-error">{engineError}</span>{/if}
 </div>
 
 <style>
@@ -151,6 +199,15 @@
 		border-radius: var(--radius-btn);
 		font-family: inherit;
 		max-width: 220px;
+	}
+
+	.program-select {
+		max-width: 140px;
+	}
+
+	.engine-error {
+		font-size: 0.75rem;
+		color: var(--color-danger, #ef4444);
 	}
 
 	.target-select:disabled {

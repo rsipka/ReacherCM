@@ -107,7 +107,7 @@
 		<div class="head-left">
 			<span class="title">{t('tofu.output')}</span>
 			{#if view.tofuVersion}
-				<span class="chip mono">OpenTofu {view.tofuVersion}</span>
+				<span class="chip mono">{view.tofuProgram} {view.tofuVersion}</span>
 			{/if}
 			{#if running}
 				<span class="chip live"><span class="spinner"></span>{t('tofu.command_running')}</span>

@@ -1,3 +1,4 @@
+import type { RunServer } from './devops-server.js';
 import { invokeProject as invoke, type ProjectSummary } from './devops-projects.js';
 
 export interface AnsibleProject extends ProjectSummary {
@@ -8,6 +9,8 @@ export interface AnsibleProject extends ProjectSummary {
 	logins?: AnsibleLogin[];
 	/** The saved credential holding the Ansible Vault password. */
 	vaultPasswordCredential?: string | null;
+	/** Where runs go when not on this computer. */
+	runServer?: RunServer | null;
 }
 
 export type AnsibleLoginTarget = 'all' | 'group' | 'host';
@@ -75,7 +78,8 @@ export type AnsibleCommand =
 	| 'syntaxCheck';
 
 export interface AnsibleExecutionTarget {
-	type: 'local' | 'wsl' | 'container' | 'ssh';
+	/** server: the project's own server (`runServer`). */
+	type: 'local' | 'wsl' | 'container' | 'ssh' | 'server';
 	connectionId?: string;
 }
 
@@ -120,6 +124,11 @@ export interface AnsibleRole {
 export interface AnsibleCollection {
 	name: string;
 	version: string | null;
+}
+
+/** Choose the server the project runs on; null for none. */
+export async function ansibleSetRunServer(projectId: string, server: RunServer | null): Promise<AnsibleProject> {
+	return invoke<AnsibleProject>('ansible_set_run_server', { projectId, server });
 }
 
 export async function ansibleSetProjectTags(projectId: string, tags: string[]): Promise<AnsibleProject> {

@@ -11,3 +11,4 @@ pub mod graph;
 pub mod templates;
 pub mod plan_parser;
 pub mod schema;
+pub mod secrets;

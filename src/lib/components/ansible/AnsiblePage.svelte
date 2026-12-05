@@ -12,6 +12,11 @@
 		getActiveProjectId
 	} from '#lib/state/ansible.svelte.js';
 	import AnsibleToolchainSetup from './AnsibleToolchainSetup.svelte';
+	import { isMobile } from '#lib/platform.js';
+
+	// A phone or tablet can't install Ansible: its projects run on a
+	// server, so there is nothing to check or set up here.
+	const mobile = isMobile();
 	import AnsibleProjectList from './AnsibleProjectList.svelte';
 	import AnsibleWorkspace from './AnsibleWorkspace.svelte';
 
@@ -19,14 +24,15 @@
 	// its own — it did once, and each answer remounted the spinner, which
 	// remounted the setup screen, which checked again, without end.
 	onMount(() => {
+		if (mobile) return;
 		checkTool();
 		loadEngines();
 	});
 
-	let firstCheck = $derived(getToolStatus() === null || !areEnginesLoaded());
+	let firstCheck = $derived(!mobile && (getToolStatus() === null || !areEnginesLoaded()));
 	// The workspace opens when anything here can run a playbook, or when the
 	// user chose to write projects now and run them elsewhere.
-	let ready = $derived(isToolInstalled() || hasLocalEngine() || isSetupSkipped());
+	let ready = $derived(mobile || isToolInstalled() || hasLocalEngine() || isSetupSkipped());
 </script>
 
 <div class="ansible-page">

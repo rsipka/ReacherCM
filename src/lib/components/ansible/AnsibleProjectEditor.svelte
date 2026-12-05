@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { isMobile } from '#lib/platform.js';
+	import { devopsDeviceFolder } from '#lib/ipc/devops-server.js';
 	import type { AnsibleProject } from '#lib/ipc/ansible.js';
 	import { createProject } from '#lib/state/ansible.svelte.js';
 	import { t } from '#lib/state/i18n.svelte.js';
@@ -22,7 +24,10 @@
 	let description = $state('');
 	let loading = $state(false);
 
-	let canSubmit = $derived(name.trim().length > 0 && path.trim().length > 0 && !loading);
+	// A phone or tablet keeps a new project's files in the app's own
+	// storage: there is no folder to choose.
+	const mobile = isMobile();
+	let canSubmit = $derived(name.trim().length > 0 && (mobile || path.trim().length > 0) && !loading);
 
 	function resetForm() {
 		name = '';
@@ -52,7 +57,8 @@
 
 		loading = true;
 		try {
-			const project = await createProject(name.trim(), path.trim(), description.trim());
+			const where = mobile ? await devopsDeviceFolder('ansible', crypto.randomUUID()) : path.trim();
+			const project = await createProject(name.trim(), where, description.trim());
 			resetForm();
 			oncreate(project);
 		} catch {
@@ -65,6 +71,7 @@
 	<form class="form" onsubmit={handleSubmit}>
 		<Input label={t('ansible.project_name')} bind:value={name} placeholder={t('ansible.project_name')} />
 
+		{#if !mobile}
 		<div class="path-row">
 			<div class="path-input">
 				<Input label={t('ansible.project_path')} bind:value={path} placeholder={t('ansible.project_path')} />
@@ -73,6 +80,7 @@
 				{t('ansible.browse')}
 			</Button>
 		</div>
+		{/if}
 
 		<Input
 			label={t('ansible.project_description')}

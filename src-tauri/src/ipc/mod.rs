@@ -48,6 +48,8 @@ pub mod sshkey_commands;
 pub mod ansible_commands;
 pub mod ansible_import_commands;
 pub mod ansible_sync_commands;
+pub mod tofu_sync_commands;
+pub mod devops_server_commands;
 pub mod container_commands;
 pub mod db_commands;
 pub mod k8s_commands;
