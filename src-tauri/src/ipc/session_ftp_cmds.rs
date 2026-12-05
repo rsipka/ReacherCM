@@ -36,6 +36,9 @@ pub async fn ftp_connect(
     password: Option<String>,
     reservation: Option<uuid::Uuid>,
 ) -> Result<FtpOpened, String> {
+    // Saved secrets come from the window as handles (see `secret_handles`).
+    let mut password = password;
+    crate::secret_handles::resolve_opt(&mut password)?;
     let attempt = state.ftp_connects.start(&id, reservation)?;
     let conn = attempt.run(open_ftp(&state, &app, &session_id, password)).await?;
     let home = conn.home.clone();

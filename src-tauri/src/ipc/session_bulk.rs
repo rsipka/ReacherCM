@@ -841,8 +841,9 @@ async fn edit_one(
 pub async fn session_bulk_update(
     state: State<'_, AppState>,
     session_ids: Vec<String>,
-    patch: SessionPatch,
+    mut patch: SessionPatch,
 ) -> Result<BulkResult, String> {
+    patch.resolve_handles()?;
     patch.check()?;
     let manager = state.vault_manager.lock().await;
     if manager.is_locked() {
@@ -917,6 +918,32 @@ pub async fn session_bulk_undo(state: State<'_, AppState>, token: String) -> Res
     }
     tracing::info!("Bulk edit undone on {restored} sessions, {} kept", kept.len());
     Ok(UndoResult { restored, kept })
+}
+
+impl SessionPatch {
+    /// A saved secret the window copied in (a jump host taken over from a
+    /// session) comes as a handle; put the secret back (see `secret_handles`).
+    fn resolve_handles(&mut self) -> Result<(), String> {
+        use crate::secret_handles::{resolve, resolve_opt, Secrets};
+        if let Some(Change::Set(p)) = &mut self.password {
+            resolve(p)?;
+        }
+        if let Some(auth) = &mut self.auth {
+            auth.resolve_secrets()?;
+        }
+        if let Some(Change::Set(chain)) = &mut self.jump_chain {
+            for hop in chain {
+                hop.resolve_secrets()?;
+            }
+        }
+        if let Some(Change::Set(proxy)) = &mut self.proxy {
+            proxy.resolve_secrets()?;
+        }
+        if let Some(Change::Set(gateway)) = self.rdp.as_mut().and_then(|r| r.gateway.as_mut()) {
+            resolve_opt(&mut gateway.password)?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

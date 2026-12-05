@@ -80,6 +80,9 @@ pub async fn proxmox_connect(
     otp: Option<String>,
     reservation: Option<uuid::Uuid>,
 ) -> Result<Opened, String> {
+    // Saved secrets come from the window as handles (see `secret_handles`).
+    let mut password = password;
+    crate::secret_handles::resolve_opt(&mut password)?;
     let key = crate::ipc::connect_attempt::ConnectKind::Proxmox.key(&id);
     let attempt = state.pending_connects.start(&key, reservation)?;
     let (conn, opened) = attempt.run(async {
@@ -128,6 +131,9 @@ pub async fn proxmox_console_login(
     password: Option<String>,
     otp: Option<String>,
 ) -> Result<(), String> {
+    // Saved secrets come from the window as handles (see `secret_handles`).
+    let mut password = password;
+    crate::secret_handles::resolve_opt(&mut password)?;
     let c = conn(&state, &connection_id)?;
     let stored = stored_proxmox(&state, &c.session_id).await?;
     if stored.username.trim().is_empty() {
