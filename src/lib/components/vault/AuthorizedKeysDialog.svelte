@@ -20,6 +20,8 @@
 	import Modal from '#lib/components/shared/Modal.svelte';
 	import Button from '#lib/components/shared/Button.svelte';
 	import SshKeyDeploy from './SshKeyDeploy.svelte';
+	import AuthorizedKeysOverview from './AuthorizedKeysOverview.svelte';
+	import { algoLabel } from '#lib/sessions/authorized-overview.js';
 
 	interface Props {
 		connectionId: string;
@@ -27,9 +29,13 @@
 		label: string;
 		/** The vault key this session logs in with, if any: marked in the list. */
 		sessionKeyId?: string;
+		/** The saved session, to start the many-servers view with. */
+		sessionId?: string;
 		onclose: () => void;
 	}
-	let { connectionId, label, sessionKeyId, onclose }: Props = $props();
+	let { connectionId, label, sessionKeyId, sessionId, onclose }: Props = $props();
+	/** The many-servers view, opened from here. */
+	let more = $state(false);
 
 	let report = $state<AuthorizedKeysReport | null>(null);
 	let keys = $state<StoredKeyInfo[]>([]);
@@ -60,12 +66,6 @@
 
 	function mine(entry: AuthorizedKeyEntry): StoredKeyInfo | undefined {
 		return entry.fingerprint ? keys.find((k) => k.fingerprint === entry.fingerprint) : undefined;
-	}
-
-	function algoLabel(entry: AuthorizedKeyEntry): string {
-		const a = entry.algo ?? '?';
-		const base = a === 'ssh-ed25519' ? 'Ed25519' : a === 'ssh-rsa' ? 'RSA' : a === 'ssh-dss' ? 'DSA' : a.replace(/^ecdsa-sha2-/, 'ECDSA ').replace(/@openssh\.com$/, '');
-		return entry.bits ? `${base} ${entry.bits}` : base;
 	}
 
 	async function copy(entry: AuthorizedKeyEntry): Promise<void> {
@@ -133,10 +133,15 @@
 		{/if}
 	</div>
 	{#snippet actions()}
+		<Button variant="ghost" onclick={() => (more = true)}>{t('sshkeys.overview_more')}</Button>
 		<Button variant="ghost" onclick={() => void load()} disabled={loading}>{t('sshkeys.authorized_reload')}</Button>
 		<Button variant="primary" onclick={onclose}>{t('common.close')}</Button>
 	{/snippet}
 </Modal>
+
+{#if more}
+	<AuthorizedKeysOverview initial={sessionId ? [sessionId] : []} onclose={() => (more = false)} />
+{/if}
 
 {#if removing}
 	<SshKeyDeploy mode="remove" key={removing.key} foreign={removing.foreign} onclose={() => { removing = null; void load(); }} />

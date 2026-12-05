@@ -41,7 +41,8 @@
 	import SshKeyGenerate from './SshKeyGenerate.svelte';
 	import KeyDeviceChooser from './KeyDeviceChooser.svelte';
 	import SshKeyDeploy from './SshKeyDeploy.svelte';
-	import { faPlus, faFileImport } from '@fortawesome/free-solid-svg-icons';
+	import AuthorizedKeysOverview from './AuthorizedKeysOverview.svelte';
+	import { faPlus, faFileImport, faServer } from '@fortawesome/free-solid-svg-icons';
 
 	let keys = $state<StoredKeyInfo[]>([]);
 	let creds = $state<SavedCredential[]>([]);
@@ -50,6 +51,8 @@
 
 	let generating = $state(false);
 	let importing = $state(false);
+	/** The authorized keys of many servers, side by side. */
+	let overview = $state(false);
 	let renaming = $state<StoredKeyInfo | null>(null);
 	let newName = $state('');
 	let deleting = $state<StoredKeyInfo | null>(null);
@@ -257,6 +260,9 @@
 <div class="keys-panel">
 	<div class="head">
 		<p class="intro">{t('sshkeys.intro')}</p>
+		<button class="add-btn" title={t('sshkeys.overview_open')} aria-label={t('sshkeys.overview_open')} onclick={() => (overview = true)}>
+			<FaIcon icon={faServer} size={13} />
+		</button>
 		<button class="add-btn" title={t('sshkeys.import')} aria-label={t('sshkeys.import')} onclick={() => (importing = true)}>
 			<FaIcon icon={faFileImport} size={13} />
 		</button>
@@ -335,6 +341,10 @@
 
 {#if generating}
 	<SshKeyGenerate onclose={() => (generating = false)} ongenerated={() => void load()} />
+{/if}
+
+{#if overview}
+	<AuthorizedKeysOverview onclose={() => (overview = false)} />
 {/if}
 
 {#if deploying}
