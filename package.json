@@ -57,6 +57,8 @@
     "float-windows:test": "node --import ./scripts/resolve-lib.mjs scripts/float-windows-test.mjs",
     "broadcast:test": "node scripts/broadcast-test.mjs",
     "tags:test": "node scripts/tags-test.mjs",
+    "authorized-overview:test": "node scripts/authorized-overview-test.mjs",
+    "authorized-overview:live": "node scripts/authorized-overview-live-test.mjs",
     "search-query:test": "node scripts/search-query-test.mjs",
     "search-suggest:live": "node scripts/search-suggest-live-test.mjs",
     "release:test": "node scripts/release-test.mjs",

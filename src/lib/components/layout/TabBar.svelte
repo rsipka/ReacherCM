@@ -945,6 +945,7 @@
 		connectionId={authorizedFor.connectionId}
 		label={authorizedFor.sessionName || authorizedFor.title}
 		sessionKeyId={authorizedFor.sshConnectParams?.keyId}
+		sessionId={authorizedFor.sessionId}
 		onclose={() => (authorizedFor = null)}
 	/>
 {/if}
