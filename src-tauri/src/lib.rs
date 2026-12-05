@@ -63,6 +63,7 @@ use state::AppState;
 use tracing_subscriber::EnvFilter;
 
 use ipc::ansible_commands::*;
+use ipc::ansible_sync_commands::*;
 use ipc::db_commands::*;
 use ipc::ai_commands::*;
 use ipc::update_commands::*;
@@ -488,6 +489,7 @@ pub fn run() {
             sync_account_sign_out,
             sync_account_manage,
             sync_account_preferences,
+            sync_account_server,
             sync_account_report_preferences,
             sync_account_managed_removal,
             // MCP server. Off until the user enables it; nothing here starts
@@ -967,17 +969,22 @@ pub fn run() {
             ansible_delete_project,
             ansible_open_project,
             ansible_update_inventory,
+            ansible_update_settings,
             ansible_list_files,
             ansible_read_file,
             ansible_write_file,
             ansible_run_command,
             ansible_engines,
             ansible_remote_engine,
-            ansible_generate_inventory,
-            ansible_write_inventory,
             ansible_list_roles,
             ansible_list_collections,
             ansible_vault_view,
+            ansible_sync_status,
+            ansible_sync_save,
+            ansible_sync_get,
+            ansible_sync_diff,
+            ansible_set_project_dir,
+            ansible_sync_vault_now,
             // OpenTofu commands
             tofu_list_projects,
             tofu_create_project,
@@ -1188,6 +1195,7 @@ pub fn run() {
             sync_account_sign_out,
             sync_account_manage,
             sync_account_preferences,
+            sync_account_server,
             sync_account_report_preferences,
             sync_account_managed_removal,
             // MCP server. Off until the user enables it; nothing here starts
@@ -1636,17 +1644,22 @@ pub fn run() {
             ansible_delete_project,
             ansible_open_project,
             ansible_update_inventory,
+            ansible_update_settings,
             ansible_list_files,
             ansible_read_file,
             ansible_write_file,
             ansible_run_command,
             ansible_engines,
             ansible_remote_engine,
-            ansible_generate_inventory,
-            ansible_write_inventory,
             ansible_list_roles,
             ansible_list_collections,
             ansible_vault_view,
+            ansible_sync_status,
+            ansible_sync_save,
+            ansible_sync_get,
+            ansible_sync_diff,
+            ansible_set_project_dir,
+            ansible_sync_vault_now,
             // OpenTofu commands
             tofu_list_projects,
             tofu_create_project,

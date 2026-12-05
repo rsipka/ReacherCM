@@ -14,6 +14,8 @@
 	import { syncAccountErrorKey } from '#lib/sync/account.js';
 	import { PREFERENCE_CATALOG, PREFERENCE_KEYS, unavailablePreferenceKeys, type PreferenceKey } from '#lib/sync/preference-catalog.js';
 	import { t } from '#lib/state/i18n.svelte.js';
+	import { checkSyncServer, syncServer } from '#lib/state/sync-server.svelte.js';
+	import { APP_SYNC_FEATURES } from '#lib/sync/server-features.js';
 
 	import {
 		bindPreferenceAccount, getSyncAccount, preferenceSync, setPreferenceSync, setPreferenceSyncIncluded,
@@ -40,6 +42,7 @@
 	}));
 	let needsServerUpdate = $derived(preferenceSync.supported !== null && PREFERENCE_KEYS.some((key) =>
 		!preferenceSync.skipped.includes(key) && !preferenceSync.supported?.includes(key)));
+	let serverWarning = $derived(syncServer.checked && (syncServer.compat.unknown || syncServer.compat.missing.length > 0));
 	let account = $derived(getSyncAccount());
 	let server = $state('');
 	let label = $state('');
@@ -115,8 +118,10 @@
 		error = '';
 		message = '';
 		try {
-			bindPreferenceAccount(await invoke<SyncAccount>('sync_account_check'));
+			const checked = await invoke<SyncAccount>('sync_account_check');
+			bindPreferenceAccount(checked);
 			checkResult = 'sync_account.connected';
+			void checkSyncServer(checked, true);
 		} catch (cause) {
 			checkResult = syncAccountErrorKey(cause);
 			if (checkResult === 'sync_account.error_revoked') {
@@ -197,6 +202,28 @@
 				</div>
 			</div>
 		</div>
+		{#if syncServer.checked}
+			<div class="setting-row">
+				<div class="setting-info">
+					<span class="setting-label">{t('sync_server.version')}</span>
+					<span class="setting-description server-address">
+						{syncServer.info ? `${syncServer.info.version} (${syncServer.info.commit.slice(0, 12)})` : t('sync_server.version_unknown')}
+					</span>
+				</div>
+			</div>
+		{/if}
+		{#if serverWarning}
+			<div class="server-warning" role="status">
+				<p>{t(syncServer.compat.unknown ? 'sync_server.update_unknown' : 'sync_server.update_missing')}</p>
+				{#if syncServer.compat.missing.length}
+					<ul>
+						{#each syncServer.compat.missing as feature (feature)}
+							<li>{t(APP_SYNC_FEATURES[feature])}</li>
+						{/each}
+					</ul>
+				{/if}
+			</div>
+		{/if}
 		<div class="setting-row">
 			<div class="setting-info">
 				<span class="setting-label">{t('sync_account.managed_removal')}</span>
@@ -340,4 +367,14 @@
 	.preference-mode:focus-visible { outline: 1px solid var(--color-accent); }
 	.feedback { margin: 0; padding: 9px 0; color: var(--color-text-secondary); font-size: 0.8125rem; }
 	.error, .setting-description.error { color: var(--color-danger); }
+	.server-warning {
+		margin: 4px 0 8px;
+		padding: 9px 12px;
+		border-left: 3px solid var(--color-warning);
+		border-radius: 4px;
+		background: color-mix(in srgb, var(--color-warning) 10%, transparent);
+		font-size: 0.8125rem;
+	}
+	.server-warning p { margin: 0; }
+	.server-warning ul { margin: 6px 0 0; padding-left: 18px; color: var(--color-text-secondary); }
 </style>
