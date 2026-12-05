@@ -195,6 +195,25 @@ pub async fn ansible_import_git(
     .map_err(|e| e.to_string())?
 }
 
+/// Search Ansible Galaxy. `kind`: "role" or "collection".
+#[tauri::command]
+pub async fn ansible_galaxy_search(kind: String, query: String) -> Result<Vec<crate::ansible::galaxy::GalaxyItem>, String> {
+    devops::require(Tool::Ansible)?;
+    let q = query.trim();
+    if q.is_empty() {
+        return Ok(Vec::new());
+    }
+    let client = crate::http::client_builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(|e| e.to_string())?;
+    match kind.as_str() {
+        "role" => crate::ansible::galaxy::search_roles(&client, q).await,
+        "collection" => crate::ansible::galaxy::search_collections(&client, q).await,
+        _ => Err("Unknown kind".into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

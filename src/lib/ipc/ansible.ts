@@ -251,3 +251,18 @@ export async function ansibleImportPaths(projectId: string, paths: string[], int
 export async function ansibleImportGit(projectId: string, url: string, branch: string | null, into: string): Promise<AnsibleImportReport> {
 	return invoke<AnsibleImportReport>('ansible_import_git', { projectId, url, branch, into });
 }
+
+/** A role or collection on Ansible Galaxy. */
+export interface GalaxyItem {
+	/** `namespace.name`, as ansible-galaxy installs it. */
+	fqn: string;
+	description: string;
+	version: string | null;
+	downloads: number | null;
+	signed: boolean;
+	url: string;
+}
+
+export async function ansibleGalaxySearch(kind: 'role' | 'collection', query: string): Promise<GalaxyItem[]> {
+	return invoke<GalaxyItem[]>('ansible_galaxy_search', { kind, query });
+}

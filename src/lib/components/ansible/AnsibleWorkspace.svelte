@@ -33,6 +33,7 @@
 	import AnsiblePlaybookPanel from './AnsiblePlaybookPanel.svelte';
 	import AnsibleLoginsPanel from './AnsibleLoginsPanel.svelte';
 	import AnsibleAddFiles from './AnsibleAddFiles.svelte';
+	import AnsibleGalaxySearch from './AnsibleGalaxySearch.svelte';
 	import AnsibleInventoryPanel from './AnsibleInventoryPanel.svelte';
 	import AnsibleRolesPanel from './AnsibleRolesPanel.svelte';
 	import AnsibleCollectionsPanel from './AnsibleCollectionsPanel.svelte';
@@ -287,6 +288,10 @@
 			<div class="tab-content"><AnsibleLoginsPanel /></div>
 		{:else if activeTab === 'dependencies'}
 			<div class="tab-content">
+				<section class="dep-section">
+					<h3 class="dep-title">{t('ansible.galaxy_title')}</h3>
+					<AnsibleGalaxySearch {target} />
+				</section>
 				<section class="dep-section">
 					<h3 class="dep-title">{t('ansible.roles_title')}</h3>
 					<AnsibleRolesPanel {target} />

@@ -63,7 +63,7 @@ use state::AppState;
 use tracing_subscriber::EnvFilter;
 
 use ipc::ansible_commands::*;
-use ipc::ansible_import_commands::{ansible_import_git, ansible_import_paths};
+use ipc::ansible_import_commands::{ansible_galaxy_search, ansible_import_git, ansible_import_paths};
 use ipc::ansible_sync_commands::*;
 use ipc::db_commands::*;
 use ipc::ai_commands::*;
@@ -983,6 +983,7 @@ pub fn run() {
             ansible_update_settings,
             ansible_import_paths,
             ansible_import_git,
+            ansible_galaxy_search,
             ansible_list_files,
             ansible_read_file,
             ansible_write_file,
@@ -1670,6 +1671,7 @@ pub fn run() {
             ansible_update_settings,
             ansible_import_paths,
             ansible_import_git,
+            ansible_galaxy_search,
             ansible_list_files,
             ansible_read_file,
             ansible_write_file,
