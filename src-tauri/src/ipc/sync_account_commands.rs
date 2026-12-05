@@ -907,6 +907,52 @@ pub async fn sync_account_preferences(
     Ok(snapshot)
 }
 
+/// The running sync server build and the features it serves, from
+/// `GET /api/v1/me`. Servers before this existed send no `server` field.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ServerInfo {
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
+    commit: String,
+    #[serde(default)]
+    features: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct ServerIdentity {
+    #[serde(default)]
+    server: Option<ServerInfo>,
+}
+
+/// What the signed-in sync server says about itself; `None` means a server
+/// too old to say, so the app treats every newer feature as missing.
+#[tauri::command]
+pub async fn sync_account_server(device_id: String) -> Result<Option<ServerInfo>> {
+    let response = account_request(
+        |account| account.device_id == device_id,
+        |http, server| http.get(endpoint(server, "/api/v1/me")),
+    )
+    .await?;
+    if response.status() != StatusCode::OK {
+        return Err(SERVER_ERROR);
+    }
+    let identity = response
+        .sync_json::<ServerIdentity>()
+        .await
+        .map_err(|_| SERVER_ERROR)?;
+    Ok(identity.server.map(|mut info| {
+        // Display text only: keep it short and printable.
+        for text in [&mut info.version, &mut info.commit] {
+            text.retain(|c| !c.is_control());
+            text.truncate(text.char_indices().nth(64).map_or(text.len(), |(i, _)| i));
+        }
+        info.features.retain(|f| f.len() <= 64);
+        info.features.truncate(256);
+        info
+    }))
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DevicePreferenceReport {
@@ -1090,6 +1136,33 @@ mod tests {
         assert_eq!(stored.retry_secret.as_deref(), Some(field.as_ref()));
         clear_vault_test_account().await;
         service.abort();
+    }
+
+    #[cfg(desktop)]
+    #[tokio::test]
+    async fn server_info_reads_features_and_treats_old_servers_as_unknown() {
+        let _account = VAULT_TEST_ACCOUNT.lock().await;
+        for (body, expected) in [
+            (
+                r#"{"username":"member","server":{"version":"v1","commit":"abc","features":["preferences","terminal_history"]}}"#,
+                Some(ServerInfo {
+                    version: "v1".into(),
+                    commit: "abc".into(),
+                    features: vec!["preferences".into(), "terminal_history".into()],
+                }),
+            ),
+            (r#"{"username":"member"}"#, None),
+        ] {
+            let router = Router::new().route("/api/v1/me", get(move || async move { body }));
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let service = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+            let account = seed_vault_test_account(&url, "member").await;
+            let info = sync_account_server(account.device_id.clone()).await;
+            clear_vault_test_account().await;
+            service.abort();
+            assert_eq!(info.unwrap(), expected);
+        }
     }
 
     #[cfg(desktop)]

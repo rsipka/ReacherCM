@@ -127,6 +127,13 @@ pub struct RdpConnectParams {
     pub kdc: Option<String>,
 }
 
+/// The login is wiped from memory when the connect is done with it.
+impl Drop for RdpConnectParams {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.password);
+    }
+}
+
 /// Lifecycle, sent as a Tauri event named `rdp-status-{id}`.
 ///
 /// Frames are too large for events; these are too rare and too important for

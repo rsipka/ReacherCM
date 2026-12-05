@@ -96,6 +96,13 @@ pub struct Params {
     pub socks: Option<u16>,
 }
 
+/// The login is wiped from memory when the connect is done with it.
+impl Drop for Params {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.secret_key);
+    }
+}
+
 /// One open S3 session.
 pub struct S3Conn {
     http: reqwest::Client,

@@ -1,15 +1,21 @@
 use tauri::State;
 
-use crate::ansible::{engine, runner};
+use crate::ansible::{engine, logins, runner};
 use tauri::Emitter;
 use crate::ansible::types::{
-    AnsibleCollection, AnsibleCommandRequest, AnsibleExecutionTarget, AnsibleInventoryGroup,
+    AnsibleCollection, AnsibleCommand, AnsibleCommandRequest, AnsibleExecutionTarget, AnsibleInventoryGroup,
     AnsibleInventoryHost, AnsibleProject, AnsibleRole,
 };
 use crate::devops::{self, Tool};
 use crate::state::AppState;
 
-async fn projects(state: &AppState) -> Result<crate::devops_projects::ProjectStore<'_>, String> {
+/// The project's folder on this computer: where it was made, or where it
+/// was downloaded to from the vault.
+pub(crate) async fn here(project: &AnsibleProject) -> std::path::PathBuf {
+    crate::ansible::sync::project_dir(&project.id, &project.path).await
+}
+
+pub(crate) async fn projects(state: &AppState) -> Result<crate::devops_projects::ProjectStore<'_>, String> {
     crate::devops_projects::ProjectStore::open(&state.vault_manager, crate::vault::manager::ANSIBLE_PROJECTS_VAULT, "ansible_project").await
 }
 
@@ -74,6 +80,8 @@ pub async fn ansible_create_project(
         inventory_groups: vec![],
         vault_password: None,
         tags: vec![],
+        logins: vec![],
+        vault_password_credential: None,
     };
 
     store.add(&project.id, &project.name, &project).await?;
@@ -87,7 +95,12 @@ pub async fn ansible_delete_project(
 ) -> Result<(), String> {
     devops::require(Tool::Ansible)?;
     let store = projects(&state).await?;
-    store.remove(&project_id).await
+    store.remove(&project_id).await?;
+    drop(store);
+    // Its files in the vault go with it; the folder on disk stays.
+    crate::ipc::ansible_sync_commands::delete_file_records(&state, &project_id).await?;
+    crate::ansible::sync::forget_local_project(&project_id).await;
+    Ok(())
 }
 
 #[tauri::command]
@@ -100,6 +113,9 @@ pub async fn ansible_open_project(
     let mut project = store.get::<AnsibleProject>(&project_id).await?;
     project.last_opened_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     store.update(&project_id, &project).await?;
+    drop(store);
+    // The folder on this computer, which may not be the one it was made in.
+    project.path = here(&project).await.to_string_lossy().to_string();
     Ok(project)
 }
 
@@ -134,6 +150,69 @@ pub async fn ansible_update_inventory(
     Ok(project)
 }
 
+/// How the project gets its Ansible Vault password.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(tag = "mode", rename_all = "camelCase")]
+pub enum VaultPasswordSetting {
+    /// No password: vaulted content will not open.
+    None,
+    /// Read from a saved credential at run time.
+    #[serde(rename_all = "camelCase")]
+    Credential { credential_id: String },
+    /// Typed in and kept in the project record. `None` keeps the one saved.
+    Typed { password: Option<String> },
+}
+
+/// Save the project's logins and its Ansible Vault password setting.
+#[tauri::command]
+pub async fn ansible_update_settings(
+    state: State<'_, AppState>,
+    project_id: String,
+    logins: Vec<logins::AnsibleLogin>,
+    vault: VaultPasswordSetting,
+) -> Result<AnsibleProject, String> {
+    devops::require(Tool::Ansible)?;
+    for l in &logins {
+        if l.credential_id.trim().is_empty() {
+            return Err("Each login needs a saved credential.".into());
+        }
+        if l.target != logins::LoginTarget::All && l.name.trim().is_empty() {
+            return Err("Each login for a host or group needs its name.".into());
+        }
+    }
+    let store = projects(&state).await?;
+    let mut project = store.get::<AnsibleProject>(&project_id).await?;
+    project.logins = logins
+        .into_iter()
+        .map(|mut l| {
+            l.name = if l.target == logins::LoginTarget::All { String::new() } else { l.name.trim().to_string() };
+            l
+        })
+        .collect();
+    match vault {
+        VaultPasswordSetting::None => {
+            project.vault_password = None;
+            project.vault_password_credential = None;
+        }
+        VaultPasswordSetting::Credential { credential_id } => {
+            project.vault_password = None;
+            project.vault_password_credential = Some(credential_id);
+        }
+        VaultPasswordSetting::Typed { password } => {
+            project.vault_password_credential = None;
+            if let Some(p) = password {
+                project.vault_password = Some(p).filter(|p| !p.is_empty());
+            }
+            if project.vault_password.is_none() {
+                return Err("Type the Ansible Vault password.".into());
+            }
+        }
+    }
+    store.update(&project_id, &project).await?;
+    project.path = here(&project).await.to_string_lossy().to_string();
+    Ok(project)
+}
+
 #[tauri::command]
 pub async fn ansible_list_files(
     state: State<'_, AppState>,
@@ -141,36 +220,67 @@ pub async fn ansible_list_files(
 ) -> Result<Vec<String>, String> {
     devops::require(Tool::Ansible)?;
     let project = projects(&state).await?.get::<AnsibleProject>(&project_id).await?;
+    let dir = here(&project).await;
+    tokio::task::spawn_blocking(move || Ok(list_project_files(&dir)))
+        .await
+        .map_err(|e| e.to_string())?
+}
 
-    let dir = std::path::Path::new(&project.path);
-    if !dir.exists() {
-        return Ok(vec![]);
-    }
-
+/// Text files a project is made of, as slash-separated paths relative to
+/// its folder: playbooks, inventories, group_vars, roles. Installed
+/// collections, virtualenvs and VCS folders are left out.
+pub(crate) fn list_project_files(dir: &std::path::Path) -> Vec<String> {
+    const MAX_FILES: usize = 5000;
+    const MAX_DEPTH: usize = 8;
+    const EXTS: &[&str] = &[
+        "yml", "yaml", "ini", "cfg", "j2", "json", "txt", "md", "toml", "conf", "sh", "py", "ps1",
+    ];
     let mut files = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(dir) {
+    let mut stack = vec![(dir.to_path_buf(), 0usize)];
+    while let Some((d, depth)) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&d) else { continue };
         for entry in entries.flatten() {
-            if let Ok(ft) = entry.file_type() {
-                if ft.is_file() {
-                    if let Some(name) = entry.file_name().to_str() {
-                        let ext = std::path::Path::new(name)
-                            .extension()
-                            .and_then(|e| e.to_str())
-                            .unwrap_or("");
-                        match ext {
-                            "yml" | "yaml" | "ini" | "cfg" | "j2" | "json" | "txt" | "md" => {
-                                files.push(name.to_string());
-                            }
-                            _ => {}
-                        }
-                    }
+            let Ok(ft) = entry.file_type() else { continue };
+            let name = entry.file_name().to_string_lossy().to_string();
+            let path = entry.path();
+            if ft.is_dir() {
+                if depth < MAX_DEPTH && !name.starts_with('.') && !engine::SKIP_DIRS.contains(&name.as_str()) && name != "ansible_collections" {
+                    stack.push((path, depth + 1));
+                }
+                continue;
+            }
+            if !ft.is_file() {
+                continue;
+            }
+            let Ok(rel) = path.strip_prefix(dir) else { continue };
+            let rel = rel.to_string_lossy().replace('\\', "/");
+            let ext = std::path::Path::new(&name).extension().and_then(|e| e.to_str()).unwrap_or("");
+            // group_vars/host_vars files and plain `hosts` often have no extension.
+            let in_vars = rel.starts_with("group_vars/") || rel.starts_with("host_vars/") || rel.contains("/group_vars/") || rel.contains("/host_vars/");
+            let known = EXTS.contains(&ext.to_ascii_lowercase().as_str()) || name == "hosts" || (ext.is_empty() && in_vars);
+            if known && !name.starts_with('.') {
+                files.push(rel);
+                if files.len() >= MAX_FILES {
+                    files.sort();
+                    return files;
                 }
             }
         }
     }
-
     files.sort();
-    Ok(files)
+    files
+}
+
+/// A path inside the project folder, from a relative path the UI sent.
+/// Absolute paths and `..` are refused, so nothing outside the folder is
+/// read or written.
+pub(crate) fn project_file(base: &str, rel: &str) -> Result<std::path::PathBuf, String> {
+    use std::path::Component;
+    let p = std::path::Path::new(rel);
+    if rel.trim().is_empty() || p.components().any(|c| !matches!(c, Component::Normal(_))) {
+        return Err(format!("Not a file inside the project: {}", rel));
+    }
+    Ok(std::path::Path::new(base).join(p))
 }
 
 #[tauri::command]
@@ -182,7 +292,7 @@ pub async fn ansible_read_file(
     devops::require(Tool::Ansible)?;
     let project = projects(&state).await?.get::<AnsibleProject>(&project_id).await?;
 
-    let file_path = std::path::Path::new(&project.path).join(&filename);
+    let file_path = project_file(&here(&project).await.to_string_lossy(), &filename)?;
     std::fs::read_to_string(&file_path)
         .map_err(|e| format!("Failed to read file: {}", e))
 }
@@ -197,9 +307,54 @@ pub async fn ansible_write_file(
     devops::require(Tool::Ansible)?;
     let project = projects(&state).await?.get::<AnsibleProject>(&project_id).await?;
 
-    let file_path = std::path::Path::new(&project.path).join(&filename);
+    let file_path = project_file(&here(&project).await.to_string_lossy(), &filename)?;
+    if let Some(parent) = file_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("Failed to create folder: {}", e))?;
+    }
     std::fs::write(&file_path, content)
         .map_err(|e| format!("Failed to write file: {}", e))
+}
+
+const SSHPASS_NOTE: &str = "Password logins need sshpass where Ansible runs, and it was not found. Install it (apt/dnf install sshpass) or use a key.";
+const SSHPASS_CHECK: &str = "{ command -v sshpass >/dev/null || echo 'Password logins need sshpass where Ansible runs, and it was not found. Install it (apt/dnf install sshpass) or use a key.' >&2; true; } &&";
+
+/// A file only this user can read.
+fn write_private(path: &std::path::Path, body: &str) -> Result<(), String> {
+    use std::io::Write;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut f = opts.open(path).map_err(|e| e.to_string())?;
+    f.write_all(body.as_bytes()).map_err(|e| e.to_string())
+}
+
+/// The run's logins on the remote control node, in a folder of the run's
+/// own under the synced project. Returns the folder's absolute path.
+async fn stage_remote(
+    handle: &crate::ssh::client::SharedHandle,
+    remote_dir: &str,
+    rid: &str,
+    resolved: &[logins::Resolved],
+) -> Result<String, String> {
+    let dir = crate::ssh::client::exec_on_connection(
+        handle,
+        &format!("umask 077 && mkdir -p {d}/.reach-run-{r} && cd {d}/.reach-run-{r} && pwd", d = remote_dir, r = rid),
+    )
+    .await
+    .map_err(|e| e.to_string())?
+    .trim()
+    .to_string();
+    if !dir.starts_with('/') || dir.contains('\'') {
+        return Err("the remote folder could not be made".into());
+    }
+    for (name, body) in logins::stage_files(resolved, &dir) {
+        engine::write_remote_secret(handle, &format!("'{}/{}'", dir, name), &body).await?;
+    }
+    Ok(dir)
 }
 
 #[tauri::command]
@@ -213,8 +368,23 @@ pub async fn ansible_run_command(
 
     let project = projects(&state).await?.get::<AnsibleProject>(&request.project_id).await?;
 
-    let working_dir = project.path;
-    let vault_password = project.vault_password;
+    let working_dir = here(&project).await.to_string_lossy().to_string();
+    // The vault password: from its saved credential when the project names
+    // one, else the one typed into the project.
+    let vault_password = match project.vault_password_credential.as_deref() {
+        Some(id) => Some(logins::vault_password_from(&state, id).await?),
+        None => project.vault_password.clone().filter(|p| !p.is_empty()),
+    };
+    // Logins from saved credentials, for the commands that reach hosts. Not
+    // for `ansible-inventory --list`, which would print the passwords.
+    let uses_logins = !project.logins.is_empty()
+        && matches!(request.command, AnsibleCommand::Playbook | AnsibleCommand::SyntaxCheck | AnsibleCommand::AdHoc);
+    let inventory = request.inventory_file.clone();
+    let resolved = match (uses_logins, inventory.as_ref()) {
+        (true, Some(_)) => logins::resolve(&state, &project.logins).await?,
+        _ => Vec::new(),
+    };
+    let logins_skipped = uses_logins && inventory.is_none();
     let project_id = project.id;
     let target = request.target.clone();
     let rid = run_id.clone();
@@ -234,6 +404,13 @@ pub async fn ansible_run_command(
     };
 
     tokio::spawn(async move {
+        if logins_skipped {
+            system(&app_handle, &rid, "Saved logins are not used: pick an inventory file for them to join.".to_string());
+        }
+        let with_logins = |args: Vec<String>, overlay: &str| match inventory.as_deref() {
+            Some(inv) => logins::with_overlay(args, inv, overlay),
+            None => args,
+        };
         match target {
             AnsibleExecutionTarget::Local | AnsibleExecutionTarget::Wsl => {
                 // The password as a file only this user can read, gone when
@@ -251,13 +428,66 @@ pub async fn ansible_run_command(
                     AnsibleExecutionTarget::Wsl => crate::toolchain::detect::windows_to_wsl_path(&p.to_string_lossy()),
                     _ => p.to_string_lossy().to_string(),
                 });
-                let (binary, args) = runner::build_command_args(&request, pass_arg.as_deref());
-                let _ = match target {
-                    AnsibleExecutionTarget::Wsl => runner::run_wsl(&working_dir, &binary, &args, &rid, &app_handle).await,
-                    _ => runner::run_local(&working_dir, &binary, &args, &rid, &app_handle).await,
+                let (binary, mut args) = runner::build_command_args(&request, pass_arg.as_deref());
+                let wsl = matches!(target, AnsibleExecutionTarget::Wsl);
+                // WSL sees Windows files as open to everyone, and ssh
+                // refuses such a key: the logins are copied into WSL's own
+                // /tmp first and removed when the shell exits.
+                let wsl_tmp = format!("/tmp/reacher-cm-{}", rid);
+                let mut stage_dir = None;
+                let mut prelude = None;
+                if !resolved.is_empty() {
+                    let key_dir = if wsl { wsl_tmp.clone() } else { String::new() };
+                    let staged = if wsl {
+                        logins::write_local_stage(&logins::stage_files(&resolved, &key_dir))
+                    } else {
+                        // Local keys sit in the stage folder itself; its
+                        // path is known only once it exists.
+                        logins::write_local_stage(&[]).and_then(|dir| {
+                            for (name, body) in logins::stage_files(&resolved, &dir.to_string_lossy()) {
+                                write_private(&dir.join(name), &body)?;
+                            }
+                            Ok(dir)
+                        })
+                    };
+                    match staged {
+                        Ok(dir) => {
+                            if wsl {
+                                let src = crate::toolchain::detect::windows_to_wsl_path(&dir.to_string_lossy());
+                                prelude = Some(format!(
+                                    "umask 077 && mkdir -p {t} && cp {s}/* {t}/ && chmod 600 {t}/* && trap 'rm -rf {t}' EXIT && {w}",
+                                    t = wsl_tmp,
+                                    s = runner::shell_escape(&src),
+                                    w = SSHPASS_CHECK,
+                                ));
+                                args = with_logins(args, &format!("{}/{}", wsl_tmp, logins::OVERLAY_FILE));
+                            } else {
+                                if logins::needs_sshpass(&resolved) && which::which("sshpass").is_err() {
+                                    system(&app_handle, &rid, SSHPASS_NOTE.to_string());
+                                }
+                                args = with_logins(args, &dir.join(logins::OVERLAY_FILE).to_string_lossy());
+                            }
+                            stage_dir = Some(dir);
+                        }
+                        Err(e) => {
+                            runner::fail_run(&rid, &app_handle, &format!("Could not stage the saved logins: {}", e));
+                            if let Some(p) = pass_file {
+                                let _ = std::fs::remove_file(p);
+                            }
+                            return;
+                        }
+                    }
+                }
+                let _ = if wsl {
+                    runner::run_wsl(&working_dir, &binary, &args, &rid, &app_handle, prelude.as_deref()).await
+                } else {
+                    runner::run_local(&working_dir, &binary, &args, &rid, &app_handle).await
                 };
                 if let Some(p) = pass_file {
                     let _ = std::fs::remove_file(p);
+                }
+                if let Some(d) = stage_dir {
+                    let _ = std::fs::remove_dir_all(d);
                 }
             }
             AnsibleExecutionTarget::Container => {
@@ -275,11 +505,37 @@ pub async fn ansible_run_command(
                 };
                 // Inside the container the file sits where the mount puts it.
                 let pass_arg = pass_file.as_ref().map(|_| "/runner/.vault-pass".to_string());
-                let (binary, args) = runner::build_command_args(&request, pass_arg.as_deref());
+                let (binary, mut args) = runner::build_command_args(&request, pass_arg.as_deref());
+                let mut stage_dir = None;
+                if !resolved.is_empty() {
+                    match logins::write_local_stage(&logins::stage_files(&resolved, runner::CONTAINER_LOGINS_DIR)) {
+                        Ok(dir) => {
+                            args = with_logins(args, &format!("{}/{}", runner::CONTAINER_LOGINS_DIR, logins::OVERLAY_FILE));
+                            stage_dir = Some(dir);
+                        }
+                        Err(e) => {
+                            runner::fail_run(&rid, &app_handle, &format!("Could not stage the saved logins: {}", e));
+                            if let Some(p) = pass_file {
+                                let _ = std::fs::remove_file(p);
+                            }
+                            return;
+                        }
+                    }
+                }
                 system(&app_handle, &rid, format!("Running in {} · {}", runtime, engine::EE_IMAGE));
-                let _ = runner::run_container(&runtime, &working_dir, &binary, &args, &rid, &app_handle, pass_file.as_deref()).await;
+                let mut mounts: Vec<(&std::path::Path, &str)> = Vec::new();
+                if let Some(p) = pass_file.as_deref() {
+                    mounts.push((p, "/runner/.vault-pass"));
+                }
+                if let Some(d) = stage_dir.as_deref() {
+                    mounts.push((d, runner::CONTAINER_LOGINS_DIR));
+                }
+                let _ = runner::run_container(&runtime, &working_dir, &binary, &args, &rid, &app_handle, &mounts).await;
                 if let Some(p) = pass_file {
                     let _ = std::fs::remove_file(p);
+                }
+                if let Some(d) = stage_dir {
+                    let _ = std::fs::remove_dir_all(d);
                 }
             }
             AnsibleExecutionTarget::Ssh { connection_id } => {
@@ -314,12 +570,36 @@ pub async fn ansible_run_command(
                         Err(e) => system(&app_handle, &rid, format!("Could not stage the vault password: {}", e)),
                     }
                 }
-                let (binary, args) = runner::build_command_args(&request, pass_arg.as_deref());
+                let (binary, mut args) = runner::build_command_args(&request, pass_arg.as_deref());
+                let mut stage_dir = None;
+                if !resolved.is_empty() {
+                    match stage_remote(&handle, &remote_dir, &rid, &resolved).await {
+                        Ok(dir) => {
+                            args = with_logins(args, &format!("{}/{}", dir, logins::OVERLAY_FILE));
+                            stage_dir = Some(dir);
+                        }
+                        Err(e) => {
+                            runner::fail_run(&rid, &app_handle, &format!("Could not stage the saved logins: {}", e));
+                            if pass_arg.is_some() {
+                                engine::remove_remote_file(&handle, &pass_path).await;
+                            }
+                            return;
+                        }
+                    }
+                    if logins::needs_sshpass(&resolved)
+                        && crate::ssh::client::exec_on_connection(&handle, "command -v sshpass").await.map(|o| o.trim().is_empty()).unwrap_or(true)
+                    {
+                        system(&app_handle, &rid, SSHPASS_NOTE.to_string());
+                    }
+                }
                 let mut ssh = ssh_mgr.lock().await;
                 let _ = runner::run_remote(&connection_id, &remote_dir, &binary, &args, &rid, &app_handle, &mut ssh).await;
                 drop(ssh);
                 if pass_arg.is_some() {
                     engine::remove_remote_file(&handle, &pass_path).await;
+                }
+                if let Some(d) = stage_dir {
+                    let _ = crate::ssh::client::exec_on_connection(&handle, &format!("rm -rf '{}'", d)).await;
                 }
             }
         }
@@ -359,121 +639,6 @@ pub async fn ansible_remote_engine(
 }
 
 #[tauri::command]
-pub async fn ansible_generate_inventory(
-    state: State<'_, AppState>,
-    project_id: String,
-) -> Result<String, String> {
-    devops::require(Tool::Ansible)?;
-    let project = projects(&state).await?.get::<AnsibleProject>(&project_id).await?;
-
-    let mut ini = String::new();
-
-    // Build a map of groups to their hosts
-    let mut group_hosts: std::collections::HashMap<String, Vec<&AnsibleInventoryHost>> =
-        std::collections::HashMap::new();
-    let mut ungrouped: Vec<&AnsibleInventoryHost> = vec![];
-
-    for host in &project.inventory_hosts {
-        if host.groups.is_empty() {
-            ungrouped.push(host);
-        } else {
-            for group in &host.groups {
-                group_hosts.entry(group.clone()).or_default().push(host);
-            }
-        }
-    }
-
-    // Write ungrouped hosts
-    if !ungrouped.is_empty() {
-        ini.push_str("[all]\n");
-        for host in &ungrouped {
-            ini.push_str(&format_host_line(host));
-        }
-        ini.push('\n');
-    }
-
-    // Write grouped hosts
-    for group in &project.inventory_groups {
-        ini.push_str(&format!("[{}]\n", group.name));
-        if let Some(hosts) = group_hosts.get(&group.name) {
-            for host in hosts {
-                ini.push_str(&format_host_line(host));
-            }
-        }
-        ini.push('\n');
-
-        // Group variables
-        if !group.variables.is_empty() {
-            ini.push_str(&format!("[{}:vars]\n", group.name));
-            for (k, v) in &group.variables {
-                ini.push_str(&format!("{}={}\n", k, v));
-            }
-            ini.push('\n');
-        }
-
-        // Group children
-        if !group.children.is_empty() {
-            ini.push_str(&format!("[{}:children]\n", group.name));
-            for child in &group.children {
-                ini.push_str(&format!("{}\n", child));
-            }
-            ini.push('\n');
-        }
-    }
-
-    // Write any group hosts that don't have a matching group definition
-    for (group_name, hosts) in &group_hosts {
-        if !project
-            .inventory_groups
-            .iter()
-            .any(|g| &g.name == group_name)
-        {
-            ini.push_str(&format!("[{}]\n", group_name));
-            for host in hosts {
-                ini.push_str(&format_host_line(host));
-            }
-            ini.push('\n');
-        }
-    }
-
-    Ok(ini)
-}
-
-fn format_host_line(host: &AnsibleInventoryHost) -> String {
-    let mut line = host.name.clone();
-    if let Some(ref h) = host.ansible_host {
-        line.push_str(&format!(" ansible_host={}", h));
-    }
-    if let Some(port) = host.ansible_port {
-        line.push_str(&format!(" ansible_port={}", port));
-    }
-    if let Some(ref user) = host.ansible_user {
-        line.push_str(&format!(" ansible_user={}", user));
-    }
-    for (k, v) in &host.variables {
-        line.push_str(&format!(" {}={}", k, v));
-    }
-    line.push('\n');
-    line
-}
-
-#[tauri::command]
-pub async fn ansible_write_inventory(
-    state: State<'_, AppState>,
-    project_id: String,
-    content: String,
-    filename: Option<String>,
-) -> Result<(), String> {
-    devops::require(Tool::Ansible)?;
-    let project = projects(&state).await?.get::<AnsibleProject>(&project_id).await?;
-
-    let fname = filename.unwrap_or_else(|| "inventory.ini".to_string());
-    let file_path = std::path::Path::new(&project.path).join(&fname);
-    std::fs::write(&file_path, content)
-        .map_err(|e| format!("Failed to write inventory: {}", e))
-}
-
-#[tauri::command]
 pub async fn ansible_list_roles(
     state: State<'_, AppState>,
     project_id: String,
@@ -482,7 +647,7 @@ pub async fn ansible_list_roles(
     let project = projects(&state).await?.get::<AnsibleProject>(&project_id).await?;
 
     // Try to list roles from the project's roles directory
-    let roles_dir = std::path::Path::new(&project.path).join("roles");
+    let roles_dir = here(&project).await.join("roles");
     let mut roles = Vec::new();
     if roles_dir.exists() {
         if let Ok(entries) = std::fs::read_dir(&roles_dir) {
@@ -513,7 +678,7 @@ pub async fn ansible_list_collections(
     let project = projects(&state).await?.get::<AnsibleProject>(&project_id).await?;
 
     // Try to list collections from the project's collections directory
-    let collections_dir = std::path::Path::new(&project.path).join("collections");
+    let collections_dir = here(&project).await.join("collections");
     let mut collections = Vec::new();
     if collections_dir.exists() {
         let ansible_collections = collections_dir.join("ansible_collections");
@@ -558,7 +723,7 @@ pub async fn ansible_vault_view(
     devops::require(Tool::Ansible)?;
     let project = projects(&state).await?.get::<AnsibleProject>(&project_id).await?;
 
-    let file_path = std::path::Path::new(&project.path).join(&vault_file);
+    let file_path = project_file(&here(&project).await.to_string_lossy(), &vault_file)?;
     if !file_path.exists() {
         return Err("File not found".to_string());
     }
@@ -566,4 +731,44 @@ pub async fn ansible_vault_view(
     // Read raw file content (viewing encrypted content)
     std::fs::read_to_string(&file_path)
         .map_err(|e| format!("Failed to read vault file: {}", e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{list_project_files, project_file};
+
+    #[test]
+    fn project_files_stay_inside_the_project() {
+        assert!(project_file("/p", "inventory.ini").is_ok());
+        assert!(project_file("/p", "inventories/prod/hosts.yml").is_ok());
+        assert!(project_file("/p", "../etc/passwd").is_err());
+        assert!(project_file("/p", "a/../../b").is_err());
+        assert!(project_file("/p", "/etc/passwd").is_err());
+        assert!(project_file("/p", "").is_err());
+    }
+
+    #[test]
+    fn lists_nested_project_files_and_skips_the_rest() {
+        let dir = std::env::temp_dir().join(format!("reach-ansible-list-{}", uuid::Uuid::new_v4()));
+        for (path, body) in [
+            ("site.yml", "---\n"),
+            ("hosts", "a\n"),
+            ("inventories/prod/hosts.yml", "all: {}\n"),
+            ("group_vars/web", "x: 1\n"),
+            ("roles/r/tasks/main.yml", "---\n"),
+            (".git/config", ""),
+            ("collections/ansible_collections/ns/c/galaxy.yml", ""),
+            ("image.png", ""),
+        ] {
+            let p = dir.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, body).unwrap();
+        }
+        let files = list_project_files(&dir);
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(
+            files,
+            vec!["group_vars/web", "hosts", "inventories/prod/hosts.yml", "roles/r/tasks/main.yml", "site.yml"]
+        );
+    }
 }

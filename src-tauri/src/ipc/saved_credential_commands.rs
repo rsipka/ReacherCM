@@ -498,6 +498,8 @@ pub async fn saved_credential_list(state: State<'_, AppState>) -> Result<Vec<Sav
     // Old passwords are read one credential at a time, when asked for.
     for c in &mut list {
         c.password_history = None;
+        // The window gets handles, not the secrets (see `secret_handles`).
+        crate::secret_handles::conceal_credential(c);
     }
     Ok(list)
 }
@@ -516,6 +518,7 @@ pub async fn saved_credential_create(
     vault_id: Option<String>,
     folder_id: Option<String>,
 ) -> Result<SavedCredential, String> {
+    crate::secret_handles::Secrets::resolve_secrets(&mut auth_method)?;
     check(&name, &username, &mut auth_method)?;
     let mut manager = state.vault_manager.lock().await;
     if manager.is_locked() {
@@ -546,6 +549,8 @@ pub async fn saved_credential_create(
         .await
         .map_err(|e| e.to_string())?;
     tracing::info!("Created saved credential {}", cred.id);
+    let mut cred = cred;
+    crate::secret_handles::conceal_credential(&mut cred);
     Ok(cred)
 }
 
@@ -556,6 +561,7 @@ pub async fn saved_credential_update(
     state: State<'_, AppState>,
     mut credential: SavedCredential,
 ) -> Result<SavedCredential, String> {
+    crate::secret_handles::Secrets::resolve_secrets(&mut credential.auth_method)?;
     check(&credential.name, &credential.username, &mut credential.auth_method)?;
     let manager = state.vault_manager.lock().await;
     if manager.is_locked() {
@@ -595,6 +601,7 @@ pub async fn saved_credential_update(
     manager.update_secret(&vault, &row, SecretBox::new(Box::new(json))).await.map_err(|e| e.to_string())?;
     tracing::info!("Updated saved credential {}", cred.id);
     cred.password_history = None;
+    crate::secret_handles::conceal_credential(&mut cred);
     Ok(cred)
 }
 

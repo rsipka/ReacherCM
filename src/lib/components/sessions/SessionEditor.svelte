@@ -63,6 +63,7 @@
 	import type { HistoryMode } from '#lib/ipc/history.js';
 	import type { CursorStyle } from '#lib/terminal/cursor.js';
 	import { jumpChainToSave, routeOf, routeToSave, ROUTE_KINDS } from '#lib/utils/route.js';
+	import { isSecretHandle } from '#lib/ipc/secret-handles.js';
 
 	interface Props {
 		open: boolean;
@@ -178,6 +179,9 @@
 	let mqttSubscriptions = $state('');
 	let mqttClientCert = $state('');
 	let mqttClientKey = $state('');
+	// The saved key stays in the backend (#lib/ipc/secret-handles); the box is
+	// left empty, and what is typed into it replaces the saved one.
+	let mqttClientKeySaved = $state<string | null>(null);
 	function fillMqtt(o: MqttOptions | null): void {
 		const tr = o?.transport ?? 'tcp';
 		mqttTransport = tr === 'tls' || tr === 'ws' || tr === 'wss' ? tr : 'tcp';
@@ -186,7 +190,9 @@
 		mqttKeepAlive = o?.keep_alive ? String(o.keep_alive) : '';
 		mqttSubscriptions = (o?.subscriptions ?? []).join('\n');
 		mqttClientCert = o?.client_cert ?? '';
-		mqttClientKey = o?.client_key ?? '';
+		const savedKey = o?.client_key;
+		mqttClientKeySaved = isSecretHandle(savedKey) ? savedKey : null;
+		mqttClientKey = mqttClientKeySaved ? '' : (o?.client_key ?? '');
 	}
 	function mqttOptionsToSave(): MqttOptions {
 		const ka = Number.parseInt(mqttKeepAlive, 10);
@@ -199,7 +205,7 @@
 			keep_alive: ka > 0 && ka <= 65535 ? ka : null,
 			subscriptions: mqttSubscriptions.split('\n').map((s) => s.trim()).filter(Boolean),
 			client_cert: secure && mqttClientCert.trim() ? mqttClientCert.trim() + '\n' : null,
-			client_key: secure && mqttClientKey.trim() ? mqttClientKey.trim() + '\n' : null,
+			client_key: !secure ? null : mqttClientKey.trim() ? mqttClientKey.trim() + '\n' : mqttClientKeySaved,
 		};
 	}
 	/** The transport; the port follows its usual one unless typed in. */
@@ -2306,7 +2312,7 @@
 					<label class="via-label" for="mqtt-cert">{t('mqtt.client_cert')}</label>
 					<textarea id="mqtt-cert" class="spice-ca" rows="3" bind:value={mqttClientCert} placeholder="-----BEGIN CERTIFICATE-----" spellcheck="false" disabled={saving}></textarea>
 					<label class="via-label" for="mqtt-key">{t('mqtt.client_key')}</label>
-					<textarea id="mqtt-key" class="spice-ca" rows="3" bind:value={mqttClientKey} placeholder="-----BEGIN PRIVATE KEY-----" spellcheck="false" disabled={saving}></textarea>
+					<textarea id="mqtt-key" class="spice-ca" rows="3" bind:value={mqttClientKey} placeholder={mqttClientKeySaved ? t('session.stored_encrypted') : '-----BEGIN PRIVATE KEY-----'} spellcheck="false" disabled={saving}></textarea>
 					<p class="shell-hint">{t('mqtt.client_cert_hint')}</p>
 				</div>
 			{/if}

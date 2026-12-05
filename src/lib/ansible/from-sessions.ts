@@ -9,7 +9,7 @@
  * so; Ansible asks for it, or a key replaces it.
  */
 import type { SessionConfig } from '#lib/ipc/sessions.js';
-import type { AnsibleInventoryHost, AnsibleInventoryGroup } from '#lib/ipc/ansible.js';
+import type { InvHost, Inventory } from './inventory.js';
 
 /** Inventory names are words: letters, digits, `_`, `-`, `.`. */
 export function inventoryName(raw: string): string {
@@ -30,26 +30,37 @@ export function uniqueName(base: string, taken: Set<string>): string {
 	}
 }
 
+/** Group names are identifiers in Ansible: letters, digits and `_`. */
+export function groupName(raw: string): string {
+	let g = raw.trim().replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
+	if (/^[0-9]/.test(g)) g = `g_${g}`;
+	return g || 'group';
+}
+
 export interface ConvertedHost {
-	host: AnsibleInventoryHost;
+	host: InvHost;
+	groups: string[];
 	/** Why the entry is incomplete, when it is. */
 	note: string | null;
 }
 
 /**
- * One session → one host. `existing` supplies the taken names.
+ * One session → one host. `taken` holds the names already used.
  * Tags become groups; a key becomes `ansible_ssh_private_key_file`; the
  * first jump hop becomes a `ProxyJump` in `ansible_ssh_common_args`.
  */
-export function hostFromSession(session: SessionConfig, existing: AnsibleInventoryHost[]): ConvertedHost {
-	const taken = new Set(existing.map((h) => h.name));
+export function hostFromSession(session: SessionConfig, taken: Set<string>): ConvertedHost {
 	const name = uniqueName(inventoryName(session.name || session.host), taken);
-	const variables: Record<string, string> = {};
+	const vars: Record<string, string> = {};
 	let note: string | null = null;
+
+	if (session.host) vars.ansible_host = session.host;
+	if (session.port && session.port !== 22) vars.ansible_port = String(session.port);
+	if (session.username) vars.ansible_user = session.username;
 
 	switch (session.auth_method?.type) {
 		case 'Key':
-			if (session.auth_method.path) variables.ansible_ssh_private_key_file = session.auth_method.path;
+			if (session.auth_method.path) vars.ansible_ssh_private_key_file = session.auth_method.path;
 			break;
 		case 'Password':
 			note = 'password';
@@ -61,43 +72,42 @@ export function hostFromSession(session: SessionConfig, existing: AnsibleInvento
 	const hop = session.jump_chain?.[0];
 	if (hop) {
 		const port = hop.port && hop.port !== 22 ? `:${hop.port}` : '';
-		variables.ansible_ssh_common_args = `-o ProxyJump=${hop.username}@${hop.host}${port}`;
+		vars.ansible_ssh_common_args = `-o ProxyJump=${hop.username}@${hop.host}${port}`;
 	}
 
 	return {
-		host: {
-			name,
-			ansibleHost: session.host,
-			ansiblePort: session.port && session.port !== 22 ? session.port : null,
-			ansibleUser: session.username || null,
-			groups: (session.tags ?? []).map(inventoryName).filter((g, i, a) => a.indexOf(g) === i),
-			variables
-		},
+		host: { name, vars },
+		groups: (session.tags ?? []).map(groupName).filter((g, i, a) => a.indexOf(g) === i),
 		note
 	};
 }
 
 /** True when the inventory already has this session's address and user. */
-export function alreadyInInventory(session: SessionConfig, existing: AnsibleInventoryHost[]): boolean {
-	return existing.some(
+export function alreadyInInventory(session: SessionConfig, inv: Inventory): boolean {
+	return inv.hosts.some(
 		(h) =>
-			(h.ansibleHost ?? h.name) === session.host &&
-			(h.ansibleUser ?? '') === (session.username ?? '') &&
-			(h.ansiblePort ?? 22) === (session.port ?? 22)
+			(h.vars.ansible_host ?? h.name) === session.host &&
+			(h.vars.ansible_user ?? '') === (session.username ?? '') &&
+			Number(h.vars.ansible_port ?? 22) === (session.port ?? 22)
 	);
 }
 
-/** Groups the converted hosts reference that the inventory lacks yet. */
-export function missingGroups(hosts: AnsibleInventoryHost[], groups: AnsibleInventoryGroup[]): AnsibleInventoryGroup[] {
-	const have = new Set(groups.map((g) => g.name));
-	const out: AnsibleInventoryGroup[] = [];
-	for (const h of hosts) {
-		for (const g of h.groups) {
-			if (!have.has(g)) {
-				have.add(g);
-				out.push({ name: g, variables: {}, children: [] });
+/** The inventory with these sessions added as hosts, in their tag groups. */
+export function addSessions(inv: Inventory, sessions: SessionConfig[]): Inventory {
+	const next: Inventory = structuredClone(inv);
+	const taken = new Set(next.hosts.map((h) => h.name));
+	for (const s of sessions) {
+		const c = hostFromSession(s, taken);
+		taken.add(c.host.name);
+		next.hosts.push(c.host);
+		for (const g of c.groups) {
+			let group = next.groups.find((x) => x.name === g);
+			if (!group) {
+				group = { name: g, hosts: [], children: [], vars: {} };
+				next.groups.push(group);
 			}
+			group.hosts.push(c.host.name);
 		}
 	}
-	return out;
+	return next;
 }

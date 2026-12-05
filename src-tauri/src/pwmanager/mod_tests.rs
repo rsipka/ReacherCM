@@ -75,8 +75,8 @@ fn refs_round_trip() {
             "password_ref": { "provider": "passbolt", "entry_id": "0b9f3c47-8a35-4b7e-9d2f-1c5e6a7b8c9d", "label": "prod db" }
         })
     );
-    match serde_json::from_value::<AuthMethod>(json).unwrap() {
-        AuthMethod::Password { password_ref, .. } => assert_eq!(password_ref, Some(r.clone())),
+    match &serde_json::from_value::<AuthMethod>(json).unwrap() {
+        AuthMethod::Password { password_ref, .. } => assert_eq!(password_ref, &Some(r.clone())),
         other => panic!("unexpected {other:?}"),
     }
 
@@ -141,7 +141,7 @@ fn connect_params_take_refs() {
     )
     .unwrap();
     assert!(rdp.password.is_empty());
-    assert_eq!(rdp.password_ref.unwrap().entry_id, "e");
+    assert_eq!(rdp.password_ref.as_ref().unwrap().entry_id, "e");
     // Old callers still send a password and no reference.
     let rdp: crate::rdp::RdpConnectParams = serde_json::from_str(
         r#"{"id":"r","host":"h","port":3389,"username":"u","password":"pw","width":800,"height":600}"#,
@@ -153,7 +153,7 @@ fn connect_params_take_refs() {
     let vnc: crate::vnc::VncConnectParams =
         serde_json::from_str(r#"{"id":"v","host":"h","port":5900,"password_ref":{"provider":"passbolt","entry_id":"e"}}"#)
             .unwrap();
-    assert_eq!(vnc.password_ref.unwrap().entry_id, "e");
+    assert_eq!(vnc.password_ref.as_ref().unwrap().entry_id, "e");
 
     let hop: crate::ipc::ssh_commands::JumpHostConnectParams = serde_json::from_str(
         r#"{"host":"b","port":22,"username":"u","authMethod":"password",
@@ -161,8 +161,8 @@ fn connect_params_take_refs() {
             "keyPassphraseRef":{"provider":"passbolt","entry_id":"e2"}}"#,
     )
     .unwrap();
-    assert_eq!(hop.password_ref.unwrap().entry_id, "e1");
-    assert_eq!(hop.key_passphrase_ref.unwrap().entry_id, "e2");
+    assert_eq!(hop.password_ref.as_ref().unwrap().entry_id, "e1");
+    assert_eq!(hop.key_passphrase_ref.as_ref().unwrap().entry_id, "e2");
     let hop: crate::ipc::ssh_commands::JumpHostConnectParams = serde_json::from_str(
         r#"{"host":"b","port":22,"username":"u","authMethod":"key","password_ref":{"provider":"passbolt","entry_id":"e1"},
             "key_passphrase_ref":{"provider":"passbolt","entry_id":"e2"}}"#,

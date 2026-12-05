@@ -16,20 +16,28 @@
 		refreshFiles,
 		closeProject,
 		getWorkspaceTab,
-		setWorkspaceTab
+		setWorkspaceTab,
+		isInventoryDirty,
+		refreshSync,
+		getSyncReport,
+		syncCounts,
+		type AnsibleTab
 	} from '#lib/state/ansible.svelte.js';
-	import { ansibleReadFile } from '#lib/ipc/ansible.js';
+	import { ansibleReadFile, ansibleWriteFile } from '#lib/ipc/ansible.js';
+	import Button from '#lib/components/shared/Button.svelte';
 	import type { AnsibleExecutionTarget } from '#lib/ipc/ansible.js';
 	import FaIcon from '#lib/components/shared/FaIcon.svelte';
 	import Modal from '#lib/components/shared/Modal.svelte';
 	import AnsibleEnginePicker from './AnsibleEnginePicker.svelte';
 	import AnsibleRunView from './AnsibleRunView.svelte';
 	import AnsiblePlaybookPanel from './AnsiblePlaybookPanel.svelte';
+	import AnsibleLoginsPanel from './AnsibleLoginsPanel.svelte';
 	import AnsibleInventoryPanel from './AnsibleInventoryPanel.svelte';
 	import AnsibleRolesPanel from './AnsibleRolesPanel.svelte';
 	import AnsibleCollectionsPanel from './AnsibleCollectionsPanel.svelte';
 	import AnsibleAdHocPanel from './AnsibleAdHocPanel.svelte';
 	import AnsibleVaultPanel from './AnsibleVaultPanel.svelte';
+	import AnsibleSyncPanel from './AnsibleSyncPanel.svelte';
 
 	let project = $derived(getActiveProject());
 	let files = $derived(getProjectFiles());
@@ -45,35 +53,106 @@
 	let fileLoading = $state(false);
 	let leftPanelCollapsed = $state(false);
 
+	let counts = $derived(syncCounts());
+	let syncBadge = $derived(counts.conflict + counts.outgoing + counts.incoming);
+
 	onMount(() => {
 		refreshFiles();
+		// A project made on another computer has no folder here yet: the
+		// Sync tab is where it gets one.
+		void refreshSync().then(() => {
+			const r = getSyncReport();
+			if (r && !r.dirExists) setWorkspaceTab('sync');
+		});
 	});
 
-	async function handleFileClick(filename: string) {
+	// The open file can be edited in place; these say whether it was.
+	let fileDraft = $state('');
+	let fileSaving = $state(false);
+	let fileError = $state<string | null>(null);
+	let fileDirty = $derived(selectedFile !== null && fileContent !== null && fileDraft !== fileContent);
+
+	/** Something unsaved would be lost by `action`: ask first. */
+	let pendingLeave = $state<{ action: () => void; what: 'inventory' | 'file' } | null>(null);
+
+	function guard(action: () => void, leavesInventory: boolean, leavesFile: boolean) {
+		if (leavesInventory && activeTab === 'inventory' && isInventoryDirty()) pendingLeave = { action, what: 'inventory' };
+		else if (leavesFile && fileDirty) pendingLeave = { action, what: 'file' };
+		else action();
+	}
+
+	function goTab(tab: AnsibleTab) {
+		if (tab === activeTab) return;
+		guard(() => setWorkspaceTab(tab), true, false);
+	}
+
+	function handleFileClick(filename: string) {
+		if (filename === selectedFile && activeTab === 'playbooks') return;
+		guard(() => void openFile(filename), true, true);
+	}
+
+	async function openFile(filename: string) {
 		if (!project) return;
 		selectedFile = filename;
 		fileLoading = true;
 		fileContent = null;
+		fileError = null;
 		setWorkspaceTab('playbooks');
 		try {
 			fileContent = await ansibleReadFile(project.id, filename);
-		} catch {
-			fileContent = '-- Error reading file --';
+			fileDraft = fileContent;
+		} catch (e) {
+			fileContent = null;
+			fileError = String(e);
 		} finally {
 			fileLoading = false;
 		}
 	}
 
+	async function saveFile() {
+		if (!project || !selectedFile || !fileDirty || fileSaving) return;
+		fileSaving = true;
+		fileError = null;
+		try {
+			await ansibleWriteFile(project.id, selectedFile, fileDraft);
+			fileContent = fileDraft;
+			void refreshSync();
+		} catch (e) {
+			fileError = String(e);
+		} finally {
+			fileSaving = false;
+		}
+	}
+
+	function onEditorKeydown(e: KeyboardEvent) {
+		if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+			e.preventDefault();
+			void saveFile();
+		}
+	}
+
 	function closeFileViewer() {
-		selectedFile = null;
-		fileContent = null;
+		guard(() => {
+			selectedFile = null;
+			fileContent = null;
+			fileDraft = '';
+			fileError = null;
+		}, false, true);
+	}
+
+	function leaveProject() {
+		guard(closeProject, true, true);
 	}
 
 	/** A run started from the ad hoc dialog shows where every run shows. */
 	function onAdHocRun() {
 		showAdHoc = false;
-		closeFileViewer();
-		setWorkspaceTab('playbooks');
+		if (!fileDirty) {
+			selectedFile = null;
+			fileContent = null;
+		}
+		// Unsaved inventory edits keep their tab; the run shows when they are saved.
+		if (!(activeTab === 'inventory' && isInventoryDirty())) setWorkspaceTab('playbooks');
 	}
 </script>
 
@@ -123,7 +202,7 @@
 		</div>
 
 		<div class="panel-footer">
-			<button type="button" class="back-link" onclick={closeProject}>
+			<button type="button" class="back-link" onclick={leaveProject}>
 				<svg width="14" height="14" viewBox="0 0 24 24" fill="none">
 					<path d="M19 12H5M12 19l-7-7 7-7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
 				</svg>
@@ -134,10 +213,15 @@
 
 	<main class="right-panel">
 		<div class="tab-bar">
-			<button class="tab" class:active={activeTab === 'playbooks'} onclick={() => setWorkspaceTab('playbooks')}>{t('ansible.tab_playbooks')}</button>
-			<button class="tab" class:active={activeTab === 'inventory'} onclick={() => setWorkspaceTab('inventory')}>{t('ansible.tab_inventory')}</button>
-			<button class="tab" class:active={activeTab === 'dependencies'} onclick={() => setWorkspaceTab('dependencies')}>{t('ansible.tab_dependencies')}</button>
-			<button class="tab" class:active={activeTab === 'vault'} onclick={() => setWorkspaceTab('vault')}>{t('ansible.tab_vault')}</button>
+			<button class="tab" class:active={activeTab === 'playbooks'} onclick={() => goTab('playbooks')}>{t('ansible.tab_playbooks')}</button>
+			<button class="tab" class:active={activeTab === 'inventory'} onclick={() => goTab('inventory')}>{t('ansible.tab_inventory')}</button>
+			<button class="tab" class:active={activeTab === 'logins'} onclick={() => goTab('logins')} title={t('ansible.logins_tab_title')}>{t('ansible.tab_logins')}</button>
+			<button class="tab" class:active={activeTab === 'dependencies'} onclick={() => goTab('dependencies')}>{t('ansible.tab_dependencies')}</button>
+			<button class="tab" class:active={activeTab === 'vault'} onclick={() => goTab('vault')}>{t('ansible.tab_vault')}</button>
+			<button class="tab" class:active={activeTab === 'sync'} onclick={() => goTab('sync')} title={t('ansible.sync_tab_title')}>
+				{t('ansible.tab_sync')}
+				{#if syncBadge > 0}<span class="tab-badge" class:conflict={counts.conflict > 0}>{syncBadge}</span>{/if}
+			</button>
 		</div>
 
 		<!-- The run bar: engine first, because nothing runs without one. -->
@@ -167,7 +251,12 @@
 				{#if selectedFile !== null}
 					<div class="file-viewer">
 						<div class="file-viewer-header">
-							<span class="file-viewer-title">{selectedFile}</span>
+							<span class="file-viewer-title">{selectedFile}{#if fileDirty}<span class="file-dirty"> •</span>{/if}</span>
+							<span class="viewer-spacer"></span>
+							{#if fileDirty}
+								<Button variant="ghost" size="sm" onclick={() => (fileDraft = fileContent ?? '')}>{t('ansible.inv_revert')}</Button>
+								<Button variant="primary" size="sm" disabled={fileSaving} onclick={saveFile}>{t('ansible.save')}</Button>
+							{/if}
 							<button type="button" class="close-viewer-btn" title={t('ansible.close')} onclick={closeFileViewer}>
 								<svg width="16" height="16" viewBox="0 0 24 24" fill="none">
 									<path d="M18 6L6 18M6 6l12 12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
@@ -177,8 +266,10 @@
 						<div class="file-viewer-content">
 							{#if fileLoading}
 								<span class="loading-text">{t('ansible.loading')}</span>
+							{:else if fileError && fileContent === null}
+								<span class="loading-text">{fileError}</span>
 							{:else}
-								<pre>{fileContent ?? ''}</pre>
+								<textarea class="file-editor" bind:value={fileDraft} spellcheck="false" autocomplete="off" aria-label={selectedFile} onkeydown={onEditorKeydown}></textarea>
 							{/if}
 						</div>
 					</div>
@@ -188,6 +279,8 @@
 			</div>
 		{:else if activeTab === 'inventory'}
 			<div class="tab-content"><AnsibleInventoryPanel /></div>
+		{:else if activeTab === 'logins'}
+			<div class="tab-content"><AnsibleLoginsPanel /></div>
 		{:else if activeTab === 'dependencies'}
 			<div class="tab-content">
 				<section class="dep-section">
@@ -199,6 +292,8 @@
 					<AnsibleCollectionsPanel {target} />
 				</section>
 			</div>
+		{:else if activeTab === 'sync'}
+			<div class="tab-content"><AnsibleSyncPanel /></div>
 		{:else if activeTab === 'vault'}
 			<div class="tab-content-split">
 				<div class="tab-panel"><AnsibleVaultPanel {target} /></div>
@@ -207,6 +302,14 @@
 		{/if}
 	</main>
 </div>
+
+<Modal open={pendingLeave !== null} onclose={() => (pendingLeave = null)} title={t('ansible.inv_discard_title')} maxWidth="420px">
+	<p class="leave-text">{pendingLeave?.what === 'file' ? t('ansible.inv_discard_text', { file: selectedFile ?? '' }) : t('ansible.inv_discard_inventory')}</p>
+	{#snippet actions()}
+		<Button variant="ghost" onclick={() => (pendingLeave = null)}>{t('ansible.inv_keep_editing')}</Button>
+		<Button variant="danger" onclick={() => { const p = pendingLeave; pendingLeave = null; if (p?.what === 'file') fileDraft = fileContent ?? ''; p?.action(); }}>{t('ansible.inv_discard')}</Button>
+	{/snippet}
+</Modal>
 
 {#if showAdHoc}
 	<Modal open={showAdHoc} title={t('ansible.adhoc_title')} maxWidth="520px" onclose={() => (showAdHoc = false)}>
@@ -593,14 +696,56 @@
 		border: 1px solid var(--color-border);
 	}
 
-	.file-viewer-content pre {
+	.file-editor {
+		width: 100%;
+		height: 100%;
+		min-height: 240px;
 		margin: 0;
+		padding: 0;
+		border: none;
+		outline: none;
+		resize: none;
+		background: transparent;
 		font-family: var(--font-mono, monospace);
 		font-size: 0.75rem;
 		line-height: 1.6;
 		color: var(--color-text-primary);
-		white-space: pre-wrap;
-		word-break: break-all;
+		tab-size: 2;
+	}
+
+	.tab-badge {
+		display: inline-block;
+		min-width: 16px;
+		margin-left: 4px;
+		padding: 0 5px;
+		border-radius: 8px;
+		font-size: 0.625rem;
+		line-height: 16px;
+		text-align: center;
+		background: var(--color-accent);
+		color: #fff;
+	}
+
+	.tab-badge.conflict {
+		background: var(--color-danger, #ef4444);
+	}
+
+	.file-dirty {
+		color: var(--color-warning, #f59e0b);
+	}
+
+	.viewer-spacer {
+		flex: 1;
+	}
+
+	.file-viewer-header {
+		gap: 6px;
+	}
+
+	.leave-text {
+		margin: 0;
+		font-size: 0.8125rem;
+		color: var(--color-text-primary);
 	}
 
 	.loading-text {

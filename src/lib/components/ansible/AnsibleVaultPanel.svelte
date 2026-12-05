@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { t } from '#lib/state/i18n.svelte.js';
-	import { getActiveProject, getProjectFiles, isCommandRunning, runCommand } from '#lib/state/ansible.svelte.js';
+	import { getActiveProject, getProjectFiles, isCommandRunning, runCommand, setWorkspaceTab } from '#lib/state/ansible.svelte.js';
 	import type { AnsibleExecutionTarget } from '#lib/ipc/ansible.js';
 	import Button from '#lib/components/shared/Button.svelte';
 
@@ -29,6 +29,21 @@
 </script>
 
 <div class="vault-panel">
+	<!-- Ansible asks for the vault password on a terminal it does not have
+	     here, so without one set vaulted files cannot open. -->
+	<div class="pw-state">
+		<span>
+			{#if project?.vaultPasswordCredential}
+				{t('ansible.vault_pw_from_credential')}
+			{:else if project?.vaultPassword}
+				{t('ansible.vault_pw_is_typed')}
+			{:else}
+				{t('ansible.vault_pw_missing')}
+			{/if}
+		</span>
+		<Button variant="ghost" size="sm" onclick={() => setWorkspaceTab('logins')}>{t('ansible.vault_pw_change')}</Button>
+	</div>
+
 	<div class="form-section">
 		<label class="field-label">
 			{t('ansible.vault_file')}
@@ -93,6 +108,14 @@
 	.field-select:focus {
 		outline: none;
 		border-color: var(--color-accent);
+	}
+
+	.pw-state {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 0.8125rem;
+		color: var(--color-text-secondary);
 	}
 
 	.actions {

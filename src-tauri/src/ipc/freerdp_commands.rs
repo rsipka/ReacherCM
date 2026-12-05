@@ -364,6 +364,9 @@ pub async fn freerdp_launch(
     attempt_id: Option<String>,
     reservation: Option<uuid::Uuid>,
 ) -> Result<(), String> {
+    // Saved secrets come from the window as handles (see `secret_handles`).
+    let mut params = params;
+    crate::secret_handles::resolve_opt(&mut params.password)?;
     let id = attempt_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let key = crate::ipc::connect_attempt::ConnectKind::Freerdp.key(&id);
     let attempt = state.pending_connects.start(&key, reservation)?;

@@ -12,6 +12,7 @@
     "preview": "vite preview",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "preference-sync:test": "node --experimental-strip-types scripts/preference-sync-test.mjs",
+    "sync-server-features:test": "node --experimental-strip-types scripts/sync-server-features-test.mjs",
     "test:scripts": "node scripts/script-tests.mjs",
     "release": "node scripts/release.mjs",
     "verify": "npm run check && npm run i18n:check && npm run test:scripts && npm run build && cd src-tauri && cargo test --lib && cargo clippy --lib --tests -- -D warnings",
@@ -81,6 +82,7 @@
     "session-folders:test": "node --import ./scripts/resolve-lib.mjs scripts/session-folders-test.mjs",
     "keybindings:test": "node --import ./scripts/resolve-lib.mjs scripts/keybindings-test.mjs",
     "prompt-line:test": "node --import ./scripts/resolve-lib.mjs scripts/prompt-line-test.mjs",
+    "ansible-inventory:test": "node --experimental-strip-types scripts/ansible-inventory-test.mjs",
     "mask-pattern:test": "node --experimental-strip-types scripts/mask-pattern-test.mjs",
     "snapshot:test": "node --import ./scripts/resolve-lib.mjs scripts/snapshot-test.mjs",
     "settings-persist:test": "node --import ./scripts/resolve-lib.mjs scripts/settings-persist-test.mjs",
@@ -118,7 +120,8 @@
     "@xterm/addon-webgl": "^0.19.0",
     "@xterm/xterm": "^6.0.0",
     "codemirror": "^6.0.2",
-    "codemirror-lang-hcl": "^0.2.0"
+    "codemirror-lang-hcl": "^0.2.0",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@sveltejs/adapter-static": "^4.0.1",

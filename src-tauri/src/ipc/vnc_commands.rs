@@ -20,6 +20,9 @@ pub async fn vnc_connect(
     on_frame: Channel,
     reservation: Option<uuid::Uuid>,
 ) -> Result<(), String> {
+    // Saved secrets come from the window as handles (see `secret_handles`).
+    let mut params = params;
+    crate::secret_handles::resolve(&mut params.password)?;
     // Boxed: Tauri builds a command's future on the main thread and passes it
     // by value before spawning it, and the main thread's stack is small
     // (1 MB on Windows). Only a pointer is left there this way.

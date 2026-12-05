@@ -84,6 +84,13 @@ pub struct VncConnectParams {
     pub own_certs: bool,
 }
 
+/// The login is wiped from memory when the connect is done with it.
+impl Drop for VncConnectParams {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.password);
+    }
+}
+
 /// A VNC session's own options: its encryption and the certificates it
 /// trusts.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]

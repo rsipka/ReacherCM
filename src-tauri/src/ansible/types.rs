@@ -19,6 +19,13 @@ pub struct AnsibleProject {
     /// Tags, as on sessions; see `ipc::tag_style_commands`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// Saved credentials that log in to the inventory's hosts.
+    #[serde(default)]
+    pub logins: Vec<crate::ansible::logins::AnsibleLogin>,
+    /// The saved credential holding the Ansible Vault password. When set,
+    /// it wins over `vault_password`.
+    #[serde(default)]
+    pub vault_password_credential: Option<String>,
 }
 
 /// A host entry in an Ansible inventory.

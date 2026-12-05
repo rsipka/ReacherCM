@@ -898,6 +898,27 @@ pub struct KeyAuth {
     pub passphrase: Option<String>,
 }
 
+// Wiped when dropped, like the saved login they come from.
+impl Drop for AuthParams {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.password);
+    }
+}
+
+impl Drop for KeySource {
+    fn drop(&mut self) {
+        if let KeySource::Material(m) = self {
+            zeroize::Zeroize::zeroize(m);
+        }
+    }
+}
+
+impl Drop for KeyAuth {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.passphrase);
+    }
+}
+
 impl KeyAuth {
     /// How to name this key in a message to the user.
     fn label(&self) -> String {
@@ -969,15 +990,21 @@ pub fn decode_key(
 
 impl AuthParams {
     pub fn from_password(password: String) -> Self {
-        Self { password: Some(password), ..Default::default() }
+        let mut auth = Self::default();
+        auth.password = Some(password);
+        auth
     }
 
     pub fn from_key(path: String, passphrase: Option<String>) -> Self {
-        Self { key: Some(KeyAuth { source: KeySource::Path(path), passphrase }), ..Default::default() }
+        let mut auth = Self::default();
+        auth.key = Some(KeyAuth { source: KeySource::Path(path), passphrase });
+        auth
     }
 
     pub fn from_agent() -> Self {
-        Self { allow_agent: true, ..Default::default() }
+        let mut auth = Self::default();
+        auth.allow_agent = true;
+        auth
     }
 }
 

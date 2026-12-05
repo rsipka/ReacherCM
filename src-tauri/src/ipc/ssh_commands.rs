@@ -27,6 +27,22 @@ pub struct JumpHostConnectParams {
     pub key_passphrase_ref: Option<crate::pwmanager::SecretRef>,
 }
 
+/// The login is wiped from memory when the connect is done with it.
+impl Drop for JumpHostConnectParams {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.password);
+        zeroize::Zeroize::zeroize(&mut self.key_passphrase);
+    }
+}
+
+impl JumpHostConnectParams {
+    /// Saved secrets come from the window as handles (see `secret_handles`).
+    pub fn resolve_handles(&mut self) -> Result<(), String> {
+        crate::secret_handles::resolve_opt(&mut self.password)?;
+        crate::secret_handles::resolve_opt(&mut self.key_passphrase)
+    }
+}
+
 /// Which secret of a login a password manager reference stands in for, if
 /// the login method uses one: the session slot's field name (see
 /// `session_commands::ref_slots`).
@@ -189,7 +205,8 @@ pub(crate) fn build_auth(
     key_passphrase: Option<String>,
     try_agent_keys: bool,
 ) -> Result<AuthParams, String> {
-    let mut auth = AuthParams { allow_agent: auth_method == "agent", ..Default::default() };
+    let mut auth = AuthParams::default();
+    auth.allow_agent = auth_method == "agent";
     match auth_method {
         "password" => {
             auth.password = Some(password.ok_or("Password required for password auth")?);
@@ -511,6 +528,15 @@ pub async fn ssh_connect(
         let mut key_passphrase = key_passphrase;
         let mut jump_chain = jump_chain;
         let mut proxy = proxy;
+        // Saved secrets come from the window as handles (see `secret_handles`).
+        crate::secret_handles::resolve_opt(&mut password)?;
+        crate::secret_handles::resolve_opt(&mut key_passphrase)?;
+        for hop in jump_chain.iter_mut().flatten() {
+            hop.resolve_handles()?;
+        }
+        if let Some(p) = &mut proxy {
+            crate::secret_handles::Secrets::resolve_secrets(p)?;
+        }
         let wanted = wanted_slots(&auth_method, password_ref.is_some(), key_passphrase_ref.is_some(), jump_chain.as_deref(), proxy.as_ref());
         if !wanted.is_empty() {
             let sid = crate::ipc::session_commands::require_session_id(session_id.as_deref())?;
@@ -648,15 +674,15 @@ pub async fn ssh_connect(
                 let first = std::cell::Cell::new(true);
                 let jump_params: Result<Vec<JumpHostParams>, String> = chain
                     .into_iter()
-                    .map(|j| {
+                    .map(|mut j| {
                         let (jsource, jstored) = jump_key_sources
                             .remove(0)
                             .ok_or_else(|| "Jump host key could not be resolved".to_string())?;
                         let jauth = build_auth(
                             &j.auth_method,
-                            j.password,
+                            j.password.take(),
                             jsource,
-                            j.key_passphrase.filter(|p| !p.is_empty()).or(jstored),
+                            j.key_passphrase.take().filter(|p| !p.is_empty()).or(jstored),
                             false,
                         )?;
                         let mut opts: crate::ssh::client::HopOptions = crate::ssh::sshconf::session::plan_for(ssh_options.as_ref(), &j.host, j.port, &j.username, true).into();
@@ -666,9 +692,9 @@ pub async fn ssh_connect(
                         opts.wireguard = wireguard.clone().filter(|_| is_first);
                         opts.lead = lead.clone().filter(|_| is_first);
                         Ok(JumpHostParams {
-                            host: j.host,
+                            host: std::mem::take(&mut j.host),
                             port: j.port,
-                            username: j.username,
+                            username: std::mem::take(&mut j.username),
                             auth: jauth,
                             opts,
                         })

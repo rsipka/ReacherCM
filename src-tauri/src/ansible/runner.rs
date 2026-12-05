@@ -252,17 +252,21 @@ pub async fn run_local(
 
 /// The WSL engine: the project stays on the Windows filesystem and is
 /// reached through /mnt, so nothing is copied.
+/// `prelude`: shell run first, in the same bash (used to copy staged
+/// logins into WSL's own /tmp, where ssh accepts a key's permissions).
 pub async fn run_wsl(
     working_dir: &str,
     binary: &str,
     args: &[String],
     run_id: &str,
     app_handle: &tauri::AppHandle,
+    prelude: Option<&str>,
 ) -> Result<i32, String> {
     let wsl_dir = windows_to_wsl_path(working_dir);
     let escaped_args: Vec<String> = args.iter().map(|a| shell_escape(a)).collect();
     let cmd_str = format!(
-        "cd {} && ANSIBLE_FORCE_COLOR=0 ANSIBLE_NOCOLOR=1 {} {}",
+        "{}cd {} && ANSIBLE_FORCE_COLOR=0 ANSIBLE_NOCOLOR=1 {} {}",
+        prelude.map(|p| format!("{} ", p)).unwrap_or_default(),
         shell_escape(&wsl_dir),
         binary,
         escaped_args.join(" ")
@@ -278,10 +282,12 @@ pub async fn run_wsl(
     pump(child, run_id, app_handle).await
 }
 
+/// Where a run's staged logins are mounted inside the container.
+pub const CONTAINER_LOGINS_DIR: &str = "/runner/.logins";
+
 /// The container engine: the project bind-mounted into an execution
 /// environment, the user's ~/.ssh read-only so keys and known_hosts reach
-/// the hosts, the vault password (when there is one) mounted read-only
-/// from the file Reach staged. The first run pulls the image; the pull's
+/// the hosts, staged secrets mounted read-only. The first run pulls the image; the pull's
 /// progress is the run's output.
 pub async fn run_container(
     runtime: &str,
@@ -290,7 +296,7 @@ pub async fn run_container(
     args: &[String],
     run_id: &str,
     app_handle: &tauri::AppHandle,
-    vault_pass_file: Option<&std::path::Path>,
+    secret_mounts: &[(&std::path::Path, &str)],
 ) -> Result<i32, String> {
     let mut cmd_args: Vec<String> = vec![
         "run".into(),
@@ -312,9 +318,11 @@ pub async fn run_container(
             cmd_args.push(format!("{}:/root/.ssh:ro", ssh.display()));
         }
     }
-    if let Some(p) = vault_pass_file {
+    // Staged secrets (the vault password file, the run's logins), each
+    // read-only where the arguments expect it.
+    for (host, inside) in secret_mounts {
         cmd_args.push("-v".into());
-        cmd_args.push(format!("{}:/runner/.vault-pass:ro", p.display()));
+        cmd_args.push(format!("{}:{}:ro", host.display(), inside));
     }
     cmd_args.push(crate::ansible::engine::EE_IMAGE.into());
     cmd_args.push(binary.into());

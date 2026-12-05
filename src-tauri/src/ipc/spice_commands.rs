@@ -22,6 +22,9 @@ pub async fn spice_connect(
     on_frame: Channel,
     reservation: Option<uuid::Uuid>,
 ) -> Result<(), String> {
+    // Saved secrets come from the window as handles (see `secret_handles`).
+    let mut params = params;
+    crate::secret_handles::resolve(&mut params.password)?;
     // Boxed for the main thread's small stack, as `vnc_connect`.
     let id = params.id.clone();
     let attempt = state.desktop_connects.start(&id, reservation)?;

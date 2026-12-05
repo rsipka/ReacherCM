@@ -674,6 +674,28 @@ pub enum AuthMethod {
     Agent,
 }
 
+// Saved secrets are wiped from memory when the value holding them goes, so
+// a dump or a read of freed memory finds no copy left behind.
+impl Drop for AuthMethod {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        match self {
+            AuthMethod::Password { password, .. } => password.zeroize(),
+            AuthMethod::Key { passphrase, key_content, .. } => {
+                passphrase.zeroize();
+                key_content.zeroize();
+            }
+            AuthMethod::Agent => {}
+        }
+    }
+}
+
+impl Drop for ProxyConfig {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.password);
+    }
+}
+
 /// A saved command snippet.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
