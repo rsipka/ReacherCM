@@ -156,6 +156,13 @@ async fn confirm_access(app: &tauri::AppHandle, message: String) -> bool {
 #[tauri::command]
 pub async fn k8s_open(app: tauri::AppHandle, state: State<'_, AppState>, cluster_id: String) -> Result<OpenedCluster, String> {
     devops::require(Tool::Kubernetes)?;
+    // Boxed: Tauri builds a command's future on the main thread and passes it
+    // by value before spawning it, and the main thread's stack is small (1 MB
+    // on iOS). Only a pointer is left there this way.
+    Box::pin(open_cluster(app, state, cluster_id)).await
+}
+
+async fn open_cluster(app: tauri::AppHandle, state: State<'_, AppState>, cluster_id: String) -> Result<OpenedCluster, String> {
     let s = saved(&state, &cluster_id).await?;
     let selected = Selection::new(&s.kubeconfig, &s.context)?;
     let server = selected.server()?.to_owned();

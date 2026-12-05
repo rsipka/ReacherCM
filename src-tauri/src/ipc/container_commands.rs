@@ -95,10 +95,14 @@ pub struct Opened {
 /// connection to the same host.
 #[tauri::command]
 pub async fn ctr_open(app: tauri::AppHandle, state: State<'_, AppState>, host_id: String, reservation: Option<uuid::Uuid>) -> Result<Opened, String> {
+    // Boxed: Tauri builds a command's future on the main thread and passes it
+    // by value before spawning it, and the main thread's stack is small (1 MB
+    // on iOS, where opening a host crashed the app). Only a pointer is left
+    // there this way, as in the other connect commands.
     devops::require(Tool::Containers)?;
     let key = crate::ipc::connect_attempt::ConnectKind::Containers.key(&host_id);
     let attempt = state.pending_connects.start(&key, reservation)?;
-    let (host, read_only) = attempt.run(async {
+    let (host, read_only) = attempt.run(Box::pin(async {
         let saved = {
             let mut vault = state.vault_manager.lock().await;
             let mut store = state.devops_store.lock().await;
@@ -115,7 +119,7 @@ pub async fn ctr_open(app: tauri::AppHandle, state: State<'_, AppState>, host_id
             let _ = store.save_host(ContainerHost { last_used_at: now_ms(), ..saved }, &mut vault).await;
         }
         Ok((host, read_only))
-    }).await?;
+    })).await?;
     let mut manager = state.containers.lock().await;
     let info = attempt.complete(|| manager.insert(host_id.clone(), host, reservation))?;
     Ok(Opened { key: host_id, info, read_only, reservation })
@@ -125,9 +129,13 @@ pub async fn ctr_open(app: tauri::AppHandle, state: State<'_, AppState>, host_id
 #[tauri::command]
 pub async fn ctr_open_live(app: tauri::AppHandle, state: State<'_, AppState>, connection_id: String, engine: Engine) -> Result<Opened, String> {
     devops::require(Tool::Containers)?;
-    let route = Route::Live { connection_id: connection_id.clone() };
-    let ssh = crate::ipc::db_commands::ssh_for_route(&app, &state, &route).await?;
-    let host = container::open(engine, ssh).await?;
+    // Boxed for the main thread's stack, as in `ctr_open`.
+    let host = Box::pin(async {
+        let route = Route::Live { connection_id: connection_id.clone() };
+        let ssh = crate::ipc::db_commands::ssh_for_route(&app, &state, &route).await?;
+        container::open(engine, ssh).await
+    })
+    .await?;
     let key = format!("live:{}:{connection_id}", engine.cli());
     let info = state.containers.lock().await.insert(key.clone(), host, None);
     Ok(Opened { key, info, read_only: false, reservation: None })
