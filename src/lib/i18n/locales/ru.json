@@ -154,6 +154,8 @@
   "palette.group_actions": "Действия",
   "palette.empty": "Ничего не найдено",
   "palette.help": "↑↓ — перемещение · Enter — открыть · Esc — закрыть",
+  "palette.group_filters": "Фильтры",
+  "palette.help_filters": "Фильтры: tag: type: folder: is: · Tab дополняет",
   "palette.lock_vault": "Заблокировать хранилище",
   "palette.search": "Поиск",
   "app.name": "Reach",
