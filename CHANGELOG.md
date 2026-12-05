@@ -4,6 +4,8 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+- **OpenTofu panels use the project's OpenTofu** — *State*, *Outputs*, *Workspaces*, *Format*, the plan viewer and provider schemas now run the same OpenTofu as *Plan* and *Apply*: the version the project pins, else the newest one the app installed, else `tofu` or `terraform` on PATH. Before, they only looked on PATH, so with an app-installed OpenTofu they failed with *OpenTofu CLI not found*, or quietly used a different tool. They also get the state encryption passphrase now, so an encrypted state can be listed and its outputs read. A passphrase with `$`, `;` or `&` reaches a remote run as typed.
+
 ### v26.12.1-dev.5 · 2026-12-05
 
 - **Shorter session menu: Move to** — A session's right-click menu (and its bottom sheet on phones) now has one *Move to* row, showing the session's folder, instead of Move up, Move down, the folder list, New folder and Remove from folder. *Move to* opens them on a page of their own, with *Back*. Its folder list is taller, marks the folder the session is in, and gets a *Find a folder* field once there are 8 or more folders (Enter moves to the only match). The same field is added to a folder's own *Move* page. For several selected sessions it reads *Move N to folder*. Uses existing strings, so it is in all 10 languages.

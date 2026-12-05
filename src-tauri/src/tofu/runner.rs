@@ -346,7 +346,7 @@ pub async fn run_remote(
         prefix.push(' ');
         prefix.push_str(k);
         prefix.push('=');
-        prefix.push_str(&shell_escape(v));
+        prefix.push_str(&shell_quote(v));
     }
     let cmd = format!(
         "cd {} && {} tofu {}",
@@ -379,6 +379,12 @@ pub async fn run_remote(
     Ok(exit_code)
 }
 
+/// Always single-quoted, for values (passphrases) where `$`, `;` or `&`
+/// must reach the program as typed.
+pub fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
 /// Basic shell escaping for paths in remote commands.
 pub fn shell_escape(s: &str) -> String {
     if s.contains(' ') || s.contains('\'') || s.contains('"') {
@@ -392,6 +398,12 @@ pub fn shell_escape(s: &str) -> String {
 mod tests {
     use super::*;
     use crate::tofu::types::TofuExecutionTarget;
+
+    #[test]
+    fn shell_quote_keeps_metacharacters_literal() {
+        assert_eq!(shell_quote("a$b;c&d"), "'a$b;c&d'");
+        assert_eq!(shell_quote("it's"), "'it'\\''s'");
+    }
 
     fn build_command_args_test(r: &TofuCommandRequest) -> Vec<String> {
         build_command_args(r, false)
