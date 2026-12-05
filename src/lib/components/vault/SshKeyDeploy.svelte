@@ -23,9 +23,12 @@
 		key?: StoredKeyInfo;
 		/** Remove only: a key seen on a server but not in the vault. */
 		foreign?: { line: string; label: string };
+		/** Sessions to start with instead of the usual ones, e.g. the servers
+		 *  a key was seen on. Jump servers then start unticked. */
+		preselect?: string[];
 		onclose: () => void;
 	}
-	let { mode, key, foreign, onclose }: Props = $props();
+	let { mode, key, foreign, preselect, onclose }: Props = $props();
 
 	let sessions = $state<SessionConfig[]>([]);
 	let folders = $state<Folder[]>([]);
@@ -71,7 +74,10 @@
 			const newest = [...k].filter((x) => x.id !== key?.id && x.available && !!x.publicKey).sort((a, b) => b.createdAt - a.createdAt)[0];
 			if (newest) newKeyId = newest.id;
 			// Removing or rotating a vault key: start with the sessions that log in with it.
-			if (key && mode !== 'deploy') chosen = sessions.filter((x) => usesKey(x, key.id)).map((x) => x.id);
+			if (preselect?.length) {
+				chosen = sessions.filter((x) => preselect.includes(x.id)).map((x) => x.id);
+				jumpsOff = jumpHosts(sessions.filter((x) => chosen.includes(x.id)), sessions).map((j) => j.id);
+			} else if (key && mode !== 'deploy') chosen = sessions.filter((x) => usesKey(x, key.id)).map((x) => x.id);
 		} finally {
 			loading = false;
 		}
