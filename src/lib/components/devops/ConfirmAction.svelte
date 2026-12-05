@@ -12,6 +12,7 @@
 	import EnvBadge from '#lib/components/devops/EnvBadge.svelte';
 	import type { Environment } from '#lib/ipc/containers.js';
 	import { t } from '#lib/state/i18n.svelte.js';
+	import type { Snippet } from 'svelte';
 
 	interface Props {
 		open: boolean;
@@ -31,9 +32,11 @@
 		typeToConfirm?: string;
 		onconfirm: () => void;
 		onclose: () => void;
+		/** Extra choices under the list. */
+		children?: Snippet;
 	}
 
-	let { open, title, message, items, where, environment, note = '', confirmLabel, typeToConfirm, onconfirm, onclose }: Props = $props();
+	let { open, title, message, items, where, environment, note = '', confirmLabel, typeToConfirm, onconfirm, onclose, children }: Props = $props();
 
 	let typed = $state('');
 	let mustType = $derived(typeToConfirm ?? (environment === 'production' ? (items.length === 1 ? items[0] : where) : ''));
@@ -59,7 +62,8 @@
 		</div>
 		<p class="message">{message}</p>
 		<ul class="items">
-			{#each items.slice(0, 12) as item (item)}
+			<!-- By place: two sessions may have the same name. -->
+			{#each items.slice(0, 12) as item, i (i)}
 				<li>{item}</li>
 			{/each}
 			{#if items.length > 12}
@@ -69,6 +73,7 @@
 		{#if note}
 			<p class="note">{note}</p>
 		{/if}
+		{@render children?.()}
 		{#if mustType}
 			<label class="type">
 				<span>{t('confirm.type_to_confirm', { name: mustType })}</span>

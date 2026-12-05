@@ -5190,5 +5190,11 @@
   "tags.dialog_placeholder": "Type a tag and press Enter",
   "tags.dialog_hint": "Give tags a marker and colour in Settings → Tags.",
   "tags.search_credentials": "按名称、登录名或 tag:x 查找",
-  "tags.search_keys": "按名称、指纹或 tag:x 查找"
+  "tags.search_keys": "按名称、指纹或 tag:x 查找",
+  "tags.open": "全部打开",
+  "tags.open_all_tagged": "打开所有带“{{tag}}”标签的会话",
+  "tags.open_none": "No session here is tagged “{{tag}}”",
+  "tags.open_title": "Open {{count}} sessions tagged “{{tag}}”?",
+  "tags.open_message": "Each session tagged “{{tag}}” opens in a tab of its own and connects.",
+  "tags.open_broadcast": "同时输入到全部 {{count}} 个终端"
 }

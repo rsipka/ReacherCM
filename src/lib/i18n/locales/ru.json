@@ -5190,5 +5190,11 @@
   "tags.dialog_placeholder": "Type a tag and press Enter",
   "tags.dialog_hint": "Give tags a marker and colour in Settings → Tags.",
   "tags.search_credentials": "Поиск по имени, логину или tag:x",
-  "tags.search_keys": "Поиск по имени, отпечатку или tag:x"
+  "tags.search_keys": "Поиск по имени, отпечатку или tag:x",
+  "tags.open": "Открыть все",
+  "tags.open_all_tagged": "Открыть все с тегом «{{tag}}»",
+  "tags.open_none": "No session here is tagged “{{tag}}”",
+  "tags.open_title": "Open {{count}} sessions tagged “{{tag}}”?",
+  "tags.open_message": "Each session tagged “{{tag}}” opens in a tab of its own and connects.",
+  "tags.open_broadcast": "Печатать во все {{count}} терминала сразу"
 }

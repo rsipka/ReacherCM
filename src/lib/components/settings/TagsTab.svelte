@@ -14,6 +14,7 @@
 	import { addToast } from '#lib/state/toasts.svelte.js';
 	import { ask } from '#lib/state/ask.svelte.js';
 	import { t } from '#lib/state/i18n.svelte.js';
+	import { requestSessionAction } from '#lib/state/palette.svelte.js';
 	import { savedCredentialList } from '#lib/ipc/savedCredentials.js';
 	import { sshKeyList } from '#lib/ipc/sshkeys.js';
 	import { sessionList } from '#lib/ipc/sessions.js';
@@ -25,6 +26,8 @@
 
 	let styles = $derived(stylesOf(vaultId));
 	let counts = $derived(countTags(Object.values(tagSources()).flat()));
+	/** Tags some session has: those can open all their sessions. */
+	let sessionTags = $derived(new Set((tagSources().sessions ?? []).flat().map(tagKey)));
 	let filter = $state('');
 
 	interface Row {
@@ -227,6 +230,9 @@
 						<button type="button" aria-label={t('tags.move_down')} title={t('tags.move_down')} disabled={busy || styledIndex < 0 || styledIndex >= styles.length - 1} onclick={() => move(row.name, 1)}>↓</button>
 					</span>
 					<span class="actions">
+						{#if sessionTags.has(tagKey(row.name))}
+							<button type="button" title={t('tags.open_all_tagged', { tag: row.name })} disabled={busy} onclick={() => { window.dispatchEvent(new CustomEvent('reach:close-settings')); requestSessionAction({ kind: 'open-tagged', tag: row.name }); }}>{t('tags.open')}</button>
+						{/if}
 						<button type="button" disabled={busy || row.count === 0} onclick={() => { renaming = row.name; renameTo = row.name; }}>{t('tags.rename')}</button>
 						{#if row.count > 0}
 							<button type="button" class="danger" disabled={busy} onclick={() => void remove(row.name, row.count)}>{t('tags.remove')}</button>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { uniqueTags } from '#lib/sessions/tags.js';
 	import { getLayouts, openLayout } from '#lib/state/layouts.svelte.js';
 	/**
 	 * One box to reach anything: a session to connect, an open tab, a page,
@@ -144,6 +145,16 @@
 				detail: sessionAddress(s),
 				keywords: s.tags.join(' '),
 				run: () => requestSessionAction({ kind: 'connect', sessionId: s.id })
+			});
+		}
+		// Open every session with a tag (asks first, can broadcast to them).
+		for (const tag of uniqueTags(sessions.flatMap((s) => s.tags))) {
+			out.push({
+				id: `tag:${tag}`,
+				group: t('palette.group_actions'),
+				label: t('tags.open_all_tagged', { tag }),
+				keywords: `tag:${tag} ${t('tags.page')}`,
+				run: () => requestSessionAction({ kind: 'open-tagged', tag })
 			});
 		}
 		for (const l of getLayouts()) {

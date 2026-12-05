@@ -5190,5 +5190,11 @@
   "tags.dialog_placeholder": "Type a tag and press Enter",
   "tags.dialog_hint": "Give tags a marker and colour in Settings → Tags.",
   "tags.search_credentials": "Find by name, login or tag:x",
-  "tags.search_keys": "Find by name, fingerprint or tag:x"
+  "tags.search_keys": "Find by name, fingerprint or tag:x",
+  "tags.open": "Open all",
+  "tags.open_all_tagged": "Open all tagged “{{tag}}”",
+  "tags.open_none": "No session here is tagged “{{tag}}”",
+  "tags.open_title": "Open {{count}} sessions tagged “{{tag}}”?",
+  "tags.open_message": "Each session tagged “{{tag}}” opens in a tab of its own and connects.",
+  "tags.open_broadcast": "Type into all {{count}} terminals at once (broadcast input)"
 }
