@@ -53,6 +53,124 @@ pub fn probe_command() -> String {
     format!("sh -c {}", crate::container::sh_quote(PROBE))
 }
 
+/// First line of the every-user probe's answer.
+const HELLO_ALL: &str = "@@REACHERCM-AKA1";
+
+/// Finds out whether the login can read every user's files: it is root, or
+/// `sudo` lets it in without a password. Then runs [`ALL_USERS_INNER`] (its
+/// `$1`) as root; otherwise says `@@NOROOT` and stops.
+pub const ALL_USERS_OUTER: &str = r#"echo @@REACHERCM-AKA1
+if [ "$(id -u 2>/dev/null)" = 0 ]; then echo "@@VIA root"; exec sh -c "$1" reachercm
+elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then echo "@@VIA sudo"; exec sudo -n sh -c "$1" reachercm
+else echo "@@NOROOT"; fi
+"#;
+
+/// As root: every account in the password database that has a key file sshd
+/// would read, each between `@@BEGINUSER` and `@@ENDUSER` in the same form
+/// as [`PROBE`]. The files are asked of `sshd -T -C user=…` so `Match User`
+/// blocks count; without it, the config files, else OpenSSH's default.
+pub const ALL_USERS_INNER: &str = r#"akc=$( { sshd -T 2>/dev/null </dev/null; for f in /etc/ssh/sshd_config.d/*.conf /etc/ssh/sshd_config; do [ -r "$f" ] && cat "$f"; done; } 2>/dev/null | awk 'tolower($1)=="authorizedkeyscommand" && $2!="none"{$1="";print;exit}')
+[ -n "$akc" ] && echo "@@COMMAND$akc"
+dflt=$(for f in /etc/ssh/sshd_config.d/*.conf /etc/ssh/sshd_config; do [ -r "$f" ] && cat "$f"; echo "@@EOF"; done 2>/dev/null | awk '$1=="@@EOF"{m=0;next} tolower($1)=="match"{m=1} !m && tolower($1)=="authorizedkeysfile"{$1="";print;exit}')
+{ getent passwd 2>/dev/null || cat /etc/passwd; } | while IFS=: read -r u _ _ _ _ h _; do
+  [ -n "$u" ] && [ -n "$h" ] || continue
+  cfg=$(sshd -T -C "user=$u,host=localhost,addr=127.0.0.1" 2>/dev/null </dev/null | awk 'tolower($1)=="authorizedkeysfile"{$1="";print;exit}')
+  src=sshd-T
+  if [ -z "$cfg" ]; then cfg=$dflt; src=config; fi
+  if [ -z "$cfg" ]; then cfg=".ssh/authorized_keys .ssh/authorized_keys2"; src=default; fi
+  found=
+  for p in $cfg; do
+    f=$(printf %s "$p" | sed -e "s|%h|$h|g" -e "s|%u|$u|g" -e "s|%%|%|g")
+    case "$f" in /*) ;; *) f="$h/$f" ;; esac
+    [ -f "$f" ] && found=1
+  done
+  [ -n "$found" ] || continue
+  echo "@@BEGINUSER $u"
+  echo "@@USER $u"
+  echo "@@SOURCE $src"
+  for d in "$h" "$h/.ssh"; do
+    m=$(stat -c %a "$d" 2>/dev/null || stat -f %Lp "$d" 2>/dev/null)
+    echo "@@DIR $m $d"
+  done
+  for p in $cfg; do
+    f=$(printf %s "$p" | sed -e "s|%h|$h|g" -e "s|%u|$u|g" -e "s|%%|%|g")
+    case "$f" in /*) ;; *) f="$h/$f" ;; esac
+    if [ -f "$f" ]; then
+      m=$(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f" 2>/dev/null)
+      echo "@@FILE $m $f"
+      if [ -r "$f" ]; then cat "$f"; echo; else echo "@@UNREADABLE"; fi
+      echo "@@END"
+    else
+      echo "@@MISSING $f"
+    fi
+  done
+  echo "@@ENDUSER"
+done
+"#;
+
+/// The every-user probe as one command line.
+pub fn all_users_command() -> String {
+    format!(
+        "sh -c {} reachercm {}",
+        crate::container::sh_quote(ALL_USERS_OUTER),
+        crate::container::sh_quote(ALL_USERS_INNER)
+    )
+}
+
+/// Every user's keys on a server, read as root.
+#[derive(Debug, Clone, Serialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AllUsersReport {
+    /// False when the host did not run the probe (not a POSIX shell).
+    pub supported: bool,
+    /// How root was had: `root` (logged in as root) or `sudo`; `None` when
+    /// it could not be, and only the login user can be read.
+    pub via: Option<String>,
+    /// One report per user with a key file, in the password database's order.
+    pub users: Vec<Report>,
+}
+
+/// Read the every-user probe's output.
+pub fn parse_all_users(out: &str) -> AllUsersReport {
+    let mut lines = out.lines();
+    if !lines.by_ref().any(|l| l.trim() == HELLO_ALL) {
+        return AllUsersReport::default();
+    }
+    let mut all = AllUsersReport { supported: true, ..Default::default() };
+    let mut keys_command: Option<String> = None;
+    let mut block: Option<String> = None;
+    for raw in lines {
+        let line = raw.trim_end();
+        if let Some(b) = block.as_mut() {
+            if line == "@@ENDUSER" {
+                let text = block.take().unwrap_or_default();
+                all.users.push(parse_report(&text));
+            } else {
+                b.push_str(raw);
+                b.push('\n');
+            }
+            continue;
+        }
+        if let Some(via) = line.strip_prefix("@@VIA ") {
+            all.via = Some(via.trim().to_string());
+        } else if line == "@@NOROOT" {
+            all.via = None;
+        } else if let Some(cmd) = line.strip_prefix("@@COMMAND") {
+            keys_command = Some(cmd.trim().to_string()).filter(|c| !c.is_empty());
+        } else if line.starts_with("@@BEGINUSER ") {
+            block = Some(format!("{HELLO}\n"));
+        }
+    }
+    // A cut-off answer: keep the user that was arriving.
+    if let Some(text) = block.take() {
+        all.users.push(parse_report(&text));
+    }
+    for u in &mut all.users {
+        u.keys_command = keys_command.clone();
+    }
+    all
+}
+
 /// One line of a file.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]

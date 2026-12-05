@@ -180,6 +180,21 @@ export async function sshAuthorizedKeysRead(connectionId: string): Promise<Autho
 	return invoke<AuthorizedKeysReport>('ssh_authorized_keys_read', { connectionId });
 }
 
+/** Every user's keys on a server, read as root. */
+export interface AllUsersReport {
+	/** False when the host has no POSIX shell: not read. */
+	supported: boolean;
+	/** `root` (logged in as root) or `sudo`; null when neither works. */
+	via: 'root' | 'sudo' | null;
+	/** One report per user with a key file. */
+	users: AuthorizedKeysReport[];
+}
+
+/** Read every user's `authorized_keys` as root (or through `sudo -n`). Changes nothing. */
+export async function sshAuthorizedKeysReadAll(connectionId: string): Promise<AllUsersReport> {
+	return invoke<AllUsersReport>('ssh_authorized_keys_read_all', { connectionId });
+}
+
 /** What answers a deploy on the far side. */
 export type DeployPlatform = 'posix' | 'windows' | 'mikrotik';
 

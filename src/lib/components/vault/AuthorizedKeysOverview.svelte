@@ -17,7 +17,7 @@
 	import { addToast } from '#lib/state/toasts.svelte.js';
 	import { sessionList, sessionListFolders, sessionKind, type SessionConfig, type Folder } from '#lib/ipc/sessions.js';
 	import { sshConnect, sshDisconnect } from '#lib/ipc/ssh.js';
-	import { sshAuthorizedKeysRead, sshKeyList, type AuthorizedKeyEntry, type StoredKeyInfo } from '#lib/ipc/sshkeys.js';
+	import { sshAuthorizedKeysRead, sshAuthorizedKeysReadAll, sshKeyList, type AuthorizedKeyEntry, type StoredKeyInfo } from '#lib/ipc/sshkeys.js';
 	import { sessionHost } from '#lib/sessions/key-deploy.js';
 	import { countTags, hasTag } from '#lib/sessions/tags.js';
 	import {
@@ -27,9 +27,13 @@
 		keyName,
 		overviewCounts,
 		publicLine,
+		removeUserFor,
+		spotKey,
+		spotsRead,
 		vaultKeyFor,
 		type KeyGroup,
-		type ServerRead
+		type ServerRead,
+		type Spot
 	} from '#lib/sessions/authorized-overview.js';
 	import Modal from '#lib/components/shared/Modal.svelte';
 	import Input from '#lib/components/shared/Input.svelte';
@@ -64,8 +68,10 @@
 	let cancelled = false;
 	let view = $state<'keys' | 'servers' | 'table'>('keys');
 	let onlyForeign = $state(false);
+	/** Read every user's keys, where root or passwordless sudo allows. */
+	let allUsers = $state(false);
 	let expanded = $state<string[]>([]);
-	let removing = $state<{ key?: StoredKeyInfo; foreign?: { line: string; label: string }; preselect: string[] } | null>(null);
+	let removing = $state<{ key?: StoredKeyInfo; foreign?: { line: string; label: string }; preselect: string[]; user: string | null } | null>(null);
 
 	onMount(async () => {
 		try {
@@ -131,6 +137,7 @@
 			id: s.id,
 			name: s.name,
 			address: s.username ? `${s.username}@${s.host}` : s.host,
+			login: s.username || undefined,
 			loginKeyId: a.type === 'Key' ? a.key_id : undefined,
 			state: 'waiting'
 		};
@@ -139,7 +146,8 @@
 	/** Log in the way the session does, read, log out. */
 	async function readOne(row: ServerRead): Promise<void> {
 		const s = sessions.find((x) => x.id === row.id);
-		row.report = undefined;
+		row.reports = undefined;
+		row.supported = row.via = undefined;
 		row.reason = row.detail = undefined;
 		const h = s ? sessionHost(s) : null;
 		if (!h?.params) {
@@ -158,7 +166,25 @@
 			return;
 		}
 		try {
-			row.report = await sshAuthorizedKeysRead(id);
+			if (allUsers) {
+				const all = await sshAuthorizedKeysReadAll(id);
+				if (!all.supported) row.supported = false;
+				else if (all.via) {
+					row.supported = true;
+					row.via = all.via;
+					row.reports = all.users;
+				} else {
+					// No root here: the login user's own files, as without the switch.
+					const own = await sshAuthorizedKeysRead(id);
+					row.supported = own.supported;
+					row.via = 'own';
+					row.reports = [own];
+				}
+			} else {
+				const own = await sshAuthorizedKeysRead(id);
+				row.supported = own.supported;
+				row.reports = [own];
+			}
 			row.state = 'done';
 		} catch (e) {
 			row.state = 'failed';
@@ -175,7 +201,7 @@
 		cancelled = false;
 		for (const r of which) {
 			r.state = 'waiting';
-			r.report = undefined;
+			r.reports = undefined;
 		}
 		const queue = [...which];
 		const worker = async () => {
@@ -207,23 +233,32 @@
 	let keyGroups = $derived(groupKeys(servers, keys));
 	let shownGroups = $derived(onlyForeign ? keyGroups.filter((g) => !g.vault) : keyGroups);
 	let counts = $derived(overviewCounts(servers, keyGroups));
-	let readServers = $derived(servers.filter((s) => s.state === 'done' && s.report?.supported));
+	let readServers = $derived(servers.filter((s) => s.state === 'done' && s.supported));
+	/** Each user read on each server: the table's columns. */
+	let spots = $derived(spotsRead(servers));
+	/** Users other than the login one were read somewhere: name them. */
+	let manyUsers = $derived(servers.some((s) => s.via === 'root' || s.via === 'sudo'));
 	let done = $derived(servers.filter((s) => s.state !== 'waiting' && s.state !== 'reading').length);
 
 	function serverName(id: string): string {
 		return servers.find((s) => s.id === id)?.name ?? id;
 	}
 
-	function placesOn(g: KeyGroup, serverId: string): string {
+	function placesOn(g: KeyGroup, serverId: string, user?: string): string {
 		return g.places
-			.filter((p) => p.serverId === serverId)
+			.filter((p) => p.serverId === serverId && (user === undefined || p.user === user))
 			.map((p) => `${p.file}:${p.line}`)
 			.join('\n');
 	}
 
-	/** This key is how the session logs in to that server. */
-	function isLoginKey(g: KeyGroup, serverId: string): boolean {
-		return !!g.vault && servers.find((s) => s.id === serverId)?.loginKeyId === g.vault.id;
+	/** This key is how the session logs in to that server (as that user). */
+	function isLoginKey(g: KeyGroup, serverId: string, user?: string): boolean {
+		const s = servers.find((x) => x.id === serverId);
+		return !!g.vault && s?.loginKeyId === g.vault.id && (user === undefined || !s.login || s.login === user);
+	}
+
+	function spotLabel(sp: Spot): string {
+		return manyUsers ? `${sp.user}@${serverName(sp.serverId)}` : serverName(sp.serverId);
 	}
 
 	function status(s: ServerRead): string {
@@ -231,8 +266,12 @@
 		if (s.state === 'reading') return t('sshkeys.overview_reading');
 		if (s.state === 'skipped') return `${t('sshkeys.deploy_result_skipped')}: ${t(s.reason ?? '')}`;
 		if (s.state === 'failed') return t(s.reason ?? 'sshkeys.overview_fail_read');
-		if (!s.report?.supported) return t('sshkeys.overview_unsupported');
-		return t('sshkeys.overview_server_count', { user: s.report.user ?? '?', count: String(entryCount(s.report)) });
+		if (!s.supported) return t('sshkeys.overview_unsupported');
+		if (s.via === 'root' || s.via === 'sudo') {
+			return t('sshkeys.overview_server_users', { users: String(s.reports?.length ?? 0), count: String(entryCount(s.reports)), via: s.via });
+		}
+		const line = t('sshkeys.overview_server_count', { user: s.reports?.[0]?.user ?? s.login ?? '?', count: String(entryCount(s.reports)) });
+		return s.via === 'own' ? `${line} · ${t('sshkeys.overview_own_only')}` : line;
 	}
 
 	async function copy(line: string | null): Promise<void> {
@@ -248,15 +287,23 @@
 	function removeGroup(g: KeyGroup): void {
 		const line = groupLine(g);
 		if (!line) return;
-		removing = g.vault ? { key: g.vault, preselect: [...g.servers] } : { foreign: { line, label: keyName(g) }, preselect: [...g.servers] };
+		const user = removeUserFor(g, servers);
+		removing = g.vault ? { key: g.vault, preselect: [...g.servers], user } : { foreign: { line, label: keyName(g) }, preselect: [...g.servers], user };
 	}
 
-	function removeEntry(serverId: string, e: AuthorizedKeyEntry): void {
+	function removeEntry(serverId: string, owner: string | null, e: AuthorizedKeyEntry): void {
 		const line = publicLine(e);
 		if (!line) return;
 		const own = vaultKeyFor(e, keys);
-		const preselect = keyGroups.find((g) => g.id === (e.fingerprint ?? e.key))?.servers ?? [serverId];
-		removing = own ? { key: own, preselect: [...preselect] } : { foreign: { line, label: e.comment || e.fingerprint || line.slice(0, 24) }, preselect: [...preselect] };
+		const server = servers.find((s) => s.id === serverId);
+		const user = owner && owner !== server?.login ? owner : null;
+		// The servers where this key is under the same user.
+		const g = keyGroups.find((x) => x.id === (e.fingerprint ?? e.key));
+		const same = g ? [...new Set(g.places.filter((p) => (user ? p.user === user : servers.find((s) => s.id === p.serverId)?.login === p.user)).map((p) => p.serverId))] : [];
+		const preselect = same.length ? same : [serverId];
+		removing = own
+			? { key: own, preselect, user }
+			: { foreign: { line, label: e.comment || e.fingerprint || line.slice(0, 24) }, preselect, user };
 	}
 
 	/** After a removal, read the servers it touched again. */
@@ -327,6 +374,8 @@
 					{/if}
 				</div>
 			</section>
+			<label class="check"><input type="checkbox" bind:checked={allUsers} /> <span>{t('sshkeys.overview_all_users')}</span></label>
+			<p class="note">{t('sshkeys.overview_all_users_hint')}</p>
 			<p class="note">{t('sshkeys.overview_how')}</p>
 		</div>
 	{:else}
@@ -378,8 +427,8 @@
 								<div class="entry-sub" title={g.comments.join('\n')}>{g.comments.join(' · ')}</div>
 							{/if}
 							<div class="places">
-								{#each g.servers as id (id)}
-									<span class="place" class:login={isLoginKey(g, id)} title={placesOn(g, id)}>{serverName(id)}</span>
+								{#each g.spots as sp (spotKey(sp))}
+									<span class="place" class:login={isLoginKey(g, sp.serverId, sp.user)} title={placesOn(g, sp.serverId, sp.user)}>{spotLabel(sp)}</span>
 								{/each}
 							</div>
 						</div>
@@ -388,9 +437,9 @@
 			{:else if view === 'servers'}
 				<div class="scroll">
 					{#each servers as s (s.id)}
-						{@const n = entryCount(s.report)}
+						{@const n = entryCount(s.reports)}
 						<div class="server" data-state={s.state}>
-							<button class="server-head" onclick={() => toggleOpen(s.id)} disabled={!n && !s.detail && !s.report?.warnings.length} aria-expanded={expanded.includes(s.id)}>
+							<button class="server-head" onclick={() => toggleOpen(s.id)} disabled={!n && !s.detail && !(s.reports ?? []).some((r) => r.warnings.length)} aria-expanded={expanded.includes(s.id)}>
 								<span class="caret">{expanded.includes(s.id) ? '▾' : '▸'}</span>
 								<span class="name">{s.name}</span>
 								<span class="host">{s.address}</span>
@@ -399,9 +448,11 @@
 							{#if expanded.includes(s.id)}
 								<div class="server-body">
 									{#if s.detail}<p class="error mono">{s.detail}</p>{/if}
-									{#if s.report?.keysCommand}<p class="warn">{t('sshkeys.authorized_command', { command: s.report.keysCommand })}</p>{/if}
-									{#each s.report?.warnings ?? [] as w (w)}<p class="warn">{w}</p>{/each}
-									{#each s.report?.files ?? [] as file (file.path)}
+									{#if s.reports?.[0]?.keysCommand}<p class="warn">{t('sshkeys.authorized_command', { command: s.reports[0].keysCommand })}</p>{/if}
+									{#each s.reports ?? [] as report, ri (ri)}
+									{#if s.via === 'root' || s.via === 'sudo'}<div class="user-head">{report.user ?? '?'}</div>{/if}
+									{#each report.warnings as w (w)}<p class="warn">{w}</p>{/each}
+									{#each report.files as file (file.path)}
 										<div class="file-head">
 											<span class="mono path">{file.path}</span>
 											{#if file.mode}<span class="mode mono">{file.mode}</span>{/if}
@@ -412,7 +463,7 @@
 										{#each file.warnings as w (w)}<p class="warn">{w}</p>{/each}
 										{#each file.entries as e (e.line)}
 											{@const own = vaultKeyFor(e, keys)}
-											{@const b = badge({ vault: own }, !!own && own.id === s.loginKeyId)}
+											{@const b = badge({ vault: own }, !!own && own.id === s.loginKeyId && (!s.login || report.user === s.login))}
 											<div class="entry" class:unknown={!own}>
 												<div class="entry-main">
 													<span class="line mono">{e.line}</span>
@@ -420,13 +471,14 @@
 													<span class="comment" title={e.comment ?? ''}>{e.comment ?? t('sshkeys.no_comment')}</span>
 													<span class="chip" class:own={b.own}>{b.text}</span>
 													<button class="link" onclick={() => void copy(publicLine(e))} disabled={!e.key}>{t('common.copy')}</button>
-													<button class="link" onclick={() => removeEntry(s.id, e)} disabled={!e.key || running}>{t('sshkeys.remove_short')}</button>
+													<button class="link" onclick={() => removeEntry(s.id, report.user, e)} disabled={!e.key || running}>{t('sshkeys.remove_short')}</button>
 												</div>
 												<div class="entry-sub mono">{e.fingerprint ?? ''}</div>
 												{#if e.options}<div class="entry-sub mono" title={e.options}>{e.options}</div>{/if}
 												{#each e.warnings as w (w)}<div class="entry-warn">{w}</div>{/each}
 											</div>
 										{/each}
+									{/each}
 									{/each}
 								</div>
 							{/if}
@@ -435,15 +487,15 @@
 				</div>
 			{:else}
 				<div class="table-wrap">
-					{#if shownGroups.length === 0 || readServers.length === 0}
+					{#if shownGroups.length === 0 || spots.length === 0}
 						<p class="note">{t('sshkeys.overview_no_keys')}</p>
 					{:else}
 						<table class="matrix">
 							<thead>
 								<tr>
 									<th class="key-col">{t('sshkeys.overview_col_key')}</th>
-									{#each readServers as s (s.id)}
-										<th class="srv" title={`${s.name}\n${s.address}`}><span>{s.name}</span></th>
+									{#each spots as sp (spotKey(sp))}
+										<th class="srv" title={`${spotLabel(sp)}\n${servers.find((x) => x.id === sp.serverId)?.address ?? ''}`}><span>{spotLabel(sp)}</span></th>
 									{/each}
 								</tr>
 							</thead>
@@ -454,9 +506,9 @@
 											<span class="key-name">{keyName(g)}</span>
 											{#if !g.vault}<span class="foreign-mark" title={t('sshkeys.match_unknown')}>?</span>{/if}
 										</th>
-										{#each readServers as s (s.id)}
-											{@const where = placesOn(g, s.id)}
-											<td class:has={!!where} class:login={!!where && isLoginKey(g, s.id)} title={where ? `${s.name}\n${where}` : ''}>{where ? '●' : ''}</td>
+										{#each spots as sp (spotKey(sp))}
+											{@const where = placesOn(g, sp.serverId, sp.user)}
+											<td class:has={!!where} class:login={!!where && isLoginKey(g, sp.serverId, sp.user)} title={where ? `${spotLabel(sp)}\n${where}` : ''}>{where ? '●' : ''}</td>
 										{/each}
 									</tr>
 								{/each}
@@ -485,7 +537,7 @@
 </Modal>
 
 {#if removing}
-	<SshKeyDeploy mode="remove" key={removing.key} foreign={removing.foreign} preselect={removing.preselect} onclose={afterRemove} />
+	<SshKeyDeploy mode="remove" key={removing.key} foreign={removing.foreign} preselect={removing.preselect} presetUser={removing.user ?? undefined} onclose={afterRemove} />
 {/if}
 
 <style>
@@ -850,6 +902,13 @@
 		gap: 4px;
 		padding: 0 8px 8px 26px;
 		min-width: 0;
+	}
+
+	.user-head {
+		margin-top: 6px;
+		font-size: 0.75rem;
+		font-weight: 600;
+		color: var(--color-accent);
 	}
 
 	.file-head {

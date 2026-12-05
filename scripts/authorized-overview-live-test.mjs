@@ -10,6 +10,9 @@
  *     which key is on which server.
  *   - Remove… opens the remove dialog with the servers the key was seen on.
  *   - The picker selects all sessions with a tag from its chip.
+ *   - All users: each user on each server as user@server, a section per
+ *     user, a table column per user; a server without root shows its own
+ *     user; Remove… under another user starts with that user.
  *
  * Needs Playwright's Chromium; skips cleanly without it. SHOT_DIR=<dir>
  * saves screenshots.
@@ -108,7 +111,13 @@ const STYLES = [{ vaultId: null, styles: [{ name: 'web', shape: 'hexagon', color
 const VAULT = [{ id: 'k1', name: 'Laptop key', algo: 'ssh-ed25519', fingerprint: 'SHA256:laptopAAAA', encrypted: false, hasPassphrase: false, publicKey: 'ssh-ed25519 AAAAlaptop', createdAt: 1, origin: 'generated', scope: 'all', devices: [], available: true, tags: [] }];
 const E = (line, fp, comment, algo = 'ssh-ed25519', bits = null) => ({ line, options: null, algo, fingerprint: fp, bits, comment, key: `${algo} AAAA${fp.slice(7)}`, warnings: [] });
 const F = (entries, path = '/home/admin/.ssh/authorized_keys') => ({ path, mode: '600', exists: true, readable: true, entries, warnings: [] });
-const R = (files) => ({ supported: true, user: 'admin', source: 'sshd-T', keysCommand: null, files, warnings: [] });
+const R = (files, user = 'admin') => ({ supported: true, user, source: 'sshd-T', keysCommand: null, files, warnings: [] });
+const READ_ALL = {
+	'web1.example.com': { supported: true, via: 'root', users: [R([F([E(1, 'SHA256:laptopAAAA', 'me@laptop')])]), R([F([E(1, 'SHA256:deployDDDD', 'deploy-ci')], '/home/deploy/.ssh/authorized_keys')], 'deploy')] },
+	'10.0.0.11': { supported: true, via: null, users: [] },
+	'10.0.0.12': { supported: true, via: 'sudo', users: [R([F([E(1, 'SHA256:deployDDDD', 'deploy-ci')], '/home/deploy/.ssh/authorized_keys')], 'deploy')] },
+	'10.0.0.20': { supported: true, via: 'root', users: [R([F([E(1, 'SHA256:laptopAAAA', 'me@laptop')], '/root/.ssh/authorized_keys')], 'root')] }
+};
 const REPORTS = {
 	'web1.example.com': R([F([E(1, 'SHA256:laptopAAAA', 'me@laptop'), E(2, 'SHA256:ciBBBB', 'ci-deploy')]), F([], '/home/admin/.ssh/authorized_keys2')]),
 	'10.0.0.11': R([F([E(1, 'SHA256:laptopAAAA', 'me@laptop'), E(2, 'SHA256:oldCCCC', 'old-admin', 'ssh-rsa', 2048)])]),
@@ -141,6 +150,8 @@ async function openPage(options) {
 			case 'ssh_authorized_keys_read':
 				reads.push(conns.get(args.connectionId));
 				return REPORTS[conns.get(args.connectionId)];
+			case 'ssh_authorized_keys_read_all':
+				return READ_ALL[conns.get(args.connectionId)];
 			case 'ssh_disconnect':
 				conns.delete(args.connectionId ?? args.id);
 				return null;
@@ -266,6 +277,37 @@ try {
 	await shot('picker');
 	await dialog.locator('.tag-chip', { hasText: 'web' }).click();
 	check('chip again takes them out', /Read keys \(1\)/.test(await dialog.innerText()));
+
+	// Every user, as root or through sudo; a server with neither shows its login user.
+	await dialog.locator('.tag-chip', { hasText: 'web' }).click();
+	await dialog.getByText('All users on each server').click();
+	await dialog.getByRole('button', { name: /Read keys/ }).click();
+	check('all users: read finishes', await until(async () => /Read 4 of 5 servers/.test(await dialog.innerText())), await dialog.innerText());
+	const deployCard = dialog.locator('.entry', { hasText: 'deploy-ci' });
+	check('all users: chips name user@server', eq(await deployCard.locator('.place').allInnerTexts(), ['deploy@web-01', 'deploy@web-03']), JSON.stringify(await deployCard.locator('.place').allInnerTexts()));
+	check('all users: login key chip outlined only for the login user', eq(await dialog.locator('.entry', { hasText: 'Laptop key' }).locator('.place.login').allInnerTexts(), ['admin@web-01']));
+	await shot('all-users');
+	await dialog.getByRole('tab', { name: 'By server' }).click();
+	const heads2 = await dialog.locator('.server-head').allInnerTexts();
+	check('all users: server lines say how', heads2.some((h) => /web-01/.test(h) && /users: 2/.test(h) && /via root/.test(h)) && heads2.some((h) => /web-02/.test(h) && /own user only/.test(h)), JSON.stringify(heads2));
+	await dialog.locator('.server-head', { hasText: 'web-01' }).click();
+	check('all users: a section per user', eq(await dialog.locator('.user-head').allInnerTexts(), ['admin', 'deploy']));
+	await shot('all-users-server');
+	await dialog.getByRole('tab', { name: 'Table' }).click();
+	const cols = (await dialog.locator('thead .srv').allInnerTexts()).map((h) => h.trim());
+	check('all users: a column per user', eq(cols, ['root@db-01', 'admin@web-01', 'deploy@web-01', 'admin@web-02', 'deploy@web-03']), JSON.stringify(cols));
+	await dialog.getByRole('tab', { name: 'By key' }).click();
+	await deployCard.getByRole('button', { name: 'Remove…' }).click();
+	const rm2 = page.locator('[role="dialog"]').last();
+	await until(async () => /Servers/.test(await rm2.innerText()));
+	const userRadio = rm2.locator('input[type="radio"][value="user"]');
+	check('remove under another user starts with that user', (await userRadio.isChecked()) && (await rm2.locator('.indent input').inputValue()) === 'deploy');
+	await rm2.getByRole('button', { name: 'Cancel' }).click();
+	await sleep(300);
+	await until(async () => /Read 4 of 5/.test(await dialog.innerText()));
+	await dialog.getByRole('button', { name: 'Change servers' }).click();
+	await dialog.getByText('All users on each server').click();
+	await dialog.locator('.tag-chip', { hasText: 'web' }).click();
 
 	// Narrow window: the cards wrap, nothing runs off the side.
 	await dialog.locator('.tag-chip', { hasText: 'web' }).click();

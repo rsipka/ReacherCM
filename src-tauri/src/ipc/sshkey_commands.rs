@@ -550,6 +550,30 @@ pub async fn ssh_authorized_keys_read(
     Ok(crate::ssh::authorized_keys::parse_report(&out))
 }
 
+/// Read the `authorized_keys` files of every user on the server, as root:
+/// the login is root, or `sudo -n` lets it in. Read-only. When neither
+/// works the answer has no `via` and no users, and the caller reads the
+/// login user's own files instead.
+#[tauri::command]
+#[tracing::instrument(skip(state))]
+pub async fn ssh_authorized_keys_read_all(
+    state: State<'_, AppState>,
+    connection_id: String,
+) -> Result<crate::ssh::authorized_keys::AllUsersReport, String> {
+    let handle = {
+        let manager = state.ssh_manager.lock().await;
+        manager.get_handle(&connection_id).map_err(|e| e.to_string())?
+    };
+    let (out, _err, _code) = crate::ssh::client::exec_on_connection_with_exit_code_timeout(
+        &handle,
+        &crate::ssh::authorized_keys::all_users_command(),
+        std::time::Duration::from_secs(45),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(crate::ssh::authorized_keys::parse_all_users(&out))
+}
+
 /// Change a server's authorized keys over an open connection: `add` a key,
 /// `remove` it (or `comment` it out), `undo` a change (restoring `backup`
 /// if given, else taking the key's line out), or `dropbackup` once a

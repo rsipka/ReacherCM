@@ -91,3 +91,54 @@ fn the_probe_runs_under_sh() {
     assert_eq!(f.entries.len(), 1);
     assert_eq!(f.entries[0].comment.as_deref(), Some("probe"));
 }
+
+#[test]
+fn every_user_is_read_in_its_own_block() {
+    let out = format!(
+        "motd\n@@REACHERCM-AKA1\n@@VIA sudo\n@@COMMAND /usr/bin/fetch-keys %u\n\
+@@BEGINUSER root\n@@USER root\n@@SOURCE sshd-T\n@@DIR 700 /root\n@@DIR 700 /root/.ssh\n\
+@@FILE 600 /root/.ssh/authorized_keys\n{ED} admin\n\n@@END\n@@MISSING /root/.ssh/authorized_keys2\n@@ENDUSER\n\
+@@BEGINUSER deploy\n@@USER deploy\n@@SOURCE config\n@@DIR 777 /srv/deploy\n@@DIR 700 /srv/deploy/.ssh\n\
+@@FILE 644 /srv/deploy/.ssh/authorized_keys\n# ci\n{ED} ci\n{ED} ci again\n@@END\n@@ENDUSER\n"
+    );
+    let all = parse_all_users(&out);
+    assert!(all.supported);
+    assert_eq!(all.via.as_deref(), Some("sudo"));
+    assert_eq!(all.users.len(), 2);
+    let root = &all.users[0];
+    assert_eq!(root.user.as_deref(), Some("root"));
+    assert_eq!(root.source.as_deref(), Some("sshd-T"));
+    assert_eq!(root.files.len(), 2);
+    assert_eq!(root.files[0].entries.len(), 1);
+    assert!(!root.files[1].exists);
+    assert_eq!(root.keys_command.as_deref(), Some("/usr/bin/fetch-keys %u"));
+    let deploy = &all.users[1];
+    assert_eq!(deploy.user.as_deref(), Some("deploy"));
+    assert_eq!(deploy.files[0].entries.len(), 2);
+    assert_eq!(deploy.files[0].entries[0].line, 2);
+    assert!(deploy.files[0].entries[1].warnings.iter().any(|w| w.contains("Same key")));
+    assert!(deploy.warnings.iter().any(|w| w.contains("/srv/deploy")));
+}
+
+#[test]
+fn without_root_no_users_are_read() {
+    let all = parse_all_users("@@REACHERCM-AKA1\n@@NOROOT\n");
+    assert!(all.supported);
+    assert!(all.via.is_none());
+    assert!(all.users.is_empty());
+}
+
+#[test]
+fn every_user_probe_needs_sh() {
+    assert!(!parse_all_users("bad command or file name").supported);
+    let cmd = all_users_command();
+    assert!(cmd.starts_with("sh -c '"));
+    assert!(cmd.contains(" reachercm '"));
+}
+
+#[test]
+fn a_cut_off_every_user_answer_keeps_the_last_user() {
+    let all = parse_all_users(&format!("@@REACHERCM-AKA1\n@@VIA root\n@@BEGINUSER a\n@@USER a\n@@FILE 600 /home/a/.ssh/authorized_keys\n{ED} x\n"));
+    assert_eq!(all.users.len(), 1);
+    assert_eq!(all.users[0].files[0].entries.len(), 1);
+}
