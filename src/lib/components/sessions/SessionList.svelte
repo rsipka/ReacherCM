@@ -1,8 +1,9 @@
 <script lang="ts">
 	import TagMarkers from '#lib/components/tags/TagMarkers.svelte';
 	import RunOnTagged from '#lib/components/tags/RunOnTagged.svelte';
-	import { hasTag, matchesTagQuery, parseTagQuery, uniqueTags } from '#lib/sessions/tags.js';
-	import { reportTags } from '#lib/state/tags.svelte.js';
+	import { hasTag, uniqueTags } from '#lib/sessions/tags.js';
+	import { reportTags, knownTags } from '#lib/state/tags.svelte.js';
+	import { parseSearch, suggest, allKeys, applySuggestion, IS_VALUES, type SearchTerm, type SuggestContext, type Suggestion, type Token } from '#lib/sessions/search-query.js';
 	import { addBroadcastTargets, isTerminalTab } from '#lib/state/broadcast.svelte.js';
 	import DevopsGroup from './DevopsGroup.svelte';
 	import PasswordField from '#lib/components/shared/PasswordField.svelte';
@@ -163,6 +164,7 @@
 	}
 
 	function onSearchKeydown(e: KeyboardEvent): void {
+		if (suggestKeydown(e)) return;
 		if (e.key !== 'Enter' || !addressSuggestion) return;
 		// A saved session matched what was typed; Enter must not skip past it
 		// to a stranger with the same name.
@@ -410,10 +412,11 @@
 		if (filterFavorites) result = result.filter(s => s.favorite);
 		if (filterKinds.length) result = result.filter(s => filterKinds.includes(sessionKind(s)));
 		if (filterTags.length) result = result.filter(s => filterTags.some(tag => hasTag(s.tags, tag)));
-		// tag:x, -tag:x terms; the rest is searched as text.
-		const tagQuery = parseTagQuery(searchQuery);
-		if (tagQuery.include.length || tagQuery.exclude.length) result = result.filter(s => matchesTagQuery(tagQuery, s.tags));
-		const raw = tagQuery.text;
+		// tag:, type:, folder:, is: terms (and -key: for "not"); the rest is
+		// searched as text.
+		const parsed = parseSearch(searchQuery);
+		if (parsed.terms.length) result = result.filter(s => parsed.terms.every(term => matchesTerm(s, term) !== term.neg));
+		const raw = parsed.text;
 		const re = searchRegex.re;
 		if (re) {
 			result = result.filter(s => {
@@ -436,6 +439,156 @@
 		return result;
 	});
 	let filteredSessions = $derived(sortSessions(matchingSessions));
+
+	/** By id, to walk from a session's folder up to the top. */
+	let folderById = $derived(new Map(folders.map(f => [f.id, f])));
+
+	/** Whether a session has what one search term asks for. */
+	function matchesTerm(s: SessionConfig, term: SearchTerm): boolean {
+		const v = term.value.toLowerCase();
+		switch (term.key) {
+			case 'tag':
+				return hasTag(s.tags, term.value);
+			case 'type': {
+				const kind = sessionKind(s);
+				return kind === v || KINDS.find(k => k.id === kind)?.label.toLowerCase() === v;
+			}
+			case 'folder': {
+				// The folder it is in or any folder above it, by name.
+				const seen = new Set<string>();
+				for (let id = s.folder_id; id && !seen.has(id); id = folderById.get(id)?.parent_id ?? null) {
+					seen.add(id);
+					if (folderById.get(id)?.name.toLowerCase() === v) return true;
+				}
+				return false;
+			}
+			case 'is':
+				if (v === 'favorite' || v === 'fav') return !!s.favorite;
+				if (v === 'open') return tabStates.has(s.id);
+				if (v === 'connected') return tabStates.get(s.id)?.connected ?? false;
+				return false;
+		}
+	}
+
+	// ---- Search suggestions ------------------------------------------------------
+	// Typing "ta" offers tag:, typing tag: offers the tags (with their
+	// markers), and so on for type:, folder: and is:. ↑/↓ pick, Enter or Tab
+	// takes, Esc closes; Ctrl+Space (or ↓ in an empty field) lists the keys.
+	// Taps work too: the list keeps the keyboard up on a phone.
+	let searchEl: HTMLInputElement | undefined = $state();
+	let searchCaret = $state(0);
+	let searchFocused = $state(false);
+	/** Esc closed the list: shut until the next key that types. */
+	let suggestDismissed = $state(false);
+	/** Ctrl+Space or ↓ asked for every key. */
+	let suggestAllKeys = $state(false);
+	let suggestActive = $state(-1);
+
+	let suggestContext = $derived.by((): SuggestContext => {
+		const inView = matchingSessionsInVault();
+		const count = (pred: (s: SessionConfig) => boolean) => inView.filter(pred).length;
+		const kinds = KINDS.filter(k => inView.some(s => sessionKind(s) === k.id));
+		const folderNames = uniqueTags(shownFolders.map(f => f.name)).sort((a, b) => a.localeCompare(b));
+		const isLabels: Record<(typeof IS_VALUES)[number], string> = {
+			favorite: t('session.search_is_favorite'),
+			open: t('session.search_is_open'),
+			connected: t('session.search_is_connected')
+		};
+		return {
+			tags: knownTags().map(tag => ({ value: tag, count: count(s => hasTag(s.tags, tag)) })),
+			types: kinds.map(k => ({ value: k.id, label: k.label, count: count(s => sessionKind(s) === k.id) })),
+			folders: folderNames.map(name => ({ value: name })),
+			is: IS_VALUES.map(value => ({ value, label: isLabels[value], count: count(s => matchesTerm(s, { key: 'is', value, neg: false })) }))
+		};
+	});
+
+	/** The sessions of the vault on view, before any search or filter. */
+	function matchingSessionsInVault(): SessionConfig[] {
+		if (selectedVaultId === ALL_VAULTS) return sessions;
+		if (selectedVaultId === null) return sessions.filter(s => !s.vault_id);
+		return sessions.filter(s => s.vault_id === selectedVaultId);
+	}
+
+	let searchSuggest = $derived.by((): { token: Token; items: Suggestion[] } => {
+		const none = { token: { start: 0, end: 0, text: '' }, items: [] };
+		if (!searchFocused || suggestDismissed) return none;
+		if (suggestAllKeys) return { token: { start: searchCaret, end: searchCaret, text: '' }, items: allKeys(suggestContext) };
+		// A regex is searched as it is: no terms inside it.
+		if (/^\s*\//.test(searchQuery)) return none;
+		return suggest(searchQuery, searchCaret, suggestContext, parseSearch(searchQuery).terms);
+	});
+	let suggestOpen = $derived(searchSuggest.items.length > 0);
+
+	// A new list starts with its first value picked (Enter takes it), but with
+	// nothing picked when it offers keys, so Enter on a plain word stays
+	// Enter.
+	$effect(() => {
+		const first = searchSuggest.items[0];
+		suggestActive = first?.kind === 'value' ? 0 : -1;
+	});
+
+	function syncCaret(): void {
+		searchCaret = searchEl?.selectionStart ?? searchQuery.length;
+	}
+
+	function onSearchInput(): void {
+		suggestDismissed = false;
+		suggestAllKeys = false;
+		syncCaret();
+	}
+
+	function takeSuggestion(item: Suggestion): void {
+		const next = applySuggestion(searchQuery, searchSuggest.token, item);
+		searchQuery = next.query;
+		suggestAllKeys = false;
+		suggestDismissed = false;
+		searchCaret = next.caret;
+		const el = searchEl;
+		if (el) {
+			el.focus();
+			// After Svelte has put the new text in the field.
+			queueMicrotask(() => el.setSelectionRange(next.caret, next.caret));
+		}
+	}
+
+	/** Handles the list's keys; true when the key was used. */
+	function suggestKeydown(e: KeyboardEvent): boolean {
+		const items = searchSuggest.items;
+		if (!suggestOpen) {
+			if ((e.key === ' ' && e.ctrlKey) || (e.key === 'ArrowDown' && !searchQuery.trim())) {
+				e.preventDefault();
+				syncCaret();
+				suggestDismissed = false;
+				suggestAllKeys = true;
+				return true;
+			}
+			return false;
+		}
+		if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+			e.preventDefault();
+			const step = e.key === 'ArrowDown' ? 1 : -1;
+			suggestActive = suggestActive < 0 ? (step > 0 ? 0 : items.length - 1) : (suggestActive + step + items.length) % items.length;
+			return true;
+		}
+		if ((e.key === 'Enter' && suggestActive >= 0) || (e.key === 'Tab' && !e.shiftKey)) {
+			e.preventDefault();
+			takeSuggestion(items[Math.max(0, suggestActive)]);
+			return true;
+		}
+		if (e.key === 'Escape') {
+			e.preventDefault();
+			e.stopPropagation();
+			suggestDismissed = true;
+			suggestAllKeys = false;
+			return true;
+		}
+		return false;
+	}
+
+	/** What a key suggestion says it does. */
+	function keyHint(item: Extract<Suggestion, { kind: 'key' }>): string {
+		return t(`session.search_key_${item.key}${item.neg ? '_not' : ''}`);
+	}
 
 	/** "/pattern/flags" searches by regular expression (case-insensitive
 	 *  unless flags are given), over name, host, user, user@host:port and
@@ -2836,13 +2989,59 @@
 					class="search-input"
 					type="text"
 					placeholder={t('session.search_or_connect')}
+					autocomplete="off"
+					autocapitalize="off"
+					spellcheck="false"
+					role="combobox"
+					aria-autocomplete="list"
+					aria-expanded={suggestOpen}
+					aria-controls="session-search-suggestions"
+					aria-activedescendant={suggestOpen && suggestActive >= 0 ? `session-search-suggestion-${suggestActive}` : undefined}
+					bind:this={searchEl}
 					bind:value={searchQuery}
 					onkeydown={onSearchKeydown}
+					oninput={onSearchInput}
+					onkeyup={(e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') syncCaret(); }}
+					onclick={syncCaret}
+					onfocus={() => { searchFocused = true; syncCaret(); }}
+					onblur={() => { searchFocused = false; suggestAllKeys = false; }}
 				/>
 				{#if searchQuery}
 					<button class="search-clear" onclick={() => (searchQuery = '')} aria-label={t('common.clear')}>
 						<FaIcon icon={faXmark} size={10} />
 					</button>
+				{/if}
+				{#if suggestOpen}
+					<!-- Pointer down keeps the focus in the field (and a phone's
+					     keyboard up); the click takes the suggestion. -->
+					<div class="search-suggest pop-in" id="session-search-suggestions" role="listbox" aria-label={t('session.search_suggestions')}>
+						{#each searchSuggest.items as item, i (item.insert)}
+							<div
+								class="search-suggest-item"
+								class:active={i === suggestActive}
+								id="session-search-suggestion-{i}"
+								role="option"
+								tabindex="-1"
+								aria-selected={i === suggestActive}
+								onpointerdown={(e) => e.preventDefault()}
+								onpointerenter={(e) => { if (e.pointerType === 'mouse') suggestActive = i; }}
+								onclick={() => takeSuggestion(item)}
+								onkeydown={() => {}}
+							>
+								{#if item.kind === 'key'}
+									<code class="suggest-key">{item.insert}</code>
+									<span class="suggest-hint">{keyHint(item)}</span>
+								{:else}
+									{#if item.key === 'tag'}<TagMarkers tags={[item.value]} vaultId={targetVaultId} />{/if}
+									{#if item.neg}<span class="suggest-not">{t('session.search_not')}</span>{/if}
+									<span class="suggest-value">{item.label ?? item.value}</span>
+									{#if item.label && item.key === 'type'}<code class="suggest-raw">{item.value}</code>{/if}
+									{#if item.count}<span class="suggest-count">{item.count}</span>{/if}
+								{/if}
+							</div>
+						{/each}
+						<div class="search-suggest-foot" aria-hidden="true">{t('session.search_suggest_keys')}</div>
+					</div>
 				{/if}
 			</div>
 
@@ -3830,6 +4029,93 @@
 		background: var(--color-bg-primary);
 		border: 1px solid var(--color-border-strong);
 		border-radius: 6px;
+	}
+
+	.search-row {
+		position: relative;
+	}
+
+	.search-suggest {
+		position: absolute;
+		top: calc(100% + 4px);
+		left: -1px;
+		right: -1px;
+		z-index: 40;
+		display: flex;
+		flex-direction: column;
+		padding: 4px;
+		background: var(--color-bg-elevated);
+		border: 1px solid var(--color-border-strong);
+		border-radius: 6px;
+		box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+		max-height: min(320px, 50vh);
+		overflow-y: auto;
+	}
+
+	.search-suggest-item {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 26px;
+		padding: 3px 8px;
+		border-radius: 4px;
+		font-size: var(--text-sm);
+		color: var(--color-text-primary);
+		cursor: pointer;
+		user-select: none;
+	}
+
+	.search-suggest-item.active {
+		background: var(--color-surface-hover);
+		box-shadow: inset 2px 0 0 var(--color-accent);
+	}
+
+	.suggest-key,
+	.suggest-raw {
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
+	}
+
+	.suggest-hint,
+	.suggest-raw,
+	.suggest-not {
+		opacity: 0.65;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.suggest-value {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.suggest-count {
+		margin-left: auto;
+		padding-left: 8px;
+		font-size: var(--text-xs);
+		opacity: 0.6;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.search-suggest-foot {
+		padding: 4px 8px 2px;
+		font-size: var(--text-xs);
+		color: var(--color-text-secondary);
+		opacity: 0.7;
+	}
+
+	/* Phones: bigger rows to tap, no keyboard help. */
+	@media (pointer: coarse) {
+		.search-suggest-item {
+			min-height: 40px;
+		}
+
+		.search-suggest-foot {
+			display: none;
+		}
 	}
 
 	.search-row:focus-within {
