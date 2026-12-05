@@ -155,7 +155,7 @@
   "palette.empty": "Ничего не найдено",
   "palette.help": "↑↓ — перемещение · Enter — открыть · Esc — закрыть",
   "palette.group_filters": "Фильтры",
-  "palette.help_filters": "Фильтры: tag: type: folder: is: · Tab дополняет",
+  "palette.help_filters": "Фильтры: tag: type: folder: is: AND OR · Tab дополняет",
   "palette.group_matching": "Найденные сеансы",
   "palette.open_matching": "Открыть все {{count}} найденных сеансов",
   "palette.run_matching": "Выполнить команду на {{count}} найденных SSH-сеансах…",

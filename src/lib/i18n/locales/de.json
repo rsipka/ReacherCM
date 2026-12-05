@@ -155,7 +155,7 @@
   "palette.empty": "Keine Treffer",
   "palette.help": "↑↓ bewegen · Enter öffnen · Esc schließen",
   "palette.group_filters": "Filter",
-  "palette.help_filters": "Filter: tag: type: folder: is: · Tab ergänzt",
+  "palette.help_filters": "Filter: tag: type: folder: is: AND OR · Tab ergänzt",
   "palette.group_matching": "Gefundene Sitzungen",
   "palette.open_matching": "Alle {{count}} gefundenen Sitzungen öffnen",
   "palette.run_matching": "Befehl auf {{count}} gefundenen SSH-Sitzungen ausführen…",

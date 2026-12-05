@@ -245,6 +245,9 @@ try {
 	await page.keyboard.press('Tab');
 	check('is:favorite filters', (await input.inputValue()) === 'folder:Office -tag:database is:favorite ' && eq(await shown(), ['web-02']), JSON.stringify([await input.inputValue(), await shown()]));
 
+	await input.fill('tag:lab AND type:rdp OR is:favorite');
+	await page.waitForTimeout(100);
+	check('list: AND binds before OR', eq(await shown(), ['web-02', 'win-desk']), JSON.stringify(await shown()));
 	await input.fill('');
 	await page.keyboard.press('Control+Space');
 	check('Ctrl+Space lists all keys', (await items()).length === 4, JSON.stringify(await items()));
@@ -283,6 +286,9 @@ try {
 	check('palette: type: and -folder:', eq(await sessionRows(), ['lab-box']), JSON.stringify(await rows()));
 	await pal.fill('web 02');
 	check('palette: every word must match', eq(await sessionRows(), ['web-02']), JSON.stringify(await rows()));
+	await pal.fill('tag:windows OR tag:database');
+	await page.waitForTimeout(100);
+	check('palette: OR finds either', eq((await sessionRows()).sort(), ['db-01', 'win-desk']), JSON.stringify(await rows()));
 	// Actions on everything found.
 	await pal.fill('tag:production -tag:database');
 	await page.waitForTimeout(100);

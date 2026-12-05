@@ -7,7 +7,7 @@
 		suggest,
 		applySuggestion,
 		buildSuggestContext,
-		matchesTerms,
+		matchesSearch,
 		type Suggestion,
 		type TermWorld
 	} from '#lib/sessions/search-query.js';
@@ -475,7 +475,7 @@
 			const byId = new Map(sessions.map((s) => [`session:${s.id}`, s]));
 			pool = items.filter((i) => {
 				const s = byId.get(i.id);
-				if (s) return matchesTerms(s, parsed.terms, world);
+				if (s) return matchesSearch(s, parsed, world);
 				const m = /^tag(?:-run)?:(.*)$/.exec(i.id);
 				return oneTag && !!m && m[1].toLowerCase() === parsed.terms[0].value.toLowerCase();
 			});

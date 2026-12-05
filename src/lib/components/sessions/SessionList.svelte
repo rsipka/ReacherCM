@@ -4,7 +4,7 @@
 	import AuthorizedKeysOverview from '#lib/components/vault/AuthorizedKeysOverview.svelte';
 	import { hasTag, uniqueTags } from '#lib/sessions/tags.js';
 	import { reportTags, knownTags } from '#lib/state/tags.svelte.js';
-	import { parseSearch, suggest, allKeys, applySuggestion, buildSuggestContext, matchesTerm as matchesSearchTerm, type SearchTerm, type Suggestion, type Token } from '#lib/sessions/search-query.js';
+	import { parseSearch, suggest, allKeys, applySuggestion, buildSuggestContext, matchesSearch, matchesTerm as matchesSearchTerm, type SearchTerm, type Suggestion, type Token } from '#lib/sessions/search-query.js';
 	import { addBroadcastTargets, isTerminalTab } from '#lib/state/broadcast.svelte.js';
 	import DevopsGroup from './DevopsGroup.svelte';
 	import PasswordField from '#lib/components/shared/PasswordField.svelte';
@@ -425,7 +425,7 @@
 		// tag:, type:, folder:, is: terms (and -key: for "not"); the rest is
 		// searched as text.
 		const parsed = parseSearch(searchQuery);
-		if (parsed.terms.length) result = result.filter(s => parsed.terms.every(term => matchesTerm(s, term) !== term.neg));
+		if (parsed.terms.length) result = result.filter(s => matchesSearch(s, parsed, termWorld));
 		const raw = parsed.text;
 		const re = searchRegex.re;
 		if (re) {

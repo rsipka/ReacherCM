@@ -155,7 +155,7 @@
   "palette.empty": "Κανένα αποτέλεσμα",
   "palette.help": "↑↓ μετακίνηση · Enter άνοιγμα · Esc κλείσιμο",
   "palette.group_filters": "Φίλτρα",
-  "palette.help_filters": "Φίλτρα: tag: type: folder: is: · Tab συμπληρώνει",
+  "palette.help_filters": "Φίλτρα: tag: type: folder: is: AND OR · Tab συμπληρώνει",
   "palette.group_matching": "Συνεδρίες που βρέθηκαν",
   "palette.open_matching": "Άνοιγμα όλων των {{count}} συνεδριών που βρέθηκαν",
   "palette.run_matching": "Εκτέλεση εντολής σε {{count}} συνεδρίες SSH που βρέθηκαν…",

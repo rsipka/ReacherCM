@@ -155,7 +155,7 @@
   "palette.empty": "Няма съвпадения",
   "palette.help": "↑↓ за движение · Enter за отваряне · Esc за затваряне",
   "palette.group_filters": "Филтри",
-  "palette.help_filters": "Филтри: tag: type: folder: is: · Tab допълва",
+  "palette.help_filters": "Филтри: tag: type: folder: is: AND OR · Tab допълва",
   "palette.group_matching": "Намерени сесии",
   "palette.open_matching": "Отвори всички {{count}} намерени сесии",
   "palette.run_matching": "Изпълни команда на {{count}} намерени SSH сесии…",
