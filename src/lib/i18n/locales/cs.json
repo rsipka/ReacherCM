@@ -159,6 +159,7 @@
   "palette.group_matching": "Nalezené relace",
   "palette.open_matching": "Otevřít všech {{count}} nalezených relací",
   "palette.run_matching": "Spustit příkaz na {{count}} nalezených SSH relacích…",
+  "palette.keys_matching": "Autorizované klíče na {{count}} nalezených SSH relacích…",
   "palette.show_matching": "Zobrazit je v seznamu relací",
   "palette.open_matching_none": "Žádnou z nalezených relací nelze na tomto zařízení otevřít",
   "palette.run_matching_none": "Mezi nalezenými není žádná SSH relace",

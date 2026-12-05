@@ -159,6 +159,7 @@
   "palette.group_matching": "找到的会话",
   "palette.open_matching": "打开全部 {{count}} 个找到的会话",
   "palette.run_matching": "在 {{count}} 个找到的 SSH 会话上运行命令…",
+  "palette.keys_matching": "{{count}} 个找到的 SSH 会话上的授权密钥…",
   "palette.show_matching": "在会话列表中显示",
   "palette.open_matching_none": "找到的会话都无法在此设备上打开",
   "palette.run_matching_none": "找到的会话中没有 SSH 会话",

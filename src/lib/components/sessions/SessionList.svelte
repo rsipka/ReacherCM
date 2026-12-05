@@ -254,6 +254,15 @@
 				openTagged(r.tag);
 			} else if (r.kind === 'run-tagged') {
 				runTagged(r.tag);
+			} else if (r.kind === 'keys-tagged') {
+				const list = sshTagged(r.tag);
+				if (list.length) authorizedKeysOn(list, r.tag);
+				else addToast(t('tags.run_none', { tag: r.tag }), 'info');
+			} else if (r.kind === 'keys-matching') {
+				const ids = new Set(r.sessionIds);
+				const list = sessions.filter((s) => ids.has(s.id) && sessionKind(s) === 'ssh' && !unsupported(s));
+				if (list.length) authorizedKeysOn(list, r.query);
+				else addToast(t('palette.run_matching_none'), 'info');
 			} else if (r.kind === 'open-matching' || r.kind === 'run-matching') {
 				const ids = new Set(r.sessionIds);
 				const found = sessions.filter((s) => ids.has(s.id));

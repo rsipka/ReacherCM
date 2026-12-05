@@ -293,12 +293,12 @@ try {
 	await pal.fill('tag:production -tag:database');
 	await page.waitForTimeout(100);
 	const r1 = await rows();
-	check('palette: actions for the found sessions', r1.includes('Open all 2 found sessions') && r1.includes('Run a command on 2 found SSH sessions…') && r1.includes('Show them in the session list'), JSON.stringify(r1));
+	check('palette: actions for the found sessions', r1.includes('Open all 2 found sessions') && r1.includes('Run a command on 2 found SSH sessions…') && r1.includes('Show them in the session list') && r1.includes('Authorized keys on 2 found SSH sessions…'), JSON.stringify(r1));
 	await shot('palette-found');
 	check('palette: per-tag actions hidden with several terms', !r1.some((r) => r.startsWith('Open all tagged')), JSON.stringify(r1));
 	await pal.fill('tag:lab');
 	await page.waitForTimeout(100);
-	check('palette: one tag keeps its own actions', (await rows()).some((r) => r.startsWith('Open all tagged')) && !(await rows()).some((r) => r.includes('found sessions')), JSON.stringify(await rows()));
+	check('palette: one tag keeps its own actions', (await rows()).some((r) => r.startsWith('Open all tagged')) && (await rows()).some((r) => r.startsWith('Authorized keys on tagged')) && !(await rows()).some((r) => r.includes('found sessions')), JSON.stringify(await rows()));
 	await pal.fill('tag:production -tag:database');
 	await page.waitForTimeout(100);
 	await page.locator('.palette .row', { hasText: 'Run a command on 2' }).click();

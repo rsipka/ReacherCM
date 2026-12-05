@@ -159,6 +159,7 @@
   "palette.group_matching": "Gefundene Sitzungen",
   "palette.open_matching": "Alle {{count}} gefundenen Sitzungen öffnen",
   "palette.run_matching": "Befehl auf {{count}} gefundenen SSH-Sitzungen ausführen…",
+  "palette.keys_matching": "Autorisierte Schlüssel auf {{count}} gefundenen SSH-Sitzungen…",
   "palette.show_matching": "In der Sitzungsliste zeigen",
   "palette.open_matching_none": "Keine der gefundenen Sitzungen lässt sich auf diesem Gerät öffnen",
   "palette.run_matching_none": "Keine SSH-Sitzung unter den gefundenen",

@@ -159,6 +159,7 @@
   "palette.group_matching": "Намерени сесии",
   "palette.open_matching": "Отвори всички {{count}} намерени сесии",
   "palette.run_matching": "Изпълни команда на {{count}} намерени SSH сесии…",
+  "palette.keys_matching": "Оторизирани ключове на {{count}} намерени SSH сесии…",
   "palette.show_matching": "Покажи ги в списъка със сесии",
   "palette.open_matching_none": "Никоя от намерените сесии не може да се отвори на това устройство",
   "palette.run_matching_none": "Няма SSH сесия сред намерените",

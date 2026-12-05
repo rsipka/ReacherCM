@@ -159,6 +159,7 @@
   "palette.group_matching": "Sesiones encontradas",
   "palette.open_matching": "Abrir las {{count}} sesiones encontradas",
   "palette.run_matching": "Ejecutar un comando en {{count}} sesiones SSH encontradas…",
+  "palette.keys_matching": "Claves autorizadas en {{count}} sesiones SSH encontradas…",
   "palette.show_matching": "Mostrarlas en la lista de sesiones",
   "palette.open_matching_none": "Ninguna de las sesiones encontradas se puede abrir en este dispositivo",
   "palette.run_matching_none": "Ninguna sesión SSH entre las encontradas",

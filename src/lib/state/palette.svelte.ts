@@ -24,6 +24,9 @@ export type SessionRequest =
 	/** The same two for the sessions a search found (`query` names them). */
 	| { kind: 'open-matching'; sessionIds: string[]; query: string }
 	| { kind: 'run-matching'; sessionIds: string[]; query: string }
+	/** The authorized keys of the SSH sessions with this tag, or found. */
+	| { kind: 'keys-tagged'; tag: string }
+	| { kind: 'keys-matching'; sessionIds: string[]; query: string }
 	/** Show the Sessions list with this search typed in. */
 	| { kind: 'search'; query: string }
 	| { kind: 'new-session' }

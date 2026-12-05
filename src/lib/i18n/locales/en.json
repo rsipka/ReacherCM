@@ -159,6 +159,7 @@
   "palette.group_matching": "Found sessions",
   "palette.open_matching": "Open all {{count}} found sessions",
   "palette.run_matching": "Run a command on {{count}} found SSH sessions…",
+  "palette.keys_matching": "Authorized keys on {{count}} found SSH sessions…",
   "palette.show_matching": "Show them in the session list",
   "palette.open_matching_none": "None of the found sessions can be opened on this device",
   "palette.run_matching_none": "No SSH session among those found",

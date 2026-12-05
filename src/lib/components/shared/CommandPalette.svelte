@@ -191,6 +191,13 @@
 					keywords: `tag:${tag} run command ${t('tags.page')}`,
 					run: () => requestSessionAction({ kind: 'run-tagged', tag })
 				});
+				out.push({
+					id: `tag-keys:${tag}`,
+					group: t('palette.group_actions'),
+					label: t('sshkeys.overview_on_tagged', { tag }),
+					keywords: `tag:${tag} authorized keys ssh ${t('tags.page')}`,
+					run: () => requestSessionAction({ kind: 'keys-tagged', tag })
+				});
 			}
 		}
 		for (const l of getLayouts()) {
@@ -441,6 +448,12 @@
 				label: t('palette.run_matching', { count: String(ssh) }),
 				run: () => requestSessionAction({ kind: 'run-matching', sessionIds, query: q })
 			});
+			out.push({
+				id: 'matching:keys',
+				group,
+				label: t('palette.keys_matching', { count: String(ssh) }),
+				run: () => requestSessionAction({ kind: 'keys-matching', sessionIds, query: q })
+			});
 		}
 		out.push({
 			id: 'matching:show',
@@ -476,7 +489,7 @@
 			pool = items.filter((i) => {
 				const s = byId.get(i.id);
 				if (s) return matchesSearch(s, parsed, world);
-				const m = /^tag(?:-run)?:(.*)$/.exec(i.id);
+				const m = /^tag(?:-run|-keys)?:(.*)$/.exec(i.id);
 				return oneTag && !!m && m[1].toLowerCase() === parsed.terms[0].value.toLowerCase();
 			});
 			text = parsed.text.toLowerCase();
