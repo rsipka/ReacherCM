@@ -162,3 +162,102 @@ export function applySuggestion(query: string, token: Token, s: Suggestion): { q
 	const insert = /^\s/.test(after) ? s.insert : s.insert + ' ';
 	return { query: before + insert + after, caret: before.length + s.insert.length + 1 };
 }
+
+// ---- Matching sessions ----------------------------------------------------------
+
+/** What a term needs to know about a session. */
+export interface TermSession {
+	id: string;
+	kind?: string | null;
+	tags?: readonly string[] | null;
+	folder_id?: string | null;
+	favorite?: boolean | null;
+}
+
+export interface TermWorld {
+	/** Folders by id, to walk from a session's folder up to the top. */
+	folders: ReadonlyMap<string, { name: string; parent_id: string | null }>;
+	/** Sessions with a tab open, and whether one is connected. */
+	tabs: ReadonlyMap<string, { connected: boolean }>;
+}
+
+/** Session types as people write them; the id is what type: takes. */
+export const SESSION_TYPES: { id: string; label: string }[] = [
+	{ id: 'ssh', label: 'SSH' },
+	{ id: 'rdp', label: 'RDP' },
+	{ id: 'vnc', label: 'VNC' },
+	{ id: 'spice', label: 'SPICE' },
+	{ id: 'telnet', label: 'Telnet' },
+	{ id: 'serial', label: 'Serial' },
+	{ id: 'wsl', label: 'WSL' },
+	{ id: 'winbox', label: 'WinBox' },
+	{ id: 'web', label: 'Web' },
+	{ id: 'ftp', label: 'FTP' },
+	{ id: 'bmc', label: 'BMC' },
+	{ id: 'proxmox', label: 'Proxmox' },
+	{ id: 'mqtt', label: 'MQTT' },
+	{ id: 's3', label: 'S3' }
+];
+
+/** Whether a session has what one term asks for (not counting its "-"). */
+export function matchesTerm(s: TermSession, term: SearchTerm, world: TermWorld): boolean {
+	const v = term.value.trim().toLowerCase();
+	switch (term.key) {
+		case 'tag':
+			return (s.tags ?? []).some((t) => t.trim().toLowerCase() === v);
+		case 'type': {
+			const kind = s.kind ?? 'ssh';
+			return kind === v || SESSION_TYPES.find((k) => k.id === kind)?.label.toLowerCase() === v;
+		}
+		case 'folder': {
+			// The folder it is in or any folder above it, by name.
+			const seen = new Set<string>();
+			for (let id = s.folder_id ?? null; id && !seen.has(id); id = world.folders.get(id)?.parent_id ?? null) {
+				seen.add(id);
+				if (world.folders.get(id)?.name.trim().toLowerCase() === v) return true;
+			}
+			return false;
+		}
+		case 'is':
+			if (v === 'favorite' || v === 'fav') return !!s.favorite;
+			if (v === 'open') return world.tabs.has(s.id);
+			if (v === 'connected') return world.tabs.get(s.id)?.connected ?? false;
+			return false;
+	}
+}
+
+/** Whether a session passes every term ("-" ones turned round). */
+export function matchesTerms(s: TermSession, terms: readonly SearchTerm[], world: TermWorld): boolean {
+	return terms.every((term) => matchesTerm(s, term, world) !== term.neg);
+}
+
+/**
+ * What to offer for each key, from the sessions on view: tags (known ones
+ * first, as given), the types they use, folder names, and is: values, each
+ * with how many sessions have it.
+ */
+export function buildSuggestContext(
+	sessions: readonly TermSession[],
+	world: TermWorld,
+	knownTags: readonly string[],
+	folderNames: readonly string[],
+	isLabels: Record<(typeof IS_VALUES)[number], string>
+): SuggestContext {
+	const count = (term: SearchTerm) => sessions.filter((s) => matchesTerm(s, term, world)).length;
+	const kinds = SESSION_TYPES.filter((k) => sessions.some((s) => (s.kind ?? 'ssh') === k.id));
+	const seen = new Set<string>();
+	const folders = [...folderNames]
+		.filter((n) => {
+			const k = n.trim().toLowerCase();
+			if (!k || seen.has(k)) return false;
+			seen.add(k);
+			return true;
+		})
+		.sort((a, b) => a.localeCompare(b));
+	return {
+		tags: knownTags.map((value) => ({ value, count: count({ key: 'tag', value, neg: false }) })),
+		types: kinds.map((k) => ({ value: k.id, label: k.label, count: count({ key: 'type', value: k.id, neg: false }) })),
+		folders: folders.map((value) => ({ value })),
+		is: IS_VALUES.map((value) => ({ value, label: isLabels[value], count: count({ key: 'is', value, neg: false }) }))
+	};
+}

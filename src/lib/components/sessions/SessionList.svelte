@@ -3,7 +3,7 @@
 	import RunOnTagged from '#lib/components/tags/RunOnTagged.svelte';
 	import { hasTag, uniqueTags } from '#lib/sessions/tags.js';
 	import { reportTags, knownTags } from '#lib/state/tags.svelte.js';
-	import { parseSearch, suggest, allKeys, applySuggestion, IS_VALUES, type SearchTerm, type SuggestContext, type Suggestion, type Token } from '#lib/sessions/search-query.js';
+	import { parseSearch, suggest, allKeys, applySuggestion, buildSuggestContext, matchesTerm as matchesSearchTerm, type SearchTerm, type Suggestion, type Token } from '#lib/sessions/search-query.js';
 	import { addBroadcastTargets, isTerminalTab } from '#lib/state/broadcast.svelte.js';
 	import DevopsGroup from './DevopsGroup.svelte';
 	import PasswordField from '#lib/components/shared/PasswordField.svelte';
@@ -443,31 +443,10 @@
 	/** By id, to walk from a session's folder up to the top. */
 	let folderById = $derived(new Map(folders.map(f => [f.id, f])));
 
-	/** Whether a session has what one search term asks for. */
+	// In a function: tabStates is declared further down.
+	let termWorld = $derived.by(() => ({ folders: folderById, tabs: tabStates }));
 	function matchesTerm(s: SessionConfig, term: SearchTerm): boolean {
-		const v = term.value.toLowerCase();
-		switch (term.key) {
-			case 'tag':
-				return hasTag(s.tags, term.value);
-			case 'type': {
-				const kind = sessionKind(s);
-				return kind === v || KINDS.find(k => k.id === kind)?.label.toLowerCase() === v;
-			}
-			case 'folder': {
-				// The folder it is in or any folder above it, by name.
-				const seen = new Set<string>();
-				for (let id = s.folder_id; id && !seen.has(id); id = folderById.get(id)?.parent_id ?? null) {
-					seen.add(id);
-					if (folderById.get(id)?.name.toLowerCase() === v) return true;
-				}
-				return false;
-			}
-			case 'is':
-				if (v === 'favorite' || v === 'fav') return !!s.favorite;
-				if (v === 'open') return tabStates.has(s.id);
-				if (v === 'connected') return tabStates.get(s.id)?.connected ?? false;
-				return false;
-		}
+		return matchesSearchTerm(s, term, termWorld);
 	}
 
 	// ---- Search suggestions ------------------------------------------------------
@@ -484,23 +463,14 @@
 	let suggestAllKeys = $state(false);
 	let suggestActive = $state(-1);
 
-	let suggestContext = $derived.by((): SuggestContext => {
-		const inView = matchingSessionsInVault();
-		const count = (pred: (s: SessionConfig) => boolean) => inView.filter(pred).length;
-		const kinds = KINDS.filter(k => inView.some(s => sessionKind(s) === k.id));
-		const folderNames = uniqueTags(shownFolders.map(f => f.name)).sort((a, b) => a.localeCompare(b));
-		const isLabels: Record<(typeof IS_VALUES)[number], string> = {
-			favorite: t('session.search_is_favorite'),
-			open: t('session.search_is_open'),
-			connected: t('session.search_is_connected')
-		};
-		return {
-			tags: knownTags().map(tag => ({ value: tag, count: count(s => hasTag(s.tags, tag)) })),
-			types: kinds.map(k => ({ value: k.id, label: k.label, count: count(s => sessionKind(s) === k.id) })),
-			folders: folderNames.map(name => ({ value: name })),
-			is: IS_VALUES.map(value => ({ value, label: isLabels[value], count: count(s => matchesTerm(s, { key: 'is', value, neg: false })) }))
-		};
-	});
+	// In a function: shownFolders is declared further down.
+	let suggestContext = $derived.by(() => buildSuggestContext(
+		matchingSessionsInVault(),
+		termWorld,
+		knownTags(),
+		shownFolders.map(f => f.name),
+		{ favorite: t('session.search_is_favorite'), open: t('session.search_is_open'), connected: t('session.search_is_connected') }
+	));
 
 	/** The sessions of the vault on view, before any search or filter. */
 	function matchingSessionsInVault(): SessionConfig[] {

@@ -154,6 +154,8 @@
   "palette.group_actions": "Azioni",
   "palette.empty": "Nessun risultato",
   "palette.help": "↑↓ per spostarsi · Invio per aprire · Esc per chiudere",
+  "palette.group_filters": "Filtri",
+  "palette.help_filters": "Filtri: tag: type: folder: is: · Tab completa",
   "palette.lock_vault": "Blocca il vault",
   "palette.search": "Cerca",
   "app.name": "Reach",
