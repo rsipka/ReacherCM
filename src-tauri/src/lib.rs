@@ -487,6 +487,7 @@ pub fn run() {
             sync_account_sign_out,
             sync_account_manage,
             sync_account_preferences,
+            sync_account_server,
             sync_account_report_preferences,
             sync_account_managed_removal,
             // MCP server. Off until the user enables it; nothing here starts
@@ -1191,6 +1192,7 @@ pub fn run() {
             sync_account_sign_out,
             sync_account_manage,
             sync_account_preferences,
+            sync_account_server,
             sync_account_report_preferences,
             sync_account_managed_removal,
             // MCP server. Off until the user enables it; nothing here starts

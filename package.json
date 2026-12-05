@@ -12,6 +12,7 @@
     "preview": "vite preview",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "preference-sync:test": "node --experimental-strip-types scripts/preference-sync-test.mjs",
+    "sync-server-features:test": "node --experimental-strip-types scripts/sync-server-features-test.mjs",
     "test:scripts": "node scripts/script-tests.mjs",
     "release": "node scripts/release.mjs",
     "verify": "npm run check && npm run i18n:check && npm run test:scripts && npm run build && cd src-tauri && cargo test --lib && cargo clippy --lib --tests -- -D warnings",
