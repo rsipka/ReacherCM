@@ -2357,6 +2357,8 @@
   "ansible.from_sessions_title": "Добавяне на хостове от запазени сесии",
   "ansible.from_sessions_none": "Все още няма запазени сесии.",
   "ansible.from_sessions_hint": "Адрес, порт, потребител, ключ и jump host се вземат от сесията. Таговете стават групи.",
+  "ansible.from_tag": "Избор по етикет:",
+  "ansible.from_tag_title": "Всички сесии с етикет {{tag}}, които още не са в инвентара. Етикетът става група.",
   "ansible.from_sessions_password_hint": "Парола никога не се записва в инвентар. Ansible ще я поиска (--ask-pass), или дайте на сесията ключ.",
   "ansible.already_in_inventory": "в инвентара",
   "ansible.add_n_hosts": "Добави {{count}} хоста",

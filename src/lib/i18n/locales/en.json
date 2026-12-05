@@ -2357,6 +2357,8 @@
   "ansible.from_sessions_title": "Add hosts from saved sessions",
   "ansible.from_sessions_none": "No saved sessions yet.",
   "ansible.from_sessions_hint": "Address, port, user, key and jump host are taken from the session. Tags become groups.",
+  "ansible.from_tag": "Pick by tag:",
+  "ansible.from_tag_title": "All sessions tagged {{tag}} that are not in the inventory yet. The tag becomes a group.",
   "ansible.from_sessions_password_hint": "A password is never written to an inventory. Ansible will ask for it (--ask-pass), or give the session a key.",
   "ansible.already_in_inventory": "in inventory",
   "ansible.add_n_hosts": "Add {{count}} hosts",
