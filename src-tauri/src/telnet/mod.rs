@@ -59,6 +59,13 @@ pub struct TelnetConnectParams {
     pub proxmox: Option<crate::proxmox::ConsoleTarget>,
 }
 
+/// The login is wiped from memory when the connect is done with it.
+impl Drop for TelnetConnectParams {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.password);
+    }
+}
+
 enum Command {
     Input(Vec<u8>),
     Resize(u16, u16),

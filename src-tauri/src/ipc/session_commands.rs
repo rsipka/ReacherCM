@@ -33,8 +33,9 @@ pub async fn session_list(state: State<'_, AppState>) -> Result<Vec<SessionConfi
             for (_, plaintext) in secrets {
                 if let Ok(plaintext) = plaintext {
                     use secrecy::ExposeSecret;
-                    if let Ok(json) = String::from_utf8(plaintext.expose_secret().clone()) {
-                        if let Ok(mut session) = serde_json::from_str::<SessionConfig>(&json) {
+                    // Read in place: no unwiped copy of the decrypted record.
+                    if let Ok(json) = std::str::from_utf8(plaintext.expose_secret()) {
+                        if let Ok(mut session) = serde_json::from_str::<SessionConfig>(json) {
                             creds::fill(&mut session, None, &logins.folders, &logins.creds, &logins.choices);
                             sessions.push(session);
                         }
@@ -62,8 +63,9 @@ pub async fn session_list(state: State<'_, AppState>) -> Result<Vec<SessionConfi
                     match plaintext {
                         Ok(plaintext) => {
                             use secrecy::ExposeSecret;
-                            if let Ok(json) = String::from_utf8(plaintext.expose_secret().clone()) {
-                                if let Ok(mut session) = serde_json::from_str::<SessionConfig>(&json) {
+                            // Read in place: no unwiped copy of the decrypted record.
+                    if let Ok(json) = std::str::from_utf8(plaintext.expose_secret()) {
+                                if let Ok(mut session) = serde_json::from_str::<SessionConfig>(json) {
                                     // Ensure vault_id is set correctly
                                     session.vault_id = Some(vault_info.id.clone());
                                     creds::fill(&mut session, Some(&vault_info.id), &logins.folders, &logins.creds, &logins.choices);
@@ -107,11 +109,19 @@ pub async fn session_list(state: State<'_, AppState>) -> Result<Vec<SessionConfi
 /// includes the proxy's password and its password manager entry, which are
 /// left out of the proxy as well (a proxy with neither hashes as it did
 /// before they existed).
+/// A proxy as an approval sees it: without its password or entry.
+fn without_secret(p: &crate::state::ProxyConfig) -> crate::state::ProxyConfig {
+    let mut p = p.clone();
+    p.password = None;
+    p.password_ref = None;
+    p
+}
+
 pub(crate) fn approval_context(s: &SessionConfig) -> String {
     use sha2::Digest;
     let jumps: Option<Vec<(String, u16, String)>> =
         s.jump_chain.as_ref().map(|c| c.iter().map(|j| (j.host.clone(), j.port, j.username.clone())).collect());
-    let proxy = s.proxy.as_ref().map(|p| crate::state::ProxyConfig { password: None, password_ref: None, ..p.clone() });
+    let proxy = s.proxy.as_ref().map(without_secret);
     let o = s.ssh_options.as_ref();
     let mut v = serde_json::json!([
         s.id,
@@ -147,7 +157,7 @@ pub(crate) fn approval_context(s: &SessionConfig) -> String {
         let steps: Vec<crate::state::RouteStep> = route
             .iter()
             .map(|step| match step {
-                crate::state::RouteStep::Proxy(p) => crate::state::RouteStep::Proxy(crate::state::ProxyConfig { password: None, password_ref: None, ..p.clone() }),
+                crate::state::RouteStep::Proxy(p) => crate::state::RouteStep::Proxy(without_secret(p)),
                 other => other.clone(),
             })
             .collect();
@@ -620,8 +630,9 @@ async fn read_session(manager: &crate::vault::VaultManager, vault_id: &str, sess
         .await
         .map_err(|_| format!("Session not found: {}", session_id))?;
     use secrecy::ExposeSecret;
-    let json = String::from_utf8(plaintext.expose_secret().clone()).map_err(|e| format!("Invalid UTF-8: {}", e))?;
-    serde_json::from_str(&json).map_err(|e| format!("Invalid session data: {}", e))
+    // Read in place: no unwiped copy of the decrypted record.
+    let json = std::str::from_utf8(plaintext.expose_secret()).map_err(|e| format!("Invalid UTF-8: {}", e))?;
+    serde_json::from_str(json).map_err(|e| format!("Invalid session data: {}", e))
 }
 
 /// A stored session as everything that uses it reads it: with the saved

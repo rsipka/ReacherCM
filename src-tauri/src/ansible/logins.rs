@@ -159,16 +159,16 @@ pub async fn resolve(state: &crate::state::AppState, logins: &[AnsibleLogin]) ->
                     None => Box::pin(crate::ipc::ssh_commands::resolve_key_source(state, key_id.clone(), path.clone())).await?,
                 };
                 let pass = passphrase.clone().filter(|p| !p.is_empty()).or(stored);
-                match source {
-                    Some(crate::ssh::client::KeySource::Material(m)) => key = Some(unlocked_key(&m, pass.as_deref())?),
+                match &source {
+                    Some(crate::ssh::client::KeySource::Material(m)) => key = Some(unlocked_key(m, pass.as_deref())?),
                     Some(crate::ssh::client::KeySource::Path(p)) => {
                         if pass.is_some() {
                             // A key file with a passphrase: open it here, so
                             // the run does not stop to ask.
-                            let m = std::fs::read_to_string(&p).map_err(|e| format!("{}: {}", p, e))?;
+                            let m = std::fs::read_to_string(p).map_err(|e| format!("{}: {}", p, e))?;
                             key = Some(unlocked_key(&m, pass.as_deref())?);
                         } else {
-                            vars.insert(KEY_VAR.to_string(), p);
+                            vars.insert(KEY_VAR.to_string(), p.clone());
                         }
                     }
                     None => return Err(format!("{}: the credential has no key.", cred.name)),
@@ -259,8 +259,8 @@ pub async fn vault_password_from(state: &crate::state::AppState, credential_id: 
         .iter()
         .find(|c| c.id == credential_id)
         .ok_or("The saved credential with the Ansible Vault password is gone or in a vault that is not open.")?;
-    match Box::pin(crate::pwmanager::fill_auth_method(state, &cred.auth_method)).await? {
-        AuthMethod::Password { password: Some(p), .. } if !p.is_empty() => Ok(p),
+    match &mut Box::pin(crate::pwmanager::fill_auth_method(state, &cred.auth_method)).await? {
+        AuthMethod::Password { password: Some(p), .. } if !p.is_empty() => Ok(std::mem::take(p)),
         _ => Err(format!("{}: the credential has no saved password.", cred.name)),
     }
 }

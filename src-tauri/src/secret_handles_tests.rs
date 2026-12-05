@@ -53,7 +53,8 @@ fn the_same_secret_keeps_its_handle_and_a_new_value_replaces_it() {
     // Changed elsewhere (a sync): the handle already out now opens the new one.
     let mut c = session("s2", "second");
     conceal_session(&mut c);
-    let AuthMethod::Password { password: Some(mut handle), .. } = a.auth_method.clone() else { panic!() };
+    let AuthMethod::Password { password: Some(handle), .. } = &a.auth_method else { panic!() };
+    let mut handle = handle.clone();
     resolve(&mut handle).unwrap();
     assert_eq!(handle, "second");
 }
@@ -89,6 +90,6 @@ fn a_credential_is_concealed_too() {
     conceal_credential(&mut c);
     assert!(!serde_json::to_string(&c).unwrap().contains("cred-pass"));
     c.resolve_secrets().unwrap();
-    let AuthMethod::Password { password, .. } = c.auth_method else { panic!() };
+    let AuthMethod::Password { password, .. } = &c.auth_method else { panic!() };
     assert_eq!(password.as_deref(), Some("cred-pass"));
 }

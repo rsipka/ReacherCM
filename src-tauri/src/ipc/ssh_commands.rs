@@ -27,6 +27,14 @@ pub struct JumpHostConnectParams {
     pub key_passphrase_ref: Option<crate::pwmanager::SecretRef>,
 }
 
+/// The login is wiped from memory when the connect is done with it.
+impl Drop for JumpHostConnectParams {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.password);
+        zeroize::Zeroize::zeroize(&mut self.key_passphrase);
+    }
+}
+
 impl JumpHostConnectParams {
     /// Saved secrets come from the window as handles (see `secret_handles`).
     pub fn resolve_handles(&mut self) -> Result<(), String> {
@@ -197,7 +205,8 @@ pub(crate) fn build_auth(
     key_passphrase: Option<String>,
     try_agent_keys: bool,
 ) -> Result<AuthParams, String> {
-    let mut auth = AuthParams { allow_agent: auth_method == "agent", ..Default::default() };
+    let mut auth = AuthParams::default();
+    auth.allow_agent = auth_method == "agent";
     match auth_method {
         "password" => {
             auth.password = Some(password.ok_or("Password required for password auth")?);
@@ -665,15 +674,15 @@ pub async fn ssh_connect(
                 let first = std::cell::Cell::new(true);
                 let jump_params: Result<Vec<JumpHostParams>, String> = chain
                     .into_iter()
-                    .map(|j| {
+                    .map(|mut j| {
                         let (jsource, jstored) = jump_key_sources
                             .remove(0)
                             .ok_or_else(|| "Jump host key could not be resolved".to_string())?;
                         let jauth = build_auth(
                             &j.auth_method,
-                            j.password,
+                            j.password.take(),
                             jsource,
-                            j.key_passphrase.filter(|p| !p.is_empty()).or(jstored),
+                            j.key_passphrase.take().filter(|p| !p.is_empty()).or(jstored),
                             false,
                         )?;
                         let mut opts: crate::ssh::client::HopOptions = crate::ssh::sshconf::session::plan_for(ssh_options.as_ref(), &j.host, j.port, &j.username, true).into();
@@ -683,9 +692,9 @@ pub async fn ssh_connect(
                         opts.wireguard = wireguard.clone().filter(|_| is_first);
                         opts.lead = lead.clone().filter(|_| is_first);
                         Ok(JumpHostParams {
-                            host: j.host,
+                            host: std::mem::take(&mut j.host),
                             port: j.port,
-                            username: j.username,
+                            username: std::mem::take(&mut j.username),
                             auth: jauth,
                             opts,
                         })
