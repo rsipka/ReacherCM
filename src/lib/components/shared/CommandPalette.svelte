@@ -1,5 +1,16 @@
 <script lang="ts">
 	import { hasTag, uniqueTags } from '#lib/sessions/tags.js';
+	import TagMarkers from '#lib/components/tags/TagMarkers.svelte';
+	import { knownTags } from '#lib/state/tags.svelte.js';
+	import {
+		parseSearch,
+		suggest,
+		applySuggestion,
+		buildSuggestContext,
+		matchesTerms,
+		type Suggestion,
+		type TermWorld
+	} from '#lib/sessions/search-query.js';
 	import { getLayouts, openLayout } from '#lib/state/layouts.svelte.js';
 	/**
 	 * One box to reach anything: a session to connect, an open tab, a page,
@@ -15,6 +26,7 @@
 	import {
 		getTabs,
 		getActiveTab,
+		getSessionTabStates,
 		activateTab,
 		createTab,
 		closeTab,
@@ -36,10 +48,10 @@
 	import { getEnabledDevopsTools } from '#lib/state/devops.svelte.js';
 	import { openSettings, actionLabel } from '#lib/state/shortcuts.svelte.js';
 	import { lock, vaultState } from '#lib/state/vault.svelte.js';
-	import { sessionKind, sessionList, type SessionConfig } from '#lib/ipc/sessions.js';
+	import { sessionKind, sessionList, sessionListFolders, type Folder, type SessionConfig } from '#lib/ipc/sessions.js';
 	import { t } from '#lib/state/i18n.svelte.js';
 	import { isMobile } from '#lib/platform.js';
-	import { sessionAddress } from '#lib/utils/address.js';
+	import { parseAddress, sessionAddress } from '#lib/utils/address.js';
 
 	interface Item {
 		id: string;
@@ -49,12 +61,21 @@
 		hint?: string;
 		/** Text matched besides the label. */
 		keywords?: string;
+		/** Tags whose markers show beside the label, and their vault. */
+		tags?: string[];
+		vaultId?: string | null;
+		/** A search suggestion: running it changes the query, the palette
+		 *  stays open. */
+		suggestion?: Suggestion;
 		run: () => void;
 	}
 
 	let query = $state('');
 	let selected = $state(0);
 	let sessions = $state<SessionConfig[]>([]);
+	let folders = $state<Folder[]>([]);
+	/** Where the caret is in the query, for the word being typed. */
+	let caret = $state(0);
 	let input = $state<HTMLInputElement>();
 	let list = $state<HTMLDivElement>();
 
@@ -67,9 +88,13 @@
 		if (!open) return;
 		query = '';
 		selected = 0;
+		caret = 0;
 		void sessionList()
 			.then((s) => (sessions = s))
 			.catch(() => (sessions = []));
+		void sessionListFolders()
+			.then((f) => (folders = f))
+			.catch(() => (folders = []));
 		void loadSnippets();
 		void tick().then(() => input?.focus());
 	});
@@ -144,6 +169,8 @@
 				label: s.name,
 				detail: sessionAddress(s),
 				keywords: s.tags.join(' '),
+				tags: s.tags,
+				vaultId: s.vault_id ?? null,
 				run: () => requestSessionAction({ kind: 'connect', sessionId: s.id })
 			});
 		}
@@ -304,6 +331,89 @@
 		return i === q.length ? 50 : -1;
 	}
 
+	// ---- Filters: tag:, type:, folder:, is: (and -key: for "not") ------------
+	// As in the Sessions search: the terms narrow the sessions, the rest of
+	// the query is matched as before, and the word being typed gets
+	// suggestions (values on top, keys at the end).
+
+	let world = $derived.by((): TermWorld => ({
+		folders: new Map(folders.map((f) => [f.id, f])),
+		tabs: getSessionTabStates()
+	}));
+	let parsed = $derived(parseSearch(query));
+
+	let suggestions = $derived.by(() => {
+		if (!open || /^\s*\//.test(query)) return null;
+		const ctx = buildSuggestContext(sessions, world, knownTags(), folders.map((f) => f.name), {
+			favorite: t('session.search_is_favorite'),
+			open: t('session.search_is_open'),
+			connected: t('session.search_is_connected')
+		});
+		return suggest(query, caret, ctx, parsed.terms);
+	});
+
+	function suggestionItems(): { values: Item[]; keys: Item[] } {
+		const values: Item[] = [];
+		const keys: Item[] = [];
+		if (!suggestions) return { values, keys };
+		const group = t('palette.group_filters');
+		for (const sg of suggestions.items) {
+			const item: Item = {
+				id: `suggest:${sg.insert}`,
+				group,
+				label: sg.kind === 'key' ? sg.insert : `${sg.neg ? t('session.search_not') + ' ' : ''}${sg.label ?? sg.value}`,
+				detail: sg.kind === 'key' ? t(`session.search_key_${sg.key}${sg.neg ? '_not' : ''}`) : sg.count ? String(sg.count) : undefined,
+				tags: sg.kind === 'value' && sg.key === 'tag' ? [sg.value] : undefined,
+				suggestion: sg,
+				run: () => takeSuggestion(sg)
+			};
+			(sg.kind === 'key' ? keys : values).push(item);
+		}
+		return { values, keys };
+	}
+
+	function takeSuggestion(sg: Suggestion): void {
+		if (!suggestions) return;
+		const next = applySuggestion(query, suggestions.token, sg);
+		query = next.query;
+		caret = next.caret;
+		const el = input;
+		if (el) {
+			el.focus();
+			queueMicrotask(() => el.setSelectionRange(next.caret, next.caret));
+		}
+	}
+
+	function syncCaret(): void {
+		caret = input?.selectionStart ?? query.length;
+	}
+
+	/** How well an item matches every word of the query: each word must
+	 *  match its label, detail or keywords. -1 is no match. */
+	function scoreItem(i: Item, words: string[]): number {
+		let total = 0;
+		for (const w of words) {
+			const s = Math.max(score(i.label, w), i.detail ? score(i.detail, w) - 20 : -1, i.keywords ? score(i.keywords, w) - 30 : -1);
+			if (s < 0) return -1;
+			total += s;
+		}
+		return total;
+	}
+
+	/** "Connect to user@host" when the query reads as an address. */
+	let addressItem = $derived.by((): Item | null => {
+		if (parsed.terms.length) return null;
+		const a = parseAddress(query);
+		if (!a) return null;
+		const text = `${a.username ? a.username + '@' : ''}${a.host}${a.port ? ':' + a.port : ''}`;
+		return {
+			id: 'action:connect-address',
+			group: t('palette.group_actions'),
+			label: t('session.connect_to_address', { address: text }),
+			run: () => requestSessionAction({ kind: 'quick-connect', prefill: a })
+		};
+	});
+
 	let results = $derived.by((): Item[] => {
 		const q = query.trim().toLowerCase();
 		if (!q) {
@@ -317,12 +427,38 @@
 				...tabsEtc.filter((i) => !i.id.startsWith('tab:'))
 			];
 		}
-		return items
-			.map((i) => ({ i, s: Math.max(score(i.label, q), i.detail ? score(i.detail, q) - 20 : -1, i.keywords ? score(i.keywords, q) - 30 : -1) }))
-			.filter((r) => r.s >= 0)
-			.sort((a, b) => b.s - a.s)
-			.slice(0, 50)
-			.map((r) => r.i);
+		const { values, keys } = suggestionItems();
+		let pool = items;
+		let text = q;
+		if (parsed.terms.length) {
+			// Only the sessions that pass the terms, and the tag actions of
+			// the tags asked for.
+			const byId = new Map(sessions.map((s) => [`session:${s.id}`, s]));
+			const asked = parsed.terms.filter((x) => x.key === 'tag' && !x.neg).map((x) => x.value.toLowerCase());
+			pool = items.filter((i) => {
+				const s = byId.get(i.id);
+				if (s) return matchesTerms(s, parsed.terms, world);
+				const m = /^tag(?:-run)?:(.*)$/.exec(i.id);
+				return !!m && asked.includes(m[1].toLowerCase());
+			});
+			text = parsed.text.toLowerCase();
+		}
+		const words = text.split(/\s+/).filter(Boolean);
+		const found = words.length
+			? pool
+					.map((i) => ({ i, s: scoreItem(i, words) }))
+					.filter((r) => r.s >= 0)
+					.sort((a, b) => b.s - a.s)
+					.slice(0, 50)
+					.map((r) => r.i)
+			: pool.slice(0, 50);
+		const out = [...values, ...found];
+		if (addressItem) {
+			// After a saved session that matched, as the Sessions search has it.
+			if (found.some((i) => i.id.startsWith('session:'))) out.push(addressItem);
+			else out.unshift(addressItem);
+		}
+		return [...out, ...keys];
 	});
 
 	$effect(() => {
@@ -333,6 +469,10 @@
 
 	function run(item: Item | undefined): void {
 		if (!item) return;
+		if (item.suggestion) {
+			item.run();
+			return;
+		}
 		closePalette();
 		item.run();
 	}
@@ -341,6 +481,11 @@
 		if (e.key === 'Escape') {
 			e.preventDefault();
 			closePalette();
+		} else if (e.key === 'Tab' && !e.shiftKey && suggestions?.items.length) {
+			// Tab takes the suggestion picked, or the first one.
+			e.preventDefault();
+			const picked = results[selected]?.suggestion;
+			takeSuggestion(picked ?? suggestions.items[0]);
 		} else if (e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey)) {
 			e.preventDefault();
 			selected = (selected + 1) % Math.max(results.length, 1);
@@ -375,6 +520,11 @@
 				bind:this={input}
 				bind:value={query}
 				{onkeydown}
+				oninput={syncCaret}
+				onclick={syncCaret}
+				onkeyup={(e) => {
+					if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') syncCaret();
+				}}
 				placeholder={t('palette.placeholder')}
 				aria-label={t('palette.placeholder')}
 				aria-controls="palette-list"
@@ -397,10 +547,19 @@
 					role="option"
 					tabindex="-1"
 					aria-selected={i === selected}
+					onpointerdown={(e) => {
+						// A suggestion keeps the focus (and a phone's keyboard) in the field.
+						if (item.suggestion) e.preventDefault();
+					}}
 					onclick={() => run(item)}
 					onmousemove={() => (selected = i)}
 				>
-					<span class="label">{item.label}</span>
+					{#if item.suggestion?.kind === 'key'}
+						<code class="label key">{item.label}</code>
+					{:else}
+						<span class="label">{item.label}</span>
+					{/if}
+					{#if item.tags?.length}<TagMarkers tags={item.tags} vaultId={item.vaultId ?? null} />{/if}
 					{#if item.detail}<span class="detail">{item.detail}</span>{/if}
 					{#if item.hint}<kbd>{item.hint}</kbd>{/if}
 				</div>
@@ -408,7 +567,7 @@
 				<div class="empty">{t('palette.empty')}</div>
 			{/each}
 		</div>
-		<div class="foot">{t('palette.help')}</div>
+		<div class="foot">{t('palette.help')} · {t('palette.help_filters')}</div>
 	</div>
 {/if}
 
@@ -509,6 +668,11 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+
+	.label.key {
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
 	}
 
 	.detail {

@@ -197,7 +197,7 @@ try {
 	async function shot(name) {
 		if (!process.env.SHOT_DIR) return;
 		await sleep(250);
-		await page.screenshot({ path: `${process.env.SHOT_DIR}/${name}.png`, clip: { x: 0, y: 0, width: 420, height: 440 } });
+		await page.screenshot({ path: `${process.env.SHOT_DIR}/${name}.png`, clip: name.startsWith('palette') ? { x: 300, y: 0, width: 700, height: 520 } : { x: 0, y: 0, width: 420, height: 440 } });
 	}
 
 	await input.click();
@@ -253,6 +253,37 @@ try {
 	check('typing again opens it', (await items()).length === 3, JSON.stringify(await items()));
 	await input.fill('/web/');
 	check('a regex gets no suggestions', (await page.locator('.search-suggest').count()) === 0);
+
+	// The top bar search (command palette) takes the same filters.
+	await input.fill('');
+	await page.keyboard.press('Escape');
+	await page.locator('body').click({ position: { x: 900, y: 600 } });
+	await page.keyboard.press('Control+Shift+P');
+	const pal = page.locator('.palette input');
+	await pal.waitFor({ timeout: 5000 });
+	const rows = () => page.locator('.palette .row').allInnerTexts().then((a) => a.map((t) => t.replace(/\s+/g, ' ').trim()));
+	await pal.pressSequentially('ta');
+	check('palette: "ta" offers tag: at the end', (await rows()).at(-1)?.startsWith('tag:'), JSON.stringify(await rows()));
+	await page.keyboard.press('Tab');
+	check('palette: Tab takes tag:', (await pal.inputValue()) === 'tag:');
+	check('palette: tag values on top', (await rows())[0]?.startsWith('production'), JSON.stringify(await rows()));
+	await shot('palette-tags');
+	await pal.pressSequentially('la');
+	await page.keyboard.press('Enter');
+	check('palette: Enter puts the tag in, stays open', (await pal.inputValue()) === 'tag:lab ' && (await page.locator('.palette').count()) === 1);
+	const sessionRows = async () => (await rows()).filter((r) => /admin@/.test(r)).map((r) => r.split(' ')[0]);
+	check('palette: tag:lab lists its sessions', eq(await sessionRows(), ['lab-box', 'win-desk']), JSON.stringify(await rows()));
+	await pal.pressSequentially('win');
+	check('palette: text narrows within the tag', eq(await sessionRows(), ['win-desk']), JSON.stringify(await rows()));
+	await shot('palette');
+	await pal.fill('type:ssh -folder:office');
+	await page.waitForTimeout(100);
+	check('palette: type: and -folder:', eq(await sessionRows(), ['lab-box']), JSON.stringify(await rows()));
+	await pal.fill('web 02');
+	check('palette: every word must match', eq(await sessionRows(), ['web-02']), JSON.stringify(await rows()));
+	await pal.fill('root@10.0.0.99');
+	check('palette: address offers connect', (await rows())[0]?.includes('10.0.0.99'), JSON.stringify(await rows()));
+	await page.keyboard.press('Escape');
 	await page.context().close();
 
 	// A phone: tap the suggestion.

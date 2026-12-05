@@ -154,6 +154,8 @@
   "palette.group_actions": "Actions",
   "palette.empty": "Aucun résultat",
   "palette.help": "↑↓ pour se déplacer · Entrée pour ouvrir · Échap pour fermer",
+  "palette.group_filters": "Filtres",
+  "palette.help_filters": "Filtres : tag: type: folder: is: · Tab complète",
   "palette.lock_vault": "Verrouiller le coffre",
   "palette.search": "Rechercher",
   "app.name": "Reach",

@@ -154,6 +154,8 @@
   "palette.group_actions": "Akce",
   "palette.empty": "Nic neodpovídá",
   "palette.help": "↑↓ pohyb · Enter otevřít · Esc zavřít",
+  "palette.group_filters": "Filtry",
+  "palette.help_filters": "Filtry: tag: type: folder: is: · Tab doplní",
   "palette.lock_vault": "Zamknout trezor",
   "palette.search": "Hledat",
   "app.name": "Reach",

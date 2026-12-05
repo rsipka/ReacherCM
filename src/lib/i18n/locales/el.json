@@ -154,6 +154,8 @@
   "palette.group_actions": "Ενέργειες",
   "palette.empty": "Κανένα αποτέλεσμα",
   "palette.help": "↑↓ μετακίνηση · Enter άνοιγμα · Esc κλείσιμο",
+  "palette.group_filters": "Φίλτρα",
+  "palette.help_filters": "Φίλτρα: tag: type: folder: is: · Tab συμπληρώνει",
   "palette.lock_vault": "Κλείδωμα θησαυροφυλακίου",
   "palette.search": "Αναζήτηση",
   "app.name": "Reach",
