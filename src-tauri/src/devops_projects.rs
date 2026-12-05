@@ -15,7 +15,7 @@ pub struct ProjectSummary {
     description: String,
     created_at: String,
     last_opened_at: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     tags: Vec<String>,
 }
 

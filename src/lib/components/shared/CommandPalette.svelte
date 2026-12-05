@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { uniqueTags } from '#lib/sessions/tags.js';
+	import { hasTag, uniqueTags } from '#lib/sessions/tags.js';
 	import { getLayouts, openLayout } from '#lib/state/layouts.svelte.js';
 	/**
 	 * One box to reach anything: a session to connect, an open tab, a page,
@@ -36,7 +36,7 @@
 	import { getEnabledDevopsTools } from '#lib/state/devops.svelte.js';
 	import { openSettings, actionLabel } from '#lib/state/shortcuts.svelte.js';
 	import { lock, vaultState } from '#lib/state/vault.svelte.js';
-	import { sessionList, type SessionConfig } from '#lib/ipc/sessions.js';
+	import { sessionKind, sessionList, type SessionConfig } from '#lib/ipc/sessions.js';
 	import { t } from '#lib/state/i18n.svelte.js';
 	import { isMobile } from '#lib/platform.js';
 	import { sessionAddress } from '#lib/utils/address.js';
@@ -156,6 +156,15 @@
 				keywords: `tag:${tag} ${t('tags.page')}`,
 				run: () => requestSessionAction({ kind: 'open-tagged', tag })
 			});
+			if (sessions.some((s) => hasTag(s.tags, tag) && sessionKind(s) === 'ssh')) {
+				out.push({
+					id: `tag-run:${tag}`,
+					group: t('palette.group_actions'),
+					label: t('tags.run_on_tagged', { tag }),
+					keywords: `tag:${tag} run command ${t('tags.page')}`,
+					run: () => requestSessionAction({ kind: 'run-tagged', tag })
+				});
+			}
 		}
 		for (const l of getLayouts()) {
 			out.push({

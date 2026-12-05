@@ -26,5 +26,5 @@ export async function invokeProject<T>(command: string, args?: Record<string, un
 }
 
 export function projectSummary({ id, name, path, description, createdAt, lastOpenedAt, tags }: ProjectSummary): ProjectSummary {
-	return { id, name, path, description, createdAt, lastOpenedAt, tags };
+	return { id, name, path, description, createdAt, lastOpenedAt, ...(tags?.length ? { tags } : {}) };
 }

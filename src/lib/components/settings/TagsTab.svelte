@@ -232,6 +232,7 @@
 					<span class="actions">
 						{#if sessionTags.has(tagKey(row.name))}
 							<button type="button" title={t('tags.open_all_tagged', { tag: row.name })} disabled={busy} onclick={() => { window.dispatchEvent(new CustomEvent('reach:close-settings')); requestSessionAction({ kind: 'open-tagged', tag: row.name }); }}>{t('tags.open')}</button>
+							<button type="button" title={t('tags.run_on_tagged', { tag: row.name })} disabled={busy} onclick={() => { window.dispatchEvent(new CustomEvent('reach:close-settings')); requestSessionAction({ kind: 'run-tagged', tag: row.name }); }}>{t('tags.run')}</button>
 						{/if}
 						<button type="button" disabled={busy || row.count === 0} onclick={() => { renaming = row.name; renameTo = row.name; }}>{t('tags.rename')}</button>
 						{#if row.count > 0}

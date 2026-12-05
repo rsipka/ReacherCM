@@ -5196,5 +5196,19 @@
   "tags.open_none": "No session here is tagged “{{tag}}”",
   "tags.open_title": "Open {{count}} sessions tagged “{{tag}}”?",
   "tags.open_message": "Each session tagged “{{tag}}” opens in a tab of its own and connects.",
-  "tags.open_broadcast": "Type into all {{count}} terminals at once (broadcast input)"
+  "tags.open_broadcast": "Type into all {{count}} terminals at once (broadcast input)",
+  "tags.run": "Run…",
+  "tags.run_on_tagged": "Run a command on tagged “{{tag}}”…",
+  "tags.run_none": "No SSH session here is tagged “{{tag}}”",
+  "tags.run_title": "Run on sessions tagged “{{tag}}”",
+  "tags.run_hint": "The command runs on each of the {{count}} SSH sessions with its saved login, without opening tabs. Output is shown here and not kept.",
+  "tags.run_parallel": "At a time",
+  "tags.run_exit": "exit {{code}}",
+  "tags.run_running": "Running…",
+  "tags.run_summary": "{{ok}} succeeded, {{failed}} failed",
+  "tags.run_copy": "Copy output",
+  "tags.run_copied": "Output copied",
+  "tags.run_stop": "Stop",
+  "tags.run_retry": "Run again on {{count}} failed",
+  "tags.run_button": "Run on {{count}}"
 }

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import TagMarkers from '#lib/components/tags/TagMarkers.svelte';
+	import RunOnTagged from '#lib/components/tags/RunOnTagged.svelte';
 	import { hasTag, matchesTagQuery, parseTagQuery, uniqueTags } from '#lib/sessions/tags.js';
 	import { reportTags } from '#lib/state/tags.svelte.js';
 	import { addBroadcastTargets, isTerminalTab } from '#lib/state/broadcast.svelte.js';
@@ -248,6 +249,8 @@
 					.catch((err) => addToast(String(err), 'error'));
 			} else if (r.kind === 'open-tagged') {
 				openTagged(r.tag);
+			} else if (r.kind === 'run-tagged') {
+				runTagged(r.tag);
 			} else if (r.kind === 'connect-many') {
 				setActivePage('terminal');
 				void (async () => {
@@ -804,6 +807,23 @@
 			return;
 		}
 		openTaggedConfirm = { tag, sessions: sortSessions(list), broadcast: false };
+	}
+
+	let runTaggedOn = $state<{ tag: string; sessions: SessionConfig[] } | null>(null);
+
+	/** SSH sessions with this tag: a command runs on each without a tab. */
+	function sshTagged(tag: string): SessionConfig[] {
+		return sessions.filter((s) => hasTag(s.tags, tag) && sessionKind(s) === 'ssh' && !unsupported(s));
+	}
+
+	function runTagged(tag: string): void {
+		closeContextMenu();
+		const list = sshTagged(tag);
+		if (!list.length) {
+			addToast(t('tags.run_none', { tag }), 'info');
+			return;
+		}
+		runTaggedOn = { tag, sessions: sortSessions(list) };
 	}
 
 	function confirmOpenTagged(): void {
@@ -3130,6 +3150,12 @@
 						<TagMarkers tags={[tag]} vaultId={contextMenu.session.vault_id ?? null} />
 						<span>{t('tags.open_all_tagged', { tag })}</span>
 					</button>
+					{#if sshTagged(tag).length > 0}
+						<button class="context-item context-tag-item" onclick={() => runTagged(tag)} type="button">
+							<TagMarkers tags={[tag]} vaultId={contextMenu.session.vault_id ?? null} />
+							<span>{t('tags.run_on_tagged', { tag })}</span>
+						</button>
+					{/if}
 				{/each}
 				{#if hasConnectChoices(contextMenu.session)}
 					{@const menuSession = contextMenu.session}
@@ -3433,6 +3459,10 @@
 {/if}
 
 <TrashDialog open={showTrash} onclose={() => (showTrash = false)} vaultFilter={selectedVaultId} {folders} onrestored={() => void loadSessions()} />
+
+{#if runTaggedOn}
+	<RunOnTagged open tag={runTaggedOn.tag} sessions={runTaggedOn.sessions} onclose={() => (runTaggedOn = null)} />
+{/if}
 
 {#if openTaggedConfirm}
 	{@const terminals = openTaggedConfirm.sessions.filter((s) => ['ssh', 'telnet', 'serial', 'wsl'].includes(sessionKind(s))).length}

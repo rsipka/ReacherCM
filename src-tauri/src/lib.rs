@@ -97,6 +97,7 @@ use ipc::zmodem_commands::*;
 use ipc::saved_credential_commands::*;
 use ipc::credential_folder_commands::*;
 use ipc::tag_style_commands::*;
+use ipc::session_run_commands::*;
 use ipc::personal_login_commands::*;
 use ipc::session_commands::*;
 use ipc::sftp_commands::*;
@@ -832,6 +833,7 @@ pub fn run() {
             credential_folder_delete,
             tag_styles_list,
             tag_styles_save,
+            session_run_command,
             session_update_folder_parent,
             session_delete_folder,
             session_share,
@@ -1536,6 +1538,7 @@ pub fn run() {
             credential_folder_delete,
             tag_styles_list,
             tag_styles_save,
+            session_run_command,
             session_update_folder_parent,
             session_delete_folder,
             session_share,

@@ -19,6 +19,8 @@ export type SessionRequest =
 	/** Every session with this tag, after a confirmation that can also
 	 *  broadcast typing to their terminals. */
 	| { kind: 'open-tagged'; tag: string }
+	/** Run one command on every SSH session with this tag, without tabs. */
+	| { kind: 'run-tagged'; tag: string }
 	| { kind: 'new-session' }
 	/** Show the session in the list (folders opened, scrolled to, marked). */
 	| { kind: 'locate'; sessionId: string }
