@@ -127,6 +127,16 @@ pub struct Params {
     pub filters: Vec<String>,
 }
 
+/// The login is wiped from memory when the connect is done with it.
+impl Drop for Params {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.password);
+        if let Some((_, key)) = &mut self.client_auth {
+            zeroize::Zeroize::zeroize(key);
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum MqttError {
     /// The broker's certificate is trusted by neither the system nor the

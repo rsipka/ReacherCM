@@ -54,6 +54,13 @@ pub struct WinboxLaunchParams {
     pub program: Option<String>,
 }
 
+/// The login is wiped from memory when the connect is done with it.
+impl Drop for WinboxLaunchParams {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.password);
+    }
+}
+
 /// What a launch did, for the toast.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -270,7 +277,7 @@ pub async fn winbox_launch(
         );
         checked = Some((stored, vias));
     }
-    let password = params.password.filter(|p| !p.is_empty() && wants_password);
+    let password = params.password.take().filter(|p| !p.is_empty() && wants_password);
     let program = {
         let custom = params.program.clone();
         tauri::async_runtime::spawn_blocking(move || self::program(custom.as_deref()))
@@ -295,7 +302,7 @@ pub async fn winbox_launch(
         Some(f) => format!("127.0.0.1:{}", f.port),
         None => address(&params.host, params.port),
     };
-    let username = params.username.unwrap_or_default();
+    let username = params.username.take().unwrap_or_default();
     let on_command_line = if params.password_mode == PasswordMode::Argument { password.as_deref() } else { None };
     let args = arguments(&address, username.trim(), on_command_line);
     // Never the arguments: they may hold the password.
