@@ -1319,7 +1319,15 @@
 	let folderMenuPage = $state<'main' | 'move' | 'login' | 'tmux' | 'sort'>('main');
 	/** Which list a session's menu shows: the main one, or Connect to (an
 	 *  address and a login for one connect). */
-	let sessionMenuPage = $state<'main' | 'connect'>('main');
+	let sessionMenuPage = $state<'main' | 'connect' | 'move'>('main');
+	/** Move to's folder filter, shown when the vault has many folders. */
+	let menuMoveFilter = $state('');
+	/** Folders long enough to need Move to's filter. */
+	const MENU_FILTER_FROM = 8;
+	function openMovePage(): void {
+		menuMoveFilter = '';
+		sessionMenuPage = 'move';
+	}
 	/** Connect to's choices: an address index (null: as the session says)
 	 *  and a saved credential id (null: the session's own login). */
 	let menuAddress = $state<number | null>(null);
@@ -3292,6 +3300,55 @@
 				<button class="context-item context-go" onclick={() => connectChosen(menuSession)} type="button">
 					{t('session.connect')}
 				</button>
+			{:else if contextMenu.session && sessionMenuPage === 'move'}
+				{@const menuSession = contextMenu.session}
+				{@const many = selected.has(menuSession.id) && selected.size > 1}
+				{@const allTargets = moveTargets(targetsOf(menuSession))}
+				{@const needle = menuMoveFilter.trim().toLowerCase()}
+				{@const shown = needle ? allTargets.filter((f) => folderPath(f.id, folders).toLowerCase().includes(needle)) : allTargets}
+				<button class="context-item context-back" onclick={() => (sessionMenuPage = 'main')} type="button">
+					<FaIcon icon={faChevronLeft} size={9} />
+					<span>{many ? t('session.move_n_to_folder', { count: String(selected.size) }) : t('session.move_to')}</span>
+				</button>
+				{#if !many}
+					{@const sibs = siblingsOf(menuSession.id)}
+					{@const at = sibs.findIndex(s => s.id === menuSession.id)}
+					{@const canReorder = canReorderSession(menuSession)}
+					{@const hint = canReorder ? undefined : t('session.reorder_hint')}
+					<div class="context-sep"></div>
+					<button class="context-item" disabled={!canReorder || at <= 0} title={hint} onclick={() => void moveSessionStep(menuSession, -1)} type="button">{t('session.move_up')}</button>
+					<button class="context-item" disabled={!canReorder || at < 0 || at >= sibs.length - 1} title={hint} onclick={() => void moveSessionStep(menuSession, 1)} type="button">{t('session.move_down')}</button>
+				{/if}
+				<div class="context-sep"></div>
+				<div class="context-label">{t('session.move_to_folder')}</div>
+				{#if allTargets.length >= MENU_FILTER_FROM}
+					<!-- svelte-ignore a11y_autofocus -->
+					<input class="move-filter context-filter" type="search" placeholder={t('session.move_filter')} aria-label={t('session.move_filter')} bind:value={menuMoveFilter} autofocus={!sheetMenu} onkeydown={(e) => { if (e.key === 'Enter' && shown.length === 1) { e.preventDefault(); void moveToFolder(menuSession, shown[0].id); } }} />
+				{/if}
+				<!-- Scrolls, so a vault with many folders keeps the menu on screen. -->
+				<div class="context-folders context-folders-tall" role="group">
+					{#each shown as folder (folder.id)}
+						{@const here = !many && menuSession.folder_id === folder.id}
+						<button class="context-item context-folder-item" class:context-current={here} disabled={here} onclick={() => moveToFolder(menuSession, folder.id)} type="button">
+							<FolderIcon icon={folder.icon} color={folder.color} />
+							{folderPath(folder.id, folders)}
+						</button>
+					{/each}
+					{#if shown.length === 0 && needle}
+						<div class="context-label">{t('session.no_matches')}</div>
+					{/if}
+				</div>
+				<button class="context-item context-folder-item" onclick={() => contextNewFolder()} type="button">
+					<svg width="12" height="12" viewBox="0 0 24 24" fill="none" class="ctx-folder-icon">
+						<path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+					</svg>
+					{t('session.new_folder')}
+				</button>
+				{#if menuSession.folder_id || many}
+					<button class="context-item" onclick={() => moveToFolder(menuSession, null)} type="button">
+						{t('session.remove_from_folder')}
+					</button>
+				{/if}
 			{:else if contextMenu.session}
 				<button class="context-item" onclick={() => { if (contextMenu?.session) handleConnect(contextMenu.session); closeContextMenu(); }} type="button">
 					{t('session.connect')}
@@ -3390,38 +3447,14 @@
 						<button class="context-item" onclick={() => { openNetworkTools({ tool: 'wake', sessionId: netSession.id, run: true }); closeContextMenu(); }} type="button">{t('net.menu_wake')}</button>
 					{/if}
 				{/if}
-				{#if !(selected.has(contextMenu.session.id) && selected.size > 1)}
-					{@const sibs = siblingsOf(contextMenu.session.id)}
-					{@const at = sibs.findIndex(s => s.id === contextMenu?.session?.id)}
-					{@const canReorder = canReorderSession(contextMenu.session)}
-					{@const hint = canReorder ? undefined : t('session.reorder_hint')}
-					<div class="context-sep"></div>
-					<button class="context-item" disabled={!canReorder || at <= 0} title={hint} onclick={() => { if (contextMenu?.session) void moveSessionStep(contextMenu.session, -1); }} type="button">{t('session.move_up')}</button>
-					<button class="context-item" disabled={!canReorder || at < 0 || at >= sibs.length - 1} title={hint} onclick={() => { if (contextMenu?.session) void moveSessionStep(contextMenu.session, 1); }} type="button">{t('session.move_down')}</button>
-				{/if}
 				<div class="context-sep"></div>
-				<div class="context-label">{contextMenu.session && selected.has(contextMenu.session.id) && selected.size > 1 ? t('session.move_n_to_folder', { count: String(selected.size) }) : t('session.move_to_folder')}</div>
-				<!-- Scrollable so a large number of folders doesn't make the menu
-				     overflow the screen — caps at ~5 visible rows. -->
-				<div class="context-folders">
-					{#each moveTargets(targetsOf(contextMenu.session)) as folder (folder.id)}
-						<button class="context-item context-folder-item" onclick={() => { if (contextMenu?.session) moveToFolder(contextMenu.session, folder.id); }} type="button">
-							<FolderIcon icon={folder.icon} color={folder.color} />
-							{folderPath(folder.id, folders)}
-						</button>
-					{/each}
-				</div>
-				<button class="context-item context-folder-item" onclick={() => contextNewFolder()} type="button">
-					<svg width="12" height="12" viewBox="0 0 24 24" fill="none" class="ctx-folder-icon">
-						<path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-					</svg>
-					{t('session.new_folder')}
+				<button class="context-item context-sub" onclick={openMovePage} type="button">
+					<span class="context-sub-label">{contextMenu.session && selected.has(contextMenu.session.id) && selected.size > 1 ? t('session.move_n_to_folder', { count: String(selected.size) }) : t('session.move_to')}</span>
+					{#if !(selected.has(contextMenu.session.id) && selected.size > 1)}
+						<span class="context-sub-value">{contextMenu.session.folder_id ? folderPath(contextMenu.session.folder_id, folders) : ''}</span>
+					{/if}
+					<FaIcon icon={faChevronRight} size={9} />
 				</button>
-				{#if contextMenu.session.folder_id || (selected.has(contextMenu.session.id) && selected.size > 1)}
-					<button class="context-item" onclick={() => { if (contextMenu?.session) moveToFolder(contextMenu.session, null); }} type="button">
-						{t('session.remove_from_folder')}
-					</button>
-				{/if}
 				<div class="context-sep"></div>
 				{#if selected.has(contextMenu.session.id) && selected.size > 1}
 					<button class="context-item context-danger" onclick={() => { bulkDeleteConfirm = true; closeContextMenu(); }} type="button">
@@ -3456,7 +3489,7 @@
 						<button class="context-item" onclick={() => setFoldersInside(folder, true)} type="button">{t('folder.collapse_inside')}</button>
 					{/if}
 					<div class="context-sep"></div>
-					<button class="context-item context-sub" onclick={() => (folderMenuPage = 'move')} type="button">
+					<button class="context-item context-sub" onclick={() => { menuMoveFilter = ''; folderMenuPage = 'move'; }} type="button">
 						<span class="context-sub-label">{t('folder.move')}</span>
 						<span class="context-sub-value">{folder.parent_id ? folderPath(folder.parent_id, folders) : t('folder.top_level')}</span>
 						<FaIcon icon={faChevronRight} size={9} />
@@ -3482,10 +3515,18 @@
 						<span>{t({ move: 'session.move_to_folder', login: 'credential.folder_menu', tmux: 'tmux.folder_menu', sort: 'folder.sort_sessions' }[folderMenuPage])}</span>
 					</button>
 					<div class="context-sep"></div>
+					{@const folderTargets = folderMenuPage === 'move' ? folders.filter(f => f.id === folder.parent_id || canMoveFolder(folder.id, f.id, folders)) : []}
+					{@const folderNeedle = menuMoveFilter.trim().toLowerCase()}
+					{#if folderTargets.length >= MENU_FILTER_FROM}
+						<!-- svelte-ignore a11y_autofocus -->
+						<input class="move-filter context-filter" type="search" placeholder={t('session.move_filter')} aria-label={t('session.move_filter')} bind:value={menuMoveFilter} autofocus={!sheetMenu} />
+					{/if}
 					<div class="context-folders context-folders-tall">
 						{#if folderMenuPage === 'move'}
-							<button class="context-item context-folder-item" class:context-current={!folder.parent_id} disabled={!folder.parent_id} onclick={() => moveFolder(folder, null)} type="button">{t('folder.top_level')}</button>
-							{#each folders.filter(f => f.id === folder.parent_id || canMoveFolder(folder.id, f.id, folders)) as f (f.id)}
+							{#if !folderNeedle}
+								<button class="context-item context-folder-item" class:context-current={!folder.parent_id} disabled={!folder.parent_id} onclick={() => moveFolder(folder, null)} type="button">{t('folder.top_level')}</button>
+							{/if}
+							{#each folderTargets.filter(f => !folderNeedle || folderPath(f.id, folders).toLowerCase().includes(folderNeedle)) as f (f.id)}
 								<button class="context-item context-folder-item" class:context-current={folder.parent_id === f.id} disabled={folder.parent_id === f.id} onclick={() => moveFolder(folder, f.id)} type="button">{folderPath(f.id, folders)}</button>
 							{/each}
 						{:else if folderMenuPage === 'login'}
@@ -4435,6 +4476,11 @@
 		max-height: 152px;
 	}
 
+	/* A sub-page has the sheet to itself: let its list use the room. */
+	.context-sheet .context-folders-tall {
+		max-height: 50vh;
+	}
+
 	@keyframes sheet-up {
 		from { transform: translateY(100%); }
 		to { transform: translateY(0); }
@@ -4458,6 +4504,13 @@
 
 	.context-sub {
 		gap: 8px;
+	}
+
+	.move-filter.context-filter {
+		display: block;
+		width: calc(100% - 12px);
+		margin: 2px 6px 4px;
+		min-height: 28px;
 	}
 
 	.context-sub-label {
