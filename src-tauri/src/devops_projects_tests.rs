@@ -58,3 +58,33 @@ async fn project_access_follows_the_current_unlocked_vault() {
     drop(vault);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[tokio::test]
+async fn raw_records_are_put_listed_and_deleted_by_category() {
+    let dir = std::env::temp_dir().join(format!("reach-projects-raw-{}", uuid::Uuid::new_v4()));
+    let vault = Mutex::new(VaultManager::new(dir.clone()));
+    vault.lock().await.init_identity("pw").await.unwrap();
+    {
+        let files = ProjectStore::open(&vault, ANSIBLE_PROJECTS_VAULT, "ansible_file").await.unwrap();
+        files.put("af-1", &json!({"v": 1})).await.unwrap();
+        files.put("af-1", &json!({"v": 2})).await.unwrap();
+        files.put("af-2", &json!({"v": 3})).await.unwrap();
+        let mut got: Vec<(String, Value)> = files
+            .records()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|(id, b)| (id, serde_json::from_slice(&b).unwrap()))
+            .collect();
+        got.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(got, vec![("af-1".to_string(), json!({"v": 2})), ("af-2".to_string(), json!({"v": 3}))]);
+        files.delete("af-1").await.unwrap();
+        assert_eq!(files.records().await.unwrap().len(), 1);
+    }
+    // Project records do not see file records, and the other way round.
+    let projects = ProjectStore::open(&vault, ANSIBLE_PROJECTS_VAULT, "ansible_project").await.unwrap();
+    assert!(projects.list().await.unwrap().is_empty());
+    drop(projects);
+    drop(vault);
+    std::fs::remove_dir_all(dir).unwrap();
+}

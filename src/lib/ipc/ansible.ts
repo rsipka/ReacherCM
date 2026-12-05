@@ -4,6 +4,37 @@ export interface AnsibleProject extends ProjectSummary {
 	inventoryHosts: AnsibleInventoryHost[];
 	inventoryGroups: AnsibleInventoryGroup[];
 	vaultPassword: string | null;
+	/** Saved credentials that log in to the inventory's hosts. */
+	logins?: AnsibleLogin[];
+	/** The saved credential holding the Ansible Vault password. */
+	vaultPasswordCredential?: string | null;
+}
+
+export type AnsibleLoginTarget = 'all' | 'group' | 'host';
+
+/** This saved credential logs in to this host, group or all hosts. */
+export interface AnsibleLogin {
+	target: AnsibleLoginTarget;
+	/** Host or group name; empty for all hosts. */
+	name: string;
+	credentialId: string;
+	/** Also give the password to become (sudo). */
+	becomePassword: boolean;
+}
+
+/** Where the Ansible Vault password comes from. `typed` with a null
+ *  password keeps the one already saved. */
+export type VaultPasswordSetting =
+	| { mode: 'none' }
+	| { mode: 'credential'; credentialId: string }
+	| { mode: 'typed'; password: string | null };
+
+export async function ansibleUpdateSettings(
+	projectId: string,
+	logins: AnsibleLogin[],
+	vault: VaultPasswordSetting
+): Promise<AnsibleProject> {
+	return invoke<AnsibleProject>('ansible_update_settings', { projectId, logins, vault });
 }
 
 export interface AnsibleInventoryHost {
@@ -139,18 +170,6 @@ export async function ansibleRunCommand(request: AnsibleCommandRequest): Promise
 	return invoke<string>('ansible_run_command', { request });
 }
 
-export async function ansibleGenerateInventory(projectId: string): Promise<string> {
-	return invoke<string>('ansible_generate_inventory', { projectId });
-}
-
-export async function ansibleWriteInventory(
-	projectId: string,
-	content: string,
-	filename?: string
-): Promise<void> {
-	return invoke<void>('ansible_write_inventory', { projectId, content, filename });
-}
-
 export async function ansibleListRoles(projectId: string): Promise<AnsibleRole[]> {
 	return invoke<AnsibleRole[]>('ansible_list_roles', { projectId });
 }
@@ -161,4 +180,53 @@ export async function ansibleListCollections(projectId: string): Promise<Ansible
 
 export async function ansibleVaultView(projectId: string, vaultFile: string): Promise<string> {
 	return invoke<string>('ansible_vault_view', { projectId, vaultFile });
+}
+
+// ---- Project files in the vault ----------------------------------------------
+
+export type SyncFileState = 'same' | 'outgoing' | 'incoming' | 'conflict';
+export type SyncChange = 'added' | 'modified' | 'deleted';
+
+export interface SyncFileStatus {
+	path: string;
+	state: SyncFileState;
+	localChange: SyncChange | null;
+	remoteChange: SyncChange | null;
+	savedAt: string | null;
+	savedFrom: string | null;
+}
+
+export interface AnsibleSyncReport {
+	dir: string;
+	dirExists: boolean;
+	files: SyncFileStatus[];
+	skipped: string[];
+	inVault: boolean;
+	vaultSync: { enabled: boolean; lastSync: number | null; pending: number; lastError: string | null };
+}
+
+export async function ansibleSyncStatus(projectId: string): Promise<AnsibleSyncReport> {
+	return invoke<AnsibleSyncReport>('ansible_sync_status', { projectId });
+}
+
+/** Save this folder's version to the vault: the named files, or every local change. */
+export async function ansibleSyncSave(projectId: string, paths?: string[]): Promise<number> {
+	return invoke<number>('ansible_sync_save', { projectId, paths: paths ?? null });
+}
+
+/** Write the vault's version here: the named files, or every change from the vault. */
+export async function ansibleSyncGet(projectId: string, paths?: string[]): Promise<number> {
+	return invoke<number>('ansible_sync_get', { projectId, paths: paths ?? null });
+}
+
+export async function ansibleSyncDiff(projectId: string, path: string): Promise<{ local: string | null; remote: string | null }> {
+	return invoke('ansible_sync_diff', { projectId, path });
+}
+
+export async function ansibleSetProjectDir(projectId: string, dir: string): Promise<void> {
+	return invoke<void>('ansible_set_project_dir', { projectId, dir });
+}
+
+export async function ansibleSyncVaultNow(): Promise<void> {
+	return invoke<void>('ansible_sync_vault_now');
 }
