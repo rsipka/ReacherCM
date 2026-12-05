@@ -36,6 +36,12 @@ pub async fn ansible_create_project(
     description: String,
 ) -> Result<AnsibleProject, String> {
     devops::require(Tool::Ansible)?;
+    // A typed `~/…` means the home folder; a relative path would land
+    // wherever the app happened to start, so it is refused.
+    let path = crate::ssh::client::expand_tilde(path.trim()).to_string_lossy().to_string();
+    if !std::path::Path::new(&path).is_absolute() {
+        return Err("Choose the project's folder, or type its full path.".into());
+    }
     let store = projects(&state).await?;
     let id = uuid::Uuid::new_v4().to_string();
     let now = {
@@ -307,12 +313,21 @@ pub async fn ansible_write_file(
     devops::require(Tool::Ansible)?;
     let project = projects(&state).await?.get::<AnsibleProject>(&project_id).await?;
 
-    let file_path = project_file(&here(&project).await.to_string_lossy(), &filename)?;
+    let dir = here(&project).await;
+    // Never make the project's own folder here: a project from another
+    // computer names a path that may not exist (or be allowed) on this one.
+    if !dir.is_dir() {
+        return Err(format!(
+            "The project's folder {} is not on this computer. Choose a folder for it in the Sync tab.",
+            dir.display()
+        ));
+    }
+    let file_path = project_file(&dir.to_string_lossy(), &filename)?;
     if let Some(parent) = file_path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("Failed to create folder: {}", e))?;
+        std::fs::create_dir_all(parent).map_err(|e| format!("Failed to create folder {}: {}", parent.display(), e))?;
     }
     std::fs::write(&file_path, content)
-        .map_err(|e| format!("Failed to write file: {}", e))
+        .map_err(|e| format!("Failed to write {}: {}", file_path.display(), e))
 }
 
 const SSHPASS_NOTE: &str = "Password logins need sshpass where Ansible runs, and it was not found. Install it (apt/dnf install sshpass) or use a key.";

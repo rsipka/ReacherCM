@@ -2424,6 +2424,7 @@
   "ansible.sync_not_here": "Tento projekt byl uložen do trezoru na jiném počítači. Vyberte zde složku a jeho soubory se do ní stáhnou.",
   "ansible.sync_folder_missing": "Složka projektu na tomto počítači není. Vyberte, kde je, nebo novou složku.",
   "ansible.sync_choose_folder": "Vybrat složku…",
+  "ansible.folder_missing_banner": "Složka projektu ({{path}}) na tomto počítači není, takže jeho soubory nejde zobrazit ani uložit. Vyberte, kde projekt je, nebo kam ho stáhnout z trezoru.",
   "ansible.sync_all_same": "Složka i trezor mají stejné soubory.",
   "ansible.sync_nothing": "Zatím žádné soubory.",
   "ansible.sync_first_save": "Soubory tohoto projektu ještě nejsou v trezoru. Uložte je, abyste projekt otevřeli na dalších počítačích.",

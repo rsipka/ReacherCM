@@ -2449,6 +2449,7 @@
   "ansible.sync_not_here": "此项目是在另一台电脑上保存到保管库的。在这里选择一个文件夹，它的文件就会下载到其中。",
   "ansible.sync_folder_missing": "此项目的文件夹不在这台电脑上。请选择它的位置，或选择一个新文件夹。",
   "ansible.sync_choose_folder": "选择文件夹…",
+  "ansible.folder_missing_banner": "此计算机上没有项目文件夹（{{path}}），因此无法显示或保存其文件。请选择项目所在位置，或从保管库下载到的位置。",
   "ansible.sync_all_same": "文件夹和保管库中的文件相同。",
   "ansible.sync_nothing": "还没有文件。",
   "ansible.sync_first_save": "此项目的文件还不在保管库中。保存后即可在你的其他电脑上打开该项目。",

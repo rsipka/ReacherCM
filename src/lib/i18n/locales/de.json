@@ -2449,6 +2449,7 @@
   "ansible.sync_not_here": "Dieses Projekt wurde auf einem anderen Computer im Tresor gespeichert. Wählen Sie hier einen Ordner, und seine Dateien werden hineingeladen.",
   "ansible.sync_folder_missing": "Der Ordner des Projekts ist nicht auf diesem Computer. Wählen Sie, wo er ist, oder einen neuen Ordner.",
   "ansible.sync_choose_folder": "Ordner wählen…",
+  "ansible.folder_missing_banner": "Der Projektordner ({{path}}) ist auf diesem Computer nicht vorhanden, daher können seine Dateien nicht angezeigt oder gespeichert werden. Wählen Sie, wo das Projekt liegt oder wohin es aus dem Tresor geladen werden soll.",
   "ansible.sync_all_same": "Ordner und Tresor haben dieselben Dateien.",
   "ansible.sync_nothing": "Noch keine Dateien.",
   "ansible.sync_first_save": "Die Dateien dieses Projekts sind noch nicht im Tresor. Speichern Sie sie, um das Projekt auf Ihren anderen Computern zu öffnen.",

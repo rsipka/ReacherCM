@@ -2449,6 +2449,7 @@
   "ansible.sync_not_here": "Ce projet a été enregistré dans le coffre depuis un autre ordinateur. Choisissez un dossier ici et ses fichiers y seront téléchargés.",
   "ansible.sync_folder_missing": "Le dossier du projet n'est pas sur cet ordinateur. Indiquez où il est, ou choisissez un nouveau dossier.",
   "ansible.sync_choose_folder": "Choisir un dossier…",
+  "ansible.folder_missing_banner": "Le dossier du projet ({{path}}) n'est pas sur cet ordinateur : ses fichiers ne peuvent être ni affichés ni enregistrés. Choisissez où se trouve le projet, ou où le télécharger depuis le coffre.",
   "ansible.sync_all_same": "Le dossier et le coffre ont les mêmes fichiers.",
   "ansible.sync_nothing": "Pas encore de fichiers.",
   "ansible.sync_first_save": "Les fichiers de ce projet ne sont pas encore dans le coffre. Enregistrez-les pour ouvrir le projet sur vos autres ordinateurs.",
