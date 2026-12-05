@@ -16,6 +16,13 @@ pub struct AnsibleProject {
     pub inventory_groups: Vec<AnsibleInventoryGroup>,
     #[serde(default)]
     pub vault_password: Option<String>,
+    /// Saved credentials that log in to the inventory's hosts.
+    #[serde(default)]
+    pub logins: Vec<crate::ansible::logins::AnsibleLogin>,
+    /// The saved credential holding the Ansible Vault password. When set,
+    /// it wins over `vault_password`.
+    #[serde(default)]
+    pub vault_password_credential: Option<String>,
 }
 
 /// A host entry in an Ansible inventory.
