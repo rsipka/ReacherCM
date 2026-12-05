@@ -2371,6 +2371,8 @@
   "ansible.from_sessions_title": "从已保存的会话添加主机",
   "ansible.from_sessions_none": "还没有已保存的会话。",
   "ansible.from_sessions_hint": "地址、端口、用户、密钥和跳板机取自会话。标签成为组。",
+  "ansible.from_tag": "按标签选择：",
+  "ansible.from_tag_title": "所有带有标签 {{tag}} 且尚未在清单中的会话。该标签会成为一个组。",
   "ansible.from_sessions_password_hint": "密码永远不会写入清单。Ansible 会询问密码（--ask-pass），或为会话设置密钥。",
   "ansible.already_in_inventory": "已在清单中",
   "ansible.add_n_hosts": "添加 {{count}} 台主机",

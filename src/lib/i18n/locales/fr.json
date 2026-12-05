@@ -2371,6 +2371,8 @@
   "ansible.from_sessions_title": "Ajouter des hôtes depuis les sessions enregistrées",
   "ansible.from_sessions_none": "Aucune session enregistrée.",
   "ansible.from_sessions_hint": "Adresse, port, utilisateur, clé et hôte de rebond viennent de la session. Les tags deviennent des groupes.",
+  "ansible.from_tag": "Choisir par étiquette :",
+  "ansible.from_tag_title": "Toutes les sessions avec l'étiquette {{tag}} qui ne sont pas encore dans l'inventaire. L'étiquette devient un groupe.",
   "ansible.from_sessions_password_hint": "Un mot de passe n'est jamais écrit dans un inventaire. Ansible le demandera (--ask-pass), ou donnez une clé à la session.",
   "ansible.already_in_inventory": "dans l'inventaire",
   "ansible.add_n_hosts": "Ajouter {{count}} hôtes",

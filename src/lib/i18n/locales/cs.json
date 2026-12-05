@@ -2346,6 +2346,8 @@
   "ansible.from_sessions_title": "Přidat hostitele z uložených relací",
   "ansible.from_sessions_none": "Zatím žádné uložené relace.",
   "ansible.from_sessions_hint": "Adresa, port, uživatel, klíč a skokový hostitel se převezmou z relace. Ze štítků se stanou skupiny.",
+  "ansible.from_tag": "Vybrat podle štítku:",
+  "ansible.from_tag_title": "Všechny relace se štítkem {{tag}}, které ještě nejsou v inventáři. Ze štítku se stane skupina.",
   "ansible.from_sessions_password_hint": "Heslo se do inventáře nikdy nezapisuje. Ansible se na něj zeptá (--ask-pass), nebo relaci přiřaďte klíč.",
   "ansible.already_in_inventory": "v inventáři",
   "ansible.add_n_hosts": "Přidat hostitele ({{count}})",

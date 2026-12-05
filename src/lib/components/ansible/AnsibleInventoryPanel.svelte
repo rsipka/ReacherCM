@@ -24,6 +24,7 @@
 	import { SEARCH_MIN } from '#lib/utils/selectMenu.js';
 	import { vaultState } from '#lib/state/vault.svelte.js';
 	import { addSessions, alreadyInInventory } from '#lib/ansible/from-sessions.js';
+	import { countTags, hasTag } from '#lib/sessions/tags.js';
 	import { isInventoryFile } from '#lib/ansible/files.js';
 	import {
 		type Inventory,
@@ -401,6 +402,27 @@
 	}
 
 	let present = $derived(new Set(sessions.filter((s) => alreadyInInventory(s, inv)).map((s) => s.id)));
+
+	// Pick by tag: every session with the tag at once. Its tags already
+	// become groups, so the tag is a group in the inventory too.
+	let sessionTags = $derived(countTags(sessions.map((s) => s.tags)));
+	function withTag(tag: string): SessionConfig[] {
+		return sessions.filter((s) => hasTag(s.tags, tag) && !present.has(s.id));
+	}
+	function tagPicked(tag: string): boolean {
+		const list = withTag(tag);
+		return list.length > 0 && list.every((s) => picked.has(s.id));
+	}
+	function pickTag(tag: string) {
+		const list = withTag(tag);
+		const next = new Set(picked);
+		const all = tagPicked(tag);
+		for (const s of list) {
+			if (all) next.delete(s.id);
+			else next.add(s.id);
+		}
+		picked = next;
+	}
 	let passwordPicked = $derived(sessions.some((s) => picked.has(s.id) && s.auth_method?.type === 'Password'));
 
 	function addPicked() {
@@ -660,6 +682,22 @@
 	{:else if sessions.length === 0}
 		<p class="empty-text">{t('ansible.from_sessions_none')}</p>
 	{:else}
+		{#if sessionTags.length > 0}
+			<div class="tag-pick" role="group" aria-label={t('ansible.from_tag')}>
+				<span class="tag-pick-label">{t('ansible.from_tag')}</span>
+				{#each sessionTags as tag (tag.name)}
+					<button
+						type="button"
+						class="tag-chip"
+						class:on={tagPicked(tag.name)}
+						disabled={withTag(tag.name).length === 0}
+						aria-pressed={tagPicked(tag.name)}
+						title={t('ansible.from_tag_title', { tag: tag.name })}
+						onclick={() => pickTag(tag.name)}
+					>{tag.name} <span class="tag-count">{tag.count}</span></button>
+				{/each}
+			</div>
+		{/if}
 		{#if sessions.length >= SEARCH_MIN}
 			<div class="pick-search">
 				<Input bind:value={sessionQuery} placeholder={t('select.search')} autocomplete="off" spellcheck={false} />
@@ -701,6 +739,51 @@
 </Modal>
 
 <style>
+	.tag-pick {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		margin-bottom: 10px;
+	}
+
+	.tag-pick-label {
+		font-size: 0.75rem;
+		font-weight: 600;
+		color: var(--color-text-secondary);
+		margin-right: 2px;
+	}
+
+	.tag-chip {
+		padding: 2px 8px;
+		border-radius: 999px;
+		border: 1px solid var(--color-border-strong);
+		background: transparent;
+		color: var(--color-text-primary);
+		font-size: 0.75rem;
+		font-family: inherit;
+		cursor: pointer;
+	}
+
+	.tag-chip:hover:not(:disabled) {
+		border-color: var(--color-accent);
+	}
+
+	.tag-chip.on {
+		background: var(--color-accent);
+		border-color: var(--color-accent);
+		color: #fff;
+	}
+
+	.tag-chip:disabled {
+		opacity: 0.45;
+		cursor: default;
+	}
+
+	.tag-count {
+		opacity: 0.7;
+	}
+
 	.section-actions {
 		display: flex;
 		gap: 6px;

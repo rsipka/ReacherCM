@@ -2371,6 +2371,8 @@
   "ansible.from_sessions_title": "Añadir hosts desde sesiones guardadas",
   "ansible.from_sessions_none": "Aún no hay sesiones guardadas.",
   "ansible.from_sessions_hint": "Dirección, puerto, usuario, clave y jump host se toman de la sesión. Las etiquetas se convierten en grupos.",
+  "ansible.from_tag": "Elegir por etiqueta:",
+  "ansible.from_tag_title": "Todas las sesiones con la etiqueta {{tag}} que aún no están en el inventario. La etiqueta pasa a ser un grupo.",
   "ansible.from_sessions_password_hint": "Una contraseña nunca se escribe en un inventario. Ansible la pedirá (--ask-pass), o dale una clave a la sesión.",
   "ansible.already_in_inventory": "en el inventario",
   "ansible.add_n_hosts": "Añadir {{count}} hosts",
