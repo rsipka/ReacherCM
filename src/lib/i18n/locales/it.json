@@ -2447,6 +2447,7 @@
   "ansible.sync_not_here": "Questo progetto è stato salvato nella cassaforte da un altro computer. Scegli qui una cartella e i suoi file verranno scaricati al suo interno.",
   "ansible.sync_folder_missing": "La cartella del progetto non è su questo computer. Scegli dove si trova, oppure una nuova cartella.",
   "ansible.sync_choose_folder": "Scegli cartella…",
+  "ansible.folder_missing_banner": "La cartella del progetto ({{path}}) non è su questo computer, quindi i suoi file non si possono mostrare né salvare. Scegli dove si trova il progetto o dove scaricarlo dalla cassaforte.",
   "ansible.sync_all_same": "La cartella e la cassaforte hanno gli stessi file.",
   "ansible.sync_nothing": "Ancora nessun file.",
   "ansible.sync_first_save": "I file di questo progetto non sono ancora nella cassaforte. Salvali per aprire il progetto sugli altri tuoi computer.",

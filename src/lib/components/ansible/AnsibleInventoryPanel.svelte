@@ -449,8 +449,9 @@
 					{/each}
 				</select>
 			</label>
+			<!-- With no inventory yet, the empty state below offers it. -->
+			<Button variant="secondary" size="sm" onclick={openNew}>{t('ansible.inv_new_file')}</Button>
 		{/if}
-		<Button variant="secondary" size="sm" onclick={openNew}>{t('ansible.inv_new_file')}</Button>
 		{#if file}
 			<div class="segmented" role="tablist">
 				<button type="button" role="tab" class:active={mode === 'editor'} aria-selected={mode === 'editor'} onclick={() => setMode('editor')}>{t('ansible.inv_mode_editor')}</button>
