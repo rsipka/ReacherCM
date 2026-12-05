@@ -2357,6 +2357,8 @@
   "ansible.from_sessions_title": "Hosts aus gespeicherten Sitzungen hinzufügen",
   "ansible.from_sessions_none": "Noch keine gespeicherten Sitzungen.",
   "ansible.from_sessions_hint": "Adresse, Port, Benutzer, Schlüssel und Jump-Host kommen aus der Sitzung. Tags werden zu Gruppen.",
+  "ansible.from_tag": "Nach Tag wählen:",
+  "ansible.from_tag_title": "Alle Sitzungen mit dem Tag {{tag}}, die noch nicht im Inventar sind. Der Tag wird zur Gruppe.",
   "ansible.from_sessions_password_hint": "Ein Passwort wird nie in ein Inventar geschrieben. Ansible fragt danach (--ask-pass), oder gib der Sitzung einen Schlüssel.",
   "ansible.already_in_inventory": "im Inventar",
   "ansible.add_n_hosts": "{{count}} Hosts hinzufügen",

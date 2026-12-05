@@ -2357,6 +2357,8 @@
   "ansible.from_sessions_title": "Добавить хосты из сохранённых сессий",
   "ansible.from_sessions_none": "Сохранённых сессий пока нет.",
   "ansible.from_sessions_hint": "Адрес, порт, пользователь, ключ и jump-хост берутся из сессии. Теги становятся группами.",
+  "ansible.from_tag": "Выбрать по тегу:",
+  "ansible.from_tag_title": "Все сеансы с тегом {{tag}}, которых ещё нет в инвентаре. Тег становится группой.",
   "ansible.from_sessions_password_hint": "Пароль никогда не записывается в инвентарь. Ansible спросит его (--ask-pass), или задайте сессии ключ.",
   "ansible.already_in_inventory": "в инвентаре",
   "ansible.add_n_hosts": "Добавить хостов: {{count}}",
