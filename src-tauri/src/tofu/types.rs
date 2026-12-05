@@ -38,6 +38,62 @@ pub struct TofuProject {
     /// Tags, as on sessions; see `ipc::tag_style_commands`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// Which program runs the project.
+    #[serde(default)]
+    pub engine: TofuEngine,
+    /// Environment variables filled from saved credentials at run time
+    /// (provider logins and tokens), never written into a file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secret_env: Vec<TofuSecretEnv>,
+}
+
+/// The program a project runs. Automatic: the app's OpenTofu, else
+/// `tofu`, else `terraform` on this computer.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum TofuEngine {
+    #[default]
+    Auto,
+    Opentofu,
+    Terraform,
+}
+
+impl TofuEngine {
+    pub fn label(self) -> &'static str {
+        match self {
+            TofuEngine::Auto | TofuEngine::Opentofu => "OpenTofu",
+            TofuEngine::Terraform => "Terraform",
+        }
+    }
+
+    /// The program name on a remote host. Automatic takes whichever the
+    /// host has, OpenTofu first.
+    pub fn remote_program(self) -> &'static str {
+        match self {
+            TofuEngine::Opentofu => "tofu",
+            TofuEngine::Terraform => "terraform",
+            TofuEngine::Auto => "\"$(command -v tofu || command -v terraform || echo tofu)\"",
+        }
+    }
+}
+
+/// Which part of a saved credential a variable takes.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum SecretPart {
+    Password,
+    Username,
+    /// The private key, as OpenSSH text (opened when it has a passphrase).
+    PrivateKey,
+}
+
+/// One environment variable from a saved credential.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TofuSecretEnv {
+    pub name: String,
+    pub credential_id: String,
+    pub part: SecretPart,
 }
 
 /// OpenTofu's state encryption (1.7+): AES-256-GCM under a key derived

@@ -17,7 +17,7 @@ pub(super) fn silent_async_command(program: impl AsRef<std::ffi::OsStr>) -> toki
 
 use crate::ssh::client::{exec_on_connection_streaming, SshManager};
 use crate::tofu::binary;
-use crate::tofu::types::{TofuCommand, TofuCommandEvent, TofuCommandRequest};
+use crate::tofu::types::{TofuCommand, TofuCommandEvent, TofuCommandRequest, TofuEngine};
 use std::path::Path;
 
 /// Where `plan` writes what it found, and what `apply` reads back.
@@ -147,6 +147,7 @@ pub fn build_command_args(request: &TofuCommandRequest, saved_plan: bool) -> Vec
 /// Execute a tofu command locally, streaming output via Tauri events.
 pub async fn run_local(
     working_dir: &str,
+    engine: TofuEngine,
     args: &[String],
     run_id: &str,
     app_handle: &tauri::AppHandle,
@@ -169,7 +170,7 @@ pub async fn run_local(
             },
         );
     };
-    let resolved = match binary::resolve(Some(Path::new(working_dir))) {
+    let resolved = match binary::resolve_engine(Some(Path::new(working_dir)), engine) {
         Ok(b) => b,
         Err(binary::ResolveError::PinnedNotInstalled(v)) => {
             system(app_handle, format!("This project pins OpenTofu {}. Installing it…", v));
@@ -201,23 +202,28 @@ pub async fn run_local(
                 );
                 return Err(e);
             }
-            binary::resolve(Some(Path::new(working_dir))).map_err(|_| "OpenTofu was installed but could not be resolved".to_string())?
+            binary::resolve_engine(Some(Path::new(working_dir)), engine)
+                .map_err(|_| "OpenTofu was installed but could not be resolved".to_string())?
         }
-        Err(binary::ResolveError::NotFound) => {
+        Err(e) => {
+            let line = e.message();
             let _ = app_handle.emit(
                 &event_name,
                 TofuCommandEvent {
                     run_id: run_id.to_string(),
                     stream: "stderr".to_string(),
-                    line: "OpenTofu is not installed. Install it from the OpenTofu tab.".to_string(),
+                    line: line.clone(),
                     done: true,
                     exit_code: Some(1),
                 },
             );
-            return Err("OpenTofu CLI not found".to_string());
+            return Err(line);
         }
     };
-    let binary = resolved.path;
+    if resolved.engine == TofuEngine::Terraform && engine == TofuEngine::Auto {
+        system(app_handle, "No OpenTofu found, so this run uses Terraform.".to_string());
+    }
+    let binary = resolved.path.clone();
 
     let mut child = silent_async_command(binary)
         .args(args)
@@ -228,7 +234,7 @@ pub async fn run_local(
         .stderr(Stdio::piped())
         .stdin(Stdio::null())
         .spawn()
-        .map_err(|e| format!("Failed to spawn tofu: {}", e))?;
+        .map_err(|e| format!("Failed to start {}: {}", resolved.engine.label(), e))?;
 
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
@@ -326,9 +332,11 @@ fn done_message(args: &[String], exit_code: i32) -> String {
 }
 
 /// Execute a tofu command on a remote SSH connection, streaming output via Tauri events.
+#[allow(clippy::too_many_arguments)]
 pub async fn run_remote(
     connection_id: &str,
     working_dir: &str,
+    engine: TofuEngine,
     args: &[String],
     run_id: &str,
     app_handle: &tauri::AppHandle,
@@ -349,9 +357,10 @@ pub async fn run_remote(
         prefix.push_str(&shell_quote(v));
     }
     let cmd = format!(
-        "cd {} && {} tofu {}",
+        "cd {} && {} {} {}",
         shell_escape(working_dir),
         prefix,
+        engine.remote_program(),
         args.join(" ")
     );
 

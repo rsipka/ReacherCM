@@ -40,6 +40,10 @@ test('version', () => {
 test('version from terraform names the field differently', () => {
 	const m = parseTofuUiLine(line({ type: 'version', terraform: '1.9.0', ui: '1.2' }));
 	assert.equal(m.tofu, '1.9.0');
+	assert.equal(m.terraform, true);
+	const view = applyTofuUiMessage(emptyRunView(), m);
+	assert.equal(view.tofuProgram, 'Terraform');
+	assert.equal(applyTofuUiMessage(emptyRunView(), parseTofuUiLine(line({ type: 'version', tofu: '1.11.4', ui: '1.2' }))).tofuProgram, 'OpenTofu');
 });
 
 test('planned_change carries the resource and action', () => {

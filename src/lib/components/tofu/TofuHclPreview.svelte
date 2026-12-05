@@ -15,6 +15,9 @@
 	let loading = $state(true);
 	let activeFileIndex = $state(0);
 	let writing = $state(false);
+	/** Files a person wrote that writing would replace: asked about first. */
+	let theirs = $state<string[]>([]);
+	let writeError = $state<string | null>(null);
 
 	let activeFile = $derived(files[activeFileIndex]);
 
@@ -32,12 +35,16 @@
 	});
 
 
-	async function handleWrite() {
+	async function handleWrite(overwrite = false) {
 		writing = true;
+		writeError = null;
 		try {
-			await writeGeneratedFiles(files);
+			theirs = await writeGeneratedFiles(files, overwrite);
+			if (theirs.length === 0) onclose();
+		} catch (e) {
+			writeError = String(e);
 		} finally {
-			onclose();
+			writing = false;
 		}
 	}
 	/*
@@ -92,14 +99,26 @@
 			</div>
 
 			<footer class="modal-footer">
-				<p class="overwrite-warning">{t('tofu.overwrite_warning')}</p>
+				{#if writeError}
+					<p class="overwrite-warning danger">{writeError}</p>
+				{:else if theirs.length > 0}
+					<p class="overwrite-warning danger">{t('tofu.overwrite_theirs', { files: theirs.join(', ') })}</p>
+				{:else}
+					<p class="overwrite-warning">{t('tofu.overwrite_warning')}</p>
+				{/if}
 				<div class="footer-actions">
 					<Button variant="secondary" size="sm" onclick={onclose}>
 						{t('common.cancel')}
 					</Button>
-					<Button variant="primary" size="sm" disabled={writing} onclick={handleWrite}>
-						{writing ? t('common.loading') : t('tofu.write_files')}
-					</Button>
+					{#if theirs.length > 0}
+						<Button variant="danger" size="sm" disabled={writing} onclick={() => handleWrite(true)}>
+							{t('tofu.overwrite_replace')}
+						</Button>
+					{:else}
+						<Button variant="primary" size="sm" disabled={writing} onclick={() => handleWrite()}>
+							{writing ? t('common.loading') : t('tofu.write_files')}
+						</Button>
+					{/if}
 				</div>
 			</footer>
 		{/if}
@@ -248,6 +267,10 @@
 		color: var(--color-text-secondary);
 		flex: 1;
 		min-width: 0;
+	}
+
+	.overwrite-warning.danger {
+		color: var(--color-danger, #ef4444);
 	}
 
 	.footer-actions {

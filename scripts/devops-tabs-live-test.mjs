@@ -390,7 +390,7 @@ try {
 	check('New session has Databases and DevOps tabs', (await openNew()) && (await page.locator('.category-tab', { hasText: 'Databases' }).count()) === 1);
 	await page.locator('.category-tab', { hasText: 'DevOps' }).click();
 	const kinds = (await dialog.locator('.protocol-toggle .auth-btn').allInnerTexts()).map((x) => x.trim());
-	check('DevOps lists each tool as a type', JSON.stringify(kinds) === JSON.stringify(['Ansible', 'OpenTofu', 'Containers', 'Kubernetes']), JSON.stringify(kinds));
+	check('DevOps lists each tool as a type', JSON.stringify(kinds) === JSON.stringify(['Ansible', 'OpenTofu / Terraform', 'Containers', 'Kubernetes']), JSON.stringify(kinds));
 	await dialog.locator('.protocol-toggle .auth-btn', { hasText: 'Kubernetes' }).click();
 	check('Kubernetes shows the cluster form inside the dialog', await until(async () => (await dialog.locator('textarea').count()) === 1));
 	check('with no Save session button', (await page.locator('button', { hasText: 'Save session' }).count()) === 0);

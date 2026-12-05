@@ -1,4 +1,5 @@
 import { invokeProject as invoke, type ProjectSummary } from './devops-projects.js';
+import type { AnsibleSyncReport } from './ansible.js';
 
 export interface TofuProject extends ProjectSummary {
 	providers: TofuProviderConfig[];
@@ -12,6 +13,21 @@ export interface TofuProject extends ProjectSummary {
 	locals: TofuLocal[];
 	modules: TofuModuleConfig[];
 	encryption?: TofuEncryptionConfig | null;
+	/** Which program runs the project; absent = automatic. */
+	engine?: TofuEngine;
+	/** Environment variables filled from saved credentials at run time. */
+	secretEnv?: TofuSecretEnv[];
+}
+
+/** auto: the app's OpenTofu, else `tofu`, else `terraform` on this computer. */
+export type TofuEngine = 'auto' | 'opentofu' | 'terraform';
+
+export type TofuSecretPart = 'password' | 'username' | 'privateKey';
+
+export interface TofuSecretEnv {
+	name: string;
+	credentialId: string;
+	part: TofuSecretPart;
 }
 
 export interface TofuProviderConfig {
@@ -298,12 +314,52 @@ export async function tofuListProjects(): Promise<ProjectSummary[]> {
 	return invoke<ProjectSummary[]>('tofu_list_projects');
 }
 
+/** `existing`: the folder already holds a configuration; nothing is written into it. */
 export async function tofuCreateProject(
 	name: string,
 	path: string,
-	description: string
+	description: string,
+	existing = false
 ): Promise<TofuProject> {
-	return invoke<TofuProject>('tofu_create_project', { name, path, description });
+	return invoke<TofuProject>('tofu_create_project', { name, path, description, existing });
+}
+
+export async function tofuSetEngine(projectId: string, engine: TofuEngine): Promise<TofuProject> {
+	return invoke<TofuProject>('tofu_set_engine', { projectId, engine });
+}
+
+export async function tofuUpdateSecretEnv(projectId: string, entries: TofuSecretEnv[]): Promise<TofuProject> {
+	return invoke<TofuProject>('tofu_update_secret_env', { projectId, entries });
+}
+
+export async function tofuDeleteFile(projectId: string, filename: string): Promise<void> {
+	return invoke<void>('tofu_delete_file', { projectId, filename });
+}
+
+// ==================== FILES IN THE VAULT ====================
+
+export async function tofuSyncStatus(projectId: string): Promise<AnsibleSyncReport> {
+	return invoke<AnsibleSyncReport>('tofu_sync_status', { projectId });
+}
+
+export async function tofuSyncSave(projectId: string, paths?: string[]): Promise<number> {
+	return invoke<number>('tofu_sync_save', { projectId, paths: paths ?? null });
+}
+
+export async function tofuSyncGet(projectId: string, paths?: string[]): Promise<number> {
+	return invoke<number>('tofu_sync_get', { projectId, paths: paths ?? null });
+}
+
+export async function tofuSyncDiff(projectId: string, path: string): Promise<{ local: string | null; remote: string | null }> {
+	return invoke('tofu_sync_diff', { projectId, path });
+}
+
+export async function tofuSetProjectDir(projectId: string, dir: string): Promise<void> {
+	return invoke<void>('tofu_set_project_dir', { projectId, dir });
+}
+
+export async function tofuSyncVaultNow(): Promise<void> {
+	return invoke<void>('tofu_sync_vault_now');
 }
 
 export async function tofuDeleteProject(projectId: string): Promise<void> {
@@ -368,11 +424,13 @@ export async function tofuGenerateHcl(projectId: string): Promise<HclGenerationR
 	return invoke<HclGenerationResult>('tofu_generate_hcl', { projectId });
 }
 
+/** Without `overwrite`, files a person wrote are not replaced: their names come back and nothing is written. */
 export async function tofuWriteGeneratedFiles(
 	projectId: string,
-	files: GeneratedFile[]
-): Promise<void> {
-	return invoke<void>('tofu_write_generated_files', { projectId, files });
+	files: GeneratedFile[],
+	overwrite = false
+): Promise<string[]> {
+	return invoke<string[]>('tofu_write_generated_files', { projectId, files, overwrite });
 }
 
 export async function tofuGetResourceCatalog(): Promise<ResourceCatalogEntry[]> {
@@ -545,6 +603,8 @@ export interface TofuResolvedBinary {
 	path: string;
 	version: string | null;
 	source: 'managed' | 'path';
+	/** Which program this is. */
+	engine: TofuEngine;
 }
 
 export interface TofuBinaryStatus {
@@ -553,6 +613,12 @@ export interface TofuBinaryStatus {
 	pinned: string | null;
 	pinSource: string | null;
 	pathAvailable: boolean;
+	/** The engine the project chose. */
+	engine: TofuEngine;
+	/** The `terraform` installed on this computer. */
+	terraform: TofuResolvedBinary | null;
+	/** What `.terraform-version` asks for. */
+	terraformPin: string | null;
 }
 
 export async function tofuBinaryStatus(projectId: string | null): Promise<TofuBinaryStatus> {

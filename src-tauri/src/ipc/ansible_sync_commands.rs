@@ -1,28 +1,30 @@
 //! Keeping an Ansible project's files in the vault: status, save, get,
 //! diff, and where the project lives on this computer. See `ansible::sync`.
+//! The `*_for` functions do the work for any `SyncKind`; OpenTofu's
+//! commands (`tofu_sync_commands`) use them too.
 
 use std::collections::BTreeMap;
 
 use serde::Serialize;
 use tauri::State;
 
-use crate::ansible::sync::{self, FileRecord, FileState, FileStatus, FILE_CATEGORY};
+use crate::ansible::sync::{self, FileRecord, FileState, FileStatus, SyncKind};
 use crate::ansible::types::AnsibleProject;
 use crate::devops::{self, Tool};
-use crate::ipc::ansible_commands::{here, project_file, projects};
+use crate::ipc::ansible_commands::{project_file, projects};
 use crate::state::AppState;
 
-async fn file_store(state: &AppState) -> Result<crate::devops_projects::ProjectStore<'_>, String> {
-    crate::devops_projects::ProjectStore::open(&state.vault_manager, crate::vault::manager::ANSIBLE_PROJECTS_VAULT, FILE_CATEGORY).await
+async fn file_store(state: &AppState, kind: SyncKind) -> Result<crate::devops_projects::ProjectStore<'_>, String> {
+    crate::devops_projects::ProjectStore::open(&state.vault_manager, kind.vault(), kind.category()).await
 }
 
 /// The project's files as the vault holds them, by path.
-async fn remote_files(state: &AppState, project_id: &str) -> Result<BTreeMap<String, (String, FileRecord)>, String> {
-    let store = file_store(state).await?;
+async fn remote_files(state: &AppState, kind: SyncKind, project_id: &str) -> Result<BTreeMap<String, (String, FileRecord)>, String> {
+    let store = file_store(state, kind).await?;
     let mut out = BTreeMap::new();
     for (id, bytes) in store.records().await? {
         let Ok(rec) = serde_json::from_slice::<FileRecord>(&bytes) else { continue };
-        if rec.project_id == project_id && id == sync::record_id(project_id, &rec.path) {
+        if rec.project_id == project_id && id == sync::record_id_for(kind, project_id, &rec.path) {
             out.insert(rec.path.clone(), (id, rec));
         }
     }
@@ -30,8 +32,12 @@ async fn remote_files(state: &AppState, project_id: &str) -> Result<BTreeMap<Str
 }
 
 pub(crate) async fn delete_file_records(state: &AppState, project_id: &str) -> Result<(), String> {
-    let remote = remote_files(state, project_id).await?;
-    let store = file_store(state).await?;
+    delete_file_records_for(state, SyncKind::Ansible, project_id).await
+}
+
+pub(crate) async fn delete_file_records_for(state: &AppState, kind: SyncKind, project_id: &str) -> Result<(), String> {
+    let remote = remote_files(state, kind, project_id).await?;
+    let store = file_store(state, kind).await?;
     for (id, _) in remote.values() {
         store.delete(id).await?;
     }
@@ -74,7 +80,8 @@ async fn vault_sync(state: &AppState) -> VaultSync {
 }
 
 struct Snapshot {
-    project: AnsibleProject,
+    kind: SyncKind,
+    project_id: String,
     dir: std::path::PathBuf,
     local: BTreeMap<String, sync::LocalFile>,
     skipped: Vec<String>,
@@ -83,22 +90,21 @@ struct Snapshot {
     files: Vec<FileStatus>,
 }
 
-async fn snapshot(state: &AppState, project_id: &str) -> Result<Snapshot, String> {
-    let project = projects(state).await?.get::<AnsibleProject>(project_id).await?;
-    let dir = here(&project).await;
+async fn snapshot(state: &AppState, kind: SyncKind, project_id: &str, recorded: &str) -> Result<Snapshot, String> {
+    let dir = sync::project_dir_for(kind, project_id, recorded).await;
     let read_dir = dir.clone();
-    let (local, skipped) = tokio::task::spawn_blocking(move || sync::read_local(&read_dir))
+    let (local, skipped) = tokio::task::spawn_blocking(move || sync::read_local_for(kind, &read_dir))
         .await
         .map_err(|e| e.to_string())?;
-    let remote = remote_files(state, project_id).await?;
-    let base = sync::local_project(project_id).await.base;
+    let remote = remote_files(state, kind, project_id).await?;
+    let base = sync::local_project_for(kind, project_id).await.base;
     let local_hashes: BTreeMap<String, String> = local.iter().map(|(p, f)| (p.clone(), f.sha256.clone())).collect();
     let remote_hashes: BTreeMap<String, (String, String, String)> = remote
         .iter()
         .map(|(p, (_, r))| (p.clone(), (r.sha256.clone(), r.saved_at.clone(), r.saved_from.clone())))
         .collect();
     let files = sync::classify(&local_hashes, &remote_hashes, &base);
-    Ok(Snapshot { project, dir, local, skipped, remote, base, files })
+    Ok(Snapshot { kind, project_id: project_id.to_string(), dir, local, skipped, remote, base, files })
 }
 
 /// Bring the base in line with what both sides agree on, so a file both
@@ -120,15 +126,25 @@ async fn settle_base(snap: &Snapshot) -> Result<(), String> {
         }
     }
     if next != snap.base {
-        sync::update_local_project(&snap.project.id, |p| p.base = next).await?;
+        sync::update_local_project_for(snap.kind, &snap.project_id, |p| p.base = next).await?;
     }
     Ok(())
+}
+
+/// The recorded folder of an Ansible project.
+async fn recorded_path(state: &AppState, project_id: &str) -> Result<String, String> {
+    Ok(projects(state).await?.get::<AnsibleProject>(project_id).await?.path)
 }
 
 #[tauri::command]
 pub async fn ansible_sync_status(state: State<'_, AppState>, project_id: String) -> Result<SyncReport, String> {
     devops::require(Tool::Ansible)?;
-    let snap = snapshot(&state, &project_id).await?;
+    let recorded = recorded_path(&state, &project_id).await?;
+    status_for(&state, SyncKind::Ansible, &project_id, &recorded).await
+}
+
+pub(crate) async fn status_for(state: &AppState, kind: SyncKind, project_id: &str, recorded: &str) -> Result<SyncReport, String> {
+    let snap = snapshot(state, kind, project_id, recorded).await?;
     settle_base(&snap).await?;
     Ok(SyncReport {
         dir: snap.dir.to_string_lossy().to_string(),
@@ -136,7 +152,7 @@ pub async fn ansible_sync_status(state: State<'_, AppState>, project_id: String)
         in_vault: !snap.remote.is_empty(),
         files: snap.files,
         skipped: snap.skipped,
-        vault_sync: vault_sync(&state).await,
+        vault_sync: vault_sync(state).await,
     })
 }
 
@@ -160,7 +176,19 @@ pub async fn ansible_sync_save(
     paths: Option<Vec<String>>,
 ) -> Result<usize, String> {
     devops::require(Tool::Ansible)?;
-    let snap = snapshot(&state, &project_id).await?;
+    let recorded = recorded_path(&state, &project_id).await?;
+    save_for(&state, SyncKind::Ansible, &project_id, &recorded, paths).await
+}
+
+pub(crate) async fn save_for(
+    state: &AppState,
+    kind: SyncKind,
+    project_id: &str,
+    recorded: &str,
+    paths: Option<Vec<String>>,
+) -> Result<usize, String> {
+    let project_id = project_id.to_string();
+    let snap = snapshot(state, kind, &project_id, recorded).await?;
     if !snap.dir.is_dir() {
         return Err("The project's folder is not on this computer.".into());
     }
@@ -169,9 +197,9 @@ pub async fn ansible_sync_save(
     let device = sync::device_label();
     let mut base_updates: Vec<(String, Option<String>)> = Vec::new();
     {
-        let store = file_store(&state).await?;
+        let store = file_store(state, kind).await?;
         for f in &chosen {
-            let id = sync::record_id(&project_id, &f.path);
+            let id = sync::record_id_for(kind, &project_id, &f.path);
             match snap.local.get(&f.path) {
                 Some(local) => {
                     let rec = FileRecord {
@@ -194,7 +222,7 @@ pub async fn ansible_sync_save(
             }
         }
     }
-    apply_base(&project_id, base_updates).await?;
+    apply_base(kind, &project_id, base_updates).await?;
     crate::vault::manager::request_sync();
     Ok(chosen.len())
 }
@@ -207,7 +235,18 @@ pub async fn ansible_sync_get(
     paths: Option<Vec<String>>,
 ) -> Result<usize, String> {
     devops::require(Tool::Ansible)?;
-    let snap = snapshot(&state, &project_id).await?;
+    let recorded = recorded_path(&state, &project_id).await?;
+    get_for(&state, SyncKind::Ansible, &project_id, &recorded, paths).await
+}
+
+pub(crate) async fn get_for(
+    state: &AppState,
+    kind: SyncKind,
+    project_id: &str,
+    recorded: &str,
+    paths: Option<Vec<String>>,
+) -> Result<usize, String> {
+    let snap = snapshot(state, kind, project_id, recorded).await?;
     let chosen = pick(&snap, &paths, FileState::Incoming);
     let dir = snap.dir.to_string_lossy().to_string();
     std::fs::create_dir_all(&snap.dir).map_err(|e| format!("Could not create {}: {}", dir, e))?;
@@ -230,15 +269,15 @@ pub async fn ansible_sync_get(
             }
         }
     }
-    apply_base(&project_id, base_updates).await?;
+    apply_base(kind, project_id, base_updates).await?;
     Ok(chosen.len())
 }
 
-async fn apply_base(project_id: &str, updates: Vec<(String, Option<String>)>) -> Result<(), String> {
+async fn apply_base(kind: SyncKind, project_id: &str, updates: Vec<(String, Option<String>)>) -> Result<(), String> {
     if updates.is_empty() {
         return Ok(());
     }
-    sync::update_local_project(project_id, |p| {
+    sync::update_local_project_for(kind, project_id, |p| {
         for (path, hash) in updates {
             match hash {
                 Some(h) => {
@@ -264,10 +303,14 @@ pub struct FileDiff {
 #[tauri::command]
 pub async fn ansible_sync_diff(state: State<'_, AppState>, project_id: String, path: String) -> Result<FileDiff, String> {
     devops::require(Tool::Ansible)?;
-    let project = projects(&state).await?.get::<AnsibleProject>(&project_id).await?;
-    let dir = here(&project).await;
-    let local = std::fs::read_to_string(project_file(&dir.to_string_lossy(), &path)?).ok();
-    let remote = remote_files(&state, &project_id).await?.remove(&path).map(|(_, r)| r.content);
+    let recorded = recorded_path(&state, &project_id).await?;
+    diff_for(&state, SyncKind::Ansible, &project_id, &recorded, &path).await
+}
+
+pub(crate) async fn diff_for(state: &AppState, kind: SyncKind, project_id: &str, recorded: &str, path: &str) -> Result<FileDiff, String> {
+    let dir = sync::project_dir_for(kind, project_id, recorded).await;
+    let local = std::fs::read_to_string(project_file(&dir.to_string_lossy(), path)?).ok();
+    let remote = remote_files(state, kind, project_id).await?.remove(path).map(|(_, r)| r.content);
     Ok(FileDiff { local, remote })
 }
 
@@ -276,15 +319,19 @@ pub async fn ansible_sync_diff(state: State<'_, AppState>, project_id: String, p
 #[tauri::command]
 pub async fn ansible_set_project_dir(state: State<'_, AppState>, project_id: String, dir: String) -> Result<(), String> {
     devops::require(Tool::Ansible)?;
-    let project = projects(&state).await?.get::<AnsibleProject>(&project_id).await?;
+    let recorded = recorded_path(&state, &project_id).await?;
+    set_dir_for(SyncKind::Ansible, &project_id, &recorded, dir).await
+}
+
+pub(crate) async fn set_dir_for(kind: SyncKind, project_id: &str, recorded: &str, dir: String) -> Result<(), String> {
     if dir.trim().is_empty() {
         return Err("Choose a folder.".into());
     }
     std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {}", dir, e))?;
-    let same_as_recorded = dir == project.path;
+    let same_as_recorded = dir == recorded;
     // A new folder starts with no agreed versions: what is in it is compared
     // with the vault afresh.
-    sync::update_local_project(&project_id, |p| {
+    sync::update_local_project_for(kind, project_id, |p| {
         p.dir = if same_as_recorded { None } else { Some(dir.clone()) };
         p.base.clear();
     })
@@ -295,11 +342,15 @@ pub async fn ansible_set_project_dir(state: State<'_, AppState>, project_id: Str
 #[tauri::command]
 pub async fn ansible_sync_vault_now(state: State<'_, AppState>, app: tauri::AppHandle) -> Result<(), String> {
     devops::require(Tool::Ansible)?;
+    vault_now(&state, &app).await
+}
+
+pub(crate) async fn vault_now(state: &AppState, app: &tauri::AppHandle) -> Result<(), String> {
     let (changed, failed) = crate::vault::manager::sync_vaults(&state.vault_manager, None, false).await;
     for id in changed {
-        let _ = tauri::Emitter::emit(&app, "vault-synced", id);
+        let _ = tauri::Emitter::emit(app, "vault-synced", id);
     }
-    let _ = tauri::Emitter::emit(&app, "vault-sync-status", ());
+    let _ = tauri::Emitter::emit(app, "vault-sync-status", ());
     match failed.into_iter().next() {
         Some((_, e)) => Err(e.to_string()),
         None => Ok(()),

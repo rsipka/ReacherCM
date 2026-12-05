@@ -15,7 +15,10 @@ fn silent_async_command(program: impl AsRef<std::ffi::OsStr>) -> tokio::process:
 use crate::ssh::client::exec_on_connection;
 use crate::devops::{self, Tool};
 use crate::state::AppState;
+use crate::ansible::sync::SyncKind;
+use crate::ipc::ansible_commands::project_file;
 use crate::tofu::runner;
+use crate::tofu::types::TofuEngine;
 use crate::tofu::binary::{self, BinaryStatus};
 use crate::tofu::types::{
     TofuCommand,
@@ -56,18 +59,38 @@ pub async fn tofu_set_project_tags(
     Ok(project)
 }
 
-/// Create a new tofu project: scaffold directory + persist to vault.
+/// Create a project and persist it to the vault. A new folder gets a
+/// starter `main.tf`; with `existing`, the folder is a Terraform or
+/// OpenTofu configuration already, nothing is written into it, and the
+/// engine is guessed from its lock file and pins.
 #[tauri::command]
 pub async fn tofu_create_project(
     state: State<'_, AppState>,
     name: String,
     path: String,
     description: String,
+    existing: Option<bool>,
 ) -> Result<TofuProject, String> {
     devops::require(Tool::Tofu)?;
+    // A typed `~/…` means the home folder; a relative path would land
+    // wherever the app happened to start, so it is refused.
+    let path = crate::ssh::client::expand_tilde(path.trim()).to_string_lossy().to_string();
+    if !std::path::Path::new(&path).is_absolute() {
+        return Err("Choose the project's folder, or type its full path.".into());
+    }
+    let existing = existing.unwrap_or(false);
+    let engine = if existing {
+        if !std::path::Path::new(&path).is_dir() {
+            return Err(format!("{} is not a folder on this computer.", path));
+        }
+        crate::tofu::project::detect_engine(std::path::Path::new(&path))
+    } else {
+        TofuEngine::Auto
+    };
     let store = projects(&state).await?;
-    // Scaffold directory
-    crate::tofu::project::scaffold_project(&path, &name)?;
+    if !existing {
+        crate::tofu::project::scaffold_project(&path, &name)?;
+    }
 
     let now = {
         let dur = std::time::SystemTime::now()
@@ -116,6 +139,8 @@ pub async fn tofu_create_project(
         modules: vec![],
         encryption: None,
         tags: vec![],
+        engine,
+        secret_env: vec![],
     };
 
     store.add(&project.id, &project.name, &project).await?;
@@ -131,7 +156,39 @@ pub async fn tofu_delete_project(
 ) -> Result<(), String> {
     devops::require(Tool::Tofu)?;
     let store = projects(&state).await?;
-    store.remove(&project_id).await
+    store.remove(&project_id).await?;
+    drop(store);
+    // Its files in the vault go with it; the folder on disk stays.
+    crate::ipc::ansible_sync_commands::delete_file_records_for(&state, SyncKind::Tofu, &project_id).await?;
+    crate::ansible::sync::forget_local_project_for(SyncKind::Tofu, &project_id).await;
+    Ok(())
+}
+
+/// Choose which program runs the project.
+#[tauri::command]
+pub async fn tofu_set_engine(state: State<'_, AppState>, project_id: String, engine: TofuEngine) -> Result<TofuProject, String> {
+    devops::require(Tool::Tofu)?;
+    let store = projects(&state).await?;
+    let mut project = store.get::<TofuProject>(&project_id).await?;
+    project.engine = engine;
+    store.update(&project_id, &project).await?;
+    Ok(project)
+}
+
+/// Save which saved credentials fill which environment variables.
+#[tauri::command]
+pub async fn tofu_update_secret_env(
+    state: State<'_, AppState>,
+    project_id: String,
+    entries: Vec<crate::tofu::types::TofuSecretEnv>,
+) -> Result<TofuProject, String> {
+    devops::require(Tool::Tofu)?;
+    let entries = crate::tofu::secrets::clean(entries)?;
+    let store = projects(&state).await?;
+    let mut project = store.get::<TofuProject>(&project_id).await?;
+    project.secret_env = entries;
+    store.update(&project_id, &project).await?;
+    Ok(project)
 }
 
 /// Open/load a project and update its last_opened_at timestamp.
@@ -158,8 +215,20 @@ pub async fn tofu_run_command(
     devops::require(Tool::Tofu)?;
     let run_id = Uuid::new_v4().to_string();
 
-    // Get project path, and the encryption passphrase for the run's environment
-    let (project_path, extra_env) = project_run_ctx(&state, &request.project_id).await?;
+    // The environment is the one whose var-file the run reads.
+    let env_name = request.var_file.as_deref().and_then(|f| f.strip_suffix(".tfvars")).map(str::to_string);
+    let ctx = project_run_ctx(&state, &request.project_id, env_name).await?;
+    let (project_path, extra_env, engine) = (ctx.dir.clone(), ctx.env.clone(), ctx.engine);
+    // A var-file that is not there (an environment with only sensitive
+    // values writes none) is left out rather than failing the run.
+    let mut request = request;
+    if matches!(request.target, TofuExecutionTarget::Local) {
+        if let Some(f) = request.var_file.as_deref() {
+            if !std::path::Path::new(&project_path).join(f).is_file() {
+                request.var_file = None;
+            }
+        }
+    }
 
     // Apply without Auto-approve applies the saved plan — that is what the
     // plan was for. No saved plan and no approval is a request nothing can
@@ -198,7 +267,7 @@ pub async fn tofu_run_command(
             let path = project_path.clone();
             let env = extra_env.clone();
             tokio::spawn(async move {
-                let _ = runner::run_local(&path, &args, &rid, &app_handle, &env).await;
+                let _ = runner::run_local(&path, engine, &args, &rid, &app_handle, &env).await;
             });
         }
         TofuExecutionTarget::Ssh { connection_id } => {
@@ -210,6 +279,7 @@ pub async fn tofu_run_command(
                 let _ = runner::run_remote(
                     &connection_id,
                     &path,
+                    engine,
                     &args,
                     &rid,
                     &app_handle,
@@ -233,13 +303,12 @@ pub async fn tofu_read_file(
 ) -> Result<String, String> {
     devops::require(Tool::Tofu)?;
     let project = projects(&state).await?.get::<TofuProject>(&project_id).await?;
-
-    let file_path = std::path::Path::new(&project.path).join(&filename);
-    std::fs::read_to_string(&file_path)
-        .map_err(|e| format!("Failed to read {}: {}", filename, e))
+    let file_path = project_file(&here_string(&project).await, &filename)?;
+    std::fs::read_to_string(&file_path).map_err(|e| format!("Failed to read {}: {}", filename, e))
 }
 
-/// Write a file to a tofu project directory.
+/// Write a file to a tofu project directory (subfolders are made as
+/// needed; the project's own folder never is).
 #[tauri::command]
 pub async fn tofu_write_file(
     state: State<'_, AppState>,
@@ -249,13 +318,34 @@ pub async fn tofu_write_file(
 ) -> Result<(), String> {
     devops::require(Tool::Tofu)?;
     let project = projects(&state).await?.get::<TofuProject>(&project_id).await?;
-
-    let file_path = std::path::Path::new(&project.path).join(&filename);
-    std::fs::write(&file_path, content)
-        .map_err(|e| format!("Failed to write {}: {}", filename, e))
+    let dir = here(&project).await;
+    if !dir.is_dir() {
+        return Err(missing_folder(&dir));
+    }
+    let file_path = project_file(&dir.to_string_lossy(), &filename)?;
+    if let Some(parent) = file_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("Failed to create {}: {}", parent.display(), e))?;
+    }
+    std::fs::write(&file_path, content).map_err(|e| format!("Failed to write {}: {}", filename, e))
 }
 
-/// List .tf files in a tofu project directory.
+/// Remove a file of the project.
+#[tauri::command]
+pub async fn tofu_delete_file(state: State<'_, AppState>, project_id: String, filename: String) -> Result<(), String> {
+    devops::require(Tool::Tofu)?;
+    let project = projects(&state).await?.get::<TofuProject>(&project_id).await?;
+    let file_path = project_file(&here_string(&project).await, &filename)?;
+    std::fs::remove_file(&file_path).map_err(|e| format!("Failed to remove {}: {}", filename, e))
+}
+
+fn missing_folder(dir: &std::path::Path) -> String {
+    format!(
+        "The project's folder {} is not on this computer. Choose a folder for it in the Sync tab.",
+        dir.display()
+    )
+}
+
+/// The project's files, subfolders included (see `tofu::project`).
 #[tauri::command]
 pub async fn tofu_list_files(
     state: State<'_, AppState>,
@@ -263,25 +353,10 @@ pub async fn tofu_list_files(
 ) -> Result<Vec<String>, String> {
     devops::require(Tool::Tofu)?;
     let project = projects(&state).await?.get::<TofuProject>(&project_id).await?;
-
-    let dir = std::path::Path::new(&project.path);
-    if !dir.exists() {
-        return Ok(Vec::new());
-    }
-
-    let mut files = Vec::new();
-    let entries = std::fs::read_dir(dir)
-        .map_err(|e| format!("Failed to read directory: {}", e))?;
-
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().to_string();
-        if name.ends_with(".tf") || name.ends_with(".tfvars") || name.ends_with(".tofu") {
-            files.push(name);
-        }
-    }
-
-    files.sort();
-    Ok(files)
+    let dir = here(&project).await;
+    tokio::task::spawn_blocking(move || crate::tofu::project::list_project_files(&dir))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// Return the static provider catalog.
@@ -363,24 +438,43 @@ pub async fn tofu_generate_hcl(
     Ok(HclGenerationResult { files })
 }
 
-/// Write generated files to the project directory on disk.
+/// Write generated files to the project directory on disk. A file that is
+/// there already and was not written by the app (a project opened from an
+/// existing folder) is only replaced with `overwrite`; without it, the
+/// names of such files come back and nothing is written.
 #[tauri::command]
 pub async fn tofu_write_generated_files(
     state: State<'_, AppState>,
     project_id: String,
     files: Vec<GeneratedFile>,
-) -> Result<(), String> {
+    overwrite: Option<bool>,
+) -> Result<Vec<String>, String> {
     devops::require(Tool::Tofu)?;
     let project = projects(&state).await?.get::<TofuProject>(&project_id).await?;
-
-    let dir = std::path::Path::new(&project.path);
-    for file in &files {
-        let file_path = dir.join(&file.filename);
-        std::fs::write(&file_path, &file.content)
-            .map_err(|e| format!("Failed to write {}: {}", file.filename, e))?;
+    let dir = here(&project).await;
+    if !dir.is_dir() {
+        return Err(missing_folder(&dir));
     }
-
-    Ok(())
+    let base = dir.to_string_lossy().to_string();
+    if !overwrite.unwrap_or(false) {
+        let mut theirs = Vec::new();
+        for file in &files {
+            let path = project_file(&base, &file.filename)?;
+            if let Ok(existing) = std::fs::read_to_string(&path) {
+                if existing != file.content && !crate::tofu::hcl::is_generated(&existing) {
+                    theirs.push(file.filename.clone());
+                }
+            }
+        }
+        if !theirs.is_empty() {
+            return Ok(theirs);
+        }
+    }
+    for file in &files {
+        let file_path = project_file(&base, &file.filename)?;
+        std::fs::write(&file_path, &file.content).map_err(|e| format!("Failed to write {}: {}", file.filename, e))?;
+    }
+    Ok(Vec::new())
 }
 
 /// Return the static resource catalog.
@@ -416,15 +510,16 @@ pub async fn tofu_state_list_resources(
 ) -> Result<Vec<String>, String> {
     devops::require(Tool::Tofu)?;
     // Get project path
-    let (project_path, env) = project_run_ctx(&state, &project_id).await?;
+    let ctx = project_run_ctx(&state, &project_id, None).await?;
+    let project_path = ctx.dir.clone();
 
     let output = match target {
         TofuExecutionTarget::Local => {
-            let binary = local_binary(&project_path)?;
+            let binary = local_binary(&project_path, ctx.engine)?;
 
             let result = silent_async_command(binary)
                 .args(["state", "list"])
-                .envs(env.iter().cloned())
+                .envs(ctx.env.iter().cloned())
                 .current_dir(&project_path)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -443,9 +538,10 @@ pub async fn tofu_state_list_resources(
                 .map_err(|e| e.to_string())?;
 
             let cmd = format!(
-                "cd {} && {}tofu state list",
+                "cd {} && {}{} state list",
                 runner::shell_escape(&project_path),
-                remote_env_prefix(&env)
+                remote_env_prefix(&ctx.env),
+                ctx.engine.remote_program()
             );
             exec_on_connection(&handle, &cmd)
                 .await
@@ -487,15 +583,16 @@ pub async fn tofu_get_output_values(
     target: TofuExecutionTarget,
 ) -> Result<Vec<TofuOutputValue>, String> {
     devops::require(Tool::Tofu)?;
-    let (project_path, env) = project_run_ctx(&state, &project_id).await?;
+    let ctx = project_run_ctx(&state, &project_id, None).await?;
+    let project_path = ctx.dir.clone();
 
     let output = match target {
         TofuExecutionTarget::Local => {
-            let binary = local_binary(&project_path)?;
+            let binary = local_binary(&project_path, ctx.engine)?;
 
             let result = silent_async_command(binary)
                 .args(["output", "-json"])
-                .envs(env.iter().cloned())
+                .envs(ctx.env.iter().cloned())
                 .current_dir(&project_path)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -514,9 +611,10 @@ pub async fn tofu_get_output_values(
                 .map_err(|e| e.to_string())?;
 
             let cmd = format!(
-                "cd {} && {}tofu output -json",
+                "cd {} && {}{} output -json",
                 runner::shell_escape(&project_path),
-                remote_env_prefix(&env)
+                remote_env_prefix(&ctx.env),
+                ctx.engine.remote_program()
             );
             exec_on_connection(&handle, &cmd)
                 .await
@@ -637,11 +735,8 @@ pub async fn tofu_discard_plan(
     project_id: String,
 ) -> Result<bool, String> {
     devops::require(Tool::Tofu)?;
-    let project_path = {
-        let store = projects(&state).await?;
-        store.get::<TofuProject>(&project_id).await?.path
-    };
-    let plan = std::path::Path::new(&project_path).join(runner::PLAN_FILE);
+    let project = projects(&state).await?.get::<TofuProject>(&project_id).await?;
+    let plan = here(&project).await.join(runner::PLAN_FILE);
     if !plan.is_file() {
         return Ok(false);
     }
@@ -739,9 +834,9 @@ pub async fn tofu_workspace_list(
     target: TofuExecutionTarget,
 ) -> Result<TofuWorkspaceInfo, String> {
     devops::require(Tool::Tofu)?;
-    let (project_path, env) = project_run_ctx(&state, &project_id).await?;
+    let ctx = project_run_ctx(&state, &project_id, None).await?;
 
-    let output = run_tofu_sync(&state, &target, &project_path, &env, &["workspace", "list"]).await?;
+    let output = run_tofu_sync(&state, &target, &ctx, &["workspace", "list"]).await?;
 
     let mut workspaces = Vec::new();
     let mut current = String::from("default");
@@ -778,9 +873,9 @@ pub async fn tofu_workspace_new(
     name: String,
 ) -> Result<(), String> {
     devops::require(Tool::Tofu)?;
-    let (project_path, env) = project_run_ctx(&state, &project_id).await?;
+    let ctx = project_run_ctx(&state, &project_id, None).await?;
 
-    run_tofu_sync(&state, &target, &project_path, &env, &["workspace", "new", &name]).await?;
+    run_tofu_sync(&state, &target, &ctx, &["workspace", "new", &name]).await?;
     Ok(())
 }
 
@@ -793,9 +888,9 @@ pub async fn tofu_workspace_select(
     name: String,
 ) -> Result<(), String> {
     devops::require(Tool::Tofu)?;
-    let (project_path, env) = project_run_ctx(&state, &project_id).await?;
+    let ctx = project_run_ctx(&state, &project_id, None).await?;
 
-    run_tofu_sync(&state, &target, &project_path, &env, &["workspace", "select", &name]).await?;
+    run_tofu_sync(&state, &target, &ctx, &["workspace", "select", &name]).await?;
     Ok(())
 }
 
@@ -808,9 +903,9 @@ pub async fn tofu_workspace_delete(
     name: String,
 ) -> Result<(), String> {
     devops::require(Tool::Tofu)?;
-    let (project_path, env) = project_run_ctx(&state, &project_id).await?;
+    let ctx = project_run_ctx(&state, &project_id, None).await?;
 
-    run_tofu_sync(&state, &target, &project_path, &env,
+    run_tofu_sync(&state, &target, &ctx,
         &["workspace", "delete", "-force", &name],
     )
     .await?;
@@ -826,7 +921,7 @@ pub async fn tofu_fmt(
     check_only: bool,
 ) -> Result<TofuFmtResult, String> {
     devops::require(Tool::Tofu)?;
-    let (project_path, env) = project_run_ctx(&state, &project_id).await?;
+    let ctx = project_run_ctx(&state, &project_id, None).await?;
 
     let args = if check_only {
         vec!["fmt", "-check", "-list=true"]
@@ -834,7 +929,7 @@ pub async fn tofu_fmt(
         vec!["fmt", "-list=true"]
     };
 
-    let output = run_tofu_sync_full(&state, &target, &project_path, &env, &args).await;
+    let output = run_tofu_sync_full(&state, &target, &ctx, &args).await;
 
     match output {
         Ok(stdout) => {
@@ -865,10 +960,10 @@ pub async fn tofu_show_plan_json(
     target: TofuExecutionTarget,
 ) -> Result<TofuPlanSummary, String> {
     devops::require(Tool::Tofu)?;
-    let (project_path, env) = project_run_ctx(&state, &project_id).await?;
+    let ctx = project_run_ctx(&state, &project_id, None).await?;
 
     let output =
-        run_tofu_sync(&state, &target, &project_path, &env, &["show", "-json", ".reach-plan"]).await?;
+        run_tofu_sync(&state, &target, &ctx, &["show", "-json", ".reach-plan"]).await?;
 
     crate::tofu::plan_parser::parse_plan_json(&output)
 }
@@ -882,10 +977,10 @@ pub async fn tofu_fetch_schema(
 ) -> Result<Vec<ProviderSchema>, String> {
     devops::require(Tool::Tofu)?;
     let cache_key = projects(&state).await?.schema_key(&project_id);
-    let (project_path, env) = project_run_ctx(&state, &project_id).await?;
+    let ctx = project_run_ctx(&state, &project_id, None).await?;
 
     let output =
-        run_tofu_sync(&state, &target, &project_path, &env, &["providers", "schema", "-json"]).await?;
+        run_tofu_sync(&state, &target, &ctx, &["providers", "schema", "-json"]).await?;
 
     let schemas = crate::tofu::schema::parse_schema_json(&output)?;
 
@@ -972,37 +1067,56 @@ pub async fn tofu_get_schema_resource_fields(
     Ok(vec![])
 }
 
-/// A project's folder and the variables every run of it needs: today the
-/// state/plan encryption passphrase, without which an encrypted state can't
-/// be listed, read or planned against.
+/// Where a project runs and with what: its folder on this computer, the
+/// program, and the variables every run needs (the state encryption
+/// passphrase, sensitive values of the environment, and variables from
+/// saved credentials). None of them is written to a file.
+pub(crate) struct RunCtx {
+    pub dir: String,
+    pub env: Vec<(String, String)>,
+    pub engine: TofuEngine,
+}
+
+/// The project's folder on this computer (it can differ from the recorded
+/// one for a project made on another computer).
+pub(crate) async fn here(project: &TofuProject) -> std::path::PathBuf {
+    crate::ansible::sync::project_dir_for(SyncKind::Tofu, &project.id, &project.path).await
+}
+
+async fn here_string(project: &TofuProject) -> String {
+    here(project).await.to_string_lossy().to_string()
+}
+
+/// `env_name`: the environment the run uses; `None` takes the project's
+/// active one.
 async fn project_run_ctx(
     state: &State<'_, AppState>,
     project_id: &str,
-) -> Result<(String, Vec<(String, String)>), String> {
-    let store = projects(state).await?;
-    let p = store.get::<TofuProject>(project_id).await?;
+    env_name: Option<String>,
+) -> Result<RunCtx, String> {
+    let p = projects(state).await?.get::<TofuProject>(project_id).await?;
     let mut env: Vec<(String, String)> = Vec::new();
-    if let Some(enc) = p.encryption.as_ref().filter(|e| e.active()) {
-        env.push((
-            format!("TF_VAR_{}", crate::tofu::types::TofuEncryptionConfig::VAR),
-            enc.passphrase.clone(),
-        ));
+    if p.engine != TofuEngine::Terraform {
+        if let Some(enc) = p.encryption.as_ref().filter(|e| e.active()) {
+            env.push((
+                format!("TF_VAR_{}", crate::tofu::types::TofuEncryptionConfig::VAR),
+                enc.passphrase.clone(),
+            ));
+        }
     }
-    Ok((p.path, env))
+    let env_name = env_name.or_else(|| p.active_environment.clone());
+    env.extend(crate::tofu::hcl::sensitive_env(&p, env_name.as_deref()));
+    env.extend(crate::tofu::secrets::resolve(state, &p.secret_env).await?);
+    Ok(RunCtx { dir: here_string(&p).await, env, engine: p.engine })
 }
 
 /// The binary a local run of this project uses — the same choice Plan and
-/// Apply make (pinned or newest managed OpenTofu, then PATH), so State,
-/// Outputs, Workspaces and Format never talk to a different tool.
-fn local_binary(project_dir: &str) -> Result<std::path::PathBuf, String> {
-    match binary::resolve(Some(std::path::Path::new(project_dir))) {
-        Ok(b) => Ok(b.path),
-        Err(binary::ResolveError::PinnedNotInstalled(v)) => Err(format!(
-            "This project pins OpenTofu {}, which is not installed yet. Run Plan or install it in the toolchain panel.",
-            v
-        )),
-        Err(binary::ResolveError::NotFound) => Err("OpenTofu CLI not found".to_string()),
-    }
+/// Apply make, so State, Outputs, Workspaces and Format never talk to a
+/// different tool.
+fn local_binary(project_dir: &str, engine: TofuEngine) -> Result<std::path::PathBuf, String> {
+    binary::resolve_engine(Some(std::path::Path::new(project_dir)), engine)
+        .map(|b| b.path)
+        .map_err(|e| e.message())
 }
 
 /// `KEY='value' ` pairs for a remote shell, which has no other way to take
@@ -1017,18 +1131,17 @@ fn remote_env_prefix(env: &[(String, String)]) -> String {
 async fn run_tofu_sync(
     state: &State<'_, AppState>,
     target: &TofuExecutionTarget,
-    working_dir: &str,
-    env: &[(String, String)],
+    ctx: &RunCtx,
     args: &[&str],
 ) -> Result<String, String> {
     match target {
         TofuExecutionTarget::Local => {
-            let binary = local_binary(working_dir)?;
+            let binary = local_binary(&ctx.dir, ctx.engine)?;
 
             let result = silent_async_command(binary)
                 .args(args)
-                .envs(env.iter().cloned())
-                .current_dir(working_dir)
+                .envs(ctx.env.iter().cloned())
+                .current_dir(&ctx.dir)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .stdin(Stdio::null())
@@ -1055,9 +1168,10 @@ async fn run_tofu_sync(
                 .map_err(|e| e.to_string())?;
 
             let cmd = format!(
-                "cd {} && {}tofu {}",
-                runner::shell_escape(working_dir),
-                remote_env_prefix(env),
+                "cd {} && {}{} {}",
+                runner::shell_escape(&ctx.dir),
+                remote_env_prefix(&ctx.env),
+                ctx.engine.remote_program(),
                 args.join(" ")
             );
             exec_on_connection(&handle, &cmd)
@@ -1071,18 +1185,17 @@ async fn run_tofu_sync(
 async fn run_tofu_sync_full(
     state: &State<'_, AppState>,
     target: &TofuExecutionTarget,
-    working_dir: &str,
-    env: &[(String, String)],
+    ctx: &RunCtx,
     args: &[&str],
 ) -> Result<String, String> {
     match target {
         TofuExecutionTarget::Local => {
-            let binary = local_binary(working_dir)?;
+            let binary = local_binary(&ctx.dir, ctx.engine)?;
 
             let result = silent_async_command(binary)
                 .args(args)
-                .envs(env.iter().cloned())
-                .current_dir(working_dir)
+                .envs(ctx.env.iter().cloned())
+                .current_dir(&ctx.dir)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .stdin(Stdio::null())
@@ -1108,9 +1221,10 @@ async fn run_tofu_sync_full(
                 .map_err(|e| e.to_string())?;
 
             let cmd = format!(
-                "cd {} && {}tofu {}",
-                runner::shell_escape(working_dir),
-                remote_env_prefix(env),
+                "cd {} && {}{} {}",
+                runner::shell_escape(&ctx.dir),
+                remote_env_prefix(&ctx.env),
+                ctx.engine.remote_program(),
                 args.join(" ")
             );
             exec_on_connection(&handle, &cmd)
@@ -1127,14 +1241,14 @@ pub async fn tofu_binary_status(
     project_id: Option<String>,
 ) -> Result<BinaryStatus, String> {
     devops::require(Tool::Tofu)?;
-    let dir = match project_id {
+    let (dir, engine) = match project_id {
         Some(id) => {
-            let store = projects(&state).await?;
-            Some(std::path::PathBuf::from(store.get::<TofuProject>(&id).await?.path))
+            let project = projects(&state).await?.get::<TofuProject>(&id).await?;
+            (Some(here(&project).await), project.engine)
         }
-        None => None,
+        None => (None, TofuEngine::Auto),
     };
-    Ok(binary::status(dir.as_deref()))
+    Ok(binary::status_for(dir.as_deref(), engine))
 }
 
 /// Download and verify a version (latest when none is given). Progress goes
@@ -1167,12 +1281,10 @@ pub async fn tofu_binary_pin(
     version: Option<String>,
 ) -> Result<BinaryStatus, String> {
     devops::require(Tool::Tofu)?;
-    let dir = {
-        let store = projects(&state).await?;
-        std::path::PathBuf::from(store.get::<TofuProject>(&project_id).await?.path)
-    };
+    let project = projects(&state).await?.get::<TofuProject>(&project_id).await?;
+    let dir = here(&project).await;
     binary::write_pin(&dir, version.as_deref())?;
-    Ok(binary::status(Some(&dir)))
+    Ok(binary::status_for(Some(&dir), project.engine))
 }
 
 #[tauri::command]
