@@ -911,13 +911,56 @@
 		const inside = sessionsInside(folder);
 		closeContextMenu();
 		if (inside.length > OPEN_ALL_ASK_ABOVE) openAllConfirm = { folder, sessions: inside };
-		else openSessions(inside);
+		else void openSessions(inside);
 	}
 
-	function openSessions(list: SessionConfig[]): void {
+	/** Sessions still waiting their turn in an "Open all". */
+	let openQueue: SessionConfig[] = [];
+	let openQueueRunning = false;
+
+	/** Opens these one after another. The connect prompt holds one session
+	 *  at a time (its password, address, error), so starting them all at
+	 *  once had each overwrite the one before: a connect could go out with
+	 *  another session's password or address, and only the last failure was
+	 *  shown. Each waits until the one before has connected, failed or had its
+	 *  prompt answered or closed. */
+	function openSessions(list: SessionConfig[]): Promise<void> {
 		openAllConfirm = null;
 		// Ones this device cannot open (WinBox on a phone) are left out.
-		for (const session of list) if (!unsupported(session)) void handleConnect(session);
+		openQueue.push(...list.filter((s) => !unsupported(s)));
+		return runOpenQueue();
+	}
+
+	let openQueueDone: Promise<void> = Promise.resolve();
+
+	function runOpenQueue(): Promise<void> {
+		if (openQueueRunning) return openQueueDone;
+		openQueueRunning = true;
+		openQueueDone = (async () => {
+			try {
+				while (openQueue.length) {
+					const next = openQueue.shift()!;
+					await connectWhenFree();
+					await handleConnect(next).catch(() => {});
+				}
+				await connectWhenFree();
+			} finally {
+				openQueueRunning = false;
+			}
+		})();
+		return openQueueDone;
+	}
+
+	/** Resolves once no connect is running and no prompt or address picker
+	 *  is open. */
+	function connectWhenFree(): Promise<void> {
+		return new Promise((resolve) => {
+			const check = () => {
+				if (connectsRunning === 0 && !connectSession && !pickAddressFor) resolve();
+				else setTimeout(check, 150);
+			};
+			check();
+		});
 	}
 
 	// ---- Open all sessions with a tag -------------------------------------------
@@ -971,17 +1014,21 @@
 		if (!c) return;
 		openTaggedConfirm = null;
 		setActivePage('terminal');
-		openSessions(c.sessions);
-		if (c.broadcast) broadcastWhenOpen(new Set(c.sessions.map((s) => s.id)));
+		const done = openSessions(c.sessions);
+		if (c.broadcast) broadcastWhenOpen(new Set(c.sessions.map((s) => s.id)), done);
 	}
 
 	/** Adds the terminals of these sessions to the broadcast as their tabs
-	 *  open: connecting (and asking for passwords) takes a while. */
-	function broadcastWhenOpen(ids: Set<string>): void {
-		const started = Date.now();
+	 *  open: they open one by one (and may ask for passwords), so this keeps
+	 *  looking until the last has had its turn. */
+	function broadcastWhenOpen(ids: Set<string>, done: Promise<void>): void {
+		let finished = false;
+		void done.then(() => (finished = true));
 		const tick = () => {
 			addBroadcastTargets(getTabs().filter((tab) => isTerminalTab(tab) && ids.has(tabSessionId(tab) ?? '')).map((tab) => tab.id));
-			if (Date.now() - started < 30_000) setTimeout(tick, 700);
+			if (!finished) setTimeout(tick, 700);
+			// Once more after the last: its tab may appear just after.
+			else setTimeout(() => addBroadcastTargets(getTabs().filter((tab) => isTerminalTab(tab) && ids.has(tabSessionId(tab) ?? '')).map((tab) => tab.id)), 700);
 		};
 		tick();
 	}
@@ -2182,7 +2229,19 @@
 		void handleConnect(session);
 	}
 
+	/** handleConnect calls still running (an "Open all" waits for them). */
+	let connectsRunning = 0;
+
 	async function handleConnect(session: SessionConfig, address?: ResolvedAddress): Promise<void> {
+		connectsRunning++;
+		try {
+			await connectOne(session, address);
+		} finally {
+			connectsRunning--;
+		}
+	}
+
+	async function connectOne(session: SessionConfig, address?: ResolvedAddress): Promise<void> {
 		if (filesOnConnect !== session.id) filesOnConnect = undefined;
 		// Not on this device (WinBox on a phone): say why rather than fail.
 		const why = unsupported(session);
@@ -3737,7 +3796,7 @@
 		environment="none"
 		confirmLabel={t('folder.open_all_confirm', { count: String(openAllConfirm.sessions.length) })}
 		typeToConfirm=""
-		onconfirm={() => { if (openAllConfirm) openSessions(openAllConfirm.sessions); }}
+		onconfirm={() => { if (openAllConfirm) void openSessions(openAllConfirm.sessions); }}
 		onclose={() => (openAllConfirm = null)}
 	/>
 {/if}
