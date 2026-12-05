@@ -112,9 +112,11 @@ export interface TagQuery {
 export function parseTagQuery(query: string): TagQuery {
 	const include: string[] = [];
 	const exclude: string[] = [];
-	const rest = query.replace(/(^|\s)(-?)tag:(?:"([^"]*)"|(\S+))/gi, (_m, lead: string, neg: string, quoted?: string, bare?: string) => {
+	// The Sessions list's other terms (type:, folder:, is:, see
+	// search-query.ts) are not text either: they are taken out unused.
+	const rest = query.replace(/(^|\s)(-?)(tag|type|folder|is):(?:"([^"]*)"?|(\S+))/gi, (_m, lead: string, neg: string, key: string, quoted?: string, bare?: string) => {
 		const tag = (quoted ?? bare ?? '').trim();
-		if (tag) (neg ? exclude : include).push(tag);
+		if (tag && key.toLowerCase() === 'tag') (neg ? exclude : include).push(tag);
 		return lead;
 	});
 	return { include, exclude, text: rest.replace(/\s+/g, ' ').trim() };
