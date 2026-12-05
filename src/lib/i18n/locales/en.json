@@ -2447,6 +2447,7 @@
   "ansible.sync_not_here": "This project was saved to the vault on another computer. Choose a folder here and its files will be downloaded into it.",
   "ansible.sync_folder_missing": "The project's folder is not on this computer. Choose where it is, or a new folder.",
   "ansible.sync_choose_folder": "Choose folder…",
+  "ansible.folder_missing_banner": "This project's folder ({{path}}) is not on this computer, so its files can't be shown or saved. Choose where the project is, or where to download it from the vault.",
   "ansible.sync_all_same": "The folder and the vault have the same files.",
   "ansible.sync_nothing": "No files yet.",
   "ansible.sync_first_save": "This project's files are not in the vault yet. Save them to open the project on your other computers.",

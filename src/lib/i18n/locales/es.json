@@ -2447,6 +2447,7 @@
   "ansible.sync_not_here": "Este proyecto se guardó en la bóveda desde otro ordenador. Elija una carpeta aquí y sus archivos se descargarán en ella.",
   "ansible.sync_folder_missing": "La carpeta del proyecto no está en este ordenador. Elija dónde está, o una carpeta nueva.",
   "ansible.sync_choose_folder": "Elegir carpeta…",
+  "ansible.folder_missing_banner": "La carpeta del proyecto ({{path}}) no está en este equipo, así que sus archivos no se pueden mostrar ni guardar. Elija dónde está el proyecto o dónde descargarlo desde la bóveda.",
   "ansible.sync_all_same": "La carpeta y la bóveda tienen los mismos archivos.",
   "ansible.sync_nothing": "Aún no hay archivos.",
   "ansible.sync_first_save": "Los archivos de este proyecto aún no están en la bóveda. Guárdelos para abrir el proyecto en sus otros ordenadores.",
