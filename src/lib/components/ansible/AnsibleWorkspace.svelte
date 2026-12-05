@@ -31,6 +31,7 @@
 	import AnsibleEnginePicker from './AnsibleEnginePicker.svelte';
 	import AnsibleRunView from './AnsibleRunView.svelte';
 	import AnsiblePlaybookPanel from './AnsiblePlaybookPanel.svelte';
+	import AnsibleLoginsPanel from './AnsibleLoginsPanel.svelte';
 	import AnsibleInventoryPanel from './AnsibleInventoryPanel.svelte';
 	import AnsibleRolesPanel from './AnsibleRolesPanel.svelte';
 	import AnsibleCollectionsPanel from './AnsibleCollectionsPanel.svelte';
@@ -214,6 +215,7 @@
 		<div class="tab-bar">
 			<button class="tab" class:active={activeTab === 'playbooks'} onclick={() => goTab('playbooks')}>{t('ansible.tab_playbooks')}</button>
 			<button class="tab" class:active={activeTab === 'inventory'} onclick={() => goTab('inventory')}>{t('ansible.tab_inventory')}</button>
+			<button class="tab" class:active={activeTab === 'logins'} onclick={() => goTab('logins')} title={t('ansible.logins_tab_title')}>{t('ansible.tab_logins')}</button>
 			<button class="tab" class:active={activeTab === 'dependencies'} onclick={() => goTab('dependencies')}>{t('ansible.tab_dependencies')}</button>
 			<button class="tab" class:active={activeTab === 'vault'} onclick={() => goTab('vault')}>{t('ansible.tab_vault')}</button>
 			<button class="tab" class:active={activeTab === 'sync'} onclick={() => goTab('sync')} title={t('ansible.sync_tab_title')}>
@@ -277,6 +279,8 @@
 			</div>
 		{:else if activeTab === 'inventory'}
 			<div class="tab-content"><AnsibleInventoryPanel /></div>
+		{:else if activeTab === 'logins'}
+			<div class="tab-content"><AnsibleLoginsPanel /></div>
 		{:else if activeTab === 'dependencies'}
 			<div class="tab-content">
 				<section class="dep-section">

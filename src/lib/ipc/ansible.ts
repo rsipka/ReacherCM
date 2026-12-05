@@ -4,6 +4,37 @@ export interface AnsibleProject extends ProjectSummary {
 	inventoryHosts: AnsibleInventoryHost[];
 	inventoryGroups: AnsibleInventoryGroup[];
 	vaultPassword: string | null;
+	/** Saved credentials that log in to the inventory's hosts. */
+	logins?: AnsibleLogin[];
+	/** The saved credential holding the Ansible Vault password. */
+	vaultPasswordCredential?: string | null;
+}
+
+export type AnsibleLoginTarget = 'all' | 'group' | 'host';
+
+/** This saved credential logs in to this host, group or all hosts. */
+export interface AnsibleLogin {
+	target: AnsibleLoginTarget;
+	/** Host or group name; empty for all hosts. */
+	name: string;
+	credentialId: string;
+	/** Also give the password to become (sudo). */
+	becomePassword: boolean;
+}
+
+/** Where the Ansible Vault password comes from. `typed` with a null
+ *  password keeps the one already saved. */
+export type VaultPasswordSetting =
+	| { mode: 'none' }
+	| { mode: 'credential'; credentialId: string }
+	| { mode: 'typed'; password: string | null };
+
+export async function ansibleUpdateSettings(
+	projectId: string,
+	logins: AnsibleLogin[],
+	vault: VaultPasswordSetting
+): Promise<AnsibleProject> {
+	return invoke<AnsibleProject>('ansible_update_settings', { projectId, logins, vault });
 }
 
 export interface AnsibleInventoryHost {

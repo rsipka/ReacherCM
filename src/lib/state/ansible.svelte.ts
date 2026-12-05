@@ -15,6 +15,9 @@ import {
 	ansibleRunCommand,
 	ansibleListFiles,
 	ansibleUpdateInventory,
+	ansibleUpdateSettings,
+	type AnsibleLogin,
+	type VaultPasswordSetting,
 	ansibleListRoles,
 	ansibleListCollections,
 	ansibleSyncStatus,
@@ -48,7 +51,7 @@ let collections = $state<AnsibleCollection[]>([]);
 let rolesLoading = $state(false);
 let collectionsLoading = $state(false);
 // Four tabs. Roles and collections are dependencies; ad hoc is an action.
-export type AnsibleTab = 'playbooks' | 'inventory' | 'dependencies' | 'vault' | 'sync';
+export type AnsibleTab = 'playbooks' | 'inventory' | 'logins' | 'dependencies' | 'vault' | 'sync';
 let workspaceTab = $state<AnsibleTab>('playbooks');
 
 // --- Getters ---
@@ -225,6 +228,14 @@ export async function clearLegacyInventory(): Promise<void> {
 	const project = getActiveProject();
 	if (!project) return;
 	const updated = await ansibleUpdateInventory(project.id, [], []);
+	updateLocalProject(updated);
+}
+
+/** Save the project's logins and Ansible Vault password setting. */
+export async function saveProjectSettings(logins: AnsibleLogin[], vault: VaultPasswordSetting): Promise<void> {
+	const project = getActiveProject();
+	if (!project) return;
+	const updated = await ansibleUpdateSettings(project.id, logins, vault);
 	updateLocalProject(updated);
 }
 
