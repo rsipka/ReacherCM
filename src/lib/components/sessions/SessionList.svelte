@@ -2835,15 +2835,19 @@
 		}
 
 		try {
-			await sessionDelete(session.id);
-			forgetSession(session.id);
-			deleteConfirm = null;
-			await loadSessions();
-			toastTrashed([session]);
+			await trashSession(session);
 		} catch (err) {
 			console.error('Delete failed:', err);
 			addToast(String(err), 'error');
 		}
+	}
+
+	async function trashSession(session: SessionConfig): Promise<void> {
+		await sessionDelete(session.id);
+		forgetSession(session.id);
+		deleteConfirm = null;
+		await loadSessions();
+		toastTrashed([session]);
 	}
 
 	function handleNewSession(): void {
@@ -3926,7 +3930,7 @@
 {/if}
 
 <QuickConnect bind:open={showQuickConnect} prefill={quickPrefill} />
-<SessionEditor bind:open={showEditor} editSession={editingSession} vaultId={newSessionFolder ? (newSessionFolder.vault_id ?? null) : targetVaultId} folderId={newSessionFolder?.id ?? null} cloneSession={cloningSession} {folders} onsave={handleEditorSave} />
+<SessionEditor bind:open={showEditor} editSession={editingSession} vaultId={newSessionFolder ? (newSessionFolder.vault_id ?? null) : targetVaultId} folderId={newSessionFolder?.id ?? null} cloneSession={cloningSession} {folders} onsave={handleEditorSave} ondelete={trashSession} />
 <SshConfigImport bind:open={() => importOpen('ssh_config'), (v) => setImportOpen('ssh_config', v)} vaultId={targetVaultId} onsave={handleEditorSave} onsource={openImport} />
 <RdpImport bind:open={() => importOpen('rdp'), (v) => setImportOpen('rdp', v)} vaultId={targetVaultId} onsave={handleEditorSave} onsource={openImport} />
 <ManagerImport

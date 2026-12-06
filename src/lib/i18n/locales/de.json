@@ -344,6 +344,7 @@
   "session.edit_name": "{{name}} bearbeiten",
   "session.stop": "Trennen",
   "session.stop_name": "{{name}} trennen",
+  "session.delete_session": "Sitzung löschen",
   "session.delete_confirm": "\"{{name}}\" löschen?",
   "session.auth_type": "{{type}}-Authentifizierung",
   "session.password_optional": "Passwort (optional)",

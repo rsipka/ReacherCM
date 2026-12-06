@@ -344,6 +344,7 @@
   "session.edit_name": "Edit {{name}}",
   "session.stop": "Disconnect",
   "session.stop_name": "Disconnect {{name}}",
+  "session.delete_session": "Delete session",
   "session.delete_confirm": "Move \"{{name}}\" to Trash?",
   "session.auth_type": "{{type}} authentication",
   "session.password_optional": "Password (optional)",

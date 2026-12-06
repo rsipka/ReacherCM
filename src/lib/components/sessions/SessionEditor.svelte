@@ -75,9 +75,10 @@
 		/** A session to copy: the form starts as it, and Save makes a new one. */
 		cloneSession?: SessionConfig;
 		onsave?: () => void;
+		ondelete?: (session: SessionConfig) => Promise<void>;
 	}
 
-	let { open = $bindable(), editSession, vaultId = null, folders = [], folderId = null, cloneSession, onsave }: Props = $props();
+	let { open = $bindable(), editSession, vaultId = null, folders = [], folderId = null, cloneSession, onsave, ondelete }: Props = $props();
 	/** The session the form was filled from: the one edited, or the one copied. */
 	let source = $derived(editSession ?? cloneSession);
 
@@ -833,6 +834,8 @@
 	let sshOptions = $state<SshOptions>({});
 	let sshSection = $state<ReturnType<typeof SshOptionsSection> | undefined>();
 	let saving = $state(false);
+	let confirmingDelete = $state(false);
+	let deleteError = $state<string | undefined>();
 	let error = $state<string | undefined>();
 
 	let isEditing = $derived(!!editSession);
@@ -864,6 +867,8 @@
 		const copy = cloneSession;
 		if (!open) return;
 		untrack(() => {
+			confirmingDelete = false;
+			deleteError = undefined;
 			fillForm(session ?? copy);
 			if (!session && copy) startClone(copy);
 		});
@@ -1464,6 +1469,27 @@
 		jumpHops = jumpHops.filter((_, i) => i !== index);
 	}
 
+	function cancelDelete(): void {
+		if (saving) return;
+		confirmingDelete = false;
+		deleteError = undefined;
+	}
+
+	async function confirmDelete(): Promise<void> {
+		if (saving || !editSession || !ondelete) return;
+		saving = true;
+		deleteError = undefined;
+		try {
+			await ondelete(editSession);
+			open = false;
+			confirmingDelete = false;
+		} catch (err) {
+			deleteError = String(err);
+		} finally {
+			saving = false;
+		}
+	}
+
 	function handleClose(): void {
 		if (!saving) {
 			open = false;
@@ -1473,7 +1499,7 @@
 
 <svelte:window bind:innerWidth={windowWidth} />
 
-<Modal {open} onclose={handleClose} title={isEditing ? t('session.edit_session') : cloneSession ? t('session.clone_session') : t('session.new')} maxWidth={wide ? WIDE_DIALOG : undefined} height={isMobile() ? undefined : DIALOG_HEIGHT} fullOnPhone>
+<Modal open={open && !confirmingDelete} onclose={handleClose} title={isEditing ? t('session.edit_session') : cloneSession ? t('session.clone_session') : t('session.new')} maxWidth={wide ? WIDE_DIALOG : undefined} height={isMobile() ? undefined : DIALOG_HEIGHT} fullOnPhone>
 	<!-- Not a form while a DevOps editor (with a form of its own) is shown. -->
 	<svelte:element this={devopsPicked ? 'div' : 'form'} class="form session-form" onsubmit={(e: SubmitEvent) => { e.preventDefault(); if (!devopsPicked) handleSave(); }}>
 		<!-- Same control as the auth method below, but a grid that wraps into
@@ -2753,23 +2779,50 @@
 	</svelte:element>
 
 	{#snippet actions()}
-		<Button variant="secondary" onclick={handleClose} disabled={saving}>
-			{t('common.cancel')}
-		</Button>
-		{#if !devopsPicked}
-		<Button variant="primary" onclick={handleSave} disabled={!canSave}>
-			{#if saving}
-				<span class="spinner"></span>
-				{t('session.saving')}
-			{:else}
-				{isEditing ? t('session.update_session') : t('session.save_session')}
+		<div class="editor-actions">
+			{#if isEditing && ondelete}
+				<Button variant="danger" onclick={() => (confirmingDelete = true)} disabled={saving}>
+					{t('session.delete_session')}
+				</Button>
 			{/if}
-		</Button>
-		{/if}
+			<Button variant="secondary" onclick={handleClose} disabled={saving}>
+				{t('common.cancel')}
+			</Button>
+			{#if !devopsPicked}
+				<Button variant="primary" onclick={handleSave} disabled={!canSave}>
+					{#if saving}
+						<span class="spinner"></span>
+						{t('session.saving')}
+					{:else}
+						{isEditing ? t('session.update_session') : t('session.save_session')}
+					{/if}
+				</Button>
+			{/if}
+		</div>
 	{/snippet}
 </Modal>
 
+{#if open && confirmingDelete && editSession}
+	<Modal open guarded onclose={cancelDelete} title={t('session.delete_session')}>
+		<p>{t('session.delete_confirm', { name: editSession.name })}</p>
+		{#if deleteError}
+			<p class="error-message" role="alert">{deleteError}</p>
+		{/if}
+		{#snippet actions()}
+			<Button variant="secondary" onclick={cancelDelete} disabled={saving}>{t('common.cancel')}</Button>
+			<Button variant="danger" onclick={confirmDelete} disabled={saving}>{t('common.delete')}</Button>
+		{/snippet}
+	</Modal>
+{/if}
+
 <style>
+	.editor-actions {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		gap: 8px;
+	}
+
 	.form {
 		display: flex;
 		flex-direction: column;

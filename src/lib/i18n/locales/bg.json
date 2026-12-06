@@ -344,6 +344,7 @@
   "session.edit_name": "Редактирай {{name}}",
   "session.stop": "Прекъсване",
   "session.stop_name": "Прекъсване на {{name}}",
+  "session.delete_session": "Изтриване на сесия",
   "session.delete_confirm": "Изтриване на \"{{name}}\"?",
   "session.auth_type": "Удостоверяване чрез {{type}}",
   "session.password_optional": "Парола (незадължително)",
