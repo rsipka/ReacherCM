@@ -50,6 +50,10 @@ pub struct SshOptions {
     /// `ssh -o` does.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lines: Vec<String>,
+    /// SSH protocol keepalive interval in seconds. Zero disables it;
+    /// absent inherits ServerAliveInterval from the SSH options.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keepalive_interval: Option<u16>,
     /// Approvals of commands (ProxyCommand, LocalCommand, KnownHostsCommand,
     /// Match exec, XAuthLocation, token and security-key libraries), each
     /// signed by the person who gave it for this session (see `approvals`).
@@ -119,7 +123,11 @@ impl SshOptions {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.imported.is_none() && self.lines.is_empty()
+        !self.has_ssh_config() && self.keepalive_interval.is_none()
+    }
+
+    fn has_ssh_config(&self) -> bool {
+        self.imported.is_some() || !self.lines.is_empty()
     }
 }
 
@@ -197,6 +205,9 @@ pub fn resolve_session(opts: &SshOptions, host: &str, port: u16, user: &str) -> 
     if !user.is_empty() {
         overrides.push(("User".to_string(), user.to_string()));
     }
+    if let Some(seconds) = opts.keepalive_interval {
+        overrides.push(("ServerAliveInterval".to_string(), seconds.to_string()));
+    }
     for line in &opts.lines {
         if let Some(l) = super::lex::split_keyword(line) {
             overrides.push((l.keyword, l.rest));
@@ -218,16 +229,16 @@ pub fn resolve_session(opts: &SshOptions, host: &str, port: u16, user: &str) -> 
 /// The plan for one hop of a session: the session's settings for its own
 /// host, or, for a jump host, the imported files looked up by that host's
 /// name (as ssh does for each ProxyJump hop), without the session's own
-/// lines, which are for the target.
+/// overrides, which are for the target.
 pub fn plan_for(opts: Option<&SshOptions>, host: &str, port: u16, user: &str, jump: bool) -> super::apply::Plan {
     let base = russh::client::Config::default();
-    let Some(opts) = opts.filter(|o| !o.is_empty()) else {
+    let Some(opts) = opts.filter(|o| o.has_ssh_config() || (!jump && o.keepalive_interval.is_some())) else {
         let empty = Resolved::empty(host);
         return super::apply::Plan::new(&empty, base, &[], false);
     };
     let scoped;
     let opts = if jump {
-        scoped = SshOptions { lines: Vec::new(), ..opts.clone() };
+        scoped = SshOptions { lines: Vec::new(), keepalive_interval: None, ..opts.clone() };
         &scoped
     } else {
         opts
@@ -240,6 +251,10 @@ pub fn plan_for(opts: Option<&SshOptions>, host: &str, port: u16, user: &str, ju
         tracing::warn!("ssh_config for {host}: {e}");
     }
     let mut plan = super::apply::Plan::new(&r, base, &opts.accepted_weakenings, !opts.untrusted_lines);
+    // A standalone keepalive setting only changes the transport.
+    if !jump && !opts.has_ssh_config() {
+        return plan;
+    }
     if !jump {
         plan.control = crate::ssh::control::ControlPlan::from(r.options.first(super::keyword::Kw::ControlPath), r.options.first(super::keyword::Kw::ControlMaster), r.options.first(super::keyword::Kw::ControlPersist));
     }
