@@ -301,7 +301,7 @@ ctap-hid-fido2 = "3.6"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-native-keyring-store = "1"
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Foundation",
     "Security_Credentials",
     "Security_Cryptography",
