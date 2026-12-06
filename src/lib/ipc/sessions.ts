@@ -393,6 +393,8 @@ export interface SshOptions {
   imported?: { alias: string; files: SshConfigFile[]; at: number } | null;
   /** Lines set in Reach ("MACs +hmac-sha1"); they win over the files. */
   lines?: string[];
+  /** SSH protocol keepalive in seconds. Zero disables it, null inherits SSH options. */
+  keepalive_interval?: number | null;
   /** Local commands the user allowed for this session, exactly as written. */
   approved_commands?: string[];
   /** Weakening settings the user has seen and kept ("Keyword value"). */

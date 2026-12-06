@@ -831,6 +831,7 @@
 	let jumpHops = $state<Array<{host: string; port: string; username: string; authType: 'Password' | 'Key' | 'Agent' | 'Manager'; password: string; keyPath: string; keyPassphrase: string; passwordRef: SecretRef | null; keyPassphraseRef: SecretRef | null; credentialId: string; read: JumpHostConfig | null}>>([]);
 	/** ssh_config settings: imported files, lines set here, approvals. */
 	let sshOptions = $state<SshOptions>({});
+	const SSH_KEEPALIVE_INTERVALS = ['15', '30', '60', '120', '240'];
 	let sshSection = $state<ReturnType<typeof SshOptionsSection> | undefined>();
 	let saving = $state(false);
 	let error = $state<string | undefined>();
@@ -1241,7 +1242,7 @@
 		// here included, so the session list can flag a weaker session.
 		const mine = [...new Set([...(sshOptions.my_accepted_weakenings ?? []), ...(sshSection?.acceptedNow() ?? [])])];
 		const finalOptions: SshOptions = { ...sshOptions, my_accepted_weakenings: mine };
-		const hasOptions = !desktop && (!!finalOptions.imported || (finalOptions.lines ?? []).length > 0);
+		const hasOptions = !desktop && (!!finalOptions.imported || (finalOptions.lines ?? []).length > 0 || finalOptions.keepalive_interval != null);
 		const sshOptionsToSave = hasOptions ? finalOptions : null;
 
 		const proxyConfig = !desktop && routeSaved.proxy ? (({ type: _, ...p }) => p as ProxySessionConfig)(routeSaved.proxy) : null;
@@ -2493,6 +2494,30 @@
 					+ {t('session.jump_add_hop')}
 				</button>
 			{/if}
+		</div>
+
+		<div class="shell-field">
+			<label class="via-label" for="ssh-keepalive">{t('session.rdp_keepalive')}</label>
+			<select
+				id="ssh-keepalive"
+				class="via-select"
+				value={sshOptions.keepalive_interval ?? ''}
+				onchange={(e) => {
+					const value = e.currentTarget.value;
+					sshOptions.keepalive_interval = value === '' ? null : Number(value);
+				}}
+				disabled={saving}
+			>
+				<option value="">{t('sshopt.keepalive_inherit')}</option>
+				<option value={0}>{t('session.rdp_interval_off')}</option>
+				{#each SSH_KEEPALIVE_INTERVALS as v (v)}
+					<option value={Number(v)}>{rdpIntervalLabel(v)}</option>
+				{/each}
+				{#if sshOptions.keepalive_interval && !SSH_KEEPALIVE_INTERVALS.includes(String(sshOptions.keepalive_interval))}
+					<option value={sshOptions.keepalive_interval}>{t('session.rdp_interval_secs', { count: String(sshOptions.keepalive_interval) })}</option>
+				{/if}
+			</select>
+			<p class="shell-hint">{t('sshopt.keepalive_hint')}</p>
 		</div>
 
 		{#key source?.id ?? 'new'}
