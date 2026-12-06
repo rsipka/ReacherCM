@@ -5462,6 +5462,7 @@
   "tags.open_message": "Each session tagged “{{tag}}” opens in a tab of its own and connects.",
   "tags.open_broadcast": "Type into all {{count}} terminals at once (broadcast input)",
   "tags.run": "Run…",
+  "tags.menu_run": "Run a command…",
   "tags.run_on_tagged": "Run a command on tagged “{{tag}}”…",
   "tags.run_none": "No SSH session here is tagged “{{tag}}”",
   "tags.run_title": "Run on sessions tagged “{{tag}}”",

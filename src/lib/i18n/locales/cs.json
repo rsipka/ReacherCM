@@ -5462,6 +5462,7 @@
   "tags.open_message": "Každá relace se štítkem „{{tag}}“ se otevře ve vlastní kartě a připojí se.",
   "tags.open_broadcast": "Psát do všech {{count}} terminálů najednou (vysílání vstupu)",
   "tags.run": "Spustit…",
+  "tags.menu_run": "Spustit příkaz…",
   "tags.run_on_tagged": "Spustit příkaz na „{{tag}}“…",
   "tags.run_none": "Žádná SSH relace tu nemá štítek „{{tag}}“",
   "tags.run_title": "Spustit na relacích se štítkem „{{tag}}“",
