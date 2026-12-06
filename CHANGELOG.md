@@ -4,6 +4,7 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+- **Create session folders in a dialog** — *New folder* and *New subfolder* now open a dialog with a full-width name field. When creating a subfolder, the dialog shows its parent path, and saving expands the parent to reveal the new folder. Empty folders are visible in *All vaults* when the Sessions search is clear.
 - **Delete a session from its editor** — *Delete session* sits alongside *Cancel* and *Update session*. Confirm to move the saved session to Trash, with the usual *Undo* option. Cancel the confirmation to return to your edits.
 - **SSH keepalive** — In the SSH session editor, choose how often to probe an idle connection, turn probes off, or let the SSH options decide. A chosen interval overrides `ServerAliveInterval` for that session and takes effect the next time it connects.
 - **Folder icon picker opens from the Sessions menu** — Right-click a folder and choose *Icon…* to pick its icon and colour. Cisco and Huawei each appear once.
