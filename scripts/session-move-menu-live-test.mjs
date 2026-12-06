@@ -9,6 +9,8 @@
  *     folders, the session's own folder marked, and Remove from folder.
  *   - Filtering and Enter moves the session; Back returns to the main menu.
  *   - On a phone the same page opens in the bottom sheet.
+ *   - The per-tag rows (open all, run a command, authorized keys) sit on
+ *     one Tags page instead of the main menu.
  *
  * Needs Playwright's Chromium; skips cleanly without it. SHOT_DIR=<dir>
  * saves screenshots.
@@ -82,7 +84,7 @@ if (!up) {
 const auth = { type: 'Password', password: 'x' };
 const FOLDERS = ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Foxtrot', 'Golf', 'Hotel', 'India', 'Juliett'].map((name, i) => ({ id: `f${i}`, name, parent_id: null, vault_id: null }));
 const SESSIONS = [
-	{ id: 's1', name: 'web-01', host: '10.0.0.10', port: 22, username: 'admin', auth_method: auth, folder_id: 'f0', tags: [] },
+	{ id: 's1', name: 'web-01', host: '10.0.0.10', port: 22, username: 'admin', auth_method: auth, folder_id: 'f0', tags: ['production', 'web'] },
 	{ id: 's2', name: 'web-02', host: '10.0.0.11', port: 22, username: 'admin', auth_method: auth, folder_id: 'f0', tags: [] }
 ];
 const CREDS = [];
@@ -123,6 +125,8 @@ async function open(device) {
 			case 'vault_duplicates':
 			case 'ssh_list_connections':
 			case 'snippet_list':
+			case 'tag_styles_list':
+			case 'ssh_key_list':
 			case 'theme_list_installed':
 			case 'theme_fetch_registry':
 			case 'plugin:window|available_monitors':
@@ -217,6 +221,21 @@ try {
 	await page.locator('.context-menu .context-back').click();
 	text = await menuText(page);
 	check('Back returns to the main menu', /Edit/.test(text) && !/Move up/.test(text), text);
+
+	console.log('\ntags');
+	await page.mouse.click(1000, 700);
+	await until(async () => (await page.locator('.context-menu').count()) === 0, 2000);
+	await card.click({ button: 'right' });
+	text = await menuText(page);
+	const tagsRow = page.locator('.context-menu .context-sub', { hasText: 'Tags' });
+	check('main menu has one Tags row', (await tagsRow.count()) === 1, text);
+	check('main menu has no per-tag rows', !/tagged/.test(text), text);
+	await tagsRow.click();
+	text = await menuText(page);
+	check('Tags page lists each tag with its actions', /production/.test(text) && /web/.test(text) && (text.match(/Open all/g) || []).length === 2 && (text.match(/Run a command/g) || []).length === 2 && (text.match(/Authorized keys/g) || []).length === 2, text);
+	await shot(page, 'tags-page');
+	await page.locator('.context-menu .context-item', { hasText: 'Run a command' }).first().click();
+	check('Run a command closes the menu', await until(async () => (await page.locator('.context-menu').count()) === 0, 2000));
 	await page.context().close();
 
 	console.log('\nphone');

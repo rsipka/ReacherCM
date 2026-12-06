@@ -103,28 +103,51 @@ export interface TagQuery {
 	exclude: string[];
 	/** What is left to search for as text. */
 	text: string;
+	/** With OR between terms: each part on its own, any one passing is
+	 *  enough. Unset without OR. */
+	any?: { include: string[]; exclude: string[] }[];
 }
 
 /**
  * Splits `tag:` and `-tag:` terms out of a search. A tag with spaces is
- * written in quotes: tag:"web servers".
+ * written in quotes: tag:"web servers". Terms next to each other must all
+ * hold (AND, which may also be written); OR between them is enough for
+ * either: `tag:prod AND tag:debian OR tag:lab`.
  */
 export function parseTagQuery(query: string): TagQuery {
-	const include: string[] = [];
-	const exclude: string[] = [];
+	const parts: { include: string[]; exclude: string[] }[] = [{ include: [], exclude: [] }];
+	let terms = 0;
 	// The Sessions list's other terms (type:, folder:, is:, see
 	// search-query.ts) are not text either: they are taken out unused.
-	const rest = query.replace(/(^|\s)(-?)(tag|type|folder|is):(?:"([^"]*)"?|(\S+))/gi, (_m, lead: string, neg: string, key: string, quoted?: string, bare?: string) => {
+	const rest = query.replace(/(^|\s)(?:(-?)(tag|type|folder|is):(?:"([^"]*)"?|(\S+))|(OR|AND)(?=\s|$))/gi, (m: string, lead: string, neg?: string, key?: string, quoted?: string, bare?: string, op?: string) => {
+		if (op) {
+			// Only in capitals: "or" is a word to search for.
+			if (op !== 'OR' && op !== 'AND') return m;
+			if (op === 'OR' && (parts.at(-1)!.include.length || parts.at(-1)!.exclude.length)) parts.push({ include: [], exclude: [] });
+			return lead;
+		}
+		if (!key) return m;
+		terms++;
 		const tag = (quoted ?? bare ?? '').trim();
-		if (tag && key.toLowerCase() === 'tag') (neg ? exclude : include).push(tag);
+		const part = parts.at(-1)!;
+		if (tag && key.toLowerCase() === 'tag') (neg ? part.exclude : part.include).push(tag);
 		return lead;
 	});
-	return { include, exclude, text: rest.replace(/\s+/g, ' ').trim() };
+	const used = parts.filter((p) => p.include.length || p.exclude.length);
+	// Without terms, OR and AND are words like any other.
+	const text = (terms ? rest : query).replace(/\s+/g, ' ').trim();
+	return {
+		include: used.flatMap((p) => p.include),
+		exclude: used.flatMap((p) => p.exclude),
+		text,
+		any: used.length > 1 ? used : undefined
+	};
 }
 
 /** Whether an item with `tags` passes the query's tag terms. */
 export function matchesTagQuery(q: TagQuery, tags: readonly string[] | undefined | null): boolean {
-	return q.include.every((t) => hasTag(tags, t)) && !q.exclude.some((t) => hasTag(tags, t));
+	const pass = (p: { include: string[]; exclude: string[] }) => p.include.every((t) => hasTag(tags, t)) && !p.exclude.some((t) => hasTag(tags, t));
+	return q.any ? q.any.some(pass) : pass(q);
 }
 
 /** Rename a tag in a list (keeps its place); a list that has the new name

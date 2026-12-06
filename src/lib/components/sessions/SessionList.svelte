@@ -4,7 +4,7 @@
 	import AuthorizedKeysOverview from '#lib/components/vault/AuthorizedKeysOverview.svelte';
 	import { hasTag, uniqueTags } from '#lib/sessions/tags.js';
 	import { reportTags, knownTags } from '#lib/state/tags.svelte.js';
-	import { parseSearch, suggest, allKeys, applySuggestion, buildSuggestContext, matchesTerm as matchesSearchTerm, type SearchTerm, type Suggestion, type Token } from '#lib/sessions/search-query.js';
+	import { parseSearch, suggest, allKeys, applySuggestion, buildSuggestContext, matchesSearch, matchesTerm as matchesSearchTerm, type SearchTerm, type Suggestion, type Token } from '#lib/sessions/search-query.js';
 	import { addBroadcastTargets, isTerminalTab } from '#lib/state/broadcast.svelte.js';
 	import DevopsGroup from './DevopsGroup.svelte';
 	import PasswordField from '#lib/components/shared/PasswordField.svelte';
@@ -260,6 +260,24 @@
 				openTagged(r.tag);
 			} else if (r.kind === 'run-tagged') {
 				runTagged(r.tag);
+			} else if (r.kind === 'keys-tagged') {
+				const list = sshTagged(r.tag);
+				if (list.length) authorizedKeysOn(list, r.tag);
+				else addToast(t('tags.run_none', { tag: r.tag }), 'info');
+			} else if (r.kind === 'keys-matching') {
+				const ids = new Set(r.sessionIds);
+				const list = sessions.filter((s) => ids.has(s.id) && sessionKind(s) === 'ssh' && !unsupported(s));
+				if (list.length) authorizedKeysOn(list, r.query);
+				else addToast(t('palette.run_matching_none'), 'info');
+			} else if (r.kind === 'open-matching' || r.kind === 'run-matching') {
+				const ids = new Set(r.sessionIds);
+				const found = sessions.filter((s) => ids.has(s.id));
+				if (r.kind === 'open-matching') openMatching(found, r.query);
+				else runMatching(found, r.query);
+			} else if (r.kind === 'search') {
+				tab = 'sessions';
+				if (selectedVaultId !== ALL_VAULTS) vaultSelector?.select(ALL_VAULTS);
+				searchQuery = r.query;
 			} else if (r.kind === 'connect-many') {
 				setActivePage('terminal');
 				void (async () => {
@@ -422,7 +440,7 @@
 		// tag:, type:, folder:, is: terms (and -key: for "not"); the rest is
 		// searched as text.
 		const parsed = parseSearch(searchQuery);
-		if (parsed.terms.length) result = result.filter(s => parsed.terms.every(term => matchesTerm(s, term) !== term.neg));
+		if (parsed.terms.length) result = result.filter(s => matchesSearch(s, parsed, termWorld));
 		const raw = parsed.text;
 		const re = searchRegex.re;
 		if (re) {
@@ -995,7 +1013,8 @@
 	}
 
 	// ---- Open all sessions with a tag -------------------------------------------
-	let openTaggedConfirm = $state<{ tag: string; sessions: SessionConfig[]; broadcast: boolean } | null>(null);
+	/** `query`: the sessions come from a search, not the tag. */
+	let openTaggedConfirm = $state<{ tag: string; query?: string; sessions: SessionConfig[]; broadcast: boolean } | null>(null);
 
 	function openTagged(tag: string): void {
 		closeContextMenu();
@@ -1007,7 +1026,26 @@
 		openTaggedConfirm = { tag, sessions: sortSessions(list), broadcast: false };
 	}
 
-	let runTaggedOn = $state<{ tag: string; sessions: SessionConfig[] } | null>(null);
+	let runTaggedOn = $state<{ tag: string; query?: string; sessions: SessionConfig[] } | null>(null);
+
+	// ---- The same for the sessions a search found (top bar search) -------------
+	function openMatching(found: SessionConfig[], query: string): void {
+		const list = found.filter((s) => !unsupported(s));
+		if (!list.length) {
+			addToast(t('palette.open_matching_none'), 'info');
+			return;
+		}
+		openTaggedConfirm = { tag: '', query, sessions: sortSessions(list), broadcast: false };
+	}
+
+	function runMatching(found: SessionConfig[], query: string): void {
+		const list = found.filter((s) => sessionKind(s) === 'ssh' && !unsupported(s));
+		if (!list.length) {
+			addToast(t('palette.run_matching_none'), 'info');
+			return;
+		}
+		runTaggedOn = { tag: '', query, sessions: sortSessions(list) };
+	}
 
 	/** SSH sessions with this tag: a command runs on each without a tab. */
 	function sshTagged(tag: string): SessionConfig[] {
@@ -1397,7 +1435,7 @@
 	let folderMenuPage = $state<'main' | 'move' | 'login' | 'tmux' | 'sort'>('main');
 	/** Which list a session's menu shows: the main one, or Connect to (an
 	 *  address and a login for one connect). */
-	let sessionMenuPage = $state<'main' | 'connect' | 'move'>('main');
+	let sessionMenuPage = $state<'main' | 'connect' | 'move' | 'tags'>('main');
 	/** Move to's folder filter, shown when the vault has many folders. */
 	let menuMoveFilter = $state('');
 	/** Folders long enough to need Move to's filter. */
@@ -3393,6 +3431,27 @@
 				<button class="context-item context-go" onclick={() => connectChosen(menuSession)} type="button">
 					{t('session.connect')}
 				</button>
+			{:else if contextMenu.session && sessionMenuPage === 'tags'}
+				{@const menuSession = contextMenu.session}
+				<button class="context-item context-back" onclick={() => (sessionMenuPage = 'main')} type="button">
+					<FaIcon icon={faChevronLeft} size={9} />
+					<span>{t('tags.page')}</span>
+				</button>
+				<div class="context-folders context-folders-tall" role="group">
+					{#each uniqueTags(menuSession.tags) as tag (tag)}
+						{@const ssh = sshTagged(tag).length > 0}
+						<div class="context-sep"></div>
+						<div class="context-label context-tag-item context-tag-head">
+							<TagMarkers tags={[tag]} vaultId={menuSession.vault_id ?? null} />
+							<span>{tag}</span>
+						</div>
+						<button class="context-item" title={t('tags.open_all_tagged', { tag })} onclick={() => openTagged(tag)} type="button">{t('tags.open')}</button>
+						{#if ssh}
+							<button class="context-item" title={t('tags.run_on_tagged', { tag })} onclick={() => runTagged(tag)} type="button">{t('tags.menu_run')}</button>
+							<button class="context-item" title={t('sshkeys.overview_on_tagged', { tag })} onclick={() => authorizedKeysOn(sshTagged(tag), tag)} type="button">{t('sshkeys.authorized_menu')}</button>
+						{/if}
+					{/each}
+				</div>
 			{:else if contextMenu.session && sessionMenuPage === 'move'}
 				{@const menuSession = contextMenu.session}
 				{@const many = selected.has(menuSession.id) && selected.size > 1}
@@ -3481,22 +3540,13 @@
 						{t('credential.personal_menu_hop', { host: hop.host })}
 					</button>
 				{/each}
-				{#each uniqueTags(contextMenu.session.tags).slice(0, 5) as tag (tag)}
-					<button class="context-item context-tag-item" onclick={() => openTagged(tag)} type="button">
-						<TagMarkers tags={[tag]} vaultId={contextMenu.session.vault_id ?? null} />
-						<span>{t('tags.open_all_tagged', { tag })}</span>
+				{#if uniqueTags(contextMenu.session.tags).length > 0}
+					<button class="context-item context-sub" onclick={() => (sessionMenuPage = 'tags')} type="button">
+						<span class="context-sub-label">{t('tags.page')}</span>
+						<span class="context-sub-value context-tag-value"><TagMarkers tags={uniqueTags(contextMenu.session.tags)} vaultId={contextMenu.session.vault_id ?? null} /></span>
+						<FaIcon icon={faChevronRight} size={9} />
 					</button>
-					{#if sshTagged(tag).length > 0}
-						<button class="context-item context-tag-item" onclick={() => runTagged(tag)} type="button">
-							<TagMarkers tags={[tag]} vaultId={contextMenu.session.vault_id ?? null} />
-							<span>{t('tags.run_on_tagged', { tag })}</span>
-						</button>
-						<button class="context-item context-tag-item" onclick={() => authorizedKeysOn(sshTagged(tag), tag)} type="button">
-							<TagMarkers tags={[tag]} vaultId={contextMenu.session.vault_id ?? null} />
-							<span>{t('sshkeys.overview_on_tagged', { tag })}</span>
-						</button>
-					{/if}
-				{/each}
+				{/if}
 				{#if hasConnectChoices(contextMenu.session)}
 					{@const menuSession = contextMenu.session}
 					<button class="context-item context-sub" title={t('session.connect_to_hint')} onclick={() => openConnectPage(menuSession)} type="button">
@@ -3805,17 +3855,27 @@
 	<AuthorizedKeysOverview initial={keysOverview.ids} label={keysOverview.label} autoRead onclose={() => (keysOverview = null)} />
 {/if}
 {#if runTaggedOn}
-	<RunOnTagged open tag={runTaggedOn.tag} sessions={runTaggedOn.sessions} onclose={() => (runTaggedOn = null)} />
+	<RunOnTagged
+		open
+		tag={runTaggedOn.tag}
+		sessions={runTaggedOn.sessions}
+		title={runTaggedOn.query !== undefined ? t('palette.run_matching_title', { query: runTaggedOn.query }) : undefined}
+		onclose={() => (runTaggedOn = null)}
+	/>
 {/if}
 
 {#if openTaggedConfirm}
 	{@const terminals = openTaggedConfirm.sessions.filter((s) => ['ssh', 'telnet', 'serial', 'wsl'].includes(sessionKind(s))).length}
 	<ConfirmAction
 		open={!!openTaggedConfirm}
-		title={t('tags.open_title', { count: String(openTaggedConfirm.sessions.length), tag: openTaggedConfirm.tag })}
-		message={t('tags.open_message', { tag: openTaggedConfirm.tag })}
+		title={openTaggedConfirm.query !== undefined
+			? t('palette.open_matching_title', { count: String(openTaggedConfirm.sessions.length), query: openTaggedConfirm.query })
+			: t('tags.open_title', { count: String(openTaggedConfirm.sessions.length), tag: openTaggedConfirm.tag })}
+		message={openTaggedConfirm.query !== undefined
+			? t('palette.open_matching_message')
+			: t('tags.open_message', { tag: openTaggedConfirm.tag })}
 		items={openTaggedConfirm.sessions.map(s => s.name)}
-		where={openTaggedConfirm.tag}
+		where={openTaggedConfirm.query ?? openTaggedConfirm.tag}
 		environment="none"
 		confirmLabel={t('folder.open_all_confirm', { count: String(openTaggedConfirm.sessions.length) })}
 		typeToConfirm=""
@@ -5453,5 +5513,16 @@
 		display: flex;
 		align-items: center;
 		gap: 6px;
+	}
+
+	/* A tag's name on the Tags page keeps its case. */
+	.context-tag-head {
+		text-transform: none;
+	}
+
+	.context-tag-value {
+		display: flex;
+		justify-content: flex-end;
+		overflow: hidden;
 	}
 </style>
