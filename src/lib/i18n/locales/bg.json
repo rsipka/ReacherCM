@@ -5487,5 +5487,22 @@
   "devops.server_mobile_hint": "Изберете сървъра, на който работи този проект",
   "devops.folder_missing_mobile": "Файловете на този проект още не са на това устройство.",
   "devops.keep_on_device": "Изтегли файловете на това устройство",
-  "devops.runs_on_server": "Работи на сървър"
+  "devops.runs_on_server": "Работи на сървър",
+  "compare.title": "Сравняване на {{count}} сесии",
+  "compare.action": "Сравняване",
+  "compare.action_n": "Сравняване на {{count}} сесии",
+  "compare.hint": "Сравнете настройките на избраните сесии една до друга",
+  "compare.setting": "Настройка",
+  "compare.only_diff": "Само разликите",
+  "compare.show_secrets": "Показване на паролите",
+  "compare.diff_n": "{{count}} настройки се различават",
+  "compare.all_same": "Всички показани настройки са еднакви",
+  "compare.edit_one": "Редактиране на {{name}}",
+  "compare.hidden": "Скрито",
+  "compare.passphrase": "Парола на ключа",
+  "compare.credential": "Запазени идентификационни данни",
+  "compare.vault": "Трезор",
+  "compare.wireguard": "WireGuard тунел",
+  "compare.terminal_theme": "Цветове на терминала",
+  "compare.host_keys": "Запазени ключове на хоста"
 }

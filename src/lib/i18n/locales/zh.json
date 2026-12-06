@@ -5487,5 +5487,22 @@
   "devops.server_mobile_hint": "选择此项目运行所在的服务器",
   "devops.folder_missing_mobile": "此项目的文件尚未在此设备上。",
   "devops.keep_on_device": "将文件获取到此设备",
-  "devops.runs_on_server": "在服务器上运行"
+  "devops.runs_on_server": "在服务器上运行",
+  "compare.title": "比较 {{count}} 个会话",
+  "compare.action": "比较",
+  "compare.action_n": "比较 {{count}} 个会话",
+  "compare.hint": "并排比较所选会话的设置",
+  "compare.setting": "设置",
+  "compare.only_diff": "仅显示差异",
+  "compare.show_secrets": "显示密码",
+  "compare.diff_n": "{{count}} 项设置不同",
+  "compare.all_same": "显示的所有设置都相同",
+  "compare.edit_one": "编辑 {{name}}",
+  "compare.hidden": "已隐藏",
+  "compare.passphrase": "密钥口令",
+  "compare.credential": "已保存的凭据",
+  "compare.vault": "保管库",
+  "compare.wireguard": "WireGuard 隧道",
+  "compare.terminal_theme": "终端颜色",
+  "compare.host_keys": "已保存的主机密钥"
 }

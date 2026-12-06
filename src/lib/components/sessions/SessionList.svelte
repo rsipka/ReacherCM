@@ -24,6 +24,7 @@
 		faFolder,
 		faFolderOpen,
 		faPen,
+		faCodeCompare,
 		faCheckDouble,
 		faAnglesUp,
 		faAnglesDown,
@@ -50,6 +51,11 @@
 	import type { AnyImportSource } from './ImportSourcePicker.svelte';
 	import CredentialList from './CredentialList.svelte';
 	import BulkEditor from './BulkEditor.svelte';
+	import SessionCompare from './SessionCompare.svelte';
+	import type { CompareNames } from '#lib/sessions/compare.js';
+	import { sshKeyList } from '#lib/ipc/sshkeys.js';
+	import { wireguardName } from '#lib/state/wireguard.svelte.js';
+	import { findTerminalTheme } from '#lib/state/terminal-themes.svelte.js';
 	import { savedCredentialList, credentialsFor, personalLoginList, personalLoginSet, PERSONAL_LOGIN, type SavedCredential } from '#lib/ipc/savedCredentials.js';
 	import PersonalLoginDialog from './PersonalLoginDialog.svelte';
 	import SessionCard from './SessionCard.svelte';
@@ -811,6 +817,31 @@
 		}
 	}
 
+	// ---- Comparing the selected sessions side by side (SessionCompare) --------
+	let compareOpen = $state(false);
+	let compareSessions_ = $derived(compareOpen ? sessions.filter(s => selected.has(s.id)) : []);
+	/** Names of imported keys, by id, loaded when Compare opens. */
+	let compareKeyNames = $state(new Map<string, string>());
+	let compareNames = $derived<CompareNames>({
+		folder: (id) => (folders.some((f) => f.id === id) ? folderPath(id, folders) : undefined),
+		vault: (id) => vaultState.vaults.get(id)?.name,
+		credential: (id) => savedCredentials.find((c) => c.id === id)?.name,
+		session: (id) => sessions.find((s) => s.id === id)?.name,
+		wireguard: (id) => wireguardName(id) || undefined,
+		theme: (id) => findTerminalTheme(id)?.name,
+		key: (id) => compareKeyNames.get(id),
+		provider: (id) => providerName(id)
+	});
+
+	function openCompare(): void {
+		closeContextMenu();
+		if (selected.size < 2) return;
+		compareOpen = true;
+		void sshKeyList()
+			.then((keys) => (compareKeyNames = new Map(keys.map((k) => [k.id, k.name]))))
+			.catch(() => {});
+	}
+
 	// ---- Editing the selected sessions at once (BulkEditor) -------------------
 	let bulkEditOpen = $state(false);
 	/** Undoes the last bulk edit until the app quits or the vault locks. */
@@ -1135,7 +1166,7 @@
 		if (!selecting) return;
 		function onKey(e: KeyboardEvent) {
 			// A dialog on top closes itself first.
-			if (e.key === 'Escape' && !moveIds_ && !bulkDeleteConfirm && !bulkEditOpen) clearSelection();
+			if (e.key === 'Escape' && !moveIds_ && !bulkDeleteConfirm && !bulkEditOpen && !compareOpen) clearSelection();
 		}
 		window.addEventListener('keydown', onKey);
 		return () => window.removeEventListener('keydown', onKey);
@@ -3253,6 +3284,9 @@
 					<button class="tb-btn" type="button" disabled={selected.size === 0} onclick={openBulkEdit} title={t('bulk.edit_hint')} aria-label={t('bulk.edit')}>
 						<FaIcon icon={faPen} size={12} />
 					</button>
+					<button class="tb-btn" type="button" disabled={selected.size < 2} onclick={openCompare} title={t('compare.hint')} aria-label={t('compare.action')}>
+						<FaIcon icon={faCodeCompare} size={12} />
+					</button>
 					<button class="tb-btn" type="button" disabled={selected.size === 0} onclick={() => openMove([...selected])} title={t('session.move_to')} aria-label={t('session.move_to')}>
 						<FaIcon icon={faFolderOpen} size={13} />
 					</button>
@@ -3475,6 +3509,9 @@
 					<button class="context-item" onclick={openBulkEdit} type="button">
 						{t('bulk.edit_n', { count: String(selected.size) })}
 					</button>
+					<button class="context-item" onclick={openCompare} type="button" title={t('compare.hint')}>
+						{t('compare.action_n', { count: String(selected.size) })}
+					</button>
 				{:else}
 					<button class="context-item" onclick={() => { if (contextMenu?.session) handleEdit(contextMenu.session); closeContextMenu(); }} type="button">
 						{t('session.edit')}
@@ -3645,6 +3682,14 @@
 	color={iconFolder?.color ?? null}
 	onclose={() => (iconFolder = null)}
 	onsave={(icon, color) => void saveFolderIcon(icon, color)}
+/>
+
+<SessionCompare
+	open={compareOpen}
+	sessions={compareSessions_}
+	names={compareNames}
+	onclose={() => (compareOpen = false)}
+	onedit={(s) => { compareOpen = false; handleEdit(s); }}
 />
 
 <BulkEditor

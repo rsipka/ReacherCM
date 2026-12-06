@@ -5487,5 +5487,22 @@
   "devops.server_mobile_hint": "Choose the server this project runs on",
   "devops.folder_missing_mobile": "This project's files are not on this device yet.",
   "devops.keep_on_device": "Get the files onto this device",
-  "devops.runs_on_server": "Runs on a server"
+  "devops.runs_on_server": "Runs on a server",
+  "compare.title": "Compare {{count}} sessions",
+  "compare.action": "Compare",
+  "compare.action_n": "Compare {{count}} sessions",
+  "compare.hint": "Compare the selected sessions' settings side by side",
+  "compare.setting": "Setting",
+  "compare.only_diff": "Only differences",
+  "compare.show_secrets": "Show passwords",
+  "compare.diff_n": "{{count}} settings differ",
+  "compare.all_same": "All shown settings are the same",
+  "compare.edit_one": "Edit {{name}}",
+  "compare.hidden": "Hidden",
+  "compare.passphrase": "Key passphrase",
+  "compare.credential": "Saved credential",
+  "compare.vault": "Vault",
+  "compare.wireguard": "WireGuard tunnel",
+  "compare.terminal_theme": "Terminal colours",
+  "compare.host_keys": "Saved host keys"
 }

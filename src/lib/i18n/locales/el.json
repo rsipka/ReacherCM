@@ -5487,5 +5487,22 @@
   "devops.server_mobile_hint": "Επιλέξτε τον διακομιστή όπου εκτελείται αυτό το έργο",
   "devops.folder_missing_mobile": "Τα αρχεία αυτού του έργου δεν είναι ακόμη σε αυτή τη συσκευή.",
   "devops.keep_on_device": "Λήψη των αρχείων σε αυτή τη συσκευή",
-  "devops.runs_on_server": "Εκτελείται σε διακομιστή"
+  "devops.runs_on_server": "Εκτελείται σε διακομιστή",
+  "compare.title": "Σύγκριση {{count}} συνεδριών",
+  "compare.action": "Σύγκριση",
+  "compare.action_n": "Σύγκριση {{count}} συνεδριών",
+  "compare.hint": "Σύγκριση των ρυθμίσεων των επιλεγμένων συνεδριών δίπλα-δίπλα",
+  "compare.setting": "Ρύθμιση",
+  "compare.only_diff": "Μόνο διαφορές",
+  "compare.show_secrets": "Εμφάνιση κωδικών",
+  "compare.diff_n": "{{count}} ρυθμίσεις διαφέρουν",
+  "compare.all_same": "Όλες οι εμφανιζόμενες ρυθμίσεις είναι ίδιες",
+  "compare.edit_one": "Επεξεργασία {{name}}",
+  "compare.hidden": "Κρυφό",
+  "compare.passphrase": "Φράση πρόσβασης κλειδιού",
+  "compare.credential": "Αποθηκευμένα διαπιστευτήρια",
+  "compare.vault": "Θησαυροφυλάκιο",
+  "compare.wireguard": "Σήραγγα WireGuard",
+  "compare.terminal_theme": "Χρώματα τερματικού",
+  "compare.host_keys": "Αποθηκευμένα κλειδιά κεντρικού υπολογιστή"
 }

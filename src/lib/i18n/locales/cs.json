@@ -5487,5 +5487,22 @@
   "devops.server_mobile_hint": "Vyberte server, na kterém projekt poběží",
   "devops.folder_missing_mobile": "Soubory tohoto projektu na tomto zařízení zatím nejsou.",
   "devops.keep_on_device": "Stáhnout soubory do zařízení",
-  "devops.runs_on_server": "Spouští se na serveru"
+  "devops.runs_on_server": "Spouští se na serveru",
+  "compare.title": "Porovnat {{count}} relace",
+  "compare.action": "Porovnat",
+  "compare.action_n": "Porovnat relace ({{count}})",
+  "compare.hint": "Porovnat nastavení vybraných relací vedle sebe",
+  "compare.setting": "Nastavení",
+  "compare.only_diff": "Jen rozdíly",
+  "compare.show_secrets": "Zobrazit hesla",
+  "compare.diff_n": "Liší se nastavení: {{count}}",
+  "compare.all_same": "Všechna zobrazená nastavení jsou stejná",
+  "compare.edit_one": "Upravit {{name}}",
+  "compare.hidden": "Skryto",
+  "compare.passphrase": "Heslo ke klíči",
+  "compare.credential": "Uložené přihlašovací údaje",
+  "compare.vault": "Trezor",
+  "compare.wireguard": "Tunel WireGuard",
+  "compare.terminal_theme": "Barvy terminálu",
+  "compare.host_keys": "Uložené klíče serveru"
 }
