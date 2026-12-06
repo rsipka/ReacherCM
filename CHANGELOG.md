@@ -20,6 +20,8 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
   - **On phones and tablets** — OpenTofu / Terraform and Ansible no longer stop at an install screen that cannot work there: their projects run only on a server. A project made on a computer offers *Get the files onto this device*, which keeps them in the app's own storage and fetches them from the vault; new projects go there too.
   - *State*, *Outputs*, *Workspaces*, *Format*, the plan viewer and provider schemas now run the same program as *Plan* and *Apply*, with the state encryption passphrase and the variables above. Before, they only looked on PATH and failed with *OpenTofu CLI not found* when only the app's OpenTofu was installed, or could not read an encrypted state. A passphrase with `$`, `;` or `&` reaches a remote run as typed. In all 10 languages.
 
+- **Reveal saved passwords after a failed login** — The eye in the retry window shows the saved password or SSH key passphrase on request. You can hide it again or type a replacement before retrying.
+
 ### v26.12.1-dev.5 · 2026-12-05
 
 - **Shorter session menu: Move to** — A session's right-click menu (and its bottom sheet on phones) now has one *Move to* row, showing the session's folder, instead of Move up, Move down, the folder list, New folder and Remove from folder. *Move to* opens them on a page of their own, with *Back*. Its folder list is taller, marks the folder the session is in, and gets a *Find a folder* field once there are 8 or more folders (Enter moves to the only match). The same field is added to a folder's own *Move* page. For several selected sessions it reads *Move N to folder*. Uses existing strings, so it is in all 10 languages.
