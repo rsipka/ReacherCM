@@ -65,6 +65,7 @@ pub(crate) fn sync_account_event_state(
     window: tauri::WebviewWindow,
     active: bool,
     catch_up: bool,
+    reconnect: bool,
 ) -> Result<(), &'static str> {
     if window.label() != "main" {
         return Ok(());
@@ -76,7 +77,7 @@ pub(crate) fn sync_account_event_state(
     };
     ACTIVE.send_if_modified(|previous| {
         if *previous == account {
-            return false;
+            return reconnect && account.is_some();
         }
         *previous = account.clone();
         true
@@ -107,6 +108,9 @@ fn queue(account: &AccountView, changes: Changes, app: &tauri::AppHandle) {
         || changes.history
     {
         let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+        if ACTIVE.borrow().as_ref() != Some(account) {
+            return;
+        }
         match pending.as_mut() {
             Some((prior, p)) if prior == account => p.merge(changes),
             _ => *pending = Some((account.clone(), changes)),

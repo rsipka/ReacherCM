@@ -997,66 +997,78 @@ pub(crate) async fn supports_event_stream(account: &AccountView) -> Result<bool>
         .is_some_and(|server| server.features.iter().any(|feature| feature == "sync_events")))
 }
 
-/// Authenticate with the normal account request path, limiting only how long
-/// stream headers take to arrive. Once connected, heartbeats keep reads alive.
+/// Serialize credential refresh with other account operations, then release
+/// the lock before waiting for a potentially buffered event-stream response.
 pub(crate) async fn event_stream(account: &AccountView) -> Result<Response> {
     let server = origin(&account.server)?;
+    let access = {
+        let _action = lock_account_request().await?;
+        let mut stored = saved()?.filter(|stored| !stored.needs_sign_in && stored.account == *account).ok_or(REVOKED)?;
+        access_for(&http(&server)?, &server, &mut stored).await?
+    };
     let streaming = http_builder(&server)
         .connect_timeout(Duration::from_secs(8))
         .read_timeout(Duration::from_secs(45))
         .build().map_err(|_| SERVER_ERROR)?;
-    account_request_impl(
-        |current| current == account,
-        |_, server| streaming.get(endpoint(server, "/api/v1/events"))
-            .header(reqwest::header::ACCEPT, "text/event-stream"),
-        Some(Duration::from_secs(12)),
-    ).await
+    let response = tokio::time::timeout(
+        Duration::from_secs(12),
+        streaming.get(endpoint(&server, "/api/v1/events"))
+            .header(reqwest::header::ACCEPT, "text/event-stream")
+            .bearer_auth(access.as_str())
+            .send(),
+    ).await.map_err(|_| SERVER_ERROR)?.map_err(|_| SERVER_ERROR)?;
+    if response.status() == StatusCode::UNAUTHORIZED {
+        // Proxies can enforce their own authentication on this route. Let the
+        // normal identity route verify or refresh the credentials before
+        // interpreting this as an account failure.
+        sync_account_server(account.device_id.clone()).await?;
+    }
+    Ok(response)
+}
+
+async fn lock_account_request() -> Result<tokio::sync::MutexGuard<'static, ()>> {
+    tokio::time::timeout(ACCOUNT_REQUEST_WAIT, ACTION.lock())
+        .await
+        .map_err(|_| "sync_account.busy")
+}
+
+async fn access_for(http: &Client, server: &Url, stored: &mut StoredAccount) -> Result<Zeroizing<String>> {
+    let cached = ACCESS
+        .lock()
+        .await
+        .as_ref()
+        .filter(|entry| {
+            &entry.server == server
+                && entry.device_id == stored.account.device_id
+                && entry.valid_until > Instant::now()
+        })
+        .map(|entry| entry.token.clone());
+    match cached {
+        Some(token) => Ok(token),
+        None => Ok(remember_access(server, refresh_access(http, server, stored).await?).await),
+    }
 }
 
 async fn account_request(
     matches: impl Fn(&AccountView) -> bool,
     request: impl Fn(&Client, &Url) -> reqwest::RequestBuilder,
 ) -> Result<Response> {
-    account_request_impl(matches, request, None).await
-}
-
-async fn account_request_impl(
-    matches: impl Fn(&AccountView) -> bool,
-    request: impl Fn(&Client, &Url) -> reqwest::RequestBuilder,
-    header_timeout: Option<Duration>,
-) -> Result<Response> {
     // Preference reporting, preference sync and vault sync can overlap. Let
     // their requests take turns so refresh-token rotation stays serialized.
-    let _action = tokio::time::timeout(ACCOUNT_REQUEST_WAIT, ACTION.lock())
-        .await
-        .map_err(|_| "sync_account.busy")?;
+    let _action = lock_account_request().await?;
     let mut stored = saved()?.filter(|stored| !stored.needs_sign_in).ok_or(REVOKED)?;
     if !matches(&stored.account) {
         return Err(REVOKED);
     }
     let server = origin(&stored.account.server)?;
     let http = http(&server)?;
-    let cached = ACCESS
-        .lock()
-        .await
-        .as_ref()
-        .filter(|entry| {
-            entry.server == server
-                && entry.device_id == stored.account.device_id
-                && entry.valid_until > Instant::now()
-        })
-        .map(|entry| entry.token.clone());
-    let mut access = match cached {
-        Some(token) => token,
-        None => remember_access(&server, refresh_access(&http, &server, &mut stored).await?).await,
-    };
+    let mut access = access_for(&http, &server, &mut stored).await?;
     for attempt in 0..2 {
-        let request = request(&http, &server);
-        let send = request.bearer_auth(access.as_str()).send();
-        let response = match header_timeout {
-            Some(limit) => tokio::time::timeout(limit, send).await.map_err(|_| SERVER_ERROR)?,
-            None => send.await,
-        }.map_err(|_| SERVER_ERROR)?;
+        let response = request(&http, &server)
+            .bearer_auth(access.as_str())
+            .send()
+            .await
+            .map_err(|_| SERVER_ERROR)?;
         let status = response.status();
         if status == StatusCode::UNAUTHORIZED {
             if attempt == 0 {
@@ -1191,6 +1203,49 @@ mod tests {
             service.abort();
             assert_eq!(info.unwrap(), expected);
         }
+    }
+
+    #[cfg(desktop)]
+    #[tokio::test]
+    async fn blocked_event_route_does_not_block_sync_or_require_sign_in() {
+        let _account = VAULT_TEST_ACCOUNT.lock().await;
+        let entered = Arc::new(Notify::new());
+        let finish = Arc::new(Notify::new());
+        let router = Router::new()
+            .route("/api/v1/events", get({
+                let entered = entered.clone();
+                let finish = finish.clone();
+                move || {
+                    let entered = entered.clone();
+                    let finish = finish.clone();
+                    async move {
+                        entered.notify_one();
+                        finish.notified().await;
+                        StatusCode::UNAUTHORIZED
+                    }
+                }
+            }))
+            .route("/api/v1/me", get(|| async { r#"{"username":"member"}"# }));
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let service = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let account = seed_vault_test_account(&url, "member").await;
+        let stream = tokio::spawn({
+            let account = account.clone();
+            async move { event_stream(&account).await }
+        });
+        tokio::time::timeout(Duration::from_secs(3), entered.notified()).await.unwrap();
+        let check = tokio::time::timeout(
+            Duration::from_secs(3), sync_account_server(account.device_id.clone()),
+        ).await;
+        finish.notify_one();
+        let reply = stream.await.unwrap();
+        let still_signed_in = account_status().unwrap().as_ref() == Some(&account);
+        clear_vault_test_account().await;
+        service.abort();
+        assert!(check.unwrap().is_ok(), "an SSE handshake held the account lock");
+        assert_eq!(reply.unwrap().status(), StatusCode::UNAUTHORIZED);
+        assert!(still_signed_in, "the route-specific 401 signed out the account");
     }
 
     #[cfg(desktop)]

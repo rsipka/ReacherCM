@@ -37,6 +37,7 @@
 	let refreshPending = false;
 	let refreshing = false;
 	let mounted = false;
+	let formRevision = 0;
 
 	onMount(() => {
 		mounted = true;
@@ -63,26 +64,29 @@
 		refreshPending = false;
 		refreshing = true;
 		const account = getSyncAccount();
+		const revision = formRevision;
+		const isCurrent = () => mounted && getSyncAccount() === account && revision === formRevision;
 		try {
 			const next = await invoke<Organization[]>('vault_organizations');
-			if (!mounted || getSyncAccount() !== account) return;
+			if (!isCurrent()) return;
 			organizations = next;
 			if (!next.some(({ id }) => id === organization)) {
 				organization = next[0]?.id ?? '';
-				await loadVaults();
-				return;
+				resetVaultForm();
 			}
 			const selected = organization;
-			const rows = await invoke<SharedVault[]>('vault_organization_list', { organization: selected });
-			if (!mounted || getSyncAccount() !== account || selected !== organization) return;
+			const rows = selected
+				? await invoke<SharedVault[]>('vault_organization_list', { organization: selected })
+				: [];
+			if (!isCurrent() || selected !== organization) return;
 			vaults = rows;
 			const managed = managing;
-			if (managed && !rows.some(({ id }) => id === managed)) {
+			if (managed && !rows.some(({ id, role }) => id === managed && role === 'owner')) {
 				managing = '';
 				grants = [];
 			} else if (managed) {
 				const nextGrants = await invoke<Grant[]>('vault_organization_grants', { organization: selected, vaultId: managed });
-				if (mounted && getSyncAccount() === account && selected === organization && managed === managing) {
+				if (isCurrent() && selected === organization && managed === managing) {
 					grants = nextGrants;
 				}
 			}
@@ -97,6 +101,8 @@
 	async function run(work: () => Promise<void>): Promise<void> {
 		if (busy) return;
 		busy = true;
+		formRevision++;
+		if (refreshing) refreshPending = true;
 		error = '';
 		message = '';
 		try {
@@ -109,7 +115,7 @@
 		}
 	}
 
-	async function loadVaults(): Promise<void> {
+	function resetVaultForm(): void {
 		vaults = [];
 		creating = false;
 		name = '';
@@ -117,6 +123,10 @@
 		verifying = '';
 		verifiedOwnerKey = '';
 		confirmingTransfer = false;
+	}
+
+	async function loadVaults(): Promise<void> {
+		resetVaultForm();
 		if (organization) {
 			vaults = await invoke<SharedVault[]>('vault_organization_list', { organization });
 		}

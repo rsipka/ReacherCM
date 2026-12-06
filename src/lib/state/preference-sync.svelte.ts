@@ -171,10 +171,10 @@ export function startPreferenceSync(): () => void {
 		if (navigator.onLine) void checkSyncServer(current);
 	}
 	let lastCatchUp = 0;
-	function configureEvents(catchUp = false): void {
+	function configureEvents(catchUp = false, reconnect = false): void {
 		const active = current !== null && navigator.onLine && (!mobile || !document.hidden);
 		if (active && catchUp) lastCatchUp = Date.now();
-		void invoke('sync_account_event_state', { active, catchUp }).catch(() => {});
+		void invoke('sync_account_event_state', { active, catchUp, reconnect }).catch(() => {});
 	}
 	function resume(): void {
 		refreshAccount();
@@ -184,7 +184,7 @@ export function startPreferenceSync(): () => void {
 	function networkUp(): void {
 		refreshAccount();
 		poll();
-		configureEvents(true);
+		configureEvents(true, true);
 	}
 	function networkDown(): void {
 		updateOnline();
@@ -224,7 +224,7 @@ export function startPreferenceSync(): () => void {
 		void unlisten.then((stop) => stop?.());
 		void events.then((stop) => stop?.());
 		updateEventSubscription = undefined;
-		void invoke('sync_account_event_state', { active: false, catchUp: false }).catch(() => {});
+		void invoke('sync_account_event_state', { active: false, catchUp: false, reconnect: false }).catch(() => {});
 		window.removeEventListener('online', networkUp);
 		window.removeEventListener('offline', networkDown);
 		window.removeEventListener('focus', resume);
