@@ -8,6 +8,7 @@
  *   - The page has Move up/down, a folder filter once there are many
  *     folders, the session's own folder marked, and Remove from folder.
  *   - Filtering and Enter moves the session; Back returns to the main menu.
+ *   - A folder's Icon action opens the picker and saves a logo and colour.
  *   - On a phone the same page opens in the bottom sheet.
  *   - The per-tag rows (open all, run a command, authorized keys) sit on
  *     one Tags page instead of the main menu.
@@ -100,6 +101,7 @@ async function open(device) {
 		localStorage.setItem('reach-settings', JSON.stringify({ setupComplete: true, seenFeatures: ['devops', 'containers-k8s'], checkForUpdates: false, terminalBar: 'hidden', serverMonitoring: false, theme: 'dark' }));
 	});
 	const calls = [];
+	let folders = FOLDERS;
 	page.on('pageerror', (e) => console.log(`  page error: ${e.message}`));
 	await page.exposeBinding('__bridge', async (_src, { cmd, args }) => {
 		calls.push({ cmd, args });
@@ -116,7 +118,13 @@ async function open(device) {
 			case 'session_list':
 				return SESSIONS;
 			case 'session_list_folders':
-				return FOLDERS;
+				return folders;
+			case 'session_set_folder_icon': {
+				const folder = folders.find((f) => f.id === args.folderId);
+				const updated = { ...folder, icon: args.icon, color: args.color };
+				folders = folders.map((f) => f === folder ? updated : f);
+				return updated;
+			}
 			case 'session_move_to_folder':
 				return args.sessionIds.length;
 			case 'saved_credential_list':
@@ -221,6 +229,28 @@ try {
 	await page.locator('.context-menu .context-back').click();
 	text = await menuText(page);
 	check('Back returns to the main menu', /Edit/.test(text) && !/Move up/.test(text), text);
+
+	await page.keyboard.press('Escape');
+
+	const folder = page.locator('.folder-header, .folder-row', { hasText: 'Alpha' }).first();
+	const picker = page.getByRole('dialog', { name: /Alpha/ });
+	await folder.click({ button: 'right' });
+	await page.locator('.context-menu').getByRole('button', { name: 'Icon…', exact: true }).click();
+	await picker.waitFor({ timeout: 5000 });
+	const cisco = picker.getByRole('button', { name: 'Cisco', exact: true });
+	check('each shared OS and vendor logo is listed once',
+		(await cisco.count()) === 1 && (await picker.getByRole('button', { name: 'Huawei', exact: true }).count()) === 1);
+	await cisco.click();
+	await picker.getByRole('radio', { name: 'blue', exact: true }).click();
+	await picker.getByRole('button', { name: 'Save', exact: true }).click();
+	check('Save writes the logo and colour to the selected folder', await until(() =>
+		page.calls.some(({ cmd, args }) =>
+			cmd === 'session_set_folder_icon' && args.folderId === 'f0' && args.icon === 'os:cisco' && args.color === 'blue'
+		)
+	));
+	check('the folder row displays the saved logo', await until(async () =>
+		(await folder.locator('.folder-icon-glyph svg[fill="#3b82f6"]').count()) === 1
+	));
 
 	console.log('\ntags');
 	await page.mouse.click(1000, 700);
