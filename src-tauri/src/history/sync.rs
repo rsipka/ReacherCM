@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use serde::Serialize;
+use tauri::Emitter;
 
 use crate::vault::{error::VaultError, manager::VaultManager, sync_engine::Backend};
 
@@ -80,10 +81,16 @@ pub async fn run(app: &tauri::AppHandle, vaults: &tokio::sync::Mutex<VaultManage
         }
     };
     let Backend::Account(account) = target.backend else { return };
+    let mut downloaded = false;
     let result = match Remote::new(account, &target.key) {
-        Ok(remote) => exchange(app, &remote).await,
+        Ok(remote) => exchange(app, &remote, &mut downloaded).await,
         Err(e) => Err(e),
     };
+    // A later page or upload can fail after earlier pages have already
+    // committed. Refresh readers for those committed changes as well.
+    if downloaded {
+        let _ = app.emit("history-synced", ());
+    }
     if !ENABLED.load(Ordering::SeqCst) {
         return;
     }
@@ -101,10 +108,10 @@ pub async fn run(app: &tauri::AppHandle, vaults: &tokio::sync::Mutex<VaultManage
     }
 }
 
-async fn exchange(app: &tauri::AppHandle, remote: &Remote) -> Result<(), String> {
+async fn exchange(app: &tauri::AppHandle, remote: &Remote, downloaded: &mut bool) -> Result<(), String> {
     let ns = remote.namespace().to_string();
     for _ in 0..MAX_ROUNDS {
-        download(app, remote, &ns).await?;
+        download(app, remote, &ns, downloaded).await?;
         let cursor = with_store(app, async |s| s.history_cursor(&ns).await).await?;
         let outgoing = with_store(app, async |s| s.history_outgoing().await).await?;
         if outgoing.is_empty() {
@@ -150,13 +157,14 @@ async fn exchange(app: &tauri::AppHandle, remote: &Remote) -> Result<(), String>
 }
 
 /// Download pages until the relay has nothing newer.
-async fn download(app: &tauri::AppHandle, remote: &Remote, ns: &str) -> Result<(), String> {
+async fn download(app: &tauri::AppHandle, remote: &Remote, ns: &str, downloaded: &mut bool) -> Result<(), String> {
     for _ in 0..MAX_ROUNDS {
         with_store(app, async |s| s.history_bootstrap(ns).await).await?;
         let cursor = with_store(app, async |s| s.history_cursor(ns).await).await?;
         match remote.pull(&cursor).await? {
             Pull::Page { cursor: next, entries, deletions, has_more } => {
                 with_store(app, async |s| s.merge_history_page(ns, &cursor, &next, &entries, &deletions).await).await?;
+                *downloaded |= !entries.is_empty() || !deletions.is_empty();
                 if !has_more {
                     return Ok(());
                 }
