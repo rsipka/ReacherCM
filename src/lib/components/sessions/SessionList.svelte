@@ -7,6 +7,7 @@
 	import { parseSearch, suggest, allKeys, applySuggestion, buildSuggestContext, matchesSearch, matchesTerm as matchesSearchTerm, type SearchTerm, type Suggestion, type Token } from '#lib/sessions/search-query.js';
 	import { addBroadcastTargets, isTerminalTab } from '#lib/state/broadcast.svelte.js';
 	import DevopsGroup from './DevopsGroup.svelte';
+	import Input from '#lib/components/shared/Input.svelte';
 	import PasswordField from '#lib/components/shared/PasswordField.svelte';
 	import { openHistoryPanel } from '#lib/state/history.svelte.js';
 	import QuickConnect, { type QuickConnectPrefill } from './QuickConnect.svelte';
@@ -2827,15 +2828,19 @@
 		}
 
 		try {
-			await sessionDelete(session.id);
-			forgetSession(session.id);
-			deleteConfirm = null;
-			await loadSessions();
-			toastTrashed([session]);
+			await trashSession(session);
 		} catch (err) {
 			console.error('Delete failed:', err);
 			addToast(String(err), 'error');
 		}
+	}
+
+	async function trashSession(session: SessionConfig): Promise<void> {
+		await sessionDelete(session.id);
+		forgetSession(session.id);
+		deleteConfirm = null;
+		await loadSessions();
+		toastTrashed([session]);
 	}
 
 	function handleNewSession(): void {
@@ -3925,7 +3930,7 @@
 {/if}
 
 <QuickConnect bind:open={showQuickConnect} prefill={quickPrefill} />
-<SessionEditor bind:open={showEditor} editSession={editingSession} vaultId={newSessionFolder ? (newSessionFolder.vault_id ?? null) : targetVaultId} folderId={newSessionFolder?.id ?? null} cloneSession={cloningSession} {folders} onsave={handleEditorSave} />
+<SessionEditor bind:open={showEditor} editSession={editingSession} vaultId={newSessionFolder ? (newSessionFolder.vault_id ?? null) : targetVaultId} folderId={newSessionFolder?.id ?? null} cloneSession={cloningSession} {folders} onsave={handleEditorSave} ondelete={trashSession} />
 <SshConfigImport bind:open={() => importOpen('ssh_config'), (v) => setImportOpen('ssh_config', v)} vaultId={targetVaultId} onsave={handleEditorSave} onsource={openImport} />
 <RdpImport bind:open={() => importOpen('rdp'), (v) => setImportOpen('rdp', v)} vaultId={targetVaultId} onsave={handleEditorSave} onsource={openImport} />
 <ManagerImport
@@ -3992,29 +3997,19 @@
 				{:else if !askSecret}
 					<!-- Connecting with what the session has: nothing to type. -->
 				{:else if connectSession.auth_method.type === 'Password'}
-					<PasswordField disabled={connecting}>
-						{#snippet children(type)}
-							<input
-								class="prompt-input"
-								{type}
-								placeholder={t('session.password')}
-								bind:value={connectPassword}
-								disabled={connecting}
-							/>
-						{/snippet}
-					</PasswordField>
+					<Input
+						type="password"
+						placeholder={t('session.password')}
+						bind:value={connectPassword}
+						disabled={connecting}
+					/>
 				{:else if connectSession.auth_method.type === 'Key'}
-					<PasswordField disabled={connecting}>
-						{#snippet children(type)}
-							<input
-								class="prompt-input"
-								{type}
-								placeholder={t('session.key_passphrase_optional')}
-								bind:value={connectKeyPassphrase}
-								disabled={connecting}
-							/>
-						{/snippet}
-					</PasswordField>
+					<Input
+						type="password"
+						placeholder={t('session.key_passphrase_optional')}
+						bind:value={connectKeyPassphrase}
+						disabled={connecting}
+					/>
 				{/if}
 
 				{#if askSecret && !passwordFallback && promptRef(connectSession)}
