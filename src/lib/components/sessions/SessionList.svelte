@@ -7,6 +7,7 @@
 	import { parseSearch, suggest, allKeys, applySuggestion, buildSuggestContext, matchesSearch, matchesTerm as matchesSearchTerm, type SearchTerm, type Suggestion, type Token } from '#lib/sessions/search-query.js';
 	import { addBroadcastTargets, isTerminalTab } from '#lib/state/broadcast.svelte.js';
 	import DevopsGroup from './DevopsGroup.svelte';
+	import Input from '#lib/components/shared/Input.svelte';
 	import PasswordField from '#lib/components/shared/PasswordField.svelte';
 	import { openHistoryPanel } from '#lib/state/history.svelte.js';
 	import QuickConnect, { type QuickConnectPrefill } from './QuickConnect.svelte';
@@ -3993,29 +3994,19 @@
 				{:else if !askSecret}
 					<!-- Connecting with what the session has: nothing to type. -->
 				{:else if connectSession.auth_method.type === 'Password'}
-					<PasswordField disabled={connecting}>
-						{#snippet children(type)}
-							<input
-								class="prompt-input"
-								{type}
-								placeholder={t('session.password')}
-								bind:value={connectPassword}
-								disabled={connecting}
-							/>
-						{/snippet}
-					</PasswordField>
+					<Input
+						type="password"
+						placeholder={t('session.password')}
+						bind:value={connectPassword}
+						disabled={connecting}
+					/>
 				{:else if connectSession.auth_method.type === 'Key'}
-					<PasswordField disabled={connecting}>
-						{#snippet children(type)}
-							<input
-								class="prompt-input"
-								{type}
-								placeholder={t('session.key_passphrase_optional')}
-								bind:value={connectKeyPassphrase}
-								disabled={connecting}
-							/>
-						{/snippet}
-					</PasswordField>
+					<Input
+						type="password"
+						placeholder={t('session.key_passphrase_optional')}
+						bind:value={connectKeyPassphrase}
+						disabled={connecting}
+					/>
 				{/if}
 
 				{#if askSecret && !passwordFallback && promptRef(connectSession)}
