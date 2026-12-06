@@ -5452,6 +5452,7 @@
   "tags.open_message": "Each session tagged “{{tag}}” opens in a tab of its own and connects.",
   "tags.open_broadcast": "Escribir en los {{count}} terminales a la vez",
   "tags.run": "Ejecutar…",
+  "tags.menu_run": "Ejecutar un comando…",
   "tags.run_on_tagged": "Ejecutar un comando en «{{tag}}»…",
   "tags.run_none": "No SSH session here is tagged “{{tag}}”",
   "tags.run_title": "Run on sessions tagged “{{tag}}”",

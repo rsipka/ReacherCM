@@ -5452,6 +5452,7 @@
   "tags.open_message": "Each session tagged “{{tag}}” opens in a tab of its own and connects.",
   "tags.open_broadcast": "Πληκτρολόγηση σε όλα τα {{count}} τερματικά μαζί",
   "tags.run": "Εκτέλεση…",
+  "tags.menu_run": "Εκτέλεση εντολής…",
   "tags.run_on_tagged": "Εκτέλεση εντολής σε «{{tag}}»…",
   "tags.run_none": "No SSH session here is tagged “{{tag}}”",
   "tags.run_title": "Run on sessions tagged “{{tag}}”",
