@@ -344,6 +344,7 @@
   "session.edit_name": "Επεξεργασία {{name}}",
   "session.stop": "Αποσύνδεση",
   "session.stop_name": "Αποσύνδεση {{name}}",
+  "session.delete_session": "Διαγραφή συνεδρίας",
   "session.delete_confirm": "Διαγραφή \"{{name}}\";",
   "session.auth_type": "Πιστοποίηση {{type}}",
   "session.password_optional": "Κωδικός Πρόσβασης (προαιρετικό)",

@@ -344,6 +344,7 @@
   "session.edit_name": "Редактировать {{name}}",
   "session.stop": "Отключить",
   "session.stop_name": "Отключить {{name}}",
+  "session.delete_session": "Удалить сеанс",
   "session.delete_confirm": "Удалить \"{{name}}\"?",
   "session.auth_type": "{{type}} authentication",
   "session.password_optional": "Password (optional)",

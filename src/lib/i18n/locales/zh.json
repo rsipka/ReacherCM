@@ -344,6 +344,7 @@
   "session.edit_name": "编辑 {{name}}",
   "session.stop": "断开连接",
   "session.stop_name": "断开 {{name}}",
+  "session.delete_session": "删除会话",
   "session.delete_confirm": "删除“{{name}}”？",
   "session.auth_type": "{{type}} 认证",
   "session.password_optional": "密码（可选）",
