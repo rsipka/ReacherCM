@@ -20,23 +20,46 @@ export interface SearchTerm {
 }
 
 export interface ParsedSearch {
+	/** Every term, in order. */
 	terms: SearchTerm[];
+	/** The terms split at OR: a session passes when every term of any one
+	 *  group holds. Without OR, one group of all terms. */
+	groups: SearchTerm[][];
 	/** What is left to search for as text. */
 	text: string;
 }
 
-const TERM = /(^|\s)(-?)(tag|type|folder|is):(?:"([^"]*)"?|(\S+))/gi;
+const TERM = /(^|\s)(?:(-?)(tag|type|folder|is):(?:"([^"]*)"?|(\S+))|(OR|AND)(?=\s|$))/gi;
 
-/** Splits the `key:value` terms out of a search. A value with spaces is
- *  written in quotes: tag:"web servers". */
+/**
+ * Splits the `key:value` terms out of a search. A value with spaces is
+ * written in quotes: tag:"web servers". Terms side by side must all hold
+ * (AND, which may also be written); OR between them is enough for either,
+ * AND binding first: `tag:prod AND tag:debian OR tag:lab`. OR and AND count
+ * only in capitals and only in a search with terms; elsewhere they are
+ * words to search for.
+ */
 export function parseSearch(query: string): ParsedSearch {
 	const terms: SearchTerm[] = [];
-	const rest = query.replace(TERM, (_m, lead: string, neg: string, key: string, quoted?: string, bare?: string) => {
+	const groups: SearchTerm[][] = [[]];
+	const rest = query.replace(TERM, (m: string, lead: string, neg?: string, key?: string, quoted?: string, bare?: string, op?: string) => {
+		if (op) {
+			if (op !== 'OR' && op !== 'AND') return m;
+			if (op === 'OR' && groups.at(-1)!.length) groups.push([]);
+			return lead;
+		}
+		if (!key) return m;
 		const value = (quoted ?? bare ?? '').trim();
-		if (value) terms.push({ key: key.toLowerCase() as SearchKey, value, neg: !!neg });
+		if (value) {
+			const term = { key: key.toLowerCase() as SearchKey, value, neg: !!neg };
+			terms.push(term);
+			groups.at(-1)!.push(term);
+		}
 		return lead;
 	});
-	return { terms, text: rest.replace(/\s+/g, ' ').trim() };
+	// OR and AND with no term about are text.
+	const text = (terms.length ? rest : query.replace(TERM, (m, lead: string, _n, key?: string) => (key ? lead : m))).replace(/\s+/g, ' ').trim();
+	return { terms, groups: groups.filter((g) => g.length), text };
 }
 
 /** A value as written in a term: quoted when it has spaces or quotes. */
@@ -229,6 +252,12 @@ export function matchesTerm(s: TermSession, term: SearchTerm, world: TermWorld):
 /** Whether a session passes every term ("-" ones turned round). */
 export function matchesTerms(s: TermSession, terms: readonly SearchTerm[], world: TermWorld): boolean {
 	return terms.every((term) => matchesTerm(s, term, world) !== term.neg);
+}
+
+/** Whether a session passes a search's terms: every term of any one of
+ *  its OR groups. A search with no terms passes everything. */
+export function matchesSearch(s: TermSession, parsed: Pick<ParsedSearch, 'groups'>, world: TermWorld): boolean {
+	return parsed.groups.length === 0 || parsed.groups.some((g) => matchesTerms(s, g, world));
 }
 
 /**

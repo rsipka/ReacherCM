@@ -194,10 +194,12 @@ try {
 		for (const n of ['web-01', 'web-02', 'db-01', 'lab-box', 'win-desk']) if (await page.locator('.session-list').getByText(n, { exact: true }).first().isVisible().catch(() => false)) names.push(n);
 		return names;
 	};
+	const clipFor = (name) =>
+		name.endsWith('-found') ? { x: 0, y: 0, width: 1280, height: 800 } : name.startsWith('palette') ? { x: 300, y: 0, width: 700, height: 520 } : { x: 0, y: 0, width: 420, height: 440 };
 	async function shot(name) {
 		if (!process.env.SHOT_DIR) return;
 		await sleep(250);
-		await page.screenshot({ path: `${process.env.SHOT_DIR}/${name}.png`, clip: name.startsWith('palette') ? { x: 300, y: 0, width: 700, height: 520 } : { x: 0, y: 0, width: 420, height: 440 } });
+		await page.screenshot({ path: `${process.env.SHOT_DIR}/${name}.png`, clip: clipFor(name) });
 	}
 
 	await input.click();
@@ -243,6 +245,9 @@ try {
 	await page.keyboard.press('Tab');
 	check('is:favorite filters', (await input.inputValue()) === 'folder:Office -tag:database is:favorite ' && eq(await shown(), ['web-02']), JSON.stringify([await input.inputValue(), await shown()]));
 
+	await input.fill('tag:lab AND type:rdp OR is:favorite');
+	await page.waitForTimeout(100);
+	check('list: AND binds before OR', eq(await shown(), ['web-02', 'win-desk']), JSON.stringify(await shown()));
 	await input.fill('');
 	await page.keyboard.press('Control+Space');
 	check('Ctrl+Space lists all keys', (await items()).length === 4, JSON.stringify(await items()));
@@ -281,6 +286,47 @@ try {
 	check('palette: type: and -folder:', eq(await sessionRows(), ['lab-box']), JSON.stringify(await rows()));
 	await pal.fill('web 02');
 	check('palette: every word must match', eq(await sessionRows(), ['web-02']), JSON.stringify(await rows()));
+	await pal.fill('tag:windows OR tag:database');
+	await page.waitForTimeout(100);
+	check('palette: OR finds either', eq((await sessionRows()).sort(), ['db-01', 'win-desk']), JSON.stringify(await rows()));
+	// Actions on everything found.
+	await pal.fill('tag:production -tag:database');
+	await page.waitForTimeout(100);
+	const r1 = await rows();
+	check('palette: actions for the found sessions', r1.includes('Open all 2 found sessions') && r1.includes('Run a command on 2 found SSH sessions…') && r1.includes('Show them in the session list') && r1.includes('Authorized keys on 2 found SSH sessions…'), JSON.stringify(r1));
+	await shot('palette-found');
+	check('palette: per-tag actions hidden with several terms', !r1.some((r) => r.startsWith('Open all tagged')), JSON.stringify(r1));
+	await pal.fill('tag:lab');
+	await page.waitForTimeout(100);
+	check('palette: one tag keeps its own actions', (await rows()).some((r) => r.startsWith('Open all tagged')) && (await rows()).some((r) => r.startsWith('Authorized keys on tagged')) && !(await rows()).some((r) => r.includes('found sessions')), JSON.stringify(await rows()));
+	await pal.fill('tag:production -tag:database');
+	await page.waitForTimeout(100);
+	await page.locator('.palette .row', { hasText: 'Run a command on 2' }).click();
+	const runTitle = page.getByText('Run on sessions found by “tag:production -tag:database”');
+	check('palette: run opens the run dialog', await runTitle.waitFor({ timeout: 5000 }).then(() => true).catch(() => false));
+	check('palette: production sessions ask to type production', await page.getByText(/production/).filter({ hasText: /type/i }).count().then((n) => n > 0).catch(() => false));
+	await shot('run-found');
+	await page.keyboard.press('Escape');
+	await sleep(300);
+	await page.keyboard.press('Control+Shift+P');
+	await pal.waitFor({ timeout: 5000 });
+	await pal.fill('web');
+	await page.waitForTimeout(100);
+	await page.locator('.palette .row', { hasText: 'Open all 2 found sessions' }).click();
+	check('palette: open all asks first', await page.getByText('Open 2 sessions found by “web”?').waitFor({ timeout: 5000 }).then(() => true).catch(() => false));
+	await shot('open-found');
+	await page.keyboard.press('Escape');
+	await sleep(300);
+	await page.keyboard.press('Control+Shift+P');
+	await pal.waitFor({ timeout: 5000 });
+	await pal.fill('tag:lab type:ssh -is:open');
+	await pal.fill('folder:office');
+	await page.waitForTimeout(100);
+	await page.locator('.palette .row', { hasText: 'Show them in the session list' }).click();
+	check('palette: show puts the search in the list', (await input.inputValue()) === 'folder:office' && eq(await shown(), ['web-01', 'web-02', 'db-01']), JSON.stringify([await input.inputValue(), await shown()]));
+	await input.fill('');
+	await page.keyboard.press('Control+Shift+P');
+	await pal.waitFor({ timeout: 5000 });
 	await pal.fill('root@10.0.0.99');
 	check('palette: address offers connect', (await rows())[0]?.includes('10.0.0.99'), JSON.stringify(await rows()));
 	await page.keyboard.press('Escape');

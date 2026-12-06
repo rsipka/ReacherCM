@@ -5,7 +5,7 @@
  * Run: node scripts/search-query-test.mjs
  */
 
-import { parseSearch, suggest, applySuggestion, tokenAt, allKeys } from '../src/lib/sessions/search-query.ts';
+import { parseSearch, suggest, applySuggestion, tokenAt, allKeys, matchesSearch } from '../src/lib/sessions/search-query.ts';
 
 let failures = 0;
 const check = (name, cond, extra = '') => {
@@ -35,6 +35,21 @@ check('text left', p.text === 'web box', p.text);
 check('word ending in a key is text', parseSearch('mytag:x').terms.length === 0);
 check('key with no value is not a term', parseSearch('tag:').terms.length === 0);
 check('unclosed quote still filters', eq(parseSearch('tag:"web ser').terms, [{ key: 'tag', value: 'web ser', neg: false }]));
+
+const or = parseSearch('tag:prod AND tag:debian OR tag:lab');
+check('OR splits groups, AND binds first', eq(or.groups.map((g) => g.map((x) => x.value)), [['prod', 'debian'], ['lab']]), JSON.stringify(or.groups));
+check('OR and AND are not text', or.text === '', or.text);
+check('lowercase or is text', parseSearch('tag:a or tag:b').text === 'or' && parseSearch('tag:a or tag:b').groups.length === 1);
+check('OR without terms is text', parseSearch('web OR db').text === 'web OR db' && parseSearch('web OR db').groups.length === 0);
+check('dangling OR ignored', parseSearch('tag:a OR').groups.length === 1);
+const W = { folders: new Map(), tabs: new Map() };
+const S = (tags) => ({ id: 'x', tags });
+const q = parseSearch('tag:prod tag:debian OR tag:lab');
+check('matches first group', matchesSearch(S(['prod', 'debian']), q, W));
+check('matches second group', matchesSearch(S(['lab']), q, W));
+check('half a group fails', !matchesSearch(S(['prod']), q, W));
+check('negation inside OR', matchesSearch(S(['web']), parseSearch('tag:lab OR -tag:prod'), W) && !matchesSearch(S(['prod']), parseSearch('tag:lab OR -tag:prod'), W));
+check('no terms passes', matchesSearch(S([]), parseSearch('web'), W));
 
 check('token is the word at the caret', eq(tokenAt('abc tag:pr xyz', 10), { start: 4, end: 10, text: 'tag:pr' }));
 check('quoted value is one word', tokenAt('tag:"web se', 11).start === 0);
