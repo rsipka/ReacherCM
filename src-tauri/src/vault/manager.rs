@@ -143,16 +143,38 @@ pub async fn sync_vaults(
     only: Option<&str>,
     timed: bool,
 ) -> (Vec<String>, Vec<(String, VaultError)>) {
+    sync_selected_vaults(manager, only, timed, None).await
+}
+
+pub(crate) async fn sync_changed_account_vaults(
+    manager: &tokio::sync::Mutex<VaultManager>,
+    account: &crate::ipc::sync_account_commands::AccountView,
+    changes: crate::sync_events::Changes,
+) -> Vec<String> {
+    if !changes.personal && !changes.organization {
+        return Vec::new();
+    }
+    sync_selected_vaults(manager, None, false, Some((account, changes))).await.0
+}
+
+async fn sync_selected_vaults(
+    manager: &tokio::sync::Mutex<VaultManager>,
+    only: Option<&str>,
+    timed: bool,
+    hint: Option<(&crate::ipc::sync_account_commands::AccountView, crate::sync_events::Changes)>,
+) -> (Vec<String>, Vec<(String, VaultError)>) {
     let has_account_vaults = manager.lock().await.has_account_vaults();
-    let policy = if has_account_vaults {
-        crate::ipc::sync_account_commands::managed_vault_policy().await
+    let policy = if has_account_vaults && hint.is_none_or(|(_, changes)| changes.organization) {
+        crate::ipc::sync_account_commands::managed_vault_policy(hint.is_some()).await
     } else {
         None
     };
     let _operation = SYNC_OPERATIONS.write().await;
     let mut changed = Vec::new();
     if let Some((account, policy)) = policy {
-        changed = manager.lock().await.apply_managed_vault_policy(&account, policy).await;
+        if hint.is_none_or(|(expected, _)| expected == &account) {
+            changed = manager.lock().await.apply_managed_vault_policy(&account, policy).await;
+        }
     }
     let targets = match manager.lock().await.sync_targets(only) {
         Ok(t) => t,
@@ -160,6 +182,13 @@ pub async fn sync_vaults(
     };
     let mut failed = Vec::new();
     for target in targets {
+        if let Some((scope, changes)) = hint {
+            let sync_engine::Backend::Account(account) = &target.backend else { continue };
+            let relevant = if account.organization.is_some() { changes.organization } else { changes.personal };
+            if !relevant || !account.matches_account(&scope.server, &scope.username) {
+                continue;
+            }
+        }
         if timed && !sync_engine::due(&target).await {
             continue;
         }

@@ -380,6 +380,7 @@ async fn writer(app: tauri::AppHandle, mut rx: mpsc::UnboundedReceiver<Msg>) {
                     Ok(())
                 }
                 Msg::Event { run, event } => {
+                    let syncable = matches!(event, Event::Command { .. } | Event::Exit { .. });
                     let handle = match runs.entry(run) {
                         Entry::Occupied(entry) => Ok(entry.into_mut()),
                         Entry::Vacant(entry) => match metas.get(&run) {
@@ -388,7 +389,13 @@ async fn writer(app: tauri::AppHandle, mut rx: mpsc::UnboundedReceiver<Msg>) {
                         },
                     };
                     match handle {
-                        Ok(handle) => store.add(handle, &event).await,
+                        Ok(handle) => {
+                            let saved = store.add(handle, &event).await;
+                            if saved.is_ok() && syncable {
+                                sync::request_upload();
+                            }
+                            saved
+                        }
                         Err(e) => Err(e),
                     }
                 }

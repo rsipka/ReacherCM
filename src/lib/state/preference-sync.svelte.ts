@@ -18,6 +18,12 @@ export interface SyncAccount {
 	deviceId: string;
 }
 
+export interface SyncChangeHint {
+	account: SyncAccount;
+	preferences: boolean;
+	organization: boolean;
+}
+
 interface Journal extends PreferenceJournal {
 	scope: string;
 	enabled: boolean;
@@ -34,6 +40,7 @@ let current = $state<SyncAccount | null>(null);
 let journal: Journal | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let running = false;
+let updateEventSubscription: (() => void) | undefined;
 let accountRevision = 0;
 let resync = false;
 let reportTimer: ReturnType<typeof setTimeout> | undefined;
@@ -81,6 +88,7 @@ export function bindPreferenceAccount(account: SyncAccount | null): void {
 	if (accountRevision && scope(current) === scope(account)) return;
 	accountRevision++;
 	current = account;
+	updateEventSubscription?.();
 	clearLogFolderWarning('account');
 	const saved = readJournal();
 	journal = saved?.scope === scope(account) && account ? saved : null;
@@ -162,19 +170,51 @@ export function startPreferenceSync(): () => void {
 		void syncPreferences().then(reportPreferences);
 		if (navigator.onLine) void checkSyncServer(current);
 	}
+	let lastCatchUp = 0;
+	function configureEvents(catchUp = false): void {
+		const active = current !== null && navigator.onLine && (!mobile || !document.hidden);
+		if (active && catchUp) lastCatchUp = Date.now();
+		void invoke('sync_account_event_state', { active, catchUp }).catch(() => {});
+	}
 	function resume(): void {
 		refreshAccount();
 		poll();
+		configureEvents(Date.now() - lastCatchUp >= POLL_INTERVAL);
+	}
+	function networkUp(): void {
+		refreshAccount();
+		poll();
+		configureEvents(true);
+	}
+	function networkDown(): void {
+		updateOnline();
+		configureEvents();
+	}
+	function visibilityChanged(): void {
+		if (!mobile) return;
+		if (document.hidden) configureEvents();
+		else resume();
 	}
 	const interval = setInterval(poll, POLL_INTERVAL);
 	const unlisten = listen('vault-sync-status', () => {
 		if (current) refreshAccount();
 	}).catch(() => undefined);
-	window.addEventListener('online', poll);
-	window.addEventListener('offline', updateOnline);
+	const events = listen<SyncChangeHint>('sync-account-changed', ({ payload }) => {
+		if (!payload.preferences || !current || scope(payload.account) !== scope(current) || !journal?.enabled) return;
+		if (running) resync = true;
+		else void syncPreferences();
+	}).catch(() => undefined);
+	void events.then(() => {
+		if (stopped) return;
+		updateEventSubscription = configureEvents;
+		configureEvents();
+		refreshAccount();
+	});
+	window.addEventListener('online', networkUp);
+	window.addEventListener('offline', networkDown);
 	window.addEventListener('focus', resume);
+	document.addEventListener('visibilitychange', visibilityChanged);
 	updateOnline();
-	refreshAccount();
 	return () => {
 		stopped = true;
 		clearTimeout(timer);
@@ -182,9 +222,13 @@ export function startPreferenceSync(): () => void {
 		clearInterval(interval);
 		stopChanges();
 		void unlisten.then((stop) => stop?.());
-		window.removeEventListener('online', poll);
-		window.removeEventListener('offline', updateOnline);
+		void events.then((stop) => stop?.());
+		updateEventSubscription = undefined;
+		void invoke('sync_account_event_state', { active: false, catchUp: false }).catch(() => {});
+		window.removeEventListener('online', networkUp);
+		window.removeEventListener('offline', networkDown);
 		window.removeEventListener('focus', resume);
+		document.removeEventListener('visibilitychange', visibilityChanged);
 	};
 }
 

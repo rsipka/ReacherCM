@@ -372,6 +372,13 @@ pub async fn sync(target: &Target) -> Result<Report, VaultError> {
     };
     match &result {
         Ok(report) => {
+            if matches!(target.backend, Backend::Account(_)) {
+                let key = super::sync_bundle::STATE_ACCOUNT_ETAG;
+                match report.applied_revision.as_deref() {
+                    Some(revision) => sync_local::set_state(&local, key, revision).await?,
+                    None => sync_local::clear_state(&local, key).await?,
+                }
+            }
             sync_local::set_state(&local, STATE_LAST_SYNC, &now_ms().to_string()).await?;
             sync_local::clear_state(&local, STATE_LAST_ERROR).await?;
             if report.conflicts > 0 {

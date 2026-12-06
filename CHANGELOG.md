@@ -4,6 +4,7 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+- **Faster account sync** — With a compatible Reacher CM Sync server, running desktop apps and open mobile apps check for new preferences, personal and organization vault changes, and terminal history as soon as the server signals a change. The app catches up after reconnecting and keeps scheduled checks for older servers.
 - **Folder icon picker opens from the Sessions menu** — Right-click a folder and choose *Icon…* to pick its icon and colour. Cisco and Huawei each appear once.
 
 - **Compare sessions** — With two or more sessions selected, the new *Compare* button in the selection bar (or *Compare N sessions* in the right-click menu) shows their settings side by side, one column per session. Rows that differ are marked, and a value that is not what the first session has is highlighted; *Only differences* hides the rest. Folders, vaults, credentials, keys, tunnels and jump sessions show by name, jump hosts and route steps row by row, and custom fields by their names. Passwords, passphrases, tokens, client keys and hidden custom fields stay masked until you click the eye of their row or tick *Show passwords*. A session's name opens its editor. In all 10 languages.

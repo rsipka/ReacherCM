@@ -113,12 +113,11 @@ fn endpoint(origin: &Url, path: &str) -> Url {
 }
 
 fn http(origin: &Url) -> Result<Client> {
-    http_builder(origin).build().map_err(|_| SERVER_ERROR)
+    http_builder(origin).timeout(Duration::from_secs(12)).build().map_err(|_| SERVER_ERROR)
 }
 
 fn http_builder(origin: &Url) -> reqwest::ClientBuilder {
     let mut builder = crate::http::client_builder()
-        .timeout(Duration::from_secs(12))
         .redirect(reqwest::redirect::Policy::none());
     if origin.scheme() == "http" {
         builder = builder.no_proxy();
@@ -745,10 +744,10 @@ impl DeviceVaultPolicy {
 
 /// Only this authenticated response can authorize managed actions. Older
 /// servers, invalid tokens, timeouts and invalid responses leave policy unchanged.
-pub(crate) async fn managed_vault_policy() -> Option<(AccountView, DeviceVaultPolicy)> {
+pub(crate) async fn managed_vault_policy(force: bool) -> Option<(AccountView, DeviceVaultPolicy)> {
     let stored = saved().ok()??;
     let mut checked = POLICY_CHECK.lock().await;
-    if checked.as_ref().is_some_and(|(device, time)| {
+    if !force && checked.as_ref().is_some_and(|(device, time)| {
         device == &stored.account.device_id && time.elapsed() < Duration::from_secs(15)
     }) {
         return None;
@@ -993,9 +992,33 @@ pub(crate) async fn vault_request(
     .await
 }
 
+/// Authenticate with the normal account request path, limiting only how long
+/// stream headers take to arrive. Once connected, heartbeats keep reads alive.
+pub(crate) async fn event_stream(account: &AccountView) -> Result<Response> {
+    let server = origin(&account.server)?;
+    let streaming = http_builder(&server)
+        .connect_timeout(Duration::from_secs(8))
+        .read_timeout(Duration::from_secs(45))
+        .build().map_err(|_| SERVER_ERROR)?;
+    account_request_impl(
+        |current| current == account,
+        |_, server| streaming.get(endpoint(server, "/api/v1/events"))
+            .header(reqwest::header::ACCEPT, "text/event-stream"),
+        Some(Duration::from_secs(12)),
+    ).await
+}
+
 async fn account_request(
     matches: impl Fn(&AccountView) -> bool,
     request: impl Fn(&Client, &Url) -> reqwest::RequestBuilder,
+) -> Result<Response> {
+    account_request_impl(matches, request, None).await
+}
+
+async fn account_request_impl(
+    matches: impl Fn(&AccountView) -> bool,
+    request: impl Fn(&Client, &Url) -> reqwest::RequestBuilder,
+    header_timeout: Option<Duration>,
 ) -> Result<Response> {
     // Preference reporting, preference sync and vault sync can overlap. Let
     // their requests take turns so refresh-token rotation stays serialized.
@@ -1024,11 +1047,11 @@ async fn account_request(
     };
     for attempt in 0..2 {
         let request = request(&http, &server);
-        let response = request
-            .bearer_auth(access.as_str())
-            .send()
-            .await
-            .map_err(|_| SERVER_ERROR)?;
+        let send = request.bearer_auth(access.as_str()).send();
+        let response = match header_timeout {
+            Some(limit) => tokio::time::timeout(limit, send).await.map_err(|_| SERVER_ERROR)?,
+            None => send.await,
+        }.map_err(|_| SERVER_ERROR)?;
         let status = response.status();
         if status == StatusCode::UNAUTHORIZED {
             if attempt == 0 {
@@ -1253,7 +1276,7 @@ mod tests {
             let service = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
             seed_vault_test_account(&url, "member").await;
             if body == "slow-response" {
-                let policy = tokio::spawn(managed_vault_policy());
+                let policy = tokio::spawn(managed_vault_policy(false));
                 tokio::time::timeout(Duration::from_secs(2), entered.notified()).await.unwrap();
                 let server = origin(&url).unwrap();
                 let response = vault_request(&server, "member", |http| {
@@ -1262,7 +1285,7 @@ mod tests {
                 assert_eq!(response.status(), StatusCode::NO_CONTENT);
                 assert!(policy.await.unwrap().is_none());
             } else {
-                assert!(managed_vault_policy().await.is_none());
+                assert!(managed_vault_policy(false).await.is_none());
             }
             assert!(account_status().unwrap().is_some());
             service.abort();

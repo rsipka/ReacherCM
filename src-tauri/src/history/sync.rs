@@ -1,4 +1,4 @@
-//! Terminal history sync through the Reacher CM account (desktop only).
+//! Terminal history sync through the Reacher CM account.
 //!
 //! Off unless this device opts in (Settings → Terminal → Session history).
 //! Each cycle runs after the vault sync loop: it downloads what other
@@ -21,6 +21,8 @@ use super::with_store;
 /// Pages and batches one cycle moves at most; the rest waits a minute.
 const MAX_ROUNDS: usize = 32;
 
+static CHANGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static STATUS: Mutex<Status> = Mutex::new(Status { last_sync: None, error: None });
 
@@ -37,8 +39,18 @@ pub fn set_enabled(enabled: bool) {
     if !enabled {
         *status() = Status::default();
     } else if !was {
-        crate::vault::manager::request_sync();
+        request_upload();
     }
+}
+
+pub(crate) fn request_upload() {
+    if ENABLED.load(Ordering::SeqCst) {
+        CHANGED.notify_one();
+    }
+}
+
+pub(crate) async fn upload_requested() {
+    CHANGED.notified().await;
 }
 
 pub fn current_status() -> Status {
