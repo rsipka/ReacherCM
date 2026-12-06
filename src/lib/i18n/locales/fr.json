@@ -5498,5 +5498,22 @@
   "devops.server_mobile_hint": "Choisissez le serveur où ce projet s'exécute",
   "devops.folder_missing_mobile": "Les fichiers de ce projet ne sont pas encore sur cet appareil.",
   "devops.keep_on_device": "Récupérer les fichiers sur cet appareil",
-  "devops.runs_on_server": "S'exécute sur un serveur"
+  "devops.runs_on_server": "S'exécute sur un serveur",
+  "compare.title": "Comparer {{count}} sessions",
+  "compare.action": "Comparer",
+  "compare.action_n": "Comparer {{count}} sessions",
+  "compare.hint": "Comparer côte à côte les réglages des sessions sélectionnées",
+  "compare.setting": "Réglage",
+  "compare.only_diff": "Différences seulement",
+  "compare.show_secrets": "Afficher les mots de passe",
+  "compare.diff_n": "{{count}} réglages diffèrent",
+  "compare.all_same": "Tous les réglages affichés sont identiques",
+  "compare.edit_one": "Modifier {{name}}",
+  "compare.hidden": "Masqué",
+  "compare.passphrase": "Phrase de passe de la clé",
+  "compare.credential": "Identifiant enregistré",
+  "compare.vault": "Coffre",
+  "compare.wireguard": "Tunnel WireGuard",
+  "compare.terminal_theme": "Couleurs du terminal",
+  "compare.host_keys": "Clés d'hôte enregistrées"
 }

@@ -5498,5 +5498,22 @@
   "devops.server_mobile_hint": "Wählen Sie den Server, auf dem dieses Projekt läuft",
   "devops.folder_missing_mobile": "Die Dateien dieses Projekts sind noch nicht auf diesem Gerät.",
   "devops.keep_on_device": "Dateien auf dieses Gerät holen",
-  "devops.runs_on_server": "Läuft auf einem Server"
+  "devops.runs_on_server": "Läuft auf einem Server",
+  "compare.title": "{{count}} Sitzungen vergleichen",
+  "compare.action": "Vergleichen",
+  "compare.action_n": "{{count}} Sitzungen vergleichen",
+  "compare.hint": "Einstellungen der ausgewählten Sitzungen nebeneinander vergleichen",
+  "compare.setting": "Einstellung",
+  "compare.only_diff": "Nur Unterschiede",
+  "compare.show_secrets": "Passwörter anzeigen",
+  "compare.diff_n": "{{count}} Einstellungen unterscheiden sich",
+  "compare.all_same": "Alle angezeigten Einstellungen sind gleich",
+  "compare.edit_one": "{{name}} bearbeiten",
+  "compare.hidden": "Verborgen",
+  "compare.passphrase": "Schlüssel-Passphrase",
+  "compare.credential": "Gespeicherte Anmeldedaten",
+  "compare.vault": "Tresor",
+  "compare.wireguard": "WireGuard-Tunnel",
+  "compare.terminal_theme": "Terminalfarben",
+  "compare.host_keys": "Gespeicherte Hostschlüssel"
 }

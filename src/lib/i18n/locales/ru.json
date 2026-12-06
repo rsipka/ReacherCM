@@ -5498,5 +5498,22 @@
   "devops.server_mobile_hint": "Выберите сервер, на котором работает этот проект",
   "devops.folder_missing_mobile": "Файлов этого проекта на этом устройстве пока нет.",
   "devops.keep_on_device": "Загрузить файлы на это устройство",
-  "devops.runs_on_server": "Работает на сервере"
+  "devops.runs_on_server": "Работает на сервере",
+  "compare.title": "Сравнить сеансы: {{count}}",
+  "compare.action": "Сравнить",
+  "compare.action_n": "Сравнить сеансы: {{count}}",
+  "compare.hint": "Сравнить настройки выбранных сеансов рядом",
+  "compare.setting": "Параметр",
+  "compare.only_diff": "Только различия",
+  "compare.show_secrets": "Показать пароли",
+  "compare.diff_n": "Различаются параметры: {{count}}",
+  "compare.all_same": "Все показанные параметры совпадают",
+  "compare.edit_one": "Изменить {{name}}",
+  "compare.hidden": "Скрыто",
+  "compare.passphrase": "Парольная фраза ключа",
+  "compare.credential": "Сохранённые учётные данные",
+  "compare.vault": "Хранилище",
+  "compare.wireguard": "Туннель WireGuard",
+  "compare.terminal_theme": "Цвета терминала",
+  "compare.host_keys": "Сохранённые ключи хоста"
 }
