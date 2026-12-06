@@ -20,6 +20,7 @@ pub(crate) struct Changes {
     pub preferences: bool,
     pub personal: bool,
     pub organization: bool,
+    pub organization_vault: Option<(uuid::Uuid, uuid::Uuid)>,
     pub history: bool,
 }
 
@@ -28,6 +29,7 @@ impl Changes {
         preferences: true,
         personal: true,
         organization: true,
+        organization_vault: None,
         history: true,
     };
 
@@ -36,6 +38,17 @@ impl Changes {
         self.personal |= other.personal;
         self.organization |= other.organization;
         self.history |= other.history;
+        if self.organization
+            || matches!(
+                (self.organization_vault, other.organization_vault),
+                (Some(current), Some(incoming)) if current != incoming
+            )
+        {
+            self.organization = true;
+            self.organization_vault = None;
+        } else if self.organization_vault.is_none() {
+            self.organization_vault = other.organization_vault;
+        }
     }
 }
 
@@ -88,7 +101,11 @@ fn queue(account: &AccountView, changes: Changes, app: &tauri::AppHandle) {
             },
         );
     }
-    if changes.personal || changes.organization || changes.history {
+    if changes.personal
+        || changes.organization
+        || changes.organization_vault.is_some()
+        || changes.history
+    {
         let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
         match pending.as_mut() {
             Some((prior, p)) if prior == account => p.merge(changes),
@@ -113,6 +130,7 @@ pub(crate) async fn next() -> Option<(AccountView, Changes)> {
 pub(crate) async fn listen(app: tauri::AppHandle) {
     let mut desired = ACTIVE.subscribe();
     let mut failures = 0u32;
+    let mut check_capability = true;
     loop {
         let account = desired.borrow_and_update().clone();
         let Some(account) = account else {
@@ -120,21 +138,35 @@ pub(crate) async fn listen(app: tauri::AppHandle) {
                 return;
             }
             failures = 0;
+            check_capability = true;
             continue;
         };
         let started = Instant::now();
         let end = tokio::select! {
             _ = desired.changed() => {
                 failures = 0;
+                check_capability = true;
                 continue;
             }
-            end = receive(&account, &app) => end,
+            end = async {
+                if check_capability {
+                    match sync_account_commands::supports_event_stream(&account).await {
+                        Ok(true) => check_capability = false,
+                        Ok(false) => return End::Unsupported,
+                        Err(_) => return End::Disconnected,
+                    }
+                }
+                receive(&account, &app).await
+            } => end,
         };
         if started.elapsed() > Duration::from_secs(30) {
             failures = 0;
         }
         let delay = match end {
-            End::Unsupported => Duration::from_secs(300),
+            End::Unsupported => {
+                check_capability = true;
+                Duration::from_secs(300)
+            }
             End::Disconnected => {
                 let seconds = (1 << failures.min(6)).min(60) + u64::from(rand::random::<u8>() % 3);
                 failures = failures.saturating_add(1);
@@ -143,7 +175,7 @@ pub(crate) async fn listen(app: tauri::AppHandle) {
         };
         tokio::select! {
             _ = tokio::time::sleep(delay) => {},
-            _ = desired.changed() => { failures = 0; },
+            _ = desired.changed() => { failures = 0; check_capability = true; },
         }
     }
 }
@@ -231,9 +263,29 @@ impl Decoder {
                     match part {
                         b"preferences" => changes.preferences = true,
                         b"personal_vaults" => changes.personal = true,
-                        b"organization_vaults" => changes.organization = true,
+                        b"organization_vaults" => {
+                            changes.organization = true;
+                            changes.organization_vault = None;
+                        }
                         b"terminal_history" => changes.history = true,
-                        _ => {}
+                        _ => {
+                            if let Some(target) = part
+                                .strip_prefix(b"organization_vault:")
+                                .and_then(|value| std::str::from_utf8(value).ok())
+                                .and_then(|value| value.split_once('/'))
+                                .and_then(|(org, vault)| {
+                                    Some((
+                                        uuid::Uuid::try_parse(org).ok()?,
+                                        uuid::Uuid::try_parse(vault).ok()?,
+                                    ))
+                                })
+                            {
+                                changes.merge(Changes {
+                                    organization_vault: Some(target),
+                                    ..Changes::default()
+                                });
+                            }
+                        }
                     }
                 }
                 self.data = Some(changes);
@@ -277,5 +329,22 @@ mod tests {
                 && !events[1].organization
         );
         assert!(!decoder.feed(&[b'x'; 1025], |_| panic!("overlong event dispatched")));
+    }
+    #[test]
+    fn exact_vault_hint_is_scoped_and_coalesces_to_catch_up() {
+        let data = b"event: sync\ndata: organization_vault:10000000-0000-4000-8000-000000000001/10000000-0000-4000-8000-000000000002\n\n";
+        let org = uuid::Uuid::from_u128(0x10000000000040008000000000000001);
+        let vault = uuid::Uuid::from_u128(0x10000000000040008000000000000002);
+        let mut decoder = Decoder::default();
+        let mut received = Changes::default();
+        assert!(decoder.feed(data, |hint| received.merge(hint)));
+        assert_eq!(received.organization_vault, Some((org, vault)));
+        assert!(!received.organization);
+        received.merge(Changes {
+            organization_vault: Some((org, uuid::Uuid::nil())),
+            ..Changes::default()
+        });
+        assert!(received.organization);
+        assert!(received.organization_vault.is_none());
     }
 }

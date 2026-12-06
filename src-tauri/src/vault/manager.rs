@@ -151,7 +151,7 @@ pub(crate) async fn sync_changed_account_vaults(
     account: &crate::ipc::sync_account_commands::AccountView,
     changes: crate::sync_events::Changes,
 ) -> Vec<String> {
-    if !changes.personal && !changes.organization {
+    if !changes.personal && !changes.organization && changes.organization_vault.is_none() {
         return Vec::new();
     }
     sync_selected_vaults(manager, None, false, Some((account, changes))).await.0
@@ -184,7 +184,10 @@ async fn sync_selected_vaults(
     for target in targets {
         if let Some((scope, changes)) = hint {
             let sync_engine::Backend::Account(account) = &target.backend else { continue };
-            let relevant = if account.organization.is_some() { changes.organization } else { changes.personal };
+            let relevant = match account.organization {
+                Some(org) => changes.organization || changes.organization_vault == Some((org, account.vault_id)),
+                None => changes.personal,
+            };
             if !relevant || !account.matches_account(&scope.server, &scope.username) {
                 continue;
             }

@@ -992,6 +992,11 @@ pub(crate) async fn vault_request(
     .await
 }
 
+pub(crate) async fn supports_event_stream(account: &AccountView) -> Result<bool> {
+    Ok(sync_account_server(account.device_id.clone()).await?
+        .is_some_and(|server| server.features.iter().any(|feature| feature == "sync_events")))
+}
+
 /// Authenticate with the normal account request path, limiting only how long
 /// stream headers take to arrive. Once connected, heartbeats keep reads alive.
 pub(crate) async fn event_stream(account: &AccountView) -> Result<Response> {
