@@ -717,6 +717,30 @@ export async function sessionMoveToFolder(sessionIds: string[], folderId: string
   return invoke<number>('session_move_to_folder', { sessionIds, folderId });
 }
 
+/** What moving sessions to another vault did. */
+export interface VaultMoveResult {
+  moved: number;
+  /** Already in that vault, or no longer found. */
+  skipped: number;
+  /** Saved credentials copied into the target vault (reused ones not counted). */
+  credentials_copied: number;
+  /** Credential links dropped (copying off, or the credential not open here). */
+  credentials_unlinked: number;
+}
+
+/** Move sessions into another vault (`vaultId` null: this device's Private
+ *  sessions), into `folderId` there or no folder. With `copyCredentials`
+ *  the saved credentials they use are copied along; without, the links go
+ *  and each session keeps its own login. */
+export async function sessionMoveToVault(
+  sessionIds: string[],
+  vaultId: string | null,
+  folderId: string | null,
+  copyCredentials: boolean
+): Promise<VaultMoveResult> {
+  return invoke<VaultMoveResult>('session_move_to_vault', { sessionIds, vaultId, folderId, copyCredentials });
+}
+
 /** Remove a session's key for one server (`host:port`), or all of them
  *  when `host` is null; the next connect asks again. Returns the keys left. */
 export async function sessionHostKeyRemove(sessionId: string, host: string | null): Promise<SavedHostKey[]> {
