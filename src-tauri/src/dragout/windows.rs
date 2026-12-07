@@ -21,13 +21,14 @@
 
 #![cfg(target_os = "windows")]
 
-use std::cell::RefCell;
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
+use std::sync::Mutex;
 
 use windows::core::{implement, Result as WinResult, BOOL, HRESULT, PWSTR};
 use windows::Win32::Foundation::{
-    DATA_S_SAMEFORMATETC, DV_E_FORMATETC, E_NOTIMPL, HGLOBAL, OLE_E_ADVISENOTSUPPORTED,
+    DATA_S_SAMEFORMATETC, DV_E_FORMATETC, E_NOTIMPL, E_UNEXPECTED, HGLOBAL, OLE_E_ADVISENOTSUPPORTED,
     POINT, STG_E_READFAULT, S_FALSE, S_OK,
 };
 use windows::Win32::System::Com::{
@@ -74,61 +75,64 @@ pub struct PromisedFile {
 /// piling up in memory.
 #[implement(IStream)]
 struct ChannelStream {
-    rx: RefCell<Option<Chunks>>,
+    // Hold one lock across a whole Read so overlapping COM calls consume
+    // contiguous ranges of the file and advance the same cursor.
+    state: Mutex<StreamState>,
+    size: u64,
+    name: String,
+}
+
+struct StreamState {
+    rx: Option<Chunks>,
     /// Bytes received but not yet handed over, when a read asked for less
     /// than one chunk.
-    pending: RefCell<Vec<u8>>,
-    size: u64,
-    read: RefCell<u64>,
-    name: String,
+    pending: Vec<u8>,
+    read: u64,
 }
 
 impl ISequentialStream_Impl for ChannelStream_Impl {
     fn Read(&self, pv: *mut c_void, cb: u32, pcbread: *mut u32) -> HRESULT {
+        let Ok(mut state) = self.state.lock() else {
+            if !pcbread.is_null() {
+                unsafe { *pcbread = 0 };
+            }
+            return STG_E_READFAULT;
+        };
         let mut written = 0usize;
         let want = cb as usize;
         let out = pv as *mut u8;
+        let mut result = S_OK;
 
         while written < want {
-            let mut pending = self.pending.borrow_mut();
-            if pending.is_empty() {
+            if state.pending.is_empty() {
                 // Only block for more when nothing is left to hand over.
-                let next = {
-                    let rx = self.rx.borrow();
-                    match rx.as_ref() {
-                        Some(rx) => rx.recv().ok(),
-                        None => None,
-                    }
-                };
-                match next {
-                    Some(Ok(chunk)) => *pending = chunk,
+                match state.rx.as_ref().and_then(|rx| rx.recv().ok()) {
+                    Some(Ok(chunk)) => state.pending = chunk,
                     // A failed transfer fails the read, so the drop target
                     // fails its copy rather than keep a short file as the
                     // whole one (#150).
                     Some(Err(e)) => {
                         tracing::warn!("drag transfer of {} failed: {}", self.name, e);
-                        *self.rx.borrow_mut() = None;
-                        if !pcbread.is_null() {
-                            unsafe { *pcbread = written as u32 };
-                        }
-                        return STG_E_READFAULT;
+                        state.rx = None;
+                        result = STG_E_READFAULT;
+                        break;
                     }
                     // Sender gone after the whole file: a short read is how
                     // end-of-stream is reported.
                     None => break,
                 }
             }
-            let take = (want - written).min(pending.len());
-            unsafe { std::ptr::copy_nonoverlapping(pending.as_ptr(), out.add(written), take) };
-            pending.drain(..take);
+            let take = (want - written).min(state.pending.len());
+            unsafe { std::ptr::copy_nonoverlapping(state.pending.as_ptr(), out.add(written), take) };
+            state.pending.drain(..take);
             written += take;
         }
 
-        *self.read.borrow_mut() += written as u64;
+        state.read += written as u64;
         if !pcbread.is_null() {
             unsafe { *pcbread = written as u32 };
         }
-        S_OK
+        result
     }
 
     fn Write(&self, _pv: *const c_void, _cb: u32, _written: *mut u32) -> HRESULT {
@@ -141,7 +145,8 @@ impl IStream_Impl for ChannelStream_Impl {
         // A network stream cannot rewind. Explorer tolerates this as long as
         // it is told the current position when it asks for it.
         if !newpos.is_null() {
-            unsafe { *newpos = *self.read.borrow() };
+            let state = self.state.lock().map_err(|_| windows::core::Error::from(STG_E_READFAULT))?;
+            unsafe { *newpos = state.read };
             return Ok(());
         }
         Err(windows::core::Error::from(E_NOTIMPL))
@@ -221,25 +226,39 @@ fn contents_format() -> u16 {
 /// has to be a real enumerator rather than `E_NOTIMPL`.
 #[implement(IEnumFORMATETC)]
 struct FormatEnumerator {
-    formats: Vec<FORMATETC>,
-    index: RefCell<usize>,
+    formats: [OfferedFormat; 2],
+    index: Mutex<usize>,
 }
 
-impl FormatEnumerator {
-    fn new(formats: Vec<FORMATETC>) -> Self {
-        Self {
-            formats,
-            index: RefCell::new(0),
-        }
-    }
+// Store only the fields we advertise. The caller-facing FORMATETC has a
+// target-device pointer, which is always null for these device-independent formats.
+#[derive(Clone, Copy)]
+struct OfferedFormat {
+    id: u16,
+    index: i32,
+    medium: u32,
 }
 
 impl IEnumFORMATETC_Impl for FormatEnumerator_Impl {
     fn Next(&self, celt: u32, rgelt: *mut FORMATETC, pceltfetched: *mut u32) -> HRESULT {
-        let mut index = self.index.borrow_mut();
+        let Ok(mut index) = self.index.lock() else {
+            if !pceltfetched.is_null() {
+                unsafe { *pceltfetched = 0 };
+            }
+            return E_UNEXPECTED;
+        };
         let mut written = 0u32;
         while written < celt && *index < self.formats.len() {
-            unsafe { *rgelt.add(written as usize) = self.formats[*index] };
+            let format = self.formats[*index];
+            unsafe {
+                *rgelt.add(written as usize) = FORMATETC {
+                    cfFormat: format.id,
+                    ptd: std::ptr::null_mut(),
+                    dwAspect: 1,
+                    lindex: format.index,
+                    tymed: format.medium,
+                };
+            }
             *index += 1;
             written += 1;
         }
@@ -254,20 +273,21 @@ impl IEnumFORMATETC_Impl for FormatEnumerator_Impl {
     }
 
     fn Skip(&self, celt: u32) -> WinResult<()> {
-        let mut index = self.index.borrow_mut();
-        *index = (*index + celt as usize).min(self.formats.len());
+        let mut index = self.index.lock().map_err(|_| windows::core::Error::from(E_UNEXPECTED))?;
+        *index = index.saturating_add(celt as usize).min(self.formats.len());
         Ok(())
     }
 
     fn Reset(&self) -> WinResult<()> {
-        *self.index.borrow_mut() = 0;
+        *self.index.lock().map_err(|_| windows::core::Error::from(E_UNEXPECTED))? = 0;
         Ok(())
     }
 
     fn Clone(&self) -> WinResult<IEnumFORMATETC> {
+        let index = *self.index.lock().map_err(|_| windows::core::Error::from(E_UNEXPECTED))?;
         let clone = FormatEnumerator {
-            formats: self.formats.clone(),
-            index: RefCell::new(*self.index.borrow()),
+            formats: self.formats,
+            index: Mutex::new(index),
         };
         Ok(clone.into())
     }
@@ -282,8 +302,8 @@ impl IEnumFORMATETC_Impl for FormatEnumerator_Impl {
 #[implement(IDataObject, IDataObjectAsyncCapability)]
 struct PromiseDataObject {
     files: Vec<PromisedFile>,
-    async_mode: RefCell<bool>,
-    in_operation: RefCell<bool>,
+    async_mode: AtomicBool,
+    in_operation: AtomicBool,
 }
 
 impl PromiseDataObject {
@@ -355,10 +375,12 @@ impl IDataObject_Impl for PromiseDataObject_Impl {
             // This is the moment the transfer starts. Everything before it was
             // the descriptor, which costs nothing.
             let stream: IStream = ChannelStream {
-                rx: RefCell::new(Some((file.open)())),
-                pending: RefCell::new(Vec::new()),
+                state: Mutex::new(StreamState {
+                    rx: Some((file.open)()),
+                    pending: Vec::new(),
+                    read: 0,
+                }),
                 size: file.size,
-                read: RefCell::new(0),
                 name: file.name.clone(),
             }
             .into();
@@ -410,23 +432,21 @@ impl IDataObject_Impl for PromiseDataObject_Impl {
         if DATADIR(dwdirection as i32) != DATADIR_GET {
             return Err(windows::core::Error::from(E_NOTIMPL));
         }
-        let formats = vec![
-            FORMATETC {
-                cfFormat: descriptor_format(),
-                ptd: std::ptr::null_mut(),
-                dwAspect: 1,
-                lindex: -1,
-                tymed: TYMED_HGLOBAL.0 as u32,
-            },
-            FORMATETC {
-                cfFormat: contents_format(),
-                ptd: std::ptr::null_mut(),
-                dwAspect: 1,
-                lindex: 0,
-                tymed: TYMED_ISTREAM.0 as u32,
-            },
-        ];
-        Ok(FormatEnumerator::new(formats).into())
+        Ok(FormatEnumerator {
+            formats: [
+                OfferedFormat {
+                    id: descriptor_format(),
+                    index: -1,
+                    medium: TYMED_HGLOBAL.0 as u32,
+                },
+                OfferedFormat {
+                    id: contents_format(),
+                    index: 0,
+                    medium: TYMED_ISTREAM.0 as u32,
+                },
+            ],
+            index: Mutex::new(0),
+        }.into())
     }
 
     fn DAdvise(&self, _f: *const FORMATETC, _a: u32, _s: windows::core::Ref<IAdviseSink>) -> WinResult<u32> {
@@ -444,21 +464,21 @@ impl IDataObject_Impl for PromiseDataObject_Impl {
 
 impl IDataObjectAsyncCapability_Impl for PromiseDataObject_Impl {
     fn SetAsyncMode(&self, fdoopasync: BOOL) -> WinResult<()> {
-        *self.async_mode.borrow_mut() = fdoopasync.as_bool();
+        self.async_mode.store(fdoopasync.as_bool(), Ordering::Relaxed);
         Ok(())
     }
 
     fn GetAsyncMode(&self) -> WinResult<BOOL> {
-        Ok(BOOL::from(*self.async_mode.borrow()))
+        Ok(BOOL::from(self.async_mode.load(Ordering::Relaxed)))
     }
 
     fn StartOperation(&self, _reserved: windows::core::Ref<windows::Win32::System::Com::IBindCtx>) -> WinResult<()> {
-        *self.in_operation.borrow_mut() = true;
+        self.in_operation.store(true, Ordering::Relaxed);
         Ok(())
     }
 
     fn InOperation(&self) -> WinResult<BOOL> {
-        Ok(BOOL::from(*self.in_operation.borrow()))
+        Ok(BOOL::from(self.in_operation.load(Ordering::Relaxed)))
     }
 
     fn EndOperation(
@@ -467,7 +487,7 @@ impl IDataObjectAsyncCapability_Impl for PromiseDataObject_Impl {
         _reserved: windows::core::Ref<windows::Win32::System::Com::IBindCtx>,
         _effects: u32,
     ) -> WinResult<()> {
-        *self.in_operation.borrow_mut() = false;
+        self.in_operation.store(false, Ordering::Relaxed);
         Ok(())
     }
 }
@@ -506,8 +526,8 @@ pub fn drag_promised_files(files: Vec<PromisedFile>) -> Result<bool, String> {
         let data: IDataObject = PromiseDataObject {
             files,
             // Asked for up front; the target may still decline it.
-            async_mode: RefCell::new(true),
-            in_operation: RefCell::new(false),
+            async_mode: AtomicBool::new(true),
+            in_operation: AtomicBool::new(false),
         }
         .into();
         let source: IDropSource = DropSource.into();
@@ -524,4 +544,41 @@ pub fn cursor_position() -> (i32, i32) {
         let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut point);
     }
     (point.x, point.y)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn concurrent_reads_return_contiguous_ranges() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(Ok(b"ab".to_vec())).unwrap();
+        tx.send(Ok(b"cdefgh".to_vec())).unwrap();
+        drop(tx);
+        let stream = windows::core::ComObject::new(ChannelStream {
+            state: Mutex::new(StreamState { rx: Some(rx), pending: Vec::new(), read: 0 }),
+            size: 8,
+            name: "file.txt".into(),
+        });
+        let read_chunk = || {
+            let interface = stream.as_interface::<IStream>();
+            let mut chunk = [0; 4];
+            let mut read = 0;
+            let hr = unsafe {
+                interface.Read(chunk.as_mut_ptr().cast(), chunk.len() as u32, Some(&mut read))
+            };
+            assert_eq!(hr, S_OK);
+            assert_eq!(read, 4);
+            chunk
+        };
+        let mut chunks = std::thread::scope(|scope| {
+            let first = scope.spawn(read_chunk);
+            let second = scope.spawn(read_chunk);
+            [first.join().unwrap(), second.join().unwrap()]
+        });
+        chunks.sort_unstable();
+        assert_eq!(chunks, [*b"abcd", *b"efgh"]);
+        assert_eq!(stream.get().state.lock().unwrap().read, 8);
+    }
 }
