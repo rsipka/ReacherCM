@@ -436,8 +436,8 @@ impl Host {
         self.writable()?;
         let d = &self.docker;
         let r = match action {
-            Action::Start => d.start_container(id, None::<q::StartContainerOptions>).await,
-            Action::Stop => d.stop_container(id, None::<q::StopContainerOptions>).await,
+            Action::Start => d.start_container(id, None::<q::StartContainerOptions>).await.map(|_| ()),
+            Action::Stop => d.stop_container(id, None::<q::StopContainerOptions>).await.map(|_| ()),
             Action::Restart => d.restart_container(id, None::<q::RestartContainerOptions>).await,
             Action::Pause => d.pause_container(id).await,
             Action::Unpause => d.unpause_container(id).await,
@@ -471,7 +471,7 @@ impl Host {
     pub async fn inspect(&self, kind: &str, id: &str) -> Result<String, String> {
         let value = match kind {
             "container" => serde_json::to_value(self.docker.inspect_container(id, None::<q::InspectContainerOptions>).await.map_err(|e| e.to_string())?),
-            "image" => serde_json::to_value(self.docker.inspect_image(id).await.map_err(|e| e.to_string())?),
+            "image" => serde_json::to_value(self.docker.inspect_image(id, None::<q::InspectImageOptions>).await.map_err(|e| e.to_string())?),
             "volume" => serde_json::to_value(self.docker.inspect_volume(id).await.map_err(|e| e.to_string())?),
             "network" => serde_json::to_value(self.docker.inspect_network(id, None::<q::InspectNetworkOptions>).await.map_err(|e| e.to_string())?),
             other => return Err(format!("Unknown kind {other}")),

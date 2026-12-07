@@ -234,7 +234,7 @@ smallvec = "1"
 # Docker and Podman: the Engine API client. Remote engines go over an SSH
 # channel of Reach's own (src/container/transport.rs); `pipe` is the local
 # socket or Windows named pipe, for an engine on this computer.
-bollard = { version = "0.21", default-features = false, features = ["pipe"] }
+bollard = { version = "0.22", default-features = false, features = ["pipe"] }
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"

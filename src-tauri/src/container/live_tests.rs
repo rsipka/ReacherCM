@@ -48,6 +48,7 @@ async fn exec_out(h: &Arc<Mutex<russh::client::Handle<AnyHost>>>, cmd: &str) -> 
 async fn live_docker_over_dial_stdio() {
     let h = login().await;
     let docker = SshTransport::new(h, Dial::Exec("docker system dial-stdio".into()), None).docker().unwrap();
+    let docker = docker.negotiate_version().await.expect("negotiate Docker API over SSH");
     let v = docker.version().await.expect("version over SSH");
     println!("Docker {} (API {})", v.version.unwrap_or_default(), v.api_version.unwrap_or_default());
     // Many requests in a row must reuse connections, not start a process each.
@@ -70,6 +71,7 @@ async fn live_podman_over_socket() {
     println!("Podman socket: {path}");
     assert!(path.starts_with('/'), "podman info gave no socket path: {path:?}");
     let docker = SshTransport::new(h, Dial::Socket(path), None).docker().unwrap();
+    let docker = docker.negotiate_version().await.expect("negotiate Podman API over SSH");
     let v = docker.version().await.expect("version over the socket");
     println!("Podman API {}", v.api_version.unwrap_or_default());
     for _ in 0..20 {
