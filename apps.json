@@ -23,9 +23,19 @@
       "versions": [
         {
           "version": "26.12.1",
+          "buildVersion": "6",
+          "marketingVersion": "26.12.1-dev.6",
+          "date": "2026-12-07T20:11:40.316Z",
+          "localizedDescription": "Reacher CM Dev 26.12.1-dev.6, a pre-release built from the fork's main.\n\nNew since v26.12.1-dev.5:\n\n- Move sessions to another vault\n- Faster account sync\n- Create session folders in a dialog\n- Delete a session from its editor\n- SSH keepalive\n- Folder icon picker opens from the Sessions menu\n- Compare sessions\n- Act on what the top bar search found\n- AND / OR in searches\n- Shorter session menu: Tags\n- Open all opens sessions one at a time\n- Containers and Kubernetes no longer crash on iPhone\n- Terraform in DevOps, and OpenTofu projects like Ansible's\n- Reveal saved passwords after a failed login\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
+          "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.12.1-dev.6/ReacherCM_26.12.1-dev.6_ios_arm64_unsigned.ipa",
+          "size": 37770489,
+          "minOSVersion": "15.0"
+        },
+        {
+          "version": "26.12.1",
           "buildVersion": "5",
           "marketingVersion": "26.12.1-dev.5",
-          "date": "2026-12-05T16:24:50.370Z",
+          "date": "2026-12-05T16:24:52.000Z",
           "localizedDescription": "Reacher CM Dev 26.12.1-dev.5, a pre-release built from the fork's main.\n\nNew since v26.12.1-dev.4:\n\n- Shorter session menu: Move to\n- Authorized keys on many servers\n- Search Ansible Galaxy\n- Create and import Ansible files\n- Filters in the top bar search\n- Ansible project from another computer\n- Suggestions in the session search\n- Ansible inventory from a tag\n- Run a command on tagged sessions\n- Open all sessions with a tag\n- Tags on credentials and SSH keys\n- Tags on DevOps items\n- Tag markers\n- Logins wiped from memory after use\n- Saved passwords stay out of the window\n- Warning for an outdated sync server\n- Ansible logins from saved credentials\n- Ansible projects in the vault\n- Ansible inventory edits the real files\n- DevOps folders fold like session folders\n- Creation date in new SSH key comments\n- ECDSA P-521 SSH keys\n- WireGuard step always offered\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
           "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.12.1-dev.5/ReacherCM_26.12.1-dev.5_ios_arm64_unsigned.ipa",
           "size": 37667424,
@@ -110,23 +120,13 @@
           "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.11.1-dev.11/ReacherCM_26.11.1-dev.11_ios_arm64_unsigned.ipa",
           "size": 35056185,
           "minOSVersion": "15.0"
-        },
-        {
-          "version": "26.11.1",
-          "buildVersion": "10",
-          "marketingVersion": "26.11.1-dev.10",
-          "date": "2026-11-25T13:36:44.000Z",
-          "localizedDescription": "Reacher CM Dev 26.11.1-dev.10, a pre-release built from the fork's main.\n\nNew since v26.11.1-dev.9:\n\n- Connect without the WireGuard tunnel\n- iDRAC 9 remote console works on newer firmware\n- iDRAC remote console waits for its one-time login\n- Remote console tooltip and SSH button for server management\n- Newer session settings in bulk edit\n- iDRAC no longer shown as UniFi; server makers' logos for management controllers\n- Sessions a phone can't open stay in the list, greyed out\n- WireGuard for FTP/FTPS and Server management sessions\n- Proxmox VE sessions\n- Authenticated organization vault rotations\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
-          "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.11.1-dev.10/ReacherCM_26.11.1-dev.10_ios_arm64_unsigned.ipa",
-          "size": 34700368,
-          "minOSVersion": "15.0"
         }
       ],
       "version": "26.12.1",
-      "versionDate": "2026-12-05T16:24:50.370Z",
-      "versionDescription": "Reacher CM Dev 26.12.1-dev.5, a pre-release built from the fork's main.\n\nNew since v26.12.1-dev.4:\n\n- Shorter session menu: Move to\n- Authorized keys on many servers\n- Search Ansible Galaxy\n- Create and import Ansible files\n- Filters in the top bar search\n- Ansible project from another computer\n- Suggestions in the session search\n- Ansible inventory from a tag\n- Run a command on tagged sessions\n- Open all sessions with a tag\n- Tags on credentials and SSH keys\n- Tags on DevOps items\n- Tag markers\n- Logins wiped from memory after use\n- Saved passwords stay out of the window\n- Warning for an outdated sync server\n- Ansible logins from saved credentials\n- Ansible projects in the vault\n- Ansible inventory edits the real files\n- DevOps folders fold like session folders\n- Creation date in new SSH key comments\n- ECDSA P-521 SSH keys\n- WireGuard step always offered\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
-      "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.12.1-dev.5/ReacherCM_26.12.1-dev.5_ios_arm64_unsigned.ipa",
-      "size": 37667424,
+      "versionDate": "2026-12-07T20:11:40.316Z",
+      "versionDescription": "Reacher CM Dev 26.12.1-dev.6, a pre-release built from the fork's main.\n\nNew since v26.12.1-dev.5:\n\n- Move sessions to another vault\n- Faster account sync\n- Create session folders in a dialog\n- Delete a session from its editor\n- SSH keepalive\n- Folder icon picker opens from the Sessions menu\n- Compare sessions\n- Act on what the top bar search found\n- AND / OR in searches\n- Shorter session menu: Tags\n- Open all opens sessions one at a time\n- Containers and Kubernetes no longer crash on iPhone\n- Terraform in DevOps, and OpenTofu projects like Ansible's\n- Reveal saved passwords after a failed login\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
+      "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.12.1-dev.6/ReacherCM_26.12.1-dev.6_ios_arm64_unsigned.ipa",
+      "size": 37770489,
       "appPermissions": {
         "entitlements": [],
         "privacy": {
