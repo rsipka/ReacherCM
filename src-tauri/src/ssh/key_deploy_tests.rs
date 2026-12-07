@@ -1,12 +1,15 @@
 use super::*;
 
 const LINE: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOv8vb5Bx3JcK8k4m1i3QJqgYyQvZ0n9n1kq3k4yC7mU reachercm:1a2b3c4d it's mine";
+#[cfg(unix)]
 const OTHER: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB7rJdUwzmZ0Yc8f3fSg2xq7v2T0iK3m8m0pX1e4Yh1Q someone else";
 
+#[cfg(unix)]
 fn home() -> tempfile::TempDir {
     tempfile::tempdir().unwrap()
 }
 
+#[cfg(unix)]
 fn run(home: &std::path::Path, command: &str) -> Outcome {
     let out = std::process::Command::new("sh").arg("-c").arg(command).env("HOME", home).output().unwrap();
     parse(&String::from_utf8_lossy(&out.stdout), &String::from_utf8_lossy(&out.stderr))
@@ -16,6 +19,7 @@ fn tilde() -> Target {
     Target::Path { path: "~/.ssh/authorized_keys".into() }
 }
 
+#[cfg(unix)]
 #[test]
 fn a_key_is_added_once_into_a_new_private_file() {
     let h = home();
@@ -26,17 +30,15 @@ fn a_key_is_added_once_into_a_new_private_file() {
     let file = h.path().join(".ssh/authorized_keys");
     assert_eq!(first.file.as_deref(), Some(file.to_str().unwrap()));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{LINE}\n"));
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
-        assert_eq!(std::fs::metadata(h.path().join(".ssh")).unwrap().permissions().mode() & 0o777, 0o700);
-    }
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(std::fs::metadata(h.path().join(".ssh")).unwrap().permissions().mode() & 0o777, 0o700);
     let again = run(h.path(), &add);
     assert_eq!(again.status, Status::Present);
     assert_eq!(std::fs::read_to_string(&file).unwrap().lines().count(), 1);
 }
 
+#[cfg(unix)]
 #[test]
 fn an_existing_file_is_backed_up_and_its_last_line_kept_whole() {
     let h = home();
@@ -55,6 +57,7 @@ fn an_existing_file_is_backed_up_and_its_last_line_kept_whole() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), OTHER);
 }
 
+#[cfg(unix)]
 #[test]
 fn undo_without_a_backup_takes_out_only_that_key() {
     let h = home();
@@ -134,6 +137,7 @@ fn mikrotik_quotes_the_key_and_reads_its_answers() {
 }
 
 /// Needs root, sudo and a user `kdtest`: `cargo test -- --ignored sudo_`.
+#[cfg(unix)]
 #[test]
 #[ignore]
 fn sudo_writes_as_the_other_user() {
@@ -211,6 +215,7 @@ fn live_deploy_then_login_with_the_new_key() {
     assert_eq!(parse(&out, &err).status, Status::Undone);
 }
 
+#[cfg(unix)]
 #[test]
 fn a_key_is_removed_after_a_backup_and_others_are_kept() {
     let h = home();
@@ -234,6 +239,7 @@ fn a_key_is_removed_after_a_backup_and_others_are_kept() {
     assert!(drop_backup_command(Platform::Posix, &tilde(), "/etc/passwd").is_err());
 }
 
+#[cfg(unix)]
 #[test]
 fn a_key_can_be_commented_out_instead() {
     let h = home();

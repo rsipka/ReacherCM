@@ -20,6 +20,8 @@ For Folder, SMB, SFTP, Git, and S3, select **Test connection** before **Use for 
 
 For Folder, SMB, and SFTP, update every device sharing the destination to get the writer-lock fix. If a write is interrupted and the lock persists, close Reacher CM on every device using that destination before removing only `reach-vault.reach.lock`. Then reopen the app and run **Sync now**.
 
+With a compatible Reacher CM Sync server, a running desktop app or open mobile app checks for changes when the server sends a hint. This covers account preferences, personal and organization vaults, and opted-in terminal history. The app catches up after reconnecting and uses scheduled checks when the server or proxy cannot stream hints.
+
 If you run your own Sync server, see [self-hosting](https://github.com/rsipka/ReacherCM-Sync/blob/main/docs/self-hosting.md) and [server and client compatibility](https://github.com/rsipka/ReacherCM-Sync/blob/main/docs/compatibility.md).
 
 ## Set up account sync

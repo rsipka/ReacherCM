@@ -314,6 +314,9 @@ fn rebuild_restore(
     seal(key, &rows, &Body { counter, restore_counter: Some(counter), records })
 }
 
+/// Last account ETag successfully merged into this local vault.
+pub(super) const STATE_ACCOUNT_ETAG: &str = "account_etag";
+
 /// Sync a vault with the file in `store`.
 pub async fn sync(target: &Target, local: &Connection, store: &mut Store) -> Result<Report, VaultError> {
     let mut report = Report::default();
@@ -333,9 +336,29 @@ pub async fn sync(target: &Target, local: &Connection, store: &mut Store) -> Res
         false
     };
     sync_local::set_state(local, sync_engine::STATE_FORMAT, "file").await?;
-    for _ in 0..ATTEMPTS {
+    for attempt in 0..ATTEMPTS {
+        use super::sync_account_store::BundleDownload;
+
         let seen = counter_seen(local).await?;
-        let (rows, body, revision) = match store.get().await? {
+        let downloaded = match store {
+            Store::Account(account) if attempt == 0 && sync_local::dirty_count(local).await? == 0 => {
+                let cached = sync_local::state(local, STATE_ACCOUNT_ETAG).await?;
+                match account.download(cached.as_deref()).await? {
+                    BundleDownload::Current(bundle) => bundle,
+                    BundleDownload::Unchanged => {
+                        report.applied_revision = cached;
+                        return Ok(report);
+                    }
+                }
+            }
+            _ => store.get().await?,
+        };
+        // A crash or error during the merge can leave some local state
+        // advanced. Only a fully applied revision can qualify for a 304.
+        if attempt == 0 && matches!(store, Store::Account(_)) {
+            sync_local::clear_state(local, STATE_ACCOUNT_ETAG).await?;
+        }
+        let (rows, body, revision) = match downloaded {
             Some((data, revision)) => {
                 let (rows, body) = open(&target.key, &data)?;
                 if organization && !matches!(

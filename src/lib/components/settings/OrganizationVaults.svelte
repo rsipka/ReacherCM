@@ -4,6 +4,8 @@
 	import Button from '#lib/components/shared/Button.svelte';
 	import Input from '#lib/components/shared/Input.svelte';
 	import { invoke } from '@tauri-apps/api/core';
+	import { listen } from '@tauri-apps/api/event';
+	import { getSyncAccount, type SyncChangeHint } from '#lib/state/preference-sync.svelte.js';
 	import { t } from '#lib/state/i18n.svelte.js';
 	import { getPublicKey, refreshVaults, setActiveVault } from '#lib/state/vault.svelte.js';
 
@@ -32,11 +34,75 @@
 	let message = $state('');
 	let myPublicKey = $derived(getPublicKey());
 
-	onMount(() => { void reload(); });
+	let refreshPending = false;
+	let refreshing = false;
+	let mounted = false;
+	let formRevision = 0;
+
+	onMount(() => {
+		mounted = true;
+		void reload();
+		const listener = listen<SyncChangeHint>('sync-account-changed', ({ payload }) => {
+			const account = getSyncAccount();
+			if (!payload.organization || !account ||
+				payload.account.deviceId !== account.deviceId ||
+				payload.account.server !== account.server ||
+				payload.account.username !== account.username) return;
+			refreshPending = true;
+			void refreshRemoteLists();
+		}).catch(() => undefined);
+		return () => {
+			mounted = false;
+			void listener.then((stop) => stop?.());
+		};
+	});
+
+	// Remote updates can arrive while a grant form is open. Refresh its
+	// backing lists without clearing what the user is typing.
+	async function refreshRemoteLists(): Promise<void> {
+		if (!mounted || !refreshPending || busy || refreshing) return;
+		refreshPending = false;
+		refreshing = true;
+		const account = getSyncAccount();
+		const revision = formRevision;
+		const isCurrent = () => mounted && getSyncAccount() === account && revision === formRevision;
+		try {
+			const next = await invoke<Organization[]>('vault_organizations');
+			if (!isCurrent()) return;
+			organizations = next;
+			if (!next.some(({ id }) => id === organization)) {
+				organization = next[0]?.id ?? '';
+				resetVaultForm();
+			}
+			const selected = organization;
+			const rows = selected
+				? await invoke<SharedVault[]>('vault_organization_list', { organization: selected })
+				: [];
+			if (!isCurrent() || selected !== organization) return;
+			vaults = rows;
+			const managed = managing;
+			if (managed && !rows.some(({ id, role }) => id === managed && role === 'owner')) {
+				managing = '';
+				grants = [];
+			} else if (managed) {
+				const nextGrants = await invoke<Grant[]>('vault_organization_grants', { organization: selected, vaultId: managed });
+				if (isCurrent() && selected === organization && managed === managing) {
+					grants = nextGrants;
+				}
+			}
+		} catch {
+			// A temporary refresh failure leaves the panel usable.
+		} finally {
+			refreshing = false;
+			if (refreshPending) void refreshRemoteLists();
+		}
+	}
 
 	async function run(work: () => Promise<void>): Promise<void> {
 		if (busy) return;
 		busy = true;
+		formRevision++;
+		if (refreshing) refreshPending = true;
 		error = '';
 		message = '';
 		try {
@@ -45,10 +111,11 @@
 			error = cause instanceof Error ? cause.message : String(cause);
 		} finally {
 			busy = false;
+			if (refreshPending) void refreshRemoteLists();
 		}
 	}
 
-	async function loadVaults(): Promise<void> {
+	function resetVaultForm(): void {
 		vaults = [];
 		creating = false;
 		name = '';
@@ -56,6 +123,10 @@
 		verifying = '';
 		verifiedOwnerKey = '';
 		confirmingTransfer = false;
+	}
+
+	async function loadVaults(): Promise<void> {
+		resetVaultForm();
 		if (organization) {
 			vaults = await invoke<SharedVault[]>('vault_organization_list', { organization });
 		}

@@ -32,6 +32,7 @@ pub mod hardening;
 pub mod history;
 pub mod system_lock;
 pub mod http;
+mod sync_events;
 pub mod recipe;
 pub mod report;
 pub mod share;
@@ -496,6 +497,7 @@ pub fn run() {
             sync_account_manage,
             sync_account_preferences,
             sync_account_server,
+            sync_events::sync_account_event_state,
             sync_account_report_preferences,
             sync_account_managed_removal,
             // MCP server. Off until the user enables it; nothing here starts
@@ -1230,6 +1232,7 @@ pub fn run() {
             sync_account_manage,
             sync_account_preferences,
             sync_account_server,
+            sync_events::sync_account_event_state,
             sync_account_report_preferences,
             sync_account_managed_removal,
             // MCP server. Off until the user enables it; nothing here starts
@@ -2158,31 +2161,44 @@ pub fn run() {
                 }));
             }
 
-            // Every vault is a local file; synced ones exchange changes with
-            // their backend once a vault unlocks, a few seconds after each
-            // change, and every minute. When a sync brought something in,
-            // the interface is told so it reloads what it shows.
+            // Sync requests share a worker so vault merges and history cursor
+            // updates stay serialized. Server hints bypass the idle vault gate.
             {
                 let vaults = app.state::<AppState>().vault_manager.clone();
                 let handle = app.handle().clone();
+                tauri::async_runtime::spawn(sync_events::listen(handle.clone()));
                 tauri::async_runtime::spawn(async move {
                     let mut every_minute = tokio::time::interval(std::time::Duration::from_secs(60));
+                    every_minute.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                     every_minute.tick().await;
                     loop {
-                        let timed = tokio::select! {
-                            _ = every_minute.tick() => true,
+                        let (changed, sync_history) = tokio::select! {
+                            _ = every_minute.tick() => {
+                                (vault::manager::sync_vaults(&vaults, None, true).await.0, true)
+                            }
                             _ = vault::manager::sync_requested() => {
-                                // Let a burst of changes go out together.
+                                // Let a burst of local changes go out together.
                                 tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                                false
+                                (vault::manager::sync_vaults(&vaults, None, false).await.0, true)
+                            }
+                            _ = history::sync::upload_requested() => {
+                                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                                (Vec::new(), true)
+                            }
+                            hint = sync_events::next() => {
+                                let Some((account, changes)) = hint else { continue };
+                                let changed = vault::manager::sync_changed_account_vaults(&vaults, &account, changes).await;
+                                let sync_history = changes.history &&
+                                    sync_account_status().await.ok().flatten().as_ref() == Some(&account);
+                                (changed, sync_history)
                             }
                         };
-                        let (changed, _failed) = vault::manager::sync_vaults(&vaults, None, timed).await;
                         for vault_id in changed {
                             let _ = tauri::Emitter::emit(&handle, "vault-synced", vault_id);
                         }
-                        // Terminal history, if this device opted in.
-                        history::sync::run(&handle, &vaults).await;
+                        if sync_history {
+                            history::sync::run(&handle, &vaults).await;
+                        }
                         let _ = tauri::Emitter::emit(&handle, "vault-sync-status", ());
                     }
                 });
