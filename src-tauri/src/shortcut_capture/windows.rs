@@ -92,7 +92,8 @@ impl Grab {
         protocol: Protocol,
         events: &Channel<Event>,
     ) -> Result<Self, String> {
-        let hwnd = window.hwnd().map_err(|e| e.to_string())?;
+        // Tauri returns its 0.62 HWND. The native hook uses our Win32 binding.
+        let hwnd = HWND(window.hwnd().map_err(|e| e.to_string())?.0);
         // The hook runs on the installing thread, which already pumps messages.
         let hook = unsafe {
             let module = GetModuleHandleW(None).map_err(|e| e.to_string())?;

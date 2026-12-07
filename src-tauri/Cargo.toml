@@ -301,7 +301,7 @@ ctap-hid-fido2 = "3.6"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-native-keyring-store = "1"
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Foundation",
     "Security_Credentials",
     "Security_Cryptography",
@@ -336,9 +336,10 @@ windows = { version = "0.62", features = [
     "Win32_Media_Audio",
     "Win32_Storage_FileSystem",
 ] }
-# The #[implement] macro references this crate directly. Keep it on the
-# same 0.62 series as the COM interfaces from `windows` and `webview2-com`.
-windows-core = "0.62"
+# The #[implement] macro resolves this crate by name. Match `windows`.
+windows-core = "0.101"
+# WebView2 still uses the 0.62 COM interfaces and string types.
+webview2-windows-core = { package = "windows-core", version = "0.62" }
 # Reaching the WebView2 controller to tell it focus moved (issue #49).
 webview2-com = "0.39"
 
