@@ -471,7 +471,7 @@ impl Host {
     pub async fn inspect(&self, kind: &str, id: &str) -> Result<String, String> {
         let value = match kind {
             "container" => serde_json::to_value(self.docker.inspect_container(id, None::<q::InspectContainerOptions>).await.map_err(|e| e.to_string())?),
-            "image" => serde_json::to_value(self.docker.inspect_image(id, None).await.map_err(|e| e.to_string())?),
+            "image" => serde_json::to_value(self.docker.inspect_image(id, None::<q::InspectImageOptions>).await.map_err(|e| e.to_string())?),
             "volume" => serde_json::to_value(self.docker.inspect_volume(id).await.map_err(|e| e.to_string())?),
             "network" => serde_json::to_value(self.docker.inspect_network(id, None::<q::InspectNetworkOptions>).await.map_err(|e| e.to_string())?),
             other => return Err(format!("Unknown kind {other}")),

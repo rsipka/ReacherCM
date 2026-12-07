@@ -97,7 +97,7 @@ impl Host {
             tagged_repository(&reference).ok_or("Unsupported Docker image reference")?;
         let local = tokio::time::timeout(
             Duration::from_secs(10),
-            self.docker.inspect_image(&deployed, None),
+            self.docker.inspect_image(&deployed, None::<q::InspectImageOptions>),
         )
         .await
         .map_err(|_| "Timed out inspecting the deployed image")?
@@ -131,7 +131,7 @@ impl Host {
             // The tag's new local image can still establish the registry reference.
             let tagged = tokio::time::timeout(
                 Duration::from_secs(10),
-                self.docker.inspect_image(&reference, None),
+                self.docker.inspect_image(&reference, None::<q::InspectImageOptions>),
             )
             .await
             .map_err(|_| "Timed out inspecting the local image tag")?;
