@@ -7,7 +7,7 @@
 		suggest,
 		applySuggestion,
 		buildSuggestContext,
-		matchesTerms,
+		matchesSearch,
 		type Suggestion,
 		type TermWorld
 	} from '#lib/sessions/search-query.js';
@@ -190,6 +190,13 @@
 					label: t('tags.run_on_tagged', { tag }),
 					keywords: `tag:${tag} run command ${t('tags.page')}`,
 					run: () => requestSessionAction({ kind: 'run-tagged', tag })
+				});
+				out.push({
+					id: `tag-keys:${tag}`,
+					group: t('palette.group_actions'),
+					label: t('sshkeys.overview_on_tagged', { tag }),
+					keywords: `tag:${tag} authorized keys ssh ${t('tags.page')}`,
+					run: () => requestSessionAction({ kind: 'keys-tagged', tag })
 				});
 			}
 		}
@@ -414,6 +421,49 @@
 		};
 	});
 
+	/**
+	 * Open all, Run a command and Show in the list for every session the
+	 * search found (not only the 50 listed), once it found two or more.
+	 */
+	function matchingActions(ranked: Item[]): Item[] {
+		const byId = new Map(sessions.map((s) => [`session:${s.id}`, s]));
+		const found = ranked.map((i) => byId.get(i.id)).filter((s): s is SessionConfig => !!s);
+		if (found.length < 2) return [];
+		const q = query.trim();
+		const sessionIds = found.map((s) => s.id);
+		const group = t('palette.group_matching');
+		const out: Item[] = [
+			{
+				id: 'matching:open',
+				group,
+				label: t('palette.open_matching', { count: String(found.length) }),
+				run: () => requestSessionAction({ kind: 'open-matching', sessionIds, query: q })
+			}
+		];
+		const ssh = found.filter((s) => sessionKind(s) === 'ssh').length;
+		if (ssh > 0) {
+			out.push({
+				id: 'matching:run',
+				group,
+				label: t('palette.run_matching', { count: String(ssh) }),
+				run: () => requestSessionAction({ kind: 'run-matching', sessionIds, query: q })
+			});
+			out.push({
+				id: 'matching:keys',
+				group,
+				label: t('palette.keys_matching', { count: String(ssh) }),
+				run: () => requestSessionAction({ kind: 'keys-matching', sessionIds, query: q })
+			});
+		}
+		out.push({
+			id: 'matching:show',
+			group,
+			label: t('palette.show_matching'),
+			run: () => requestSessionAction({ kind: 'search', query: q })
+		});
+		return out;
+	}
+
 	let results = $derived.by((): Item[] => {
 		const q = query.trim().toLowerCase();
 		if (!q) {
@@ -430,29 +480,31 @@
 		const { values, keys } = suggestionItems();
 		let pool = items;
 		let text = q;
+		// Just one tag:x: its own Open all / Run actions say it best.
+		const oneTag = parsed.terms.length === 1 && parsed.terms[0].key === 'tag' && !parsed.terms[0].neg && !parsed.text;
 		if (parsed.terms.length) {
-			// Only the sessions that pass the terms, and the tag actions of
-			// the tags asked for.
+			// Only the sessions that pass the terms (and with one tag:, that
+			// tag's actions).
 			const byId = new Map(sessions.map((s) => [`session:${s.id}`, s]));
-			const asked = parsed.terms.filter((x) => x.key === 'tag' && !x.neg).map((x) => x.value.toLowerCase());
 			pool = items.filter((i) => {
 				const s = byId.get(i.id);
-				if (s) return matchesTerms(s, parsed.terms, world);
-				const m = /^tag(?:-run)?:(.*)$/.exec(i.id);
-				return !!m && asked.includes(m[1].toLowerCase());
+				if (s) return matchesSearch(s, parsed, world);
+				const m = /^tag(?:-run|-keys)?:(.*)$/.exec(i.id);
+				return oneTag && !!m && m[1].toLowerCase() === parsed.terms[0].value.toLowerCase();
 			});
 			text = parsed.text.toLowerCase();
 		}
 		const words = text.split(/\s+/).filter(Boolean);
-		const found = words.length
+		const ranked = words.length
 			? pool
 					.map((i) => ({ i, s: scoreItem(i, words) }))
 					.filter((r) => r.s >= 0)
 					.sort((a, b) => b.s - a.s)
-					.slice(0, 50)
 					.map((r) => r.i)
-			: pool.slice(0, 50);
+			: pool;
+		const found = ranked.slice(0, 50);
 		const out = [...values, ...found];
+		if (!oneTag) out.splice(values.length + found.filter((i) => i.id.startsWith('session:')).length, 0, ...matchingActions(ranked));
 		if (addressItem) {
 			// After a saved session that matched, as the Sessions search has it.
 			if (found.some((i) => i.id.startsWith('session:'))) out.push(addressItem);

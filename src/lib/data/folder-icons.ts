@@ -159,13 +159,18 @@ export interface FolderLogo {
 
 /** Every logo a folder can take, by title: the OS logos and the vendor ones. */
 export function folderLogos(): FolderLogo[] {
-	const logos: FolderLogo[] = [];
+	const logos = new Map<string, FolderLogo>();
 	for (const { id, title } of osChoices()) {
 		const data = getDistroIcon(id);
-		if (data) logos.push({ value: `os:${id}`, title, data });
+		const value = `os:${id}`;
+		if (data) logos.set(value, { value, title, data });
 	}
-	for (const [key, data] of Object.entries(brandIcons)) logos.push({ value: `os:${key}`, title: data.title, data });
-	return logos.sort((a, b) => a.title.localeCompare(b.title));
+	// Match resolveFolderIcon's brand precedence when both lists share an ID.
+	for (const [key, data] of Object.entries(brandIcons)) {
+		const value = `os:${key}`;
+		logos.set(value, { value, title: data.title, data });
+	}
+	return [...logos.values()].sort((a, b) => a.title.localeCompare(b.title));
 }
 
 /** What a stored icon draws: a symbol, a logo, or (none, or one this

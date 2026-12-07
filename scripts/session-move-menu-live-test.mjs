@@ -8,7 +8,10 @@
  *   - The page has Move up/down, a folder filter once there are many
  *     folders, the session's own folder marked, and Remove from folder.
  *   - Filtering and Enter moves the session; Back returns to the main menu.
+ *   - A folder's Icon action opens the picker and saves a logo and colour.
  *   - On a phone the same page opens in the bottom sheet.
+ *   - The per-tag rows (open all, run a command, authorized keys) sit on
+ *     one Tags page instead of the main menu.
  *
  * Needs Playwright's Chromium; skips cleanly without it. SHOT_DIR=<dir>
  * saves screenshots.
@@ -82,7 +85,7 @@ if (!up) {
 const auth = { type: 'Password', password: 'x' };
 const FOLDERS = ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Foxtrot', 'Golf', 'Hotel', 'India', 'Juliett'].map((name, i) => ({ id: `f${i}`, name, parent_id: null, vault_id: null }));
 const SESSIONS = [
-	{ id: 's1', name: 'web-01', host: '10.0.0.10', port: 22, username: 'admin', auth_method: auth, folder_id: 'f0', tags: [] },
+	{ id: 's1', name: 'web-01', host: '10.0.0.10', port: 22, username: 'admin', auth_method: auth, folder_id: 'f0', tags: ['production', 'web'] },
 	{ id: 's2', name: 'web-02', host: '10.0.0.11', port: 22, username: 'admin', auth_method: auth, folder_id: 'f0', tags: [] }
 ];
 const CREDS = [];
@@ -98,6 +101,7 @@ async function open(device) {
 		localStorage.setItem('reach-settings', JSON.stringify({ setupComplete: true, seenFeatures: ['devops', 'containers-k8s'], checkForUpdates: false, terminalBar: 'hidden', serverMonitoring: false, theme: 'dark' }));
 	});
 	const calls = [];
+	let folders = FOLDERS;
 	page.on('pageerror', (e) => console.log(`  page error: ${e.message}`));
 	await page.exposeBinding('__bridge', async (_src, { cmd, args }) => {
 		calls.push({ cmd, args });
@@ -114,7 +118,13 @@ async function open(device) {
 			case 'session_list':
 				return SESSIONS;
 			case 'session_list_folders':
-				return FOLDERS;
+				return folders;
+			case 'session_set_folder_icon': {
+				const folder = folders.find((f) => f.id === args.folderId);
+				const updated = { ...folder, icon: args.icon, color: args.color };
+				folders = folders.map((f) => f === folder ? updated : f);
+				return updated;
+			}
 			case 'session_move_to_folder':
 				return args.sessionIds.length;
 			case 'saved_credential_list':
@@ -123,6 +133,8 @@ async function open(device) {
 			case 'vault_duplicates':
 			case 'ssh_list_connections':
 			case 'snippet_list':
+			case 'tag_styles_list':
+			case 'ssh_key_list':
 			case 'theme_list_installed':
 			case 'theme_fetch_registry':
 			case 'plugin:window|available_monitors':
@@ -217,6 +229,43 @@ try {
 	await page.locator('.context-menu .context-back').click();
 	text = await menuText(page);
 	check('Back returns to the main menu', /Edit/.test(text) && !/Move up/.test(text), text);
+
+	await page.keyboard.press('Escape');
+
+	const folder = page.locator('.folder-header, .folder-row', { hasText: 'Alpha' }).first();
+	const picker = page.getByRole('dialog', { name: /Alpha/ });
+	await folder.click({ button: 'right' });
+	await page.locator('.context-menu').getByRole('button', { name: 'Icon…', exact: true }).click();
+	await picker.waitFor({ timeout: 5000 });
+	const cisco = picker.getByRole('button', { name: 'Cisco', exact: true });
+	check('each shared OS and vendor logo is listed once',
+		(await cisco.count()) === 1 && (await picker.getByRole('button', { name: 'Huawei', exact: true }).count()) === 1);
+	await cisco.click();
+	await picker.getByRole('radio', { name: 'blue', exact: true }).click();
+	await picker.getByRole('button', { name: 'Save', exact: true }).click();
+	check('Save writes the logo and colour to the selected folder', await until(() =>
+		page.calls.some(({ cmd, args }) =>
+			cmd === 'session_set_folder_icon' && args.folderId === 'f0' && args.icon === 'os:cisco' && args.color === 'blue'
+		)
+	));
+	check('the folder row displays the saved logo', await until(async () =>
+		(await folder.locator('.folder-icon-glyph svg[fill="#3b82f6"]').count()) === 1
+	));
+
+	console.log('\ntags');
+	await page.mouse.click(1000, 700);
+	await until(async () => (await page.locator('.context-menu').count()) === 0, 2000);
+	await card.click({ button: 'right' });
+	text = await menuText(page);
+	const tagsRow = page.locator('.context-menu .context-sub', { hasText: 'Tags' });
+	check('main menu has one Tags row', (await tagsRow.count()) === 1, text);
+	check('main menu has no per-tag rows', !/tagged/.test(text), text);
+	await tagsRow.click();
+	text = await menuText(page);
+	check('Tags page lists each tag with its actions', /production/.test(text) && /web/.test(text) && (text.match(/Open all/g) || []).length === 2 && (text.match(/Run a command/g) || []).length === 2 && (text.match(/Authorized keys/g) || []).length === 2, text);
+	await shot(page, 'tags-page');
+	await page.locator('.context-menu .context-item', { hasText: 'Run a command' }).first().click();
+	check('Run a command closes the menu', await until(async () => (await page.locator('.context-menu').count()) === 0, 2000));
 	await page.context().close();
 
 	console.log('\nphone');

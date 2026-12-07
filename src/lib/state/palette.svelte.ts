@@ -21,6 +21,14 @@ export type SessionRequest =
 	| { kind: 'open-tagged'; tag: string }
 	/** Run one command on every SSH session with this tag, without tabs. */
 	| { kind: 'run-tagged'; tag: string }
+	/** The same two for the sessions a search found (`query` names them). */
+	| { kind: 'open-matching'; sessionIds: string[]; query: string }
+	| { kind: 'run-matching'; sessionIds: string[]; query: string }
+	/** The authorized keys of the SSH sessions with this tag, or found. */
+	| { kind: 'keys-tagged'; tag: string }
+	| { kind: 'keys-matching'; sessionIds: string[]; query: string }
+	/** Show the Sessions list with this search typed in. */
+	| { kind: 'search'; query: string }
 	| { kind: 'new-session' }
 	/** Show the session in the list (folders opened, scrolled to, marked). */
 	| { kind: 'locate'; sessionId: string }

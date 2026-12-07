@@ -75,9 +75,10 @@
 		/** A session to copy: the form starts as it, and Save makes a new one. */
 		cloneSession?: SessionConfig;
 		onsave?: () => void;
+		ondelete?: (session: SessionConfig) => Promise<void>;
 	}
 
-	let { open = $bindable(), editSession, vaultId = null, folders = [], folderId = null, cloneSession, onsave }: Props = $props();
+	let { open = $bindable(), editSession, vaultId = null, folders = [], folderId = null, cloneSession, onsave, ondelete }: Props = $props();
 	/** The session the form was filled from: the one edited, or the one copied. */
 	let source = $derived(editSession ?? cloneSession);
 
@@ -831,8 +832,11 @@
 	let jumpHops = $state<Array<{host: string; port: string; username: string; authType: 'Password' | 'Key' | 'Agent' | 'Manager'; password: string; keyPath: string; keyPassphrase: string; passwordRef: SecretRef | null; keyPassphraseRef: SecretRef | null; credentialId: string; read: JumpHostConfig | null}>>([]);
 	/** ssh_config settings: imported files, lines set here, approvals. */
 	let sshOptions = $state<SshOptions>({});
+	const SSH_KEEPALIVE_INTERVALS = ['15', '30', '60', '120', '240'];
 	let sshSection = $state<ReturnType<typeof SshOptionsSection> | undefined>();
 	let saving = $state(false);
+	let confirmingDelete = $state(false);
+	let deleteError = $state<string | undefined>();
 	let error = $state<string | undefined>();
 
 	let isEditing = $derived(!!editSession);
@@ -864,6 +868,8 @@
 		const copy = cloneSession;
 		if (!open) return;
 		untrack(() => {
+			confirmingDelete = false;
+			deleteError = undefined;
 			fillForm(session ?? copy);
 			if (!session && copy) startClone(copy);
 		});
@@ -1241,7 +1247,7 @@
 		// here included, so the session list can flag a weaker session.
 		const mine = [...new Set([...(sshOptions.my_accepted_weakenings ?? []), ...(sshSection?.acceptedNow() ?? [])])];
 		const finalOptions: SshOptions = { ...sshOptions, my_accepted_weakenings: mine };
-		const hasOptions = !desktop && (!!finalOptions.imported || (finalOptions.lines ?? []).length > 0);
+		const hasOptions = !desktop && (!!finalOptions.imported || (finalOptions.lines ?? []).length > 0 || finalOptions.keepalive_interval != null);
 		const sshOptionsToSave = hasOptions ? finalOptions : null;
 
 		const proxyConfig = !desktop && routeSaved.proxy ? (({ type: _, ...p }) => p as ProxySessionConfig)(routeSaved.proxy) : null;
@@ -1464,6 +1470,27 @@
 		jumpHops = jumpHops.filter((_, i) => i !== index);
 	}
 
+	function cancelDelete(): void {
+		if (saving) return;
+		confirmingDelete = false;
+		deleteError = undefined;
+	}
+
+	async function confirmDelete(): Promise<void> {
+		if (saving || !editSession || !ondelete) return;
+		saving = true;
+		deleteError = undefined;
+		try {
+			await ondelete(editSession);
+			open = false;
+			confirmingDelete = false;
+		} catch (err) {
+			deleteError = String(err);
+		} finally {
+			saving = false;
+		}
+	}
+
 	function handleClose(): void {
 		if (!saving) {
 			open = false;
@@ -1473,7 +1500,7 @@
 
 <svelte:window bind:innerWidth={windowWidth} />
 
-<Modal {open} onclose={handleClose} title={isEditing ? t('session.edit_session') : cloneSession ? t('session.clone_session') : t('session.new')} maxWidth={wide ? WIDE_DIALOG : undefined} height={isMobile() ? undefined : DIALOG_HEIGHT} fullOnPhone>
+<Modal open={open && !confirmingDelete} onclose={handleClose} title={isEditing ? t('session.edit_session') : cloneSession ? t('session.clone_session') : t('session.new')} maxWidth={wide ? WIDE_DIALOG : undefined} height={isMobile() ? undefined : DIALOG_HEIGHT} fullOnPhone>
 	<!-- Not a form while a DevOps editor (with a form of its own) is shown. -->
 	<svelte:element this={devopsPicked ? 'div' : 'form'} class="form session-form" onsubmit={(e: SubmitEvent) => { e.preventDefault(); if (!devopsPicked) handleSave(); }}>
 		<!-- Same control as the auth method below, but a grid that wraps into
@@ -2495,6 +2522,30 @@
 			{/if}
 		</div>
 
+		<div class="shell-field">
+			<label class="via-label" for="ssh-keepalive">{t('session.rdp_keepalive')}</label>
+			<select
+				id="ssh-keepalive"
+				class="via-select"
+				value={sshOptions.keepalive_interval ?? ''}
+				onchange={(e) => {
+					const value = e.currentTarget.value;
+					sshOptions.keepalive_interval = value === '' ? null : Number(value);
+				}}
+				disabled={saving}
+			>
+				<option value="">{t('sshopt.keepalive_inherit')}</option>
+				<option value={0}>{t('session.rdp_interval_off')}</option>
+				{#each SSH_KEEPALIVE_INTERVALS as v (v)}
+					<option value={Number(v)}>{rdpIntervalLabel(v)}</option>
+				{/each}
+				{#if sshOptions.keepalive_interval && !SSH_KEEPALIVE_INTERVALS.includes(String(sshOptions.keepalive_interval))}
+					<option value={sshOptions.keepalive_interval}>{t('session.rdp_interval_secs', { count: String(sshOptions.keepalive_interval) })}</option>
+				{/if}
+			</select>
+			<p class="shell-hint">{t('sshopt.keepalive_hint')}</p>
+		</div>
+
 		{#key source?.id ?? 'new'}
 			<SshOptionsSection
 				bind:this={sshSection}
@@ -2753,23 +2804,50 @@
 	</svelte:element>
 
 	{#snippet actions()}
-		<Button variant="secondary" onclick={handleClose} disabled={saving}>
-			{t('common.cancel')}
-		</Button>
-		{#if !devopsPicked}
-		<Button variant="primary" onclick={handleSave} disabled={!canSave}>
-			{#if saving}
-				<span class="spinner"></span>
-				{t('session.saving')}
-			{:else}
-				{isEditing ? t('session.update_session') : t('session.save_session')}
+		<div class="editor-actions">
+			{#if isEditing && ondelete}
+				<Button variant="danger" onclick={() => (confirmingDelete = true)} disabled={saving}>
+					{t('session.delete_session')}
+				</Button>
 			{/if}
-		</Button>
-		{/if}
+			<Button variant="secondary" onclick={handleClose} disabled={saving}>
+				{t('common.cancel')}
+			</Button>
+			{#if !devopsPicked}
+				<Button variant="primary" onclick={handleSave} disabled={!canSave}>
+					{#if saving}
+						<span class="spinner"></span>
+						{t('session.saving')}
+					{:else}
+						{isEditing ? t('session.update_session') : t('session.save_session')}
+					{/if}
+				</Button>
+			{/if}
+		</div>
 	{/snippet}
 </Modal>
 
+{#if open && confirmingDelete && editSession}
+	<Modal open guarded onclose={cancelDelete} title={t('session.delete_session')}>
+		<p>{t('session.delete_confirm', { name: editSession.name })}</p>
+		{#if deleteError}
+			<p class="error-message" role="alert">{deleteError}</p>
+		{/if}
+		{#snippet actions()}
+			<Button variant="secondary" onclick={cancelDelete} disabled={saving}>{t('common.cancel')}</Button>
+			<Button variant="danger" onclick={confirmDelete} disabled={saving}>{t('common.delete')}</Button>
+		{/snippet}
+	</Modal>
+{/if}
+
 <style>
+	.editor-actions {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		gap: 8px;
+	}
+
 	.form {
 		display: flex;
 		flex-direction: column;

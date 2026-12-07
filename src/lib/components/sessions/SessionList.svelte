@@ -4,9 +4,10 @@
 	import AuthorizedKeysOverview from '#lib/components/vault/AuthorizedKeysOverview.svelte';
 	import { hasTag, uniqueTags } from '#lib/sessions/tags.js';
 	import { reportTags, knownTags } from '#lib/state/tags.svelte.js';
-	import { parseSearch, suggest, allKeys, applySuggestion, buildSuggestContext, matchesTerm as matchesSearchTerm, type SearchTerm, type Suggestion, type Token } from '#lib/sessions/search-query.js';
+	import { parseSearch, suggest, allKeys, applySuggestion, buildSuggestContext, matchesSearch, matchesTerm as matchesSearchTerm, type SearchTerm, type Suggestion, type Token } from '#lib/sessions/search-query.js';
 	import { addBroadcastTargets, isTerminalTab } from '#lib/state/broadcast.svelte.js';
 	import DevopsGroup from './DevopsGroup.svelte';
+	import Input from '#lib/components/shared/Input.svelte';
 	import PasswordField from '#lib/components/shared/PasswordField.svelte';
 	import { openHistoryPanel } from '#lib/state/history.svelte.js';
 	import QuickConnect, { type QuickConnectPrefill } from './QuickConnect.svelte';
@@ -25,6 +26,7 @@
 		faFolder,
 		faFolderOpen,
 		faPen,
+		faCodeCompare,
 		faCheckDouble,
 		faAnglesUp,
 		faAnglesDown,
@@ -51,6 +53,11 @@
 	import type { AnyImportSource } from './ImportSourcePicker.svelte';
 	import CredentialList from './CredentialList.svelte';
 	import BulkEditor from './BulkEditor.svelte';
+	import SessionCompare from './SessionCompare.svelte';
+	import type { CompareNames } from '#lib/sessions/compare.js';
+	import { sshKeyList } from '#lib/ipc/sshkeys.js';
+	import { wireguardName } from '#lib/state/wireguard.svelte.js';
+	import { findTerminalTheme } from '#lib/state/terminal-themes.svelte.js';
 	import { savedCredentialList, credentialsFor, personalLoginList, personalLoginSet, PERSONAL_LOGIN, type SavedCredential } from '#lib/ipc/savedCredentials.js';
 	import PersonalLoginDialog from './PersonalLoginDialog.svelte';
 	import SessionCard from './SessionCard.svelte';
@@ -256,6 +263,24 @@
 				openTagged(r.tag);
 			} else if (r.kind === 'run-tagged') {
 				runTagged(r.tag);
+			} else if (r.kind === 'keys-tagged') {
+				const list = sshTagged(r.tag);
+				if (list.length) authorizedKeysOn(list, r.tag);
+				else addToast(t('tags.run_none', { tag: r.tag }), 'info');
+			} else if (r.kind === 'keys-matching') {
+				const ids = new Set(r.sessionIds);
+				const list = sessions.filter((s) => ids.has(s.id) && sessionKind(s) === 'ssh' && !unsupported(s));
+				if (list.length) authorizedKeysOn(list, r.query);
+				else addToast(t('palette.run_matching_none'), 'info');
+			} else if (r.kind === 'open-matching' || r.kind === 'run-matching') {
+				const ids = new Set(r.sessionIds);
+				const found = sessions.filter((s) => ids.has(s.id));
+				if (r.kind === 'open-matching') openMatching(found, r.query);
+				else runMatching(found, r.query);
+			} else if (r.kind === 'search') {
+				tab = 'sessions';
+				if (selectedVaultId !== ALL_VAULTS) vaultSelector?.select(ALL_VAULTS);
+				searchQuery = r.query;
 			} else if (r.kind === 'connect-many') {
 				setActivePage('terminal');
 				void (async () => {
@@ -303,9 +328,11 @@
 	// Folders
 	let folders = $state<Folder[]>([]);
 	let collapsedFolders = $state<Set<string>>(new Set(JSON.parse(localStorage.getItem('collapsedFolders') ?? '[]')));
-	let creatingFolder = $state(false);
-	let creatingFolderParentId = $state<string | null>(null);
+	let newFolderTarget = $state<{ parent: Folder | null; sessionIds: string[] | null; vault: string | null | undefined } | null>(null);
+	let newFolderForm = $state<HTMLFormElement>();
 	let newFolderName = $state('');
+	let newFolderError = $state('');
+	let savingFolder = $state(false);
 
 	/** What a search also finds a session by: its notes and its fields, but
 	 *  not the values of hidden ones. */
@@ -418,7 +445,7 @@
 		// tag:, type:, folder:, is: terms (and -key: for "not"); the rest is
 		// searched as text.
 		const parsed = parseSearch(searchQuery);
-		if (parsed.terms.length) result = result.filter(s => parsed.terms.every(term => matchesTerm(s, term) !== term.neg));
+		if (parsed.terms.length) result = result.filter(s => matchesSearch(s, parsed, termWorld));
 		const raw = parsed.text;
 		const re = searchRegex.re;
 		if (re) {
@@ -624,8 +651,6 @@
 		moveIds_ = null;
 		vaultMoveIds = ids;
 	}
-	/** Sessions to move into the folder being created. */
-	let pendingMove = $state<string[] | null>(null);
 
 	/** The sessions in the order they are shown, folded folders left out. */
 	function visibleOrder(): string[] {
@@ -822,6 +847,31 @@
 		}
 	}
 
+	// ---- Comparing the selected sessions side by side (SessionCompare) --------
+	let compareOpen = $state(false);
+	let compareSessions_ = $derived(compareOpen ? sessions.filter(s => selected.has(s.id)) : []);
+	/** Names of imported keys, by id, loaded when Compare opens. */
+	let compareKeyNames = $state(new Map<string, string>());
+	let compareNames = $derived<CompareNames>({
+		folder: (id) => (folders.some((f) => f.id === id) ? folderPath(id, folders) : undefined),
+		vault: (id) => vaultState.vaults.get(id)?.name,
+		credential: (id) => savedCredentials.find((c) => c.id === id)?.name,
+		session: (id) => sessions.find((s) => s.id === id)?.name,
+		wireguard: (id) => wireguardName(id) || undefined,
+		theme: (id) => findTerminalTheme(id)?.name,
+		key: (id) => compareKeyNames.get(id),
+		provider: (id) => providerName(id)
+	});
+
+	function openCompare(): void {
+		closeContextMenu();
+		if (selected.size < 2) return;
+		compareOpen = true;
+		void sshKeyList()
+			.then((keys) => (compareKeyNames = new Map(keys.map((k) => [k.id, k.name]))))
+			.catch(() => {});
+	}
+
 	// ---- Editing the selected sessions at once (BulkEditor) -------------------
 	let bulkEditOpen = $state(false);
 	/** Undoes the last bulk edit until the app quits or the vault locks. */
@@ -975,7 +1025,8 @@
 	}
 
 	// ---- Open all sessions with a tag -------------------------------------------
-	let openTaggedConfirm = $state<{ tag: string; sessions: SessionConfig[]; broadcast: boolean } | null>(null);
+	/** `query`: the sessions come from a search, not the tag. */
+	let openTaggedConfirm = $state<{ tag: string; query?: string; sessions: SessionConfig[]; broadcast: boolean } | null>(null);
 
 	function openTagged(tag: string): void {
 		closeContextMenu();
@@ -987,7 +1038,26 @@
 		openTaggedConfirm = { tag, sessions: sortSessions(list), broadcast: false };
 	}
 
-	let runTaggedOn = $state<{ tag: string; sessions: SessionConfig[] } | null>(null);
+	let runTaggedOn = $state<{ tag: string; query?: string; sessions: SessionConfig[] } | null>(null);
+
+	// ---- The same for the sessions a search found (top bar search) -------------
+	function openMatching(found: SessionConfig[], query: string): void {
+		const list = found.filter((s) => !unsupported(s));
+		if (!list.length) {
+			addToast(t('palette.open_matching_none'), 'info');
+			return;
+		}
+		openTaggedConfirm = { tag: '', query, sessions: sortSessions(list), broadcast: false };
+	}
+
+	function runMatching(found: SessionConfig[], query: string): void {
+		const list = found.filter((s) => sessionKind(s) === 'ssh' && !unsupported(s));
+		if (!list.length) {
+			addToast(t('palette.run_matching_none'), 'info');
+			return;
+		}
+		runTaggedOn = { tag: '', query, sessions: sortSessions(list) };
+	}
 
 	/** SSH sessions with this tag: a command runs on each without a tab. */
 	function sshTagged(tag: string): SessionConfig[] {
@@ -1146,29 +1216,20 @@
 		if (!selecting) return;
 		function onKey(e: KeyboardEvent) {
 			// A dialog on top closes itself first.
-			if (e.key === 'Escape' && !moveIds_ && !bulkDeleteConfirm && !bulkEditOpen) clearSelection();
+			if (e.key !== 'Escape' || newFolderTarget || moveIds_ || bulkDeleteConfirm || bulkEditOpen || compareOpen) return;
+			if (e.target instanceof Element && e.target.closest('[role="dialog"]')) return;
+			clearSelection();
 		}
 		window.addEventListener('keydown', onKey);
 		return () => window.removeEventListener('keydown', onKey);
 	});
 
-	function newFolderFor(ids: string[]): void {
-		closeContextMenu();
-		pendingMove = ids;
-		creatingFolderParentId = null;
-		creatingFolder = true;
-		newFolderName = '';
-	}
-
-
-	// Build the hierarchy from Folder.parent_id. Each vault shows only its
-	// own folders (Private ones only under Private); All vaults shows every
-	// folder that holds a session shown. Search keeps ancestors of matching
-	// sessions visible; outside search, empty folders stay visible in the
-	// selected vault so they can receive sessions or subfolders.
+	// Each vault shows its own folders, and All vaults shows them together.
+	// Keep empty folders outside search so newly created folders are visible
+	// and can receive sessions or subfolders.
 	let shownFolders = $derived(selectedVaultId === ALL_VAULTS ? folders : foldersInVault(folders, selectedVaultId));
 	let folderTree = $derived.by(() => buildFolderTree(
-		shownFolders, matchingSessions, () => !searchQuery.trim() && selectedVaultId !== ALL_VAULTS, sortSessions
+		shownFolders, matchingSessions, () => !searchQuery.trim(), sortSessions
 	));
 
 	function canReorderSession(session: SessionConfig): boolean {
@@ -1216,33 +1277,32 @@
 		selectAllShown();
 	}
 
+	function closeNewFolder(): void {
+		if (!savingFolder) newFolderTarget = null;
+	}
+
 	async function handleCreateFolder(): Promise<void> {
 		const name = newFolderName.trim();
-		if (!name) return;
+		const target = newFolderTarget;
+		if (!name || !target || savingFolder) return;
+		const { parent, sessionIds, vault } = target;
+		if (vault === undefined) {
+			newFolderError = t('session.move_mixed_vaults');
+			return;
+		}
+
+		savingFolder = true;
+		newFolderError = '';
 		try {
-			const parent = creatingFolderParentId ? folders.find(folder => folder.id === creatingFolderParentId) : undefined;
-			const ids = pendingMove;
-			// A folder made to take sessions goes in their vault.
-			const vault = parent ? vaultOf(parent) : ids?.length ? vaultOfIds(ids) : targetVaultId;
-			if (vault === undefined) {
-				addToast(t('session.move_mixed_vaults'), 'error');
-				return;
-			}
-			const folder = await sessionCreateFolder(name, creatingFolderParentId, vault);
-			if (creatingFolderParentId) {
-				const next = new Set(collapsedFolders);
-				next.delete(creatingFolderParentId);
-				collapsedFolders = next;
-				localStorage.setItem('collapsedFolders', JSON.stringify([...next]));
-			}
-			newFolderName = '';
-			creatingFolder = false;
-			creatingFolderParentId = null;
-			folders = await sessionListFolders();
-			pendingMove = null;
-			if (ids?.length) await moveIds(ids, folder.id);
+			const folder = await sessionCreateFolder(name, parent?.id ?? null, vault);
+			folders = [...folders.filter(item => item.id !== folder.id), folder];
+			if (parent && collapsedFolders.has(parent.id)) toggleFolder(parent.id);
+			newFolderTarget = null;
+			if (sessionIds?.length) await moveIds(sessionIds, folder.id);
 		} catch (err) {
-			addToast(String(err), 'error');
+			newFolderError = String(err);
+		} finally {
+			savingFolder = false;
 		}
 	}
 
@@ -1377,7 +1437,7 @@
 	let folderMenuPage = $state<'main' | 'move' | 'login' | 'tmux' | 'sort'>('main');
 	/** Which list a session's menu shows: the main one, or Connect to (an
 	 *  address and a login for one connect). */
-	let sessionMenuPage = $state<'main' | 'connect' | 'move'>('main');
+	let sessionMenuPage = $state<'main' | 'connect' | 'move' | 'tags'>('main');
 	/** Move to's folder filter, shown when the vault has many folders. */
 	let menuMoveFilter = $state('');
 	/** Folders long enough to need Move to's filter. */
@@ -1419,13 +1479,15 @@
 		await moveIds(targetsOf(session), folderId);
 	}
 
-	function contextNewFolder(parentId: string | null = null): void {
+	function contextNewFolder(parent: Folder | null = null): void {
+		if (savingFolder) return;
 		const session = contextMenu?.session;
+		const sessionIds = session ? targetsOf(session) : null;
+		const vault = parent ? vaultOf(parent) : sessionIds ? vaultOfIds(sessionIds) : targetVaultId;
 		closeContextMenu();
-		creatingFolderParentId = parentId;
 		newFolderName = '';
-		if (session) newFolderFor(targetsOf(session));
-		else creatingFolder = true;
+		newFolderError = '';
+		newFolderTarget = { parent, sessionIds, vault };
 	}
 
 	async function moveFolder(folder: Folder, parentId: string | null): Promise<void> {
@@ -2777,15 +2839,19 @@
 		}
 
 		try {
-			await sessionDelete(session.id);
-			forgetSession(session.id);
-			deleteConfirm = null;
-			await loadSessions();
-			toastTrashed([session]);
+			await trashSession(session);
 		} catch (err) {
 			console.error('Delete failed:', err);
 			addToast(String(err), 'error');
 		}
+	}
+
+	async function trashSession(session: SessionConfig): Promise<void> {
+		await sessionDelete(session.id);
+		forgetSession(session.id);
+		deleteConfirm = null;
+		await loadSessions();
+		toastTrashed([session]);
 	}
 
 	function handleNewSession(): void {
@@ -2908,18 +2974,6 @@
 	});
 </script>
 
-{#snippet newFolderRow()}
-	<div class="new-folder-row">
-		<svg width="14" height="14" viewBox="0 0 24 24" fill="none" class="new-folder-icon"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-		{#if creatingFolderParentId}<span class="new-folder-parent">{folderPath(creatingFolderParentId, folders)} /</span>{/if}
-		<form class="new-folder-form" onsubmit={(e) => { e.preventDefault(); handleCreateFolder(); }}>
-			<input class="new-folder-input" type="text" placeholder={t('session.folder_name')} bind:value={newFolderName} />
-			<button class="new-folder-save" type="submit" disabled={!newFolderName.trim()}>{t('common.save')}</button>
-			<button class="new-folder-cancel" type="button" onclick={() => { creatingFolder = false; creatingFolderParentId = null; pendingMove = null; newFolderName = ''; }}>{t('common.cancel')}</button>
-		</form>
-	</div>
-{/snippet}
-
 {#snippet sessionRow(session: SessionConfig, depth: number)}
 	{#if deleteConfirm === session.id}
 		<div class="delete-confirm" style:margin-left={depth >= 0 ? `${Math.min(depth + 1, 8) * 14}px` : undefined}>
@@ -2940,7 +2994,7 @@
 		<div class="folder-header" class:drop-active={dropTarget === node.folder.id && dragging && !dropSlot} data-folder-id={node.folder.id} style:padding-left={`${6 + Math.min(node.depth, 8) * 14}px`} oncontextmenu={(e) => openFolderContextMenu(e, node.folder)} use:longPress={renamingFolderId !== node.folder.id}>
 			{#if renamingFolderId === node.folder.id}
 			<form class="folder-rename" onsubmit={(e) => { e.preventDefault(); void commitRename(); }}>
-				<input class="new-folder-input" type="text" aria-label={t('folder.rename')} bind:value={renameValue} use:focusSelect onblur={() => void commitRename()} onkeydown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); renamingFolderId = null; } }} />
+				<input class="folder-rename-input" type="text" aria-label={t('folder.rename')} bind:value={renameValue} use:focusSelect onblur={() => void commitRename()} onkeydown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); renamingFolderId = null; } }} />
 			</form>
 			{:else}
 			<button class="folder-toggle" onclick={() => toggleFolder(node.folder.id)} onkeydown={(e) => { if (e.key === 'F2') { e.preventDefault(); startRename(node.folder); } }} aria-expanded={!collapsedFolders.has(node.folder.id)} title={folderPath(node.folder.id, folders)}>
@@ -3037,7 +3091,7 @@
 			<p class="init-desc">{t('session.keychain_locked_desc')}</p>
 		</div>
 	{:else}
-		<VaultSelector bind:this={vaultSelector} onvaultselect={(filter) => { selectedVaultId = filter; creatingFolder = false; creatingFolderParentId = null; pendingMove = null; newFolderName = ''; }} onrefresh={() => loadSessions()} />
+		<VaultSelector bind:this={vaultSelector} onvaultselect={(filter) => { selectedVaultId = filter; closeNewFolder(); }} onrefresh={() => loadSessions()} />
 
 		<div class="list-tabs" role="tablist">
 			<button class="list-tab" class:active={tab === 'sessions'} role="tab" aria-selected={tab === 'sessions'} onclick={() => (tab = 'sessions')}>{t('credential.tab_sessions')}</button>
@@ -3264,6 +3318,9 @@
 					<button class="tb-btn" type="button" disabled={selected.size === 0} onclick={openBulkEdit} title={t('bulk.edit_hint')} aria-label={t('bulk.edit')}>
 						<FaIcon icon={faPen} size={12} />
 					</button>
+					<button class="tb-btn" type="button" disabled={selected.size < 2} onclick={openCompare} title={t('compare.hint')} aria-label={t('compare.action')}>
+						<FaIcon icon={faCodeCompare} size={12} />
+					</button>
 					<button class="tb-btn" type="button" disabled={selected.size === 0} onclick={() => openMove([...selected])} title={t('session.move_to')} aria-label={t('session.move_to')}>
 						<FaIcon icon={faFolderOpen} size={13} />
 					</button>
@@ -3294,11 +3351,10 @@
 		{#if loading}
 			<div class="loading-state"><span class="spinner"></span><span class="loading-text">{t('session.loading')}</span></div>
 		{:else}
-			{#if creatingFolder}{@render newFolderRow()}{/if}
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
 			<!-- svelte-ignore a11y_click_events_have_key_events -->
 			<div class="sessions-scroll" data-folder-id="__ungrouped__" class:drop-active={dropTarget === null && dragging && !dropSlot} oncontextmenu={openBackgroundContextMenu} onclick={closeContextMenu} onkeydown={onListKeydown}>
-				{#if filteredSessions.length === 0 && folderTree.roots.length === 0 && !creatingFolder}
+				{#if filteredSessions.length === 0 && folderTree.roots.length === 0}
 					<div class="empty-state-area">
 						<p class="empty-state">{searchQuery.trim() ? t('session.no_matches') : t('session.no_sessions_vault')}</p>
 					</div>
@@ -3370,6 +3426,27 @@
 				<button class="context-item context-go" onclick={() => connectChosen(menuSession)} type="button">
 					{t('session.connect')}
 				</button>
+			{:else if contextMenu.session && sessionMenuPage === 'tags'}
+				{@const menuSession = contextMenu.session}
+				<button class="context-item context-back" onclick={() => (sessionMenuPage = 'main')} type="button">
+					<FaIcon icon={faChevronLeft} size={9} />
+					<span>{t('tags.page')}</span>
+				</button>
+				<div class="context-folders context-folders-tall" role="group">
+					{#each uniqueTags(menuSession.tags) as tag (tag)}
+						{@const ssh = sshTagged(tag).length > 0}
+						<div class="context-sep"></div>
+						<div class="context-label context-tag-item context-tag-head">
+							<TagMarkers tags={[tag]} vaultId={menuSession.vault_id ?? null} />
+							<span>{tag}</span>
+						</div>
+						<button class="context-item" title={t('tags.open_all_tagged', { tag })} onclick={() => openTagged(tag)} type="button">{t('tags.open')}</button>
+						{#if ssh}
+							<button class="context-item" title={t('tags.run_on_tagged', { tag })} onclick={() => runTagged(tag)} type="button">{t('tags.menu_run')}</button>
+							<button class="context-item" title={t('sshkeys.overview_on_tagged', { tag })} onclick={() => authorizedKeysOn(sshTagged(tag), tag)} type="button">{t('sshkeys.authorized_menu')}</button>
+						{/if}
+					{/each}
+				</div>
 			{:else if contextMenu.session && sessionMenuPage === 'move'}
 				{@const menuSession = contextMenu.session}
 				{@const many = selected.has(menuSession.id) && selected.size > 1}
@@ -3464,22 +3541,13 @@
 						{t('credential.personal_menu_hop', { host: hop.host })}
 					</button>
 				{/each}
-				{#each uniqueTags(contextMenu.session.tags).slice(0, 5) as tag (tag)}
-					<button class="context-item context-tag-item" onclick={() => openTagged(tag)} type="button">
-						<TagMarkers tags={[tag]} vaultId={contextMenu.session.vault_id ?? null} />
-						<span>{t('tags.open_all_tagged', { tag })}</span>
+				{#if uniqueTags(contextMenu.session.tags).length > 0}
+					<button class="context-item context-sub" onclick={() => (sessionMenuPage = 'tags')} type="button">
+						<span class="context-sub-label">{t('tags.page')}</span>
+						<span class="context-sub-value context-tag-value"><TagMarkers tags={uniqueTags(contextMenu.session.tags)} vaultId={contextMenu.session.vault_id ?? null} /></span>
+						<FaIcon icon={faChevronRight} size={9} />
 					</button>
-					{#if sshTagged(tag).length > 0}
-						<button class="context-item context-tag-item" onclick={() => runTagged(tag)} type="button">
-							<TagMarkers tags={[tag]} vaultId={contextMenu.session.vault_id ?? null} />
-							<span>{t('tags.run_on_tagged', { tag })}</span>
-						</button>
-						<button class="context-item context-tag-item" onclick={() => authorizedKeysOn(sshTagged(tag), tag)} type="button">
-							<TagMarkers tags={[tag]} vaultId={contextMenu.session.vault_id ?? null} />
-							<span>{t('sshkeys.overview_on_tagged', { tag })}</span>
-						</button>
-					{/if}
-				{/each}
+				{/if}
 				{#if hasConnectChoices(contextMenu.session)}
 					{@const menuSession = contextMenu.session}
 					<button class="context-item context-sub" title={t('session.connect_to_hint')} onclick={() => openConnectPage(menuSession)} type="button">
@@ -3491,6 +3559,9 @@
 				{#if selected.has(contextMenu.session.id) && selected.size > 1}
 					<button class="context-item" onclick={openBulkEdit} type="button">
 						{t('bulk.edit_n', { count: String(selected.size) })}
+					</button>
+					<button class="context-item" onclick={openCompare} type="button" title={t('compare.hint')}>
+						{t('compare.action_n', { count: String(selected.size) })}
 					</button>
 				{:else}
 					<button class="context-item" onclick={() => { if (contextMenu?.session) handleEdit(contextMenu.session); closeContextMenu(); }} type="button">
@@ -3554,7 +3625,7 @@
 						<span class="context-sub-value">{t(folderSortOptions.find(([value]) => value === (folder.session_sort ?? null))?.[1] ?? 'folder.sort_follow_list')}</span>
 						<FaIcon icon={faChevronRight} size={9} />
 					</button>
-					<button class="context-item" onclick={() => contextNewFolder(folder.id)} type="button">{t('folder.new_subfolder')}</button>
+					<button class="context-item" onclick={() => contextNewFolder(folder)} type="button">{t('folder.new_subfolder')}</button>
 					<button class="context-item" onclick={() => startRename(folder)} type="button">{t('folder.rename')}<kbd class="context-kbd">F2</kbd></button>
 					<button class="context-item context-icon-item" onclick={() => pickFolderIcon(folder)} type="button"><span>{t('folder.icon')}</span><FolderIcon icon={folder.icon} color={folder.color} /></button>
 					<div class="context-sep"></div>
@@ -3655,6 +3726,26 @@
 	{/if}
 </div>
 
+<Modal open={newFolderTarget !== null} onclose={closeNewFolder} title={t(newFolderTarget?.parent ? 'folder.new_subfolder' : 'session.new_folder')} maxWidth="420px">
+	<form class="folder-create-form" bind:this={newFolderForm} onsubmit={(e) => { e.preventDefault(); void handleCreateFolder(); }}>
+		{#if newFolderTarget?.parent}
+			<p class="folder-create-parent">{folderPath(newFolderTarget.parent.id, folders)}</p>
+		{/if}
+		<label>
+			{t('session.folder_name')}
+			<!-- svelte-ignore a11y_autofocus -->
+			<input class="move-filter folder-create-input" type="text" autofocus={!isMobile()} bind:value={newFolderName} readonly={savingFolder} required />
+		</label>
+		{#if newFolderError}
+			<p class="folder-create-error" role="alert">{newFolderError}</p>
+		{/if}
+	</form>
+	{#snippet actions()}
+		<Button variant="ghost" disabled={savingFolder} onclick={closeNewFolder}>{t('common.cancel')}</Button>
+		<Button variant="primary" disabled={savingFolder || !newFolderName.trim()} onclick={() => newFolderForm?.requestSubmit()}>{t('common.save')}</Button>
+	{/snippet}
+</Modal>
+
 <FolderIconPicker
 	open={iconFolder !== null}
 	name={iconFolder?.name ?? ''}
@@ -3662,6 +3753,14 @@
 	color={iconFolder?.color ?? null}
 	onclose={() => (iconFolder = null)}
 	onsave={(icon, color) => void saveFolderIcon(icon, color)}
+/>
+
+<SessionCompare
+	open={compareOpen}
+	sessions={compareSessions_}
+	names={compareNames}
+	onclose={() => (compareOpen = false)}
+	onedit={(s) => { compareOpen = false; handleEdit(s); }}
 />
 
 <BulkEditor
@@ -3786,17 +3885,27 @@
 	<AuthorizedKeysOverview initial={keysOverview.ids} label={keysOverview.label} autoRead onclose={() => (keysOverview = null)} />
 {/if}
 {#if runTaggedOn}
-	<RunOnTagged open tag={runTaggedOn.tag} sessions={runTaggedOn.sessions} onclose={() => (runTaggedOn = null)} />
+	<RunOnTagged
+		open
+		tag={runTaggedOn.tag}
+		sessions={runTaggedOn.sessions}
+		title={runTaggedOn.query !== undefined ? t('palette.run_matching_title', { query: runTaggedOn.query }) : undefined}
+		onclose={() => (runTaggedOn = null)}
+	/>
 {/if}
 
 {#if openTaggedConfirm}
 	{@const terminals = openTaggedConfirm.sessions.filter((s) => ['ssh', 'telnet', 'serial', 'wsl'].includes(sessionKind(s))).length}
 	<ConfirmAction
 		open={!!openTaggedConfirm}
-		title={t('tags.open_title', { count: String(openTaggedConfirm.sessions.length), tag: openTaggedConfirm.tag })}
-		message={t('tags.open_message', { tag: openTaggedConfirm.tag })}
+		title={openTaggedConfirm.query !== undefined
+			? t('palette.open_matching_title', { count: String(openTaggedConfirm.sessions.length), query: openTaggedConfirm.query })
+			: t('tags.open_title', { count: String(openTaggedConfirm.sessions.length), tag: openTaggedConfirm.tag })}
+		message={openTaggedConfirm.query !== undefined
+			? t('palette.open_matching_message')
+			: t('tags.open_message', { tag: openTaggedConfirm.tag })}
 		items={openTaggedConfirm.sessions.map(s => s.name)}
-		where={openTaggedConfirm.tag}
+		where={openTaggedConfirm.query ?? openTaggedConfirm.tag}
 		environment="none"
 		confirmLabel={t('folder.open_all_confirm', { count: String(openTaggedConfirm.sessions.length) })}
 		typeToConfirm=""
@@ -3847,7 +3956,7 @@
 {/if}
 
 <QuickConnect bind:open={showQuickConnect} prefill={quickPrefill} />
-<SessionEditor bind:open={showEditor} editSession={editingSession} vaultId={newSessionFolder ? (newSessionFolder.vault_id ?? null) : targetVaultId} folderId={newSessionFolder?.id ?? null} cloneSession={cloningSession} {folders} onsave={handleEditorSave} />
+<SessionEditor bind:open={showEditor} editSession={editingSession} vaultId={newSessionFolder ? (newSessionFolder.vault_id ?? null) : targetVaultId} folderId={newSessionFolder?.id ?? null} cloneSession={cloningSession} {folders} onsave={handleEditorSave} ondelete={trashSession} />
 <SshConfigImport bind:open={() => importOpen('ssh_config'), (v) => setImportOpen('ssh_config', v)} vaultId={targetVaultId} onsave={handleEditorSave} onsource={openImport} />
 <RdpImport bind:open={() => importOpen('rdp'), (v) => setImportOpen('rdp', v)} vaultId={targetVaultId} onsave={handleEditorSave} onsource={openImport} />
 <ManagerImport
@@ -3914,29 +4023,19 @@
 				{:else if !askSecret}
 					<!-- Connecting with what the session has: nothing to type. -->
 				{:else if connectSession.auth_method.type === 'Password'}
-					<PasswordField disabled={connecting}>
-						{#snippet children(type)}
-							<input
-								class="prompt-input"
-								{type}
-								placeholder={t('session.password')}
-								bind:value={connectPassword}
-								disabled={connecting}
-							/>
-						{/snippet}
-					</PasswordField>
+					<Input
+						type="password"
+						placeholder={t('session.password')}
+						bind:value={connectPassword}
+						disabled={connecting}
+					/>
 				{:else if connectSession.auth_method.type === 'Key'}
-					<PasswordField disabled={connecting}>
-						{#snippet children(type)}
-							<input
-								class="prompt-input"
-								{type}
-								placeholder={t('session.key_passphrase_optional')}
-								bind:value={connectKeyPassphrase}
-								disabled={connecting}
-							/>
-						{/snippet}
-					</PasswordField>
+					<Input
+						type="password"
+						placeholder={t('session.key_passphrase_optional')}
+						bind:value={connectKeyPassphrase}
+						disabled={connecting}
+					/>
 				{/if}
 
 				{#if askSecret && !passwordFallback && promptRef(connectSession)}
@@ -4291,42 +4390,34 @@
 	}
 
 
-	.new-folder-row {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		padding: 6px 8px;
-		background: var(--color-surface-hover);
-		border-radius: 6px;
-		border: 1px solid var(--color-border);
+	.folder-create-form {
+		display: grid;
+		gap: 12px;
 	}
 
-	.new-folder-icon {
-		flex-shrink: 0;
-		color: var(--color-warning, var(--color-warning));
-		opacity: 0.7;
+	.folder-create-parent,
+	.folder-create-error {
+		margin: 0;
+		overflow-wrap: anywhere;
 	}
 
-	.new-folder-parent {
-		max-width: 35%;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		font-size: var(--text-xs);
+	.folder-create-parent {
 		color: var(--color-text-secondary);
+		font-size: var(--text-sm);
 	}
 
-	/* The input gives way, not the row: at its own width it pushed Save and
-	   Cancel off a phone's screen. */
-	.new-folder-form {
-		display: flex;
-		align-items: center;
-		gap: 4px;
-		flex: 1;
-		min-width: 0;
+	.folder-create-error {
+		color: var(--color-danger);
 	}
 
-	.new-folder-input {
+	.folder-create-input.move-filter {
+		display: block;
+		margin-top: 6px;
+		min-height: 40px;
+		font-size: 1rem;
+	}
+
+	.folder-rename-input {
 		flex: 1;
 		width: 0;
 		min-width: 0;
@@ -4340,34 +4431,8 @@
 		outline: none;
 	}
 
-	.new-folder-input:focus {
+	.folder-rename-input:focus {
 		border-color: var(--color-accent);
-	}
-
-	.new-folder-save,
-	.new-folder-cancel {
-		padding: 4px 8px;
-		font-family: var(--font-sans);
-		font-size: var(--text-xs);
-		font-weight: 500;
-		border: none;
-		border-radius: 4px;
-		cursor: pointer;
-	}
-
-	.new-folder-save {
-		background: var(--color-accent-fill);
-		color: #fff;
-	}
-
-	.new-folder-save:disabled {
-		opacity: 0.4;
-		cursor: default;
-	}
-
-	.new-folder-cancel {
-		background: transparent;
-		color: var(--color-text-secondary);
 	}
 
 	.folder-node {
@@ -4648,7 +4713,7 @@
 		padding: 2px 0;
 	}
 
-	.folder-rename .new-folder-input {
+	.folder-rename .folder-rename-input {
 		flex: 1;
 		min-width: 0;
 	}
@@ -5434,5 +5499,16 @@
 		display: flex;
 		align-items: center;
 		gap: 6px;
+	}
+
+	/* A tag's name on the Tags page keeps its case. */
+	.context-tag-head {
+		text-transform: none;
+	}
+
+	.context-tag-value {
+		display: flex;
+		justify-content: flex-end;
+		overflow: hidden;
 	}
 </style>

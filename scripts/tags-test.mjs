@@ -45,6 +45,9 @@ check('tag terms parsed', eq(q, { include: ['prod', 'Linux'], exclude: ['old box
 check('all includes must match', matchesTagQuery(q, ['Prod', 'linux']) && !matchesTagQuery(q, ['prod']));
 check('excluded tag fails', !matchesTagQuery(q, ['prod', 'linux', 'Old Box']));
 check('no terms passes', matchesTagQuery(parseTagQuery('plain'), []));
+const tq = parseTagQuery('tag:prod AND tag:debian OR tag:lab web');
+check('OR groups in tag queries', matchesTagQuery(tq, ['lab']) && matchesTagQuery(tq, ['prod', 'debian']) && !matchesTagQuery(tq, ['prod']) && tq.text === 'web', JSON.stringify(tq));
+check('OR without terms is text', parseTagQuery('a OR b').text === 'a OR b');
 check('word containing tag: is not a term', eq(parseTagQuery('mytag:x').include, []));
 
 check('rename keeps place', eq(renameIn(['a', 'Prod', 'b'], 'prod', 'production'), ['a', 'production', 'b']));
