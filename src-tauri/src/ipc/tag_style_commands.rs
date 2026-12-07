@@ -169,6 +169,45 @@ pub async fn tag_styles_save(
     Ok(styles)
 }
 
+/// Give the vault at `to` the looks the vault at `from` has for `tags`,
+/// where it has none of its own (case ignored), so sessions moved between
+/// vaults keep their markers. The looks `to` already has win.
+pub(crate) async fn carry_styles(
+    manager: &crate::vault::VaultManager,
+    from: &str,
+    to: &str,
+    tags: &[String],
+) -> Result<(), String> {
+    if from == to || tags.is_empty() {
+        return Ok(());
+    }
+    let source = styles_in(manager, from).await;
+    let mut target = styles_in(manager, to).await;
+    let had = target.len();
+    for tag in tags {
+        let lower = tag.to_lowercase();
+        if target.iter().any(|s| s.name.to_lowercase() == lower) {
+            continue;
+        }
+        if let Some(style) = source.iter().find(|s| s.name.to_lowercase() == lower) {
+            target.push(style.clone());
+        }
+    }
+    if target.len() == had || target.len() > MAX_STYLES {
+        return Ok(());
+    }
+    let json = serde_json::to_vec(&Stored { styles: target }).map_err(|e| e.to_string())?;
+    let plaintext = SecretBox::new(Box::new(json));
+    if manager.secret_exists(to, RECORD_ID).await {
+        manager.update_secret(to, RECORD_ID, plaintext).await.map_err(|e| e.to_string())
+    } else {
+        manager
+            .create_secret_with_id(to, RECORD_ID, "Tag styles", SecretCategory::Custom(CATEGORY.to_string()), plaintext)
+            .await
+            .map_err(|e| e.to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

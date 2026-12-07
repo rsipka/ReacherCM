@@ -1273,6 +1273,10 @@ pub use password_history_cmds::*;
 
 #[path = "session_trash_cmds.rs"]
 pub(crate) mod trash;
+
+#[path = "session_vault_move.rs"]
+mod vault_move;
+pub use vault_move::session_move_to_vault;
 pub use trash::{session_trash_delete, session_trash_list, session_trash_restore};
 
 /// Move many sessions into a folder (`None`: out of any folder) in one

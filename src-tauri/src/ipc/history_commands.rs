@@ -60,7 +60,11 @@ pub async fn history_transcript(app: tauri::AppHandle, run: String) -> Result<Ve
 
 #[tauri::command]
 pub async fn history_forget(app: tauri::AppHandle, what: Forget) -> Result<(), String> {
-    crate::history::with_store(&app, async |s| s.forget(&what).await).await
+    crate::history::with_store(&app, async |s| s.forget(&what).await).await?;
+    if !matches!(what, Forget::Output { .. }) {
+        crate::history::sync::request_upload();
+    }
+    Ok(())
 }
 
 #[tauri::command]

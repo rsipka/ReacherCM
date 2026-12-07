@@ -209,6 +209,34 @@ try {
 	await page.keyboard.press('Control+Enter');
 	check('Ctrl+Enter pastes and runs', await until(() => written() === 'systemctl status nginx\r'), JSON.stringify(written()));
 
+	console.log('\nincoming synced history');
+	calls.length = 0;
+	await page.keyboard.press('Control+Shift+R');
+	await until(async () => (await rows()).length > 0, 5000);
+	await page.keyboard.press('ArrowDown');
+	const selection = page.locator('.picker .row.selected .cmd');
+	const selected = await selection.innerText();
+	const incoming = { ...HISTORY[0], id: 'command-remote', text: 'printf sync-test', at: now + 1000 };
+	HISTORY.unshift(incoming);
+	async function historySynced() {
+		const handlers = listens.filter((entry) => entry.event === 'history-synced');
+		await page.evaluate((ids) => {
+			for (const id of ids) window.__callbacks.get(id)?.({ event: 'history-synced', id: 0, payload: null });
+		}, handlers.map((entry) => entry.handler));
+	}
+	await historySynced();
+	check('remote command appears in the open picker', await until(async () => (await rows())[0] === incoming.text));
+	check('the highlighted command stays selected', (await selection.innerText()) === selected);
+	const index = HISTORY.findIndex((entry) => entry.text === selected);
+	const [removed] = HISTORY.splice(index, 1);
+	await historySynced();
+	check('a remote deletion clears the highlight', await until(async () => (await selection.count()) === 0));
+	await page.keyboard.press('Control+Enter');
+	check('Ctrl+Enter cannot run the replacement row', written() === '');
+	HISTORY.shift();
+	HISTORY.splice(index - 1, 0, removed);
+	await page.keyboard.press('Escape');
+
 	console.log('\nescape');
 	calls.length = 0;
 	await page.keyboard.press('Control+Shift+R');
