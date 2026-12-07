@@ -6,6 +6,8 @@
 	 * pasted into the tab without Enter (never run), shown in their whole
 	 * run, or forgotten.
 	 */
+	import { onMount } from 'svelte';
+	import { listen } from '@tauri-apps/api/event';
 	import Modal from '#lib/components/shared/Modal.svelte';
 	import { t } from '#lib/state/i18n.svelte.js';
 	import { closeHistoryPanel, historyPanel, pasteHistoryCommand } from '#lib/state/history.svelte.js';
@@ -22,7 +24,7 @@
 	let error = $state('');
 	let busy = $state(false);
 	/** A whole run, shown instead of the results. */
-	let transcript = $state<{ hits: HistoryHit[]; focus: string } | null>(null);
+	let transcript = $state<{ run: string; hits: HistoryHit[]; focus: string } | null>(null);
 	let inputEl = $state<HTMLInputElement | undefined>();
 
 	let opened = $derived(historyPanel());
@@ -44,25 +46,46 @@
 
 	let seq = 0;
 	async function search(): Promise<void> {
-		if (!opened) return;
+		const from = opened;
+		if (!from) return;
 		const mine = ++seq;
+		const query = { text, sessionId: scope === 'session' ? sessionId : null, kind, limit: 200 };
+		const current = () => mine === seq && opened === from && query.text === text
+			&& query.kind === kind && query.sessionId === (scope === 'session' ? sessionId : null);
 		busy = true;
 		try {
-			const result = await historySearch({
-				text,
-				sessionId: scope === 'session' ? sessionId : null,
-				kind,
-				limit: 200
-			});
-			if (mine !== seq) return;
+			const result = await historySearch(query);
+			if (!current()) return;
 			hits = result;
 			error = '';
 		} catch (e) {
-			if (mine !== seq) return;
+			if (!current()) return;
 			hits = [];
 			error = String(e).includes('locked') ? t('history.locked') : String(e);
 		} finally {
 			if (mine === seq) busy = false;
+		}
+	}
+
+	onMount(() => {
+		const listener = listen('history-synced', () => {
+			if (!opened) return;
+			void search();
+			if (transcript) void refreshTranscript(transcript);
+		}).catch(() => undefined);
+		return () => { void listener.then((stop) => stop?.()); };
+	});
+
+	async function refreshTranscript(current: NonNullable<typeof transcript>): Promise<void> {
+		const from = opened;
+		const mine = ++transcriptSeq;
+		try {
+			const results = await historyTranscript(current.run);
+			if (opened === from && transcript === current && mine === transcriptSeq) {
+				transcript = results.length ? { ...current, hits: results } : null;
+			}
+		} catch {
+			// A later refresh or a manual reopen can retry.
 		}
 	}
 
@@ -118,17 +141,24 @@
 		if (pasteHistoryCommand(opened?.tabId, hit.text)) closeHistoryPanel();
 	}
 
+	let transcriptSeq = 0;
 	async function showRun(hit: HistoryHit): Promise<void> {
+		const from = opened;
+		const mine = ++transcriptSeq;
 		try {
-			transcript = { hits: await historyTranscript(hit.run), focus: hit.kind + hit.id };
+			const results = await historyTranscript(hit.run);
+			if (opened === from && mine === transcriptSeq) {
+				transcript = { run: hit.run, hits: results, focus: hit.kind + hit.id };
+			}
 		} catch (e) {
-			error = String(e);
+			if (opened === from && mine === transcriptSeq) error = String(e);
 		}
 	}
 
 	async function forget(hit: HistoryHit): Promise<void> {
 		await historyForget(hit.kind === 'command' ? { what: 'command', id: hit.id } : { what: 'output', id: hit.id });
 		hits = hits.filter((h) => !(h.kind === hit.kind && h.id === hit.id));
+		transcriptSeq++;
 		if (transcript) transcript.hits = transcript.hits.filter((h) => !(h.kind === hit.kind && h.id === hit.id));
 	}
 

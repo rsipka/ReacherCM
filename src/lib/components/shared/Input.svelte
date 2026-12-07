@@ -31,24 +31,39 @@
 	let inputId = $state(`input-${Math.random().toString(36).slice(2, 9)}`);
 
 	let floated = $derived(focused || value.length > 0);
-	// Password fields get an eye button that shows what was typed.
 	let shown = $state(false);
 	let isPassword = $derived(type === 'password');
-	// A saved secret comes as a handle (#lib/ipc/secret-handles): it is shown
-	// as dots until the eye asks the backend for it, and typing replaces it.
 	let held = $derived(isSecretHandle(value));
+	let revealed = $state<{ handle: string; secret: string }>();
+	let visibleSecret = $derived(
+		shown && !disabled && revealed?.handle === value ? revealed.secret : undefined
+	);
+
+	// Keep the handle in the bound value so showing it does not change what
+	// callers submit. Discard the display copy on hide, disable or teardown.
 	$effect(() => {
 		if (!shown || !held) return;
+		if (disabled) {
+			shown = false;
+			return;
+		}
 		const handle = value;
+		let current = true;
 		revealSecret(handle)
 			.then((secret) => {
-				if (value === handle) value = secret;
+				if (current) revealed = { handle, secret };
 			})
-			.catch(() => (shown = false));
+			.catch(() => {
+				if (current) shown = false;
+			});
+		return () => {
+			current = false;
+			revealed = undefined;
+		};
 	});
 
 	function replaceHandle(e: InputEvent & { currentTarget: HTMLInputElement }): void {
-		if (!held) return;
+		if (!held || visibleSecret !== undefined) return;
 		e.currentTarget.value = '';
 		value = '';
 	}
@@ -66,7 +81,7 @@
 		class="input-field"
 		class:has-label={!!label}
 		class:has-reveal={isPassword}
-		type={isPassword && shown && !held ? 'text' : held ? 'password' : type}
+		type={isPassword && shown && (!held || visibleSecret !== undefined) ? 'text' : held ? 'password' : type}
 		placeholder={label && !focused ? '' : placeholder}
 		{disabled}
 		{required}
@@ -75,7 +90,7 @@
 		{spellcheck}
 		{autocapitalize}
 		{inputmode}
-		bind:value
+		bind:value={() => visibleSecret ?? value, (edited) => (value = edited)}
 		onbeforeinput={replaceHandle}
 		{oninput}
 		onfocus={() => (focused = true)}

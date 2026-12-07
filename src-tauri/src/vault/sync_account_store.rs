@@ -32,6 +32,11 @@ pub struct AccountTarget {
     pub(crate) key_epoch: u64,
 }
 
+pub(super) enum BundleDownload {
+    Current(Option<(Vec<u8>, String)>),
+    Unchanged,
+}
+
 fn error(message: &str) -> VaultError {
     VaultError::SyncError(message.to_owned())
 }
@@ -169,15 +174,29 @@ impl AccountTarget {
     }
 
     pub(crate) async fn get(&self) -> Result<Option<(Vec<u8>, String)>, VaultError> {
+        match self.download(None).await? {
+            BundleDownload::Current(download) => Ok(download),
+            BundleDownload::Unchanged => Err(error("Unexpected unchanged vault bundle")),
+        }
+    }
+
+    pub(super) async fn download(&self, cached: Option<&str>) -> Result<BundleDownload, VaultError> {
         let url = self.bundle_url();
-        let response = self.request(|http| http.get(url.clone()).timeout(TRANSFER_TIMEOUT).header(HISTORY_HEADER, "1")).await?;
+        let response = self.request(|http| {
+            let request = http.get(url.clone()).timeout(TRANSFER_TIMEOUT).header(HISTORY_HEADER, "1");
+            match cached.filter(|value| valid_revision(value)) {
+                Some(value) => request.header(header::IF_NONE_MATCH, value),
+                None => request,
+            }
+        }).await?;
         match response.status() {
-            StatusCode::NOT_FOUND => return Ok(None),
+            StatusCode::NOT_FOUND => return Ok(BundleDownload::Current(None)),
+            StatusCode::NOT_MODIFIED if cached.is_some_and(valid_revision) => return Ok(BundleDownload::Unchanged),
             StatusCode::OK => {}
             _ => return Err(error("The sync server could not download the vault bundle")),
         }
         let etag = response_revision(response.headers(), header::ETAG.as_str())?;
-        Ok(Some((read_bundle(response).await?, etag)))
+        Ok(BundleDownload::Current(Some((read_bundle(response).await?, etag))))
     }
 
     async fn request_restore(&self, method: reqwest::Method) -> Result<Option<reqwest::Response>, VaultError> {

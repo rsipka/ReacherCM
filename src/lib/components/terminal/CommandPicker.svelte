@@ -14,7 +14,8 @@
 	 * The full search panel (Ctrl+Shift+H) is still there for output and
 	 * whole runs.
 	 */
-	import { tick } from 'svelte';
+	import { onMount, tick } from 'svelte';
+	import { listen } from '@tauri-apps/api/event';
 	import { t } from '#lib/state/i18n.svelte.js';
 	import { closeCommandPicker, commandPicker, commandPickerAtCursor, openHistoryPanel, pasteHistoryCommand } from '#lib/state/history.svelte.js';
 	import { getTerminalInput, type TerminalAnchor } from '#lib/state/snippets.svelte.js';
@@ -84,29 +85,38 @@
 	});
 
 	let seq = 0;
-	async function search(): Promise<void> {
+	async function search(preserveSelection = false): Promise<void> {
+		const from = opened;
+		if (!from) return;
 		const mine = ++seq;
+		const query = { text, sessionId: scope === 'session' ? sessionId : null, kind: 'commands' as const, limit: 500 };
+		const current = () => mine === seq && opened === from && query.text === text
+			&& query.sessionId === (scope === 'session' ? sessionId : null);
 		try {
-			const hits = await historySearch({
-				text,
-				sessionId: scope === 'session' ? sessionId : null,
-				kind: 'commands',
-				limit: 500
-			});
-			if (mine !== seq) return;
+			const hits = await historySearch(query);
+			if (!current()) return;
+			// Rows can move under the highlighted item. Keep the command,
+			// or clear selection if it disappeared, before Ctrl+Enter can run it.
+			const command = preserveSelection ? rows[selected]?.hit.text.trim() : undefined;
 			appRows = unique(hits);
+			if (preserveSelection) selected = rows.findIndex((row) => row.hit.text.trim() === command);
+			else selected = Math.min(selected, Math.max(rows.length - 1, 0));
 			error = '';
 		} catch (e) {
-			if (mine !== seq) return;
+			if (!current() || preserveSelection) return;
 			appRows = [];
 			error = String(e).includes('locked') ? t('history.locked') : String(e);
 		} finally {
-			if (mine === seq) {
-				loaded = true;
-				selected = Math.min(selected, Math.max(rows.length - 1, 0));
-			}
+			if (current()) loaded = true;
 		}
 	}
+
+	onMount(() => {
+		const listener = listen('history-synced', () => {
+			if (opened) void search(loaded);
+		}).catch(() => undefined);
+		return () => { void listener.then((stop) => stop?.()); };
+	});
 
 	/** Where the pop-up goes for a spot in the terminal: under the line,
 	 *  or over it when there is more room above. The search text starts
@@ -221,7 +231,9 @@
 
 	async function move(by: number): Promise<void> {
 		if (!rows.length) return;
-		selected = (selected + by + rows.length) % rows.length;
+		selected = selected < 0
+			? (by < 0 ? rows.length - 1 : 0)
+			: (selected + by % rows.length + rows.length) % rows.length;
 		await tick();
 		list?.querySelector('.row.selected')?.scrollIntoView({ block: 'nearest' });
 	}

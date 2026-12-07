@@ -13,7 +13,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL,
 };
 use webview2_com::{take_pwstr, BasicAuthenticationRequestedEventHandler, ServerCertificateErrorDetectedEventHandler};
-use windows::core::{Interface, HSTRING, PWSTR};
+use webview2_windows_core::{Interface, HSTRING, PWSTR};
 
 /// The DER bytes inside a PEM certificate.
 fn pem_to_der(pem: &str) -> Option<Vec<u8>> {

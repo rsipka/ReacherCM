@@ -195,7 +195,7 @@ pub(crate) fn keep_ref_approvals(s: &mut SessionConfig, own: &SessionLogins) {
 /// The credential a session in `vault` (None: this device's own) logs in
 /// with, and the folder it comes from (None: the session links it).
 /// `Some((id, None))` with no folder means the session names it itself.
-fn wanted(s: &SessionConfig, vault: Option<&str>, folders: &[Folder]) -> Option<(String, Option<String>)> {
+pub(crate) fn wanted(s: &SessionConfig, vault: Option<&str>, folders: &[Folder]) -> Option<(String, Option<String>)> {
     if let Some(id) = s.credential_id.as_deref().filter(|id| !id.is_empty()) {
         return (id != OWN_LOGIN).then(|| (id.to_string(), None));
     }
@@ -473,6 +473,47 @@ fn check(name: &str, username: &str, auth: &mut AuthMethod) -> Result<(), String
         _ => {}
     }
     Ok(())
+}
+
+/// A credential for a session moving into another vault (see
+/// `session_commands::move_to_vault`): one already there with the same
+/// name and login, or else a copy of `cred` stored there. The copy has a
+/// new id, sits at the top of the credentials list, and leaves the old
+/// passwords behind. Returns its id and whether it was made now; a copy
+/// made goes into `creds`, so the next session reuses it.
+pub(crate) async fn copy_into_vault(
+    manager: &crate::vault::VaultManager,
+    cred: &SavedCredential,
+    storage: &str,
+    vault: Option<&str>,
+    creds: &mut Vec<SavedCredential>,
+) -> Result<(String, bool), String> {
+    let auth = |a: &AuthMethod| serde_json::to_value(a).ok();
+    if let Some(same) = creds.iter().find(|c| {
+        c.vault_id.as_deref() == vault
+            && c.name == cred.name
+            && c.username == cred.username
+            && c.domain == cred.domain
+            && auth(&c.auth_method) == auth(&cred.auth_method)
+    }) {
+        return Ok((same.id.clone(), false));
+    }
+    let copy = SavedCredential {
+        id: uuid::Uuid::new_v4().to_string(),
+        vault_id: vault.map(str::to_string),
+        password_history: None,
+        folder_id: None,
+        ..cred.clone()
+    };
+    let json = serde_json::to_vec(&copy).map_err(|e| e.to_string())?;
+    manager
+        .create_secret_with_id(storage, &copy.id, &copy.name, SecretCategory::Credential, SecretBox::new(Box::new(json)))
+        .await
+        .map_err(|e| e.to_string())?;
+    tracing::info!("Copied saved credential {} into another vault as {}", cred.id, copy.id);
+    let id = copy.id.clone();
+    creds.push(copy);
+    Ok((id, true))
 }
 
 /// Where a credential's row is: its vault (as stored) and row id.

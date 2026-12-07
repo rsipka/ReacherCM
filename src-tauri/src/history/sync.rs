@@ -1,4 +1,4 @@
-//! Terminal history sync through the Reacher CM account (desktop only).
+//! Terminal history sync through the Reacher CM account.
 //!
 //! Off unless this device opts in (Settings → Terminal → Session history).
 //! Each cycle runs after the vault sync loop: it downloads what other
@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use serde::Serialize;
+use tauri::Emitter;
 
 use crate::vault::{error::VaultError, manager::VaultManager, sync_engine::Backend};
 
@@ -20,6 +21,8 @@ use super::with_store;
 
 /// Pages and batches one cycle moves at most; the rest waits a minute.
 const MAX_ROUNDS: usize = 32;
+
+static CHANGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static STATUS: Mutex<Status> = Mutex::new(Status { last_sync: None, error: None });
@@ -37,8 +40,18 @@ pub fn set_enabled(enabled: bool) {
     if !enabled {
         *status() = Status::default();
     } else if !was {
-        crate::vault::manager::request_sync();
+        request_upload();
     }
+}
+
+pub(crate) fn request_upload() {
+    if ENABLED.load(Ordering::SeqCst) {
+        CHANGED.notify_one();
+    }
+}
+
+pub(crate) async fn upload_requested() {
+    CHANGED.notified().await;
 }
 
 pub fn current_status() -> Status {
@@ -68,10 +81,16 @@ pub async fn run(app: &tauri::AppHandle, vaults: &tokio::sync::Mutex<VaultManage
         }
     };
     let Backend::Account(account) = target.backend else { return };
+    let mut downloaded = false;
     let result = match Remote::new(account, &target.key) {
-        Ok(remote) => exchange(app, &remote).await,
+        Ok(remote) => exchange(app, &remote, &mut downloaded).await,
         Err(e) => Err(e),
     };
+    // A later page or upload can fail after earlier pages have already
+    // committed. Refresh readers for those committed changes as well.
+    if downloaded {
+        let _ = app.emit("history-synced", ());
+    }
     if !ENABLED.load(Ordering::SeqCst) {
         return;
     }
@@ -89,10 +108,10 @@ pub async fn run(app: &tauri::AppHandle, vaults: &tokio::sync::Mutex<VaultManage
     }
 }
 
-async fn exchange(app: &tauri::AppHandle, remote: &Remote) -> Result<(), String> {
+async fn exchange(app: &tauri::AppHandle, remote: &Remote, downloaded: &mut bool) -> Result<(), String> {
     let ns = remote.namespace().to_string();
     for _ in 0..MAX_ROUNDS {
-        download(app, remote, &ns).await?;
+        download(app, remote, &ns, downloaded).await?;
         let cursor = with_store(app, async |s| s.history_cursor(&ns).await).await?;
         let outgoing = with_store(app, async |s| s.history_outgoing().await).await?;
         if outgoing.is_empty() {
@@ -138,13 +157,14 @@ async fn exchange(app: &tauri::AppHandle, remote: &Remote) -> Result<(), String>
 }
 
 /// Download pages until the relay has nothing newer.
-async fn download(app: &tauri::AppHandle, remote: &Remote, ns: &str) -> Result<(), String> {
+async fn download(app: &tauri::AppHandle, remote: &Remote, ns: &str, downloaded: &mut bool) -> Result<(), String> {
     for _ in 0..MAX_ROUNDS {
         with_store(app, async |s| s.history_bootstrap(ns).await).await?;
         let cursor = with_store(app, async |s| s.history_cursor(ns).await).await?;
         match remote.pull(&cursor).await? {
             Pull::Page { cursor: next, entries, deletions, has_more } => {
                 with_store(app, async |s| s.merge_history_page(ns, &cursor, &next, &entries, &deletions).await).await?;
+                *downloaded |= !entries.is_empty() || !deletions.is_empty();
                 if !has_more {
                     return Ok(());
                 }

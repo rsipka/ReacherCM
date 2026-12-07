@@ -74,7 +74,7 @@ hickory-resolver = { version = "0.26", features = ["dnssec-ring"] }
 memsec = { version = "0.7", default-features = false, features = ["use_os"] }
 zeroize = { version = "1", features = ["derive"] }
 # KeePass .kdbx databases, read in process (src/pwmanager/keepass.rs).
-keepass = "0.17"
+keepass = "0.18"
 base64 = "0.23"
 chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
 hkdf = "0.13"
@@ -336,9 +336,10 @@ windows = { version = "0.101", features = [
     "Win32_Media_Audio",
     "Win32_Storage_FileSystem",
 ] }
-# The #[implement] macro references this crate directly. Keep it on the
-# same 0.62 series as the COM interfaces from `windows` and `webview2-com`.
-windows-core = "0.62"
+# The #[implement] macro resolves this crate by name. Match `windows`.
+windows-core = "0.101"
+# WebView2 still uses the 0.62 COM interfaces and string types.
+webview2-windows-core = { package = "windows-core", version = "0.62" }
 # Reaching the WebView2 controller to tell it focus moved (issue #49).
 webview2-com = "0.39"
 
@@ -468,4 +469,4 @@ smb = { path = "vendor/smb" }
 # Tests keep keychain entries in memory, never in the OS keychain.
 keyring-core = { version = "1", features = ["sample"] }
 # Tests write a small .kdbx to read back.
-keepass = { version = "0.17", features = ["save_kdbx4"] }
+keepass = { version = "0.18", features = ["save_kdbx4"] }
