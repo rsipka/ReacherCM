@@ -513,6 +513,53 @@ fn agrees_with_ssh_g() {
 /// Only approvals the connecting person signed for this session count, and
 /// a stored session's typed lines need one like anything else.
 #[test]
+fn session_keepalive_overrides_ssh_config_for_the_target_only() {
+    use super::session::{plan_for, ConfigFile, FileRole, Imported, SshOptions};
+    use std::time::Duration;
+
+    let mut options = SshOptions {
+        imported: Some(Imported {
+            alias: "target".into(),
+            files: vec![ConfigFile {
+                path: "/config".into(),
+                text: "Host *\n  ServerAliveInterval 60\n  ServerAliveCountMax 5\n".into(),
+                role: FileRole::User,
+            }],
+            at: 0,
+        }),
+        lines: vec!["ServerAliveInterval 120".into()],
+        ..Default::default()
+    };
+    let plan = |opts: &SshOptions, jump| plan_for(Some(&opts.effective()), "example.com", 22, "user", jump);
+    assert_eq!(plan(&options, false).config.keepalive_interval, Some(Duration::from_secs(120)));
+
+    options.keepalive_interval = Some(30);
+    let target = plan(&options, false);
+    assert_eq!(target.config.keepalive_interval, Some(Duration::from_secs(30)));
+    assert_eq!(target.config.keepalive_max, 5);
+    assert_eq!(plan(&options, true).config.keepalive_interval, Some(Duration::from_secs(60)));
+
+    options.keepalive_interval = Some(0);
+    assert_eq!(plan(&options, false).config.keepalive_interval, None);
+}
+
+#[test]
+fn standalone_session_keepalive_survives_storage_and_only_changes_transport() {
+    use super::session::{plan_for, SshOptions};
+    use std::time::Duration;
+
+    let options = SshOptions { keepalive_interval: Some(15), ..Default::default() };
+    assert!(!options.is_empty());
+    let saved = serde_json::to_string(&options).unwrap();
+    let restored: SshOptions = serde_json::from_str(&saved).unwrap();
+    let plan = plan_for(Some(&restored.effective()), "example.com", 22, "user", false);
+    assert_eq!(plan.config.keepalive_interval, Some(Duration::from_secs(15)));
+    assert!(plan.auth.is_none() && plan.hostkeys.is_none() && plan.session.is_none());
+    let jump = plan_for(Some(&restored.effective()), "example.com", 22, "user", true);
+    assert_eq!(jump.config.keepalive_interval, None);
+}
+
+#[test]
 fn approvals_belong_to_who_gave_them() {
     use super::approvals::{sign, Kind};
     use super::session::{plan_for, SshOptions};

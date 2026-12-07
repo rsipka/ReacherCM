@@ -61,7 +61,6 @@
 
 	/** Common needs, as the lines OpenSSH users would write. */
 	const PRESETS: { label: string; lines: string[] }[] = [
-		{ label: 'sshopt.preset_keepalive', lines: ['ServerAliveInterval 30', 'ServerAliveCountMax 3'] },
 		{ label: 'sshopt.preset_compression', lines: ['Compression yes'] },
 		{ label: 'sshopt.preset_timeout', lines: ['ConnectTimeout 10', 'ConnectionAttempts 3'] }
 	];
@@ -94,7 +93,7 @@
 		const u = username;
 		const p = port;
 		clearTimeout(timer);
-		if (!snapshot.imported && (snapshot.lines ?? []).length === 0) {
+		if (!snapshot.imported && (snapshot.lines ?? []).length === 0 && snapshot.keepalive_interval == null) {
 			report = null;
 			return;
 		}

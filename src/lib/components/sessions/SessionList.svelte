@@ -7,6 +7,7 @@
 	import { parseSearch, suggest, allKeys, applySuggestion, buildSuggestContext, matchesSearch, matchesTerm as matchesSearchTerm, type SearchTerm, type Suggestion, type Token } from '#lib/sessions/search-query.js';
 	import { addBroadcastTargets, isTerminalTab } from '#lib/state/broadcast.svelte.js';
 	import DevopsGroup from './DevopsGroup.svelte';
+	import Input from '#lib/components/shared/Input.svelte';
 	import PasswordField from '#lib/components/shared/PasswordField.svelte';
 	import { openHistoryPanel } from '#lib/state/history.svelte.js';
 	import QuickConnect, { type QuickConnectPrefill } from './QuickConnect.svelte';
@@ -325,9 +326,11 @@
 	// Folders
 	let folders = $state<Folder[]>([]);
 	let collapsedFolders = $state<Set<string>>(new Set(JSON.parse(localStorage.getItem('collapsedFolders') ?? '[]')));
-	let creatingFolder = $state(false);
-	let creatingFolderParentId = $state<string | null>(null);
+	let newFolderTarget = $state<{ parent: Folder | null; sessionIds: string[] | null; vault: string | null | undefined } | null>(null);
+	let newFolderForm = $state<HTMLFormElement>();
 	let newFolderName = $state('');
+	let newFolderError = $state('');
+	let savingFolder = $state(false);
 
 	/** What a search also finds a session by: its notes and its fields, but
 	 *  not the values of hidden ones. */
@@ -637,8 +640,6 @@
 	});
 	/** The sessions being moved are in several vaults: no folder takes them all. */
 	let moveMixed = $derived(moveIds_ !== null && vaultOfIds(moveIds_) === undefined);
-	/** Sessions to move into the folder being created. */
-	let pendingMove = $state<string[] | null>(null);
 
 	/** The sessions in the order they are shown, folded folders left out. */
 	function visibleOrder(): string[] {
@@ -1204,29 +1205,20 @@
 		if (!selecting) return;
 		function onKey(e: KeyboardEvent) {
 			// A dialog on top closes itself first.
-			if (e.key === 'Escape' && !moveIds_ && !bulkDeleteConfirm && !bulkEditOpen && !compareOpen) clearSelection();
+			if (e.key !== 'Escape' || newFolderTarget || moveIds_ || bulkDeleteConfirm || bulkEditOpen || compareOpen) return;
+			if (e.target instanceof Element && e.target.closest('[role="dialog"]')) return;
+			clearSelection();
 		}
 		window.addEventListener('keydown', onKey);
 		return () => window.removeEventListener('keydown', onKey);
 	});
 
-	function newFolderFor(ids: string[]): void {
-		closeContextMenu();
-		pendingMove = ids;
-		creatingFolderParentId = null;
-		creatingFolder = true;
-		newFolderName = '';
-	}
-
-
-	// Build the hierarchy from Folder.parent_id. Each vault shows only its
-	// own folders (Private ones only under Private); All vaults shows every
-	// folder that holds a session shown. Search keeps ancestors of matching
-	// sessions visible; outside search, empty folders stay visible in the
-	// selected vault so they can receive sessions or subfolders.
+	// Each vault shows its own folders, and All vaults shows them together.
+	// Keep empty folders outside search so newly created folders are visible
+	// and can receive sessions or subfolders.
 	let shownFolders = $derived(selectedVaultId === ALL_VAULTS ? folders : foldersInVault(folders, selectedVaultId));
 	let folderTree = $derived.by(() => buildFolderTree(
-		shownFolders, matchingSessions, () => !searchQuery.trim() && selectedVaultId !== ALL_VAULTS, sortSessions
+		shownFolders, matchingSessions, () => !searchQuery.trim(), sortSessions
 	));
 
 	function canReorderSession(session: SessionConfig): boolean {
@@ -1274,33 +1266,32 @@
 		selectAllShown();
 	}
 
+	function closeNewFolder(): void {
+		if (!savingFolder) newFolderTarget = null;
+	}
+
 	async function handleCreateFolder(): Promise<void> {
 		const name = newFolderName.trim();
-		if (!name) return;
+		const target = newFolderTarget;
+		if (!name || !target || savingFolder) return;
+		const { parent, sessionIds, vault } = target;
+		if (vault === undefined) {
+			newFolderError = t('session.move_mixed_vaults');
+			return;
+		}
+
+		savingFolder = true;
+		newFolderError = '';
 		try {
-			const parent = creatingFolderParentId ? folders.find(folder => folder.id === creatingFolderParentId) : undefined;
-			const ids = pendingMove;
-			// A folder made to take sessions goes in their vault.
-			const vault = parent ? vaultOf(parent) : ids?.length ? vaultOfIds(ids) : targetVaultId;
-			if (vault === undefined) {
-				addToast(t('session.move_mixed_vaults'), 'error');
-				return;
-			}
-			const folder = await sessionCreateFolder(name, creatingFolderParentId, vault);
-			if (creatingFolderParentId) {
-				const next = new Set(collapsedFolders);
-				next.delete(creatingFolderParentId);
-				collapsedFolders = next;
-				localStorage.setItem('collapsedFolders', JSON.stringify([...next]));
-			}
-			newFolderName = '';
-			creatingFolder = false;
-			creatingFolderParentId = null;
-			folders = await sessionListFolders();
-			pendingMove = null;
-			if (ids?.length) await moveIds(ids, folder.id);
+			const folder = await sessionCreateFolder(name, parent?.id ?? null, vault);
+			folders = [...folders.filter(item => item.id !== folder.id), folder];
+			if (parent && collapsedFolders.has(parent.id)) toggleFolder(parent.id);
+			newFolderTarget = null;
+			if (sessionIds?.length) await moveIds(sessionIds, folder.id);
 		} catch (err) {
-			addToast(String(err), 'error');
+			newFolderError = String(err);
+		} finally {
+			savingFolder = false;
 		}
 	}
 
@@ -1477,13 +1468,15 @@
 		await moveIds(targetsOf(session), folderId);
 	}
 
-	function contextNewFolder(parentId: string | null = null): void {
+	function contextNewFolder(parent: Folder | null = null): void {
+		if (savingFolder) return;
 		const session = contextMenu?.session;
+		const sessionIds = session ? targetsOf(session) : null;
+		const vault = parent ? vaultOf(parent) : sessionIds ? vaultOfIds(sessionIds) : targetVaultId;
 		closeContextMenu();
-		creatingFolderParentId = parentId;
 		newFolderName = '';
-		if (session) newFolderFor(targetsOf(session));
-		else creatingFolder = true;
+		newFolderError = '';
+		newFolderTarget = { parent, sessionIds, vault };
 	}
 
 	async function moveFolder(folder: Folder, parentId: string | null): Promise<void> {
@@ -2835,15 +2828,19 @@
 		}
 
 		try {
-			await sessionDelete(session.id);
-			forgetSession(session.id);
-			deleteConfirm = null;
-			await loadSessions();
-			toastTrashed([session]);
+			await trashSession(session);
 		} catch (err) {
 			console.error('Delete failed:', err);
 			addToast(String(err), 'error');
 		}
+	}
+
+	async function trashSession(session: SessionConfig): Promise<void> {
+		await sessionDelete(session.id);
+		forgetSession(session.id);
+		deleteConfirm = null;
+		await loadSessions();
+		toastTrashed([session]);
 	}
 
 	function handleNewSession(): void {
@@ -2966,18 +2963,6 @@
 	});
 </script>
 
-{#snippet newFolderRow()}
-	<div class="new-folder-row">
-		<svg width="14" height="14" viewBox="0 0 24 24" fill="none" class="new-folder-icon"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-		{#if creatingFolderParentId}<span class="new-folder-parent">{folderPath(creatingFolderParentId, folders)} /</span>{/if}
-		<form class="new-folder-form" onsubmit={(e) => { e.preventDefault(); handleCreateFolder(); }}>
-			<input class="new-folder-input" type="text" placeholder={t('session.folder_name')} bind:value={newFolderName} />
-			<button class="new-folder-save" type="submit" disabled={!newFolderName.trim()}>{t('common.save')}</button>
-			<button class="new-folder-cancel" type="button" onclick={() => { creatingFolder = false; creatingFolderParentId = null; pendingMove = null; newFolderName = ''; }}>{t('common.cancel')}</button>
-		</form>
-	</div>
-{/snippet}
-
 {#snippet sessionRow(session: SessionConfig, depth: number)}
 	{#if deleteConfirm === session.id}
 		<div class="delete-confirm" style:margin-left={depth >= 0 ? `${Math.min(depth + 1, 8) * 14}px` : undefined}>
@@ -2998,7 +2983,7 @@
 		<div class="folder-header" class:drop-active={dropTarget === node.folder.id && dragging && !dropSlot} data-folder-id={node.folder.id} style:padding-left={`${6 + Math.min(node.depth, 8) * 14}px`} oncontextmenu={(e) => openFolderContextMenu(e, node.folder)} use:longPress={renamingFolderId !== node.folder.id}>
 			{#if renamingFolderId === node.folder.id}
 			<form class="folder-rename" onsubmit={(e) => { e.preventDefault(); void commitRename(); }}>
-				<input class="new-folder-input" type="text" aria-label={t('folder.rename')} bind:value={renameValue} use:focusSelect onblur={() => void commitRename()} onkeydown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); renamingFolderId = null; } }} />
+				<input class="folder-rename-input" type="text" aria-label={t('folder.rename')} bind:value={renameValue} use:focusSelect onblur={() => void commitRename()} onkeydown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); renamingFolderId = null; } }} />
 			</form>
 			{:else}
 			<button class="folder-toggle" onclick={() => toggleFolder(node.folder.id)} onkeydown={(e) => { if (e.key === 'F2') { e.preventDefault(); startRename(node.folder); } }} aria-expanded={!collapsedFolders.has(node.folder.id)} title={folderPath(node.folder.id, folders)}>
@@ -3095,7 +3080,7 @@
 			<p class="init-desc">{t('session.keychain_locked_desc')}</p>
 		</div>
 	{:else}
-		<VaultSelector bind:this={vaultSelector} onvaultselect={(filter) => { selectedVaultId = filter; creatingFolder = false; creatingFolderParentId = null; pendingMove = null; newFolderName = ''; }} onrefresh={() => loadSessions()} />
+		<VaultSelector bind:this={vaultSelector} onvaultselect={(filter) => { selectedVaultId = filter; closeNewFolder(); }} onrefresh={() => loadSessions()} />
 
 		<div class="list-tabs" role="tablist">
 			<button class="list-tab" class:active={tab === 'sessions'} role="tab" aria-selected={tab === 'sessions'} onclick={() => (tab = 'sessions')}>{t('credential.tab_sessions')}</button>
@@ -3355,11 +3340,10 @@
 		{#if loading}
 			<div class="loading-state"><span class="spinner"></span><span class="loading-text">{t('session.loading')}</span></div>
 		{:else}
-			{#if creatingFolder}{@render newFolderRow()}{/if}
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
 			<!-- svelte-ignore a11y_click_events_have_key_events -->
 			<div class="sessions-scroll" data-folder-id="__ungrouped__" class:drop-active={dropTarget === null && dragging && !dropSlot} oncontextmenu={openBackgroundContextMenu} onclick={closeContextMenu} onkeydown={onListKeydown}>
-				{#if filteredSessions.length === 0 && folderTree.roots.length === 0 && !creatingFolder}
+				{#if filteredSessions.length === 0 && folderTree.roots.length === 0}
 					<div class="empty-state-area">
 						<p class="empty-state">{searchQuery.trim() ? t('session.no_matches') : t('session.no_sessions_vault')}</p>
 					</div>
@@ -3624,7 +3608,7 @@
 						<span class="context-sub-value">{t(folderSortOptions.find(([value]) => value === (folder.session_sort ?? null))?.[1] ?? 'folder.sort_follow_list')}</span>
 						<FaIcon icon={faChevronRight} size={9} />
 					</button>
-					<button class="context-item" onclick={() => contextNewFolder(folder.id)} type="button">{t('folder.new_subfolder')}</button>
+					<button class="context-item" onclick={() => contextNewFolder(folder)} type="button">{t('folder.new_subfolder')}</button>
 					<button class="context-item" onclick={() => startRename(folder)} type="button">{t('folder.rename')}<kbd class="context-kbd">F2</kbd></button>
 					<button class="context-item context-icon-item" onclick={() => pickFolderIcon(folder)} type="button"><span>{t('folder.icon')}</span><FolderIcon icon={folder.icon} color={folder.color} /></button>
 					<div class="context-sep"></div>
@@ -3724,6 +3708,26 @@
 		</div>
 	{/if}
 </div>
+
+<Modal open={newFolderTarget !== null} onclose={closeNewFolder} title={t(newFolderTarget?.parent ? 'folder.new_subfolder' : 'session.new_folder')} maxWidth="420px">
+	<form class="folder-create-form" bind:this={newFolderForm} onsubmit={(e) => { e.preventDefault(); void handleCreateFolder(); }}>
+		{#if newFolderTarget?.parent}
+			<p class="folder-create-parent">{folderPath(newFolderTarget.parent.id, folders)}</p>
+		{/if}
+		<label>
+			{t('session.folder_name')}
+			<!-- svelte-ignore a11y_autofocus -->
+			<input class="move-filter folder-create-input" type="text" autofocus={!isMobile()} bind:value={newFolderName} readonly={savingFolder} required />
+		</label>
+		{#if newFolderError}
+			<p class="folder-create-error" role="alert">{newFolderError}</p>
+		{/if}
+	</form>
+	{#snippet actions()}
+		<Button variant="ghost" disabled={savingFolder} onclick={closeNewFolder}>{t('common.cancel')}</Button>
+		<Button variant="primary" disabled={savingFolder || !newFolderName.trim()} onclick={() => newFolderForm?.requestSubmit()}>{t('common.save')}</Button>
+	{/snippet}
+</Modal>
 
 <FolderIconPicker
 	open={iconFolder !== null}
@@ -3926,7 +3930,7 @@
 {/if}
 
 <QuickConnect bind:open={showQuickConnect} prefill={quickPrefill} />
-<SessionEditor bind:open={showEditor} editSession={editingSession} vaultId={newSessionFolder ? (newSessionFolder.vault_id ?? null) : targetVaultId} folderId={newSessionFolder?.id ?? null} cloneSession={cloningSession} {folders} onsave={handleEditorSave} />
+<SessionEditor bind:open={showEditor} editSession={editingSession} vaultId={newSessionFolder ? (newSessionFolder.vault_id ?? null) : targetVaultId} folderId={newSessionFolder?.id ?? null} cloneSession={cloningSession} {folders} onsave={handleEditorSave} ondelete={trashSession} />
 <SshConfigImport bind:open={() => importOpen('ssh_config'), (v) => setImportOpen('ssh_config', v)} vaultId={targetVaultId} onsave={handleEditorSave} onsource={openImport} />
 <RdpImport bind:open={() => importOpen('rdp'), (v) => setImportOpen('rdp', v)} vaultId={targetVaultId} onsave={handleEditorSave} onsource={openImport} />
 <ManagerImport
@@ -3993,29 +3997,19 @@
 				{:else if !askSecret}
 					<!-- Connecting with what the session has: nothing to type. -->
 				{:else if connectSession.auth_method.type === 'Password'}
-					<PasswordField disabled={connecting}>
-						{#snippet children(type)}
-							<input
-								class="prompt-input"
-								{type}
-								placeholder={t('session.password')}
-								bind:value={connectPassword}
-								disabled={connecting}
-							/>
-						{/snippet}
-					</PasswordField>
+					<Input
+						type="password"
+						placeholder={t('session.password')}
+						bind:value={connectPassword}
+						disabled={connecting}
+					/>
 				{:else if connectSession.auth_method.type === 'Key'}
-					<PasswordField disabled={connecting}>
-						{#snippet children(type)}
-							<input
-								class="prompt-input"
-								{type}
-								placeholder={t('session.key_passphrase_optional')}
-								bind:value={connectKeyPassphrase}
-								disabled={connecting}
-							/>
-						{/snippet}
-					</PasswordField>
+					<Input
+						type="password"
+						placeholder={t('session.key_passphrase_optional')}
+						bind:value={connectKeyPassphrase}
+						disabled={connecting}
+					/>
 				{/if}
 
 				{#if askSecret && !passwordFallback && promptRef(connectSession)}
@@ -4370,42 +4364,34 @@
 	}
 
 
-	.new-folder-row {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		padding: 6px 8px;
-		background: var(--color-surface-hover);
-		border-radius: 6px;
-		border: 1px solid var(--color-border);
+	.folder-create-form {
+		display: grid;
+		gap: 12px;
 	}
 
-	.new-folder-icon {
-		flex-shrink: 0;
-		color: var(--color-warning, var(--color-warning));
-		opacity: 0.7;
+	.folder-create-parent,
+	.folder-create-error {
+		margin: 0;
+		overflow-wrap: anywhere;
 	}
 
-	.new-folder-parent {
-		max-width: 35%;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		font-size: var(--text-xs);
+	.folder-create-parent {
 		color: var(--color-text-secondary);
+		font-size: var(--text-sm);
 	}
 
-	/* The input gives way, not the row: at its own width it pushed Save and
-	   Cancel off a phone's screen. */
-	.new-folder-form {
-		display: flex;
-		align-items: center;
-		gap: 4px;
-		flex: 1;
-		min-width: 0;
+	.folder-create-error {
+		color: var(--color-danger);
 	}
 
-	.new-folder-input {
+	.folder-create-input.move-filter {
+		display: block;
+		margin-top: 6px;
+		min-height: 40px;
+		font-size: 1rem;
+	}
+
+	.folder-rename-input {
 		flex: 1;
 		width: 0;
 		min-width: 0;
@@ -4419,34 +4405,8 @@
 		outline: none;
 	}
 
-	.new-folder-input:focus {
+	.folder-rename-input:focus {
 		border-color: var(--color-accent);
-	}
-
-	.new-folder-save,
-	.new-folder-cancel {
-		padding: 4px 8px;
-		font-family: var(--font-sans);
-		font-size: var(--text-xs);
-		font-weight: 500;
-		border: none;
-		border-radius: 4px;
-		cursor: pointer;
-	}
-
-	.new-folder-save {
-		background: var(--color-accent-fill);
-		color: #fff;
-	}
-
-	.new-folder-save:disabled {
-		opacity: 0.4;
-		cursor: default;
-	}
-
-	.new-folder-cancel {
-		background: transparent;
-		color: var(--color-text-secondary);
 	}
 
 	.folder-node {
@@ -4727,7 +4687,7 @@
 		padding: 2px 0;
 	}
 
-	.folder-rename .new-folder-input {
+	.folder-rename .folder-rename-input {
 		flex: 1;
 		min-width: 0;
 	}
