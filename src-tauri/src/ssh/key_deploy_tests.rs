@@ -1,6 +1,7 @@
 use super::*;
 
 const LINE: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOv8vb5Bx3JcK8k4m1i3QJqgYyQvZ0n9n1kq3k4yC7mU reachercm:1a2b3c4d it's mine";
+#[cfg(unix)]
 const OTHER: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB7rJdUwzmZ0Yc8f3fSg2xq7v2T0iK3m8m0pX1e4Yh1Q someone else";
 
 #[cfg(unix)]
