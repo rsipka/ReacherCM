@@ -17,6 +17,7 @@
 		faDisplay,
 		faServer,
 		faFolderPlus,
+		faVault,
 		faFileImport,
 		faMagnifyingGlass,
 		faXmark,
@@ -61,6 +62,7 @@
 	import FolderIcon from './FolderIcon.svelte';
 	import FolderIconPicker from './FolderIconPicker.svelte';
 	import TrashDialog from './TrashDialog.svelte';
+	import MoveToVaultDialog from './MoveToVaultDialog.svelte';
 	import UntrustedRefsDialog from '#lib/components/pwmanager/UntrustedRefsDialog.svelte';
 	import { sessionUntrustedSecretRefs, sessionApproveSecretRefs, untrustedRefsFromError, type UntrustedRefs } from '#lib/ipc/sessions.js';
 	import type { FolderSessionSort, SessionKind, JumpHostConfig } from '#lib/ipc/sessions.js';
@@ -613,6 +615,15 @@
 	});
 	/** The sessions being moved are in several vaults: no folder takes them all. */
 	let moveMixed = $derived(moveIds_ !== null && vaultOfIds(moveIds_) === undefined);
+	/** The sessions the Move to another vault dialog moves; null closed. */
+	let vaultMoveIds = $state<string[] | null>(null);
+	/** There is another vault to move to: one besides Private (this device). */
+	let hasOtherVaults = $derived(vaultState.vaultList.some((v) => !v.name.startsWith('__')));
+	function openVaultMove(ids: string[]): void {
+		closeContextMenu();
+		moveIds_ = null;
+		vaultMoveIds = ids;
+	}
 	/** Sessions to move into the folder being created. */
 	let pendingMove = $state<string[] | null>(null);
 
@@ -3408,6 +3419,12 @@
 						{t('session.remove_from_folder')}
 					</button>
 				{/if}
+				{#if hasOtherVaults}
+					<div class="context-sep"></div>
+					<button class="context-item" onclick={() => openVaultMove(targetsOf(menuSession))} type="button">
+						{t('session.vault_move_menu')}
+					</button>
+				{/if}
 			{:else if contextMenu.session}
 				<button class="context-item" onclick={() => { if (contextMenu?.session) handleConnect(contextMenu.session); closeContextMenu(); }} type="button">
 					{t('session.connect')}
@@ -3727,6 +3744,13 @@
 					<span class="move-name">{t('session.remove_from_folder')}</span>
 				</button>
 			{/if}
+			{#if hasOtherVaults && moveIds_}
+				{@const ids = moveIds_}
+				<button type="button" class="move-option" onclick={() => openVaultMove(ids)}>
+					<FaIcon icon={faVault} size={12} />
+					<span class="move-name">{t('session.vault_move_menu')}</span>
+				</button>
+			{/if}
 		</div>
 	</div>
 	{#snippet actions()}
@@ -3753,6 +3777,8 @@
 		onclose={() => (bulkDeleteConfirm = false)}
 	/>
 {/if}
+
+<MoveToVaultDialog sessionIds={vaultMoveIds} {sessions} {folders} onclose={() => (vaultMoveIds = null)} onmoved={() => { clearSelection(); void loadSessions(); }} />
 
 <TrashDialog open={showTrash} onclose={() => (showTrash = false)} vaultFilter={selectedVaultId} {folders} onrestored={() => void loadSessions()} />
 
