@@ -663,7 +663,7 @@
 	const sshIcon = 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z';
 </script>
 
-<nav class="tabbar">
+<nav class="tabbar" class:tabs-rounded={getSettings().tabStyle === 'rounded'} class:tabs-pill={getSettings().tabStyle === 'pill'}>
 	<!-- The DevOps workspaces (Ansible, Kubernetes...) used to be pages picked
 	     here; they are tabs now, opened from the Sessions list (see
 	     #lib/state/navigation). -->
@@ -1455,6 +1455,104 @@
 			width: 24px;
 			height: 24px;
 		}
+	}
+
+	/* ---- Tab styles (Settings > Appearance > Tab style) ----
+	   Classic is the plain rules above. The other two only reshape the tab;
+	   the states (active, split, broadcast, group) keep their colours. */
+
+	/* Rounded: cards with rounded top corners standing on the bar's bottom
+	   edge; the open one is content-coloured and joins the page below. */
+	.tabbar.tabs-rounded .tabs-scroll {
+		gap: 2px;
+		padding-top: 5px;
+	}
+
+	.tabbar.tabs-rounded .tab {
+		position: relative;
+		border-right: none;
+		border-radius: 8px 8px 0 0;
+	}
+
+	/* A short divider between two resting tabs, gone next to the open or
+	   hovered one, as in a browser. */
+	.tabbar.tabs-rounded .tab::after {
+		content: '';
+		position: absolute;
+		right: -1px;
+		top: 25%;
+		height: 50%;
+		width: 1px;
+		background: var(--color-border);
+		pointer-events: none;
+	}
+
+	.tabbar.tabs-rounded .tab:last-child::after,
+	.tabbar.tabs-rounded .tab.active::after,
+	.tabbar.tabs-rounded .tab:hover::after,
+	.tabbar.tabs-rounded .tab:has(+ .tab.active)::after,
+	.tabbar.tabs-rounded .tab:has(+ .tab:hover)::after {
+		display: none;
+	}
+
+	.tabbar.tabs-rounded .tab.active {
+		box-shadow:
+			inset 0 2px 0 var(--color-accent),
+			inset 1px 0 0 var(--color-border),
+			inset -1px 0 0 var(--color-border);
+	}
+
+	/* Pills: rounded chips centred in the bar with room around each; the open
+	   one is filled with the accent, the others faintly shaded. */
+	.tabbar.tabs-pill .tabs-scroll {
+		align-items: center;
+		gap: 4px;
+		padding: 0 2px;
+	}
+
+	.tabbar.tabs-pill .tab {
+		height: calc(var(--tabbar-h, 36px) - 10px);
+		border: none;
+		border-radius: 999px;
+		padding: 0 6px 0 12px;
+		background-color: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
+	}
+
+	.tabbar.tabs-pill .tab:hover {
+		background-color: var(--color-surface-hover);
+	}
+
+	.tabbar.tabs-pill .tab-close {
+		border-radius: 50%;
+	}
+
+	.tabbar.tabs-pill .tab.grouped {
+		background-color: color-mix(in srgb, var(--group) 10%, transparent);
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--group) 70%, transparent);
+	}
+
+	.tabbar.tabs-pill .tab.in-split:not(.active) {
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-accent) 45%, transparent);
+	}
+
+	.tabbar.tabs-pill .tab.broadcast {
+		background-color: color-mix(in srgb, var(--color-warning) 14%, transparent);
+		box-shadow: inset 0 0 0 1px var(--color-warning);
+	}
+
+	.tabbar.tabs-pill .tab.active {
+		margin-bottom: 0;
+		background-color: color-mix(in srgb, var(--color-accent) 20%, var(--color-bg-primary));
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-accent) 55%, transparent);
+	}
+
+	.tabbar.tabs-pill .tab.active.broadcast {
+		background-color: color-mix(in srgb, var(--color-warning) 22%, var(--color-bg-primary));
+		box-shadow: inset 0 0 0 1.5px var(--color-warning);
+	}
+
+	.tabbar.tabs-pill .group-chip {
+		margin-left: 4px;
 	}
 
 	.mark-tip {

@@ -78,6 +78,9 @@ export interface Settings {
 	 *  other app buttons. Kept on this device: a Mac's traffic lights and a
 	 *  PC's window buttons sit at opposite ends. */
 	titlebarButtons: 'left' | 'right';
+	/** How the session tabs look: square with an accent line on top
+	 *  (classic), rounded top corners, or rounded pills. Kept on this device. */
+	tabStyle: 'classic' | 'rounded' | 'pill';
 	/** The extra-keys bar above a phone's keyboard, in order (see
 	 *  #lib/terminal/bar-keys); null is the built-in set. */
 	mobileBarKeys: string[] | null;
@@ -325,6 +328,7 @@ export const defaults: Settings = {
 	sshPqStatus: 'show',
 	heldKeys: true,
 	titlebarButtons: 'right',
+	tabStyle: 'classic',
 	mobileBarKeys: null,
 	mobileBarShow: 'auto',
 	doubleClickToOpen: false,
@@ -447,6 +451,7 @@ export function readStoredSettings(parsed: Partial<Settings>): Settings {
 		: null;
 	settings.mobileBarShow = parsed.mobileBarShow === 'always' || parsed.mobileBarShow === 'never' ? parsed.mobileBarShow : defaults.mobileBarShow;
 	settings.titlebarButtons = parsed.titlebarButtons === 'left' ? 'left' : defaults.titlebarButtons;
+	settings.tabStyle = parsed.tabStyle === 'rounded' || parsed.tabStyle === 'pill' ? parsed.tabStyle : defaults.tabStyle;
 	settings.heldKeys = parsed.heldKeys !== false;
 	settings.sshPqStatus = parsed.sshPqStatus === 'warn' || parsed.sshPqStatus === 'off' ? parsed.sshPqStatus : defaults.sshPqStatus;
 	settings.terminalBar = parsed.terminalBar === 'hover' || parsed.terminalBar === 'hidden' ? parsed.terminalBar : defaults.terminalBar;

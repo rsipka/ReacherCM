@@ -59,6 +59,7 @@
     "tags:test": "node scripts/tags-test.mjs",
     "authorized-overview:test": "node scripts/authorized-overview-test.mjs",
     "authorized-overview:live": "node scripts/authorized-overview-live-test.mjs",
+    "tab-style:live": "node scripts/tab-style-live-test.mjs",
     "search-query:test": "node scripts/search-query-test.mjs",
     "search-suggest:live": "node scripts/search-suggest-live-test.mjs",
     "release:test": "node scripts/release-test.mjs",

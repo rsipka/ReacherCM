@@ -41,6 +41,7 @@ const CHANGED = {
 	sshPqStatus: 'warn',
 	heldKeys: false,
 	titlebarButtons: 'left',
+	tabStyle: 'pill',
 	mobileBarKeys: ['esc', 'tab'],
 	mobileBarShow: 'never',
 	doubleClickToOpen: true,

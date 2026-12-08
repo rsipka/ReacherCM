@@ -605,6 +605,20 @@
 			</select>
 		</div>
 	</div>
+
+	<div class="setting-row">
+		<div class="setting-info">
+			<span class="setting-label">{t('tabs.style')}</span>
+			<span class="setting-description">{t('tabs.style_desc')}</span>
+		</div>
+		<div class="setting-control">
+			<select class="log-field" value={settings.tabStyle} aria-label={t('tabs.style')} onchange={(e) => updateSetting('tabStyle', (e.currentTarget as HTMLSelectElement).value as 'classic' | 'rounded' | 'pill')}>
+				<option value="classic">{t('tabs.style_classic')}</option>
+				<option value="rounded">{t('tabs.style_rounded')}</option>
+				<option value="pill">{t('tabs.style_pill')}</option>
+			</select>
+		</div>
+	</div>
 	{/if}
 
 	{#if part === 'text'}
