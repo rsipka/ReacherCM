@@ -4,6 +4,8 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+- **Tab style** — *Settings > Appearance > Tab style* picks how session tabs look: *Classic* (square, accent line on top, as before), *Rounded corners* (browser-like cards with rounded tops; the open one joins the page below) or *Pills* (rounded chips, the open one filled with the accent colour). Group, split and broadcast marks show in every style, and many tabs still shrink and then scroll. Kept on this device. In all 10 languages.
+
 ### v26.12.1-dev.6 · 2026-12-07
 
 - **Move sessions to another vault** — A session's *Move to* page has *Another vault…*, and so has the *Move* dialog for several selected sessions. Pick a vault (Private on this device, one of your vaults or a shared one) and a folder in it. The session keeps its id, login, notes, host keys and open tabs; it is deleted from the old vault (not put in its Trash) once it is in the new one. Saved credentials it uses (its own, its folder's or a jump host's) are copied into the target vault and linked there, reusing a copy already there with the same name and login; untick the box to unlink them instead and keep the session's own login. Tag markers come along where the target vault has none. Moving into a shared vault warns that its members will see the sessions. In all 10 languages.

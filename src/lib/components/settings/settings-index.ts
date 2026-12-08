@@ -44,6 +44,7 @@ export const SETTINGS_INDEX: IndexedRow[] = [
 	{ page: 'appearance', label: 'heldkeys.setting', desc: 'heldkeys.setting_desc', words: 'modifier keys ctrl shift alt cmd win pressed held status bar bottom' },
 	{ page: 'appearance', label: 'termbar.setting', desc: 'termbar.setting_desc' },
 	{ page: 'appearance', label: 'titlebar.buttons_side', desc: 'titlebar.buttons_side_desc', words: 'top bar title bar gear mute notifications left right' },
+	{ page: 'appearance', label: 'tabs.style', desc: 'tabs.style_desc', words: 'tab tabs look shape round rounded corners pill square classic' },
 	{ page: 'terminal', label: 'settings.terminal_font', desc: 'settings.font_desc', words: 'font typeface monospace' },
 	{ page: 'terminal', label: 'settings.font_size', desc: 'settings.font_size_hint', words: 'zoom text size' },
 	{ page: 'terminal', label: 'cursor.style', desc: 'cursor.style_desc', words: 'caret block underline bar' },
