@@ -18,6 +18,7 @@
 	import { stepUiZoom, UI_ZOOM_STEPS } from '#lib/state/ui-zoom.js';
 	import { actionLabel } from '#lib/state/shortcuts.svelte.js';
 	import { sessionLogDefaultDir } from '#lib/ipc/ssh.js';
+	import { pickLogToView } from '#lib/state/log-viewer.svelte.js';
 	import { historyForget, historyStats, historySyncStatus, type HistoryStats, type HistorySyncStatus } from '#lib/ipc/history.js';
 	import { open as pickFolder } from '@tauri-apps/plugin-dialog';
 	import { fontsListInstalled, type InstalledFont } from '#lib/ipc/fonts.js';
@@ -943,6 +944,18 @@
 				<option value="printable">{t('settings.log_printable')}</option>
 				<option value="all">{t('settings.log_all')}</option>
 			</select>
+		</div>
+	</div>
+
+	<div class="setting-row">
+		<div class="setting-info">
+			<span class="setting-label">{t('logviewer.settings_label')}</span>
+			<span class="setting-description">{t('logviewer.settings_desc')}</span>
+		</div>
+		<div class="setting-control">
+			<button class="log-browse" type="button" onclick={() => void pickLogToView()}>
+				{t('logviewer.settings_button')}
+			</button>
 		</div>
 	</div>
 
