@@ -22,6 +22,7 @@
 	 */
 	import { tick } from 'svelte';
 	import { isPaletteOpen, closePalette, requestSessionAction, requestTerminalFocus } from '#lib/state/palette.svelte.js';
+	import { pickLogToView } from '#lib/state/log-viewer.svelte.js';
 	import { openHistoryPanel, openTabCommandPicker, commandPickerEnabled } from '#lib/state/history.svelte.js';
 	import {
 		getTabs,
@@ -308,6 +309,13 @@
 					const tab = getActiveTab();
 					openHistoryPanel({ sessionId: tab?.sessionId, sessionName: tab?.sessionName, tabId: tab?.id });
 				}
+			},
+			{
+				id: 'action:log-viewer',
+				group: t('palette.group_actions'),
+				label: t('logviewer.open_file'),
+				keywords: 'log viewer session logging file replay',
+				run: () => void pickLogToView()
 			},
 			{
 				id: 'action:settings',

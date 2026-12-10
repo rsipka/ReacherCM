@@ -10,12 +10,14 @@
 	import { getActiveTab } from '#lib/state/tabs.svelte.js';
 	import { t } from '#lib/state/i18n.svelte.js';
 	import { tabHistory, toggleTabHistoryPause, openTabHistory, toggleTabLogPause, stopTabLog } from '#lib/state/history.svelte.js';
+	import { viewTabLog } from '#lib/state/log-viewer.svelte.js';
 
 	const ICONS = {
 		pause: 'M9 6v12M15 6v12',
 		resume: 'M8 5.5v13l10.5-6.5z',
 		stop: 'M7 7h10v10H7z',
-		copy: 'M9 9h10v10H9zM5 15V5h10'
+		copy: 'M9 9h10v10H9zM5 15V5h10',
+		view: 'M6 3h8l4 4v14H6zM9 11h6M9 15h6'
 	};
 
 	let activeTab = $derived(getActiveTab());
@@ -31,7 +33,9 @@
 		if (!tabId || !log) return;
 		const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
 		const path = log.path;
+		const stream = tap?.stream;
 		const items: MenuItem[] = [
+			...(stream ? [{ label: t('logviewer.open_tab_log'), icon: ICONS.view, action: () => void viewTabLog(stream) }, { separator: true, label: '' }] : []),
 			log.paused
 				? { label: t('history.log_resume'), icon: ICONS.resume, action: () => void toggleTabLogPause(tabId) }
 				: { label: t('history.log_pause'), icon: ICONS.pause, action: () => void toggleTabLogPause(tabId) },

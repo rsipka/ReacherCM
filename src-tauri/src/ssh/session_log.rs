@@ -359,6 +359,12 @@ pub fn log_status(stream: &str) -> Option<LogStatus> {
     registry().lock().unwrap_or_else(|e| e.into_inner()).get(stream).map(|c| c.status(&c.output()))
 }
 
+/// Where the log of `stream` is written, if it is writing or paused; for
+/// the log viewer.
+pub fn log_path(stream: &str) -> Option<PathBuf> {
+    registry().lock().unwrap_or_else(|e| e.into_inner()).get(stream).map(|c| c.path.clone())
+}
+
 /// Pauses or resumes the log of `stream`. Output while paused is not
 /// written; with the header on, the file marks where it paused and resumed.
 pub fn set_log_paused(stream: &str, paused: bool) -> Option<LogStatus> {
