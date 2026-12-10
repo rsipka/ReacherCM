@@ -940,6 +940,28 @@ pub async fn ssh_connection_algorithms(
     manager.algorithms(&connection_id).map_err(|e| e.to_string())
 }
 
+/// X11 forwarding on the connection, for the terminal bar's X11 mark;
+/// `None` when the session does not ask for it.
+#[tauri::command]
+pub async fn ssh_x11_status(state: tauri::State<'_, AppState>, connection_id: String) -> Result<Option<crate::ssh::x11::X11Status>, String> {
+    let manager = state.ssh_manager.lock().await;
+    manager.x11_status(&connection_id).map_err(|e| e.to_string())
+}
+
+/// What the server needs for X11 forwarding (X11Forwarding, xauth), read
+/// over the open connection. Changes nothing.
+#[tauri::command]
+pub async fn ssh_x11_server_check(state: tauri::State<'_, AppState>, connection_id: String) -> Result<crate::ssh::x11_check::X11ServerReport, String> {
+    let handle = {
+        let manager = state.ssh_manager.lock().await;
+        manager.get_handle(&connection_id).map_err(|e| e.to_string())?
+    };
+    let (out, _, _) = crate::ssh::client::exec_on_connection_with_exit_code_timeout(&handle, &crate::ssh::x11_check::check_command(), std::time::Duration::from_secs(20))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(crate::ssh::x11_check::parse_check(&out))
+}
+
 /// OS probes answer at once or not at all.
 const OS_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 

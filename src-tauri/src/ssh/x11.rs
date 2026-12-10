@@ -26,6 +26,43 @@ pub struct X11Config {
     pub nested: Option<String>,
 }
 
+/// Where X11 forwarding stands for a connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum X11State {
+    /// Asked for, but this computer has no X server to forward to.
+    Unavailable,
+    /// The local setup (xauth, Reach's X server) failed.
+    Failed,
+    /// Asked for; the server has not answered yet.
+    Waiting,
+    /// The server refused it (X11Forwarding no, no xauth there, …).
+    Refused,
+    /// Working.
+    On,
+    /// Untrusted forwarding past ForwardX11Timeout: new windows are refused.
+    Expired,
+}
+
+/// X11 forwarding for one connection, as the terminal bar shows it.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct X11Status {
+    pub state: X11State,
+    pub trusted: bool,
+    /// ForwardX11Timeout of untrusted forwarding; `None` for no limit.
+    pub timeout_secs: Option<u64>,
+    pub remaining_secs: Option<u64>,
+    /// The display on this computer windows go to.
+    pub display: Option<String>,
+    /// Why it is unavailable or failed.
+    pub reason: Option<String>,
+    /// Windows refused because the timeout ran out.
+    pub expired_refusals: u32,
+    /// Why the last window could not be shown, if it could not.
+    pub last_error: Option<String>,
+}
+
 /// What the session asked for, kept to check and rewrite each connection.
 #[derive(Debug, Clone)]
 pub struct X11Auth {
@@ -38,6 +75,10 @@ pub struct X11Auth {
     /// ForwardX11Timeout: connections after this are refused.
     deadline: Option<Instant>,
     pub screen: u32,
+    /// ForwardX11Trusted, as set up.
+    pub trusted: bool,
+    /// ForwardX11Timeout for untrusted forwarding.
+    pub timeout: Option<Duration>,
     /// The nested X server of an X11 Desktop session, kept as long as
     /// anything forwards to it.
     nested: Option<std::sync::Arc<super::x11_desktop::Nested>>,
@@ -46,6 +87,16 @@ pub struct X11Auth {
 impl X11Auth {
     pub fn fake_hex(&self) -> String {
         hex(&self.fake)
+    }
+
+    /// How long new X11 connections are still let in; `None` for no limit.
+    pub fn remaining(&self) -> Option<Duration> {
+        self.deadline.map(|d| d.saturating_duration_since(Instant::now()))
+    }
+
+    /// ForwardX11Timeout has run out: new X11 connections are refused.
+    pub fn expired(&self) -> bool {
+        self.remaining().is_some_and(|r| r.is_zero())
     }
 
     /// The nested X server's display and authority file, for an X11
@@ -231,6 +282,8 @@ pub async fn prepare(cfg: &X11Config) -> Result<X11Auth, String> {
         fake,
         deadline: if cfg.trusted { None } else { cfg.timeout.map(|t| Instant::now() + t) },
         screen: screen_of(&cfg.display),
+        trusted: cfg.trusted,
+        timeout: if cfg.trusted { None } else { cfg.timeout },
         nested: None,
     })
 }
@@ -279,6 +332,8 @@ async fn prepare_own(cfg: &X11Config, cookie: Vec<u8>, auth_file: &std::path::Pa
         fake,
         deadline: if cfg.trusted { None } else { cfg.timeout.map(|t| Instant::now() + t) },
         screen: 0,
+        trusted: cfg.trusted,
+        timeout: if cfg.trusted { None } else { cfg.timeout },
         nested: None,
     })
 }
@@ -369,7 +424,8 @@ pub async fn connect_display(display: &str) -> Result<Box<dyn Stream>, String> {
 
 /// Answers an X11 channel: checks and rewrites its setup, then relays it
 /// to the display.
-pub async fn serve<C>(mut channel: C, auth: X11Auth, idle: Option<Duration>)
+/// Gives why the connection was refused, if it was.
+pub async fn serve<C>(mut channel: C, auth: X11Auth, idle: Option<Duration>) -> Result<(), String>
 where
     C: AsyncRead + AsyncWrite + Unpin + Send,
 {
@@ -377,20 +433,22 @@ where
         Ok(s) => s,
         Err(e) => {
             tracing::warn!("{e}");
-            return;
+            return Err(e);
         }
     };
     let mut display = match connect_display(&auth.display).await {
         Ok(d) => d,
         Err(e) => {
-            tracing::warn!("X11 forwarding: cannot connect to the display: {e}");
-            return;
+            let e = format!("cannot connect to the display {}: {e}", auth.display);
+            tracing::warn!("X11 forwarding: {e}");
+            return Err(e);
         }
     };
     if display.write_all(&setup).await.is_err() {
-        return;
+        return Ok(());
     }
     super::forwarding::relay(channel, display, idle).await;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -398,7 +456,7 @@ mod tests {
     use super::*;
 
     fn auth(real: &[u8], fake: &[u8]) -> X11Auth {
-        X11Auth { display: ":0".into(), proto: PROTO.into(), real: real.to_vec(), fake: fake.to_vec(), deadline: None, screen: 0, nested: None }
+        X11Auth { display: ":0".into(), proto: PROTO.into(), real: real.to_vec(), fake: fake.to_vec(), deadline: None, screen: 0, trusted: false, timeout: None, nested: None }
     }
 
     fn setup(order: u8, proto: &str, data: &[u8]) -> Vec<u8> {
@@ -472,5 +530,14 @@ mod tests {
         a.deadline = Some(Instant::now() - Duration::from_secs(1));
         let mut r: &[u8] = &setup(0x6c, PROTO, &[2; 16]);
         assert!(read_setup(&mut r, &a).await.is_err());
+        assert!(a.expired());
+        assert_eq!(a.remaining(), Some(Duration::ZERO));
+    }
+
+    #[test]
+    fn no_timeout_never_expires() {
+        let a = auth(&[1; 16], &[2; 16]);
+        assert!(!a.expired());
+        assert_eq!(a.remaining(), None);
     }
 }

@@ -230,3 +230,32 @@ export function setFlag(lines: string[], keyword: string, on: boolean): string[]
 	if (on) out.push(`${keyword} yes`);
 	return out;
 }
+
+/** The value of a keyword's first line, as ssh reads it; `null` when unset. */
+export function valueOf(lines: string[], keyword: string): string | null {
+	for (const l of lines) {
+		const p = parseLine(l);
+		if (p && p.keyword.toLowerCase() === keyword.toLowerCase()) return p.value;
+	}
+	return null;
+}
+
+/** Write `Keyword value`, or drop the keyword's lines for `null`. */
+export function setValue(lines: string[], keyword: string, value: string | null): string[] {
+	const out = lines.filter((l) => parseLine(l)?.keyword.toLowerCase() !== keyword.toLowerCase());
+	if (value !== null) out.push(`${keyword} ${value}`);
+	return out;
+}
+
+/** The ForwardX11Timeout choices the editor offers (ssh time format); `null`
+ *  is ssh's default of 20 minutes, `0` never expires. */
+export const X11_TIMEOUTS = [null, '1h', '8h', '0'] as const;
+export type X11Timeout = (typeof X11_TIMEOUTS)[number];
+
+/** Which X11 timeout choice the lines hold; anything else counts as custom. */
+export function x11Timeout(lines: string[]): X11Timeout | 'custom' {
+	const v = valueOf(lines, 'ForwardX11Timeout');
+	if (v === null) return null;
+	const found = X11_TIMEOUTS.find((c) => c !== null && c.toLowerCase() === v.toLowerCase());
+	return found ?? 'custom';
+}

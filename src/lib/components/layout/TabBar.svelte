@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { isPqKex } from '#lib/utils/pqc.js';
 	import PqServerDialog from '#lib/components/vault/PqServerDialog.svelte';
+	import X11Dialog from '#lib/components/terminal/X11Dialog.svelte';
+	import { closeX11, x11TabId } from '#lib/state/x11.svelte.js';
 	import { closePqServer, openPqServer, pqServerTabId } from '#lib/state/pq-server.svelte.js';
 	import { canZmodem, requestZmodem } from '#lib/state/zmodem.js';
 	import {
@@ -462,6 +464,12 @@
 	/** The SSH tab whose server the post-quantum dialog is open for. */
 	let pqServerTab = $derived.by(() => {
 		const id = pqServerTabId();
+		const tab = id ? tabs.find((x) => x.id === id) : undefined;
+		return tab?.type === 'ssh' && tab.connectionId ? tab : null;
+	});
+	/** The SSH tab whose X11 forwarding dialog is open. */
+	let x11Tab = $derived.by(() => {
+		const id = x11TabId();
 		const tab = id ? tabs.find((x) => x.id === id) : undefined;
 		return tab?.type === 'ssh' && tab.connectionId ? tab : null;
 	});
@@ -938,6 +946,10 @@
 
 {#if pqServerTab}
 	<PqServerDialog tab={pqServerTab} onclose={closePqServer} />
+{/if}
+
+{#if x11Tab}
+	<X11Dialog tab={x11Tab} onclose={closeX11} />
 {/if}
 
 {#if authorizedFor?.connectionId}

@@ -394,3 +394,44 @@ export interface KeyFileInfo {
 export async function inspectKeyFile(path: string): Promise<KeyFileInfo> {
   return invoke<KeyFileInfo>('inspect_key_file', { path });
 }
+
+/** Where X11 forwarding stands for a connection (see src-tauri/src/ssh/x11.rs). */
+export type X11State = 'unavailable' | 'failed' | 'waiting' | 'refused' | 'on' | 'expired';
+
+export interface X11Status {
+  state: X11State;
+  trusted: boolean;
+  /** ForwardX11Timeout of untrusted forwarding; null for no limit. */
+  timeoutSecs: number | null;
+  remainingSecs: number | null;
+  /** The display on this computer windows go to. */
+  display: string | null;
+  /** Why it is unavailable or failed. */
+  reason: string | null;
+  /** Windows refused because the timeout ran out. */
+  expiredRefusals: number;
+  /** Why the last window could not be shown. */
+  lastError: string | null;
+}
+
+/** X11 forwarding on the connection; null when the session does not ask for it. */
+export async function sshX11Status(connectionId: string): Promise<X11Status | null> {
+  return invoke<X11Status | null>('ssh_x11_status', { connectionId });
+}
+
+/** What the server needs for X11 forwarding, read over the connection. */
+export interface X11ServerReport {
+  /** The check ran (the server has a POSIX shell). */
+  ran: boolean;
+  os: string;
+  xauth: string | null;
+  x11Forwarding: string | null;
+  x11UseLocalhost: string | null;
+  fromSshdT: boolean;
+  unreadable: string[];
+  matchBlocks: boolean;
+}
+
+export async function sshX11ServerCheck(connectionId: string): Promise<X11ServerReport> {
+  return invoke<X11ServerReport>('ssh_x11_server_check', { connectionId });
+}

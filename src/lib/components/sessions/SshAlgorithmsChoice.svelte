@@ -17,6 +17,9 @@
 		setEnabled,
 		setFlag,
 		setPubkeySha1,
+		setValue,
+		X11_TIMEOUTS,
+		x11Timeout,
 		withoutAlgorithmLines,
 		type AlgorithmMode,
 		type CatalogGroup
@@ -141,6 +144,34 @@
 			<span class="switch-text">{t('sshalg.forward_x11')}</span>
 		</label>
 		<p class="hint">{t('sshalg.forward_x11_hint')}</p>
+		{#if flagOn(lines, 'ForwardX11')}
+			<div class="x11-opts">
+				<label class="switch">
+					<input type="checkbox" checked={flagOn(lines, 'ForwardX11Trusted')} {disabled} onchange={(e) => onchange(setFlag(lines, 'ForwardX11Trusted', e.currentTarget.checked))} />
+					<span class="switch-text">{t('sshalg.x11_trusted')}</span>
+				</label>
+				<p class="hint">{flagOn(lines, 'ForwardX11Trusted') ? t('sshalg.x11_trusted_on_hint') : t('sshalg.x11_trusted_off_hint')}</p>
+				{#if !flagOn(lines, 'ForwardX11Trusted')}
+					<span class="label">{t('sshalg.x11_timeout')}</span>
+					<div class="seg" role="radiogroup" aria-label={t('sshalg.x11_timeout')}>
+						{#each X11_TIMEOUTS as choice (choice ?? 'default')}
+							<button
+								type="button"
+								class="seg-btn"
+								class:active={x11Timeout(lines) === choice}
+								role="radio"
+								aria-checked={x11Timeout(lines) === choice}
+								{disabled}
+								onclick={() => onchange(setValue(lines, 'ForwardX11Timeout', choice))}
+							>
+								{t(`sshalg.x11_timeout_${choice === null ? 'default' : choice === '0' ? 'never' : choice}`)}
+							</button>
+						{/each}
+					</div>
+					{#if x11Timeout(lines) === 'custom'}<p class="hint">{t('sshalg.x11_timeout_custom')}</p>{/if}
+				{/if}
+			</div>
+		{/if}
 	{/if}
 </div>
 
@@ -193,6 +224,13 @@
 		background-color: var(--color-bg-elevated);
 		color: var(--color-accent);
 		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25), inset 0 0 0 1px var(--color-border);
+	}
+
+	.x11-opts {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		margin-left: 22px;
 	}
 
 	.hint {

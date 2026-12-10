@@ -15,7 +15,10 @@ import {
 	setFlag,
 	flagOn,
 	syncAccepted,
-	withoutAlgorithmLines
+	setValue,
+	valueOf,
+	withoutAlgorithmLines,
+	x11Timeout
 } from '../src/lib/utils/sshAlgorithms.ts';
 
 let failures = 0;
@@ -110,6 +113,14 @@ console.log('forwarding');
 l = setFlag(['ForwardAgent no'], 'ForwardAgent', true);
 check('agent forwarding on', eq(l, ['ForwardAgent yes']) && flagOn(l, 'ForwardAgent'));
 check('agent forwarding off', eq(setFlag(l, 'ForwardAgent', false), []));
+
+console.log('x11 options');
+l = setValue(['ForwardX11 yes', 'ForwardX11Timeout 20m'], 'ForwardX11Timeout', '1h');
+check('timeout replaced', eq(l, ['ForwardX11 yes', 'ForwardX11Timeout 1h']) && x11Timeout(l) === '1h');
+check('timeout default', x11Timeout(setValue(l, 'ForwardX11Timeout', null)) === null);
+check('timeout never', x11Timeout(['ForwardX11Timeout=0']) === '0');
+check('timeout custom', x11Timeout(['ForwardX11Timeout 45m']) === 'custom');
+check('value read', valueOf(['forwardx11trusted yes'], 'ForwardX11Trusted') === 'yes');
 
 if (failures) {
 	console.log(`\n${failures} failed`);

@@ -185,8 +185,10 @@ pub async fn setup_channel(
         channel.agent_forward(false).await.map_err(|e| format!("Agent forwarding request failed: {e}"))?;
     }
     if let Some(a) = x11 {
-        // A refusal is not fatal, as with ssh.
-        if let Err(e) = channel.request_x11(false, false, a.proto.as_str(), a.fake_hex(), a.screen).await {
+        // A refusal is not fatal, as with ssh. The only request here that
+        // asks for a reply: the session's loop takes the first answer on
+        // the channel as this one's (see ForwardTable::x11_answered).
+        if let Err(e) = channel.request_x11(true, false, a.proto.as_str(), a.fake_hex(), a.screen).await {
             tracing::warn!("X11 forwarding request failed: {e}");
         }
     }

@@ -354,6 +354,7 @@ fn forward_policy(r: &Resolved, plan: &super::apply::Plan, approved_commands: &[
                 .collect()
         })
         .unwrap_or_default();
+    let x11 = x11_config(o, plan, approved_commands);
     crate::ssh::forwarding::ForwardPolicy {
         local: if clear { Vec::new() } else { o.local_forwards.iter().map(|(f, _)| f.clone()).collect() },
         remote: if clear { Vec::new() } else { o.remote_forwards.iter().map(|(f, _)| f.clone()).collect() },
@@ -364,7 +365,8 @@ fn forward_policy(r: &Resolved, plan: &super::apply::Plan, approved_commands: &[
         bind_unlink: o.first(Kw::StreamLocalBindUnlink) == Some("yes"),
         agent,
         timeouts,
-        x11: x11_config(o, plan, approved_commands),
+        x11: x11.0,
+        x11_off: x11.1,
         tun: if clear { None } else { crate::ssh::tun::TunConfig::parse(o.first(Kw::Tunnel), o.first(Kw::TunnelDevice)).filter(|_| tunnel_approved(o, plan)) },
     }
 }
@@ -380,15 +382,18 @@ fn tunnel_approved(o: &super::resolve::Options, plan: &super::apply::Plan) -> bo
 }
 
 /// ForwardX11 with its trust, timeout and xauth, when on and approved and
-/// this machine has a display.
-fn x11_config(o: &super::resolve::Options, plan: &super::apply::Plan, approved_commands: &[String]) -> Option<crate::ssh::x11::X11Config> {
+/// this machine has a display; otherwise, when it was asked for, why not.
+fn x11_config(o: &super::resolve::Options, plan: &super::apply::Plan, approved_commands: &[String]) -> (Option<crate::ssh::x11::X11Config>, Option<String>) {
     use super::keyword::Kw;
+    let off = |why: &str| {
+        tracing::warn!("ForwardX11: {why}");
+        (None, Some(why.to_string()))
+    };
     if o.first(Kw::ForwardX11) != Some("yes") {
-        return None;
+        return (None, None);
     }
     if !plan.approved(o, Kw::ForwardX11, "yes") {
-        tracing::warn!("ForwardX11 yes waits for approval; not forwarding X11");
-        return None;
+        return off("ForwardX11 yes waits for approval; not forwarding X11");
     }
     let display = match std::env::var("DISPLAY") {
         Ok(d) if !d.is_empty() => d,
@@ -396,12 +401,10 @@ fn x11_config(o: &super::resolve::Options, plan: &super::apply::Plan, approved_c
         // empty display asks for it, see ssh/xserver.rs).
         _ if cfg!(windows) => String::new(),
         _ if cfg!(target_os = "macos") => {
-            tracing::warn!("ForwardX11: no X server on this Mac; install XQuartz (xquartz.org), log out and in, and connect again");
-            return None;
+            return off("no X server on this Mac; install XQuartz (xquartz.org), log out and in, and connect again");
         }
         _ => {
-            tracing::warn!("ForwardX11: DISPLAY is not set on this computer; not forwarding X11");
-            return None;
+            return off("DISPLAY is not set on this computer (no X server, or a Wayland session without Xwayland); not forwarding X11");
         }
     };
     let trusted = o.first(Kw::ForwardX11Trusted) == Some("yes");
@@ -428,7 +431,7 @@ fn x11_config(o: &super::resolve::Options, plan: &super::apply::Plan, approved_c
         }
         None => default_xauth(),
     };
-    Some(crate::ssh::x11::X11Config { display, trusted, timeout, xauth, nested: None })
+    (Some(crate::ssh::x11::X11Config { display, trusted, timeout, xauth, nested: None }), None)
 }
 
 /// _PATH_XAUTH as the usual builds set it, plus XQuartz and VcXsrv.
