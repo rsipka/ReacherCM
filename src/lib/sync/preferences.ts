@@ -36,7 +36,13 @@ export interface PreferencePatch {
 	changes: Preferences;
 }
 
-export const PREFERENCE_CATALOG_VERSION = 5;
+export const PREFERENCE_CATALOG_VERSION = 6;
+
+/** Added in catalog 6. A journal from before it never saw them, so the
+ *  synced-by-default one is offered from this device and the others stay
+ *  local until ticked, as on a new device. */
+const SYNCED_SINCE_6: readonly PreferenceKey[] = ['tabStyle'];
+const LOCAL_SINCE_6: readonly PreferenceKey[] = ['titlebarButtons', 'updateChannel'];
 
 export interface PreferenceJournal {
 	initialized: boolean;
@@ -55,14 +61,17 @@ export function readPreferenceJournal(
 	const savedSeed = Array.isArray(value.seed) ? value.seed : [];
 	const legacyExpanded = value.catalogVersion === 2 || value.catalogVersion === 3;
 	const previousCatalog = value.catalogVersion === 4;
+	const catalog5 = value.catalogVersion === 5;
+	const before6 = typeof value.catalogVersion === 'number' && value.catalogVersion < 6;
 	const legacySkipped = PREFERENCE_KEYS.filter((key) => saved.includes(key)
+		|| (before6 && LOCAL_SINCE_6.includes(key))
 		|| (value.catalogVersion === 2 && key === 'sessionLogFolder')
 		|| ((legacyExpanded || previousCatalog) && key === 'sessionLogMaskSecrets'));
 	// Old journals recorded the whole skip list. Migrate the old default list,
 	// and preserve lists that differ because this device chose its own settings.
 	const oldDefaults = legacyExpanded && PREFERENCE_KEYS.every((key) => key === 'mobileBarShow' || key === 'sessionLogMaskSecrets'
 		|| legacySkipped.includes(key) === !LEGACY_PREFERENCE_KEYS.includes(key));
-	const useDefaults = oldDefaults || (!legacyExpanded && !previousCatalog && value.catalogVersion !== PREFERENCE_CATALOG_VERSION);
+	const useDefaults = oldDefaults || (!legacyExpanded && !previousCatalog && !catalog5 && value.catalogVersion !== PREFERENCE_CATALOG_VERSION);
 	const skipped = PREFERENCE_KEYS.filter((key) => unavailable.includes(key) || (useDefaults
 		? DEFAULT_SKIPPED_KEYS.includes(key) || (!oldDefaults && legacySkipped.includes(key))
 		: legacySkipped.includes(key)));
@@ -70,6 +79,7 @@ export function readPreferenceJournal(
 		initialized: value.initialized === true,
 		catalogVersion: PREFERENCE_CATALOG_VERSION,
 		seed: PREFERENCE_KEYS.filter((key) => !skipped.includes(key) && (savedSeed.includes(key)
+			|| (before6 && SYNCED_SINCE_6.includes(key))
 			|| (useDefaults && (value.initialized !== true || !LEGACY_PREFERENCE_KEYS.includes(key))))),
 		pending: portablePreferences(value.pending, skipped),
 		remote: portablePreferences(value.remote, skipped),
