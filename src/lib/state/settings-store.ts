@@ -75,11 +75,11 @@ export interface Settings {
 	 *  (a phone or tablet shows them with a physical keyboard only). */
 	heldKeys: boolean;
 	/** Which end of the top bar holds Settings, mute, notifications and the
-	 *  other app buttons. Kept on this device: a Mac's traffic lights and a
-	 *  PC's window buttons sit at opposite ends. */
+	 *  other app buttons. Syncable but not synced by default: a Mac's traffic
+	 *  lights and a PC's window buttons sit at opposite ends. */
 	titlebarButtons: 'left' | 'right';
 	/** How the session tabs look: square with an accent line on top
-	 *  (classic), rounded top corners, or rounded pills. Kept on this device. */
+	 *  (classic), rounded top corners, or rounded pills. Synced by default. */
 	tabStyle: 'classic' | 'rounded' | 'pill';
 	/** The extra-keys bar above a phone's keyboard, in order (see
 	 *  #lib/terminal/bar-keys); null is the built-in set. */

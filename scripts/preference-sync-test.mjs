@@ -116,7 +116,7 @@ test('saved choices survive a restart and older journals adopt defaults', () => 
 	});
 	const saved = JSON.parse(JSON.stringify({ ...legacy, catalogVersion: 3, skipped: ['theme', 'theme', 'unknown'] }));
 	assert.deepEqual(readPreferenceJournal(saved), {
-		initialized: true, pending: {}, remote: { locale: 'cs' }, skipped: ['theme', 'sessionLogMaskSecrets'], catalogVersion: PREFERENCE_CATALOG_VERSION, seed: [],
+		initialized: true, pending: {}, remote: { locale: 'cs' }, skipped: ['updateChannel', 'theme', 'titlebarButtons', 'sessionLogMaskSecrets'], catalogVersion: PREFERENCE_CATALOG_VERSION, seed: ['tabStyle'],
 	});
 });
 
@@ -261,14 +261,14 @@ test('first opt-in only seeds missing values and preserves a value another devic
 
 test('an expanded journal keeps the newly supported log folder local by default', () => {
 	const previous = readPreferenceJournal({ catalogVersion: 2, skipped: ['theme'] });
-	assert.deepEqual(previous.skipped, ['theme', 'sessionLogFolder', 'sessionLogMaskSecrets']);
+	assert.deepEqual(previous.skipped, ['updateChannel', 'theme', 'titlebarButtons', 'sessionLogFolder', 'sessionLogMaskSecrets']);
 	setPreferenceIncluded(previous, 'sessionLogFolder', true);
-	assert.deepEqual(readPreferenceJournal(previous).skipped, ['theme', 'sessionLogMaskSecrets']);
+	assert.deepEqual(readPreferenceJournal(previous).skipped, ['updateChannel', 'theme', 'titlebarButtons', 'sessionLogMaskSecrets']);
 });
 
 test('text log masking can sync with the shared patterns after opting in', async () => {
 	const state = readPreferenceJournal({ initialized: true, catalogVersion: 4, skipped: ['theme'] });
-	assert.deepEqual(state.skipped, ['theme', 'sessionLogMaskSecrets']);
+	assert.deepEqual(state.skipped, ['updateChannel', 'theme', 'titlebarButtons', 'sessionLogMaskSecrets']);
 	setPreferenceIncluded(state, 'sessionLogMaskSecrets', true);
 	const values = encodePreferences({ sessionLogMaskSecrets: true, historyPatterns: 'example-[0-9]+' });
 	state.pending = { historyPatterns: values.historyPatterns };
@@ -279,7 +279,19 @@ test('text log masking can sync with the shared patterns after opting in', async
 	}, () => values, () => true, () => {});
 	assert.deepEqual(incoming, values);
 	assert.deepEqual(decodePreferences(incoming), { sessionLogMaskSecrets: true, historyPatterns: 'example-[0-9]+' });
-	assert.deepEqual(readPreferenceJournal(state).skipped, ['theme']);
+	assert.deepEqual(readPreferenceJournal(state).skipped, ['updateChannel', 'theme', 'titlebarButtons']);
+});
+
+test('a catalog 5 journal syncs tab style and keeps top bar buttons and update channel local', () => {
+	const state = readPreferenceJournal({ initialized: true, catalogVersion: 5, skipped: ['theme', 'fontSize'], seed: ['locale'] });
+	assert.deepEqual(state.skipped, ['updateChannel', 'theme', 'fontSize', 'titlebarButtons']);
+	assert.deepEqual(state.seed, ['locale', 'tabStyle']);
+	setPreferenceIncluded(state, 'titlebarButtons', true);
+	const again = readPreferenceJournal(JSON.parse(JSON.stringify(state)));
+	assert.deepEqual(again.skipped, ['updateChannel', 'theme', 'fontSize']);
+	assert.ok(again.seed.includes('titlebarButtons'));
+	const fresh = readPreferenceJournal({});
+	assert.ok(fresh.skipped.includes('titlebarButtons') && fresh.skipped.includes('updateChannel') && !fresh.skipped.includes('tabStyle'));
 });
 
 test('a missing log folder can be held back while other preference edits are sent', async () => {

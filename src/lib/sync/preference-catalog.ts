@@ -24,7 +24,7 @@ export const LEGACY_PREFERENCE_KEYS: readonly PreferenceKey[] = ['locale', 'them
 export const DEFAULT_SYNC_KEYS: readonly PreferenceKey[] = [
 	...LEGACY_PREFERENCE_KEYS,
 	'playSounds', 'muted', 'openLastSession', 'minimizeToTray',
-	'themeId', 'themeLight', 'themeDark', 'terminalThemeId', 'fontFamily', 'fontSize', 'uiZoom', 'compactLayout',
+	'themeId', 'themeLight', 'themeDark', 'terminalThemeId', 'fontFamily', 'fontSize', 'uiZoom', 'compactLayout', 'tabStyle',
 	'terminalCursorBlink', 'terminalCursorInactive', 'terminalCursorWidth',
 	'terminalScrollback', 'terminalLineNumbers', 'terminalTimestamps',
 	'terminalHighlight', 'terminalHighlightKinds', 'terminalHighlightCustom',
