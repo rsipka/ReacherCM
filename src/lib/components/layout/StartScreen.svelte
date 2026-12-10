@@ -33,7 +33,13 @@
 		load();
 		// The session list changed elsewhere, a favorite among it.
 		window.addEventListener('reach:sessions-changed', load);
-		return () => window.removeEventListener('reach:sessions-changed', load);
+		// The session list reloaded: a session was deleted, restored, saved or imported.
+		const loaded = (e: Event) => (sessions = (e as CustomEvent<SessionConfig[]>).detail);
+		window.addEventListener('reach:sessions-loaded', loaded);
+		return () => {
+			window.removeEventListener('reach:sessions-changed', load);
+			window.removeEventListener('reach:sessions-loaded', loaded);
+		};
 	});
 
 	// Favorites (they sync with the session), by name.
