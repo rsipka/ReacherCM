@@ -1605,6 +1605,9 @@
 	async function loadSessions(): Promise<void> {
 		try {
 			[sessions, folders] = await Promise.all([sessionList(), sessionListFolders()]);
+			// The start screen lists saved sessions too: keep it in step after a
+			// delete, restore, save or import here.
+			window.dispatchEvent(new CustomEvent('reach:sessions-loaded', { detail: sessions }));
 			savedCredentials = await savedCredentialList().catch(() => []);
 		} catch (err) {
 			console.error('Failed to load sessions:', err);
