@@ -1605,6 +1605,9 @@
 	async function loadSessions(): Promise<void> {
 		try {
 			[sessions, folders] = await Promise.all([sessionList(), sessionListFolders()]);
+			// The start screen lists saved sessions too: keep it in step after a
+			// delete, restore, save or import here.
+			window.dispatchEvent(new CustomEvent('reach:sessions-loaded', { detail: sessions }));
 			savedCredentials = await savedCredentialList().catch(() => []);
 		} catch (err) {
 			console.error('Failed to load sessions:', err);
@@ -3950,7 +3953,7 @@
 		note={ownSessions || ownFolders ? t('folder.delete_note', { sessions: String(ownSessions), folders: String(ownFolders), parent: doomed.parent_id ? folderPath(doomed.parent_id, folders) : t('folder.top_level') }) : ''}
 		confirmLabel={t('common.delete')}
 		typeToConfirm=""
-		onconfirm={() => { folderDeleteConfirm = null; void handleDeleteFolder(doomed.id); }}
+		onconfirm={() => { const id = doomed.id; folderDeleteConfirm = null; void handleDeleteFolder(id); }}
 		onclose={() => (folderDeleteConfirm = null)}
 	/>
 {/if}

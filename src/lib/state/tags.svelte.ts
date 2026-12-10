@@ -22,9 +22,12 @@ function ensure(): void {
 export async function refreshTagStyles(): Promise<VaultTagStyles[]> {
 	loaded = true;
 	try {
-		all = await tagStylesList();
+		const next = await tagStylesList();
+		// Assigning an empty list again would wake every reader, which asks
+		// again: a loop of requests while nothing is stored.
+		if (next.length || all.length) all = next;
 		// Nothing may mean the vault is not open yet: asked again next time.
-		if (!all.length) loaded = false;
+		if (!next.length) loaded = false;
 	} catch {
 		loaded = false;
 	}
