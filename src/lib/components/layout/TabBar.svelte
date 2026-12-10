@@ -2,7 +2,9 @@
 	import { isPqKex } from '#lib/utils/pqc.js';
 	import PqServerDialog from '#lib/components/vault/PqServerDialog.svelte';
 	import X11Dialog from '#lib/components/terminal/X11Dialog.svelte';
-	import { closeX11, x11TabId } from '#lib/state/x11.svelte.js';
+	import XRunDialog from '#lib/components/terminal/XRunDialog.svelte';
+	import { closeX11, x11TabId, closeXRun, openXRun, xRunTabId } from '#lib/state/x11.svelte.js';
+	import { asksForX11 } from '#lib/terminal/x11.js';
 	import { closePqServer, openPqServer, pqServerTabId } from '#lib/state/pq-server.svelte.js';
 	import { canZmodem, requestZmodem } from '#lib/state/zmodem.js';
 	import {
@@ -378,6 +380,10 @@
 				{ label: t('tabs.edit_session'), action: () => requestSessionAction({ kind: 'edit', sessionId }) }
 			);
 		}
+		// X programs without a shell, for a session that forwards X11.
+		if (tab.type === 'ssh' && tab.connectionId && asksForX11(tab.sshConnectParams?.sshOptions?.lines, !!tab.sshConnectParams?.x11Desktop)) {
+			items.push({ label: t('xrun.menu'), disabled: tab.link === 'down', action: () => openXRun(tab.id) });
+		}
 		// Post-quantum key exchange on this server: check it, and limit sshd to it.
 		if (tab.type === 'ssh' && tab.connectionId) {
 			items.push({ label: t('pqc.server_menu'), disabled: tab.link === 'down', action: () => openPqServer(tab.id) });
@@ -470,6 +476,12 @@
 	/** The SSH tab whose X11 forwarding dialog is open. */
 	let x11Tab = $derived.by(() => {
 		const id = x11TabId();
+		const tab = id ? tabs.find((x) => x.id === id) : undefined;
+		return tab?.type === 'ssh' && tab.connectionId ? tab : null;
+	});
+	/** The SSH tab "Run X application…" is open for. */
+	let xRunTab = $derived.by(() => {
+		const id = xRunTabId();
 		const tab = id ? tabs.find((x) => x.id === id) : undefined;
 		return tab?.type === 'ssh' && tab.connectionId ? tab : null;
 	});
@@ -950,6 +962,10 @@
 
 {#if x11Tab}
 	<X11Dialog tab={x11Tab} onclose={closeX11} />
+{/if}
+
+{#if xRunTab}
+	<XRunDialog tab={xRunTab} onclose={closeXRun} />
 {/if}
 
 {#if authorizedFor?.connectionId}

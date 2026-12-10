@@ -435,3 +435,32 @@ export interface X11ServerReport {
 export async function sshX11ServerCheck(connectionId: string): Promise<X11ServerReport> {
   return invoke<X11ServerReport>('ssh_x11_server_check', { connectionId });
 }
+
+/** An X program started from a tab with "Run X application…". */
+export interface XApp {
+  id: number;
+  command: string;
+  /** Unix time, ms. */
+  started: number;
+  running: boolean;
+  exitCode: number | null;
+  /** The end of what it printed. */
+  output: string;
+}
+
+/** Starts an X program on the tab's connection, without a shell. */
+export async function sshX11Run(connectionId: string, command: string): Promise<XApp> {
+  return invoke<XApp>('ssh_x11_run', { connectionId, command });
+}
+
+export async function sshX11Apps(connectionId: string): Promise<XApp[]> {
+  return invoke<XApp[]>('ssh_x11_apps', { connectionId });
+}
+
+export async function sshX11AppStop(connectionId: string, id: number): Promise<boolean> {
+  return invoke<boolean>('ssh_x11_app_stop', { connectionId, id });
+}
+
+export async function sshX11AppsClear(connectionId: string): Promise<void> {
+  return invoke('ssh_x11_apps_clear', { connectionId });
+}
