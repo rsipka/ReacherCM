@@ -3950,7 +3950,7 @@
 		note={ownSessions || ownFolders ? t('folder.delete_note', { sessions: String(ownSessions), folders: String(ownFolders), parent: doomed.parent_id ? folderPath(doomed.parent_id, folders) : t('folder.top_level') }) : ''}
 		confirmLabel={t('common.delete')}
 		typeToConfirm=""
-		onconfirm={() => { folderDeleteConfirm = null; void handleDeleteFolder(doomed.id); }}
+		onconfirm={() => { const id = doomed.id; folderDeleteConfirm = null; void handleDeleteFolder(id); }}
 		onclose={() => (folderDeleteConfirm = null)}
 	/>
 {/if}

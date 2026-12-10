@@ -4,6 +4,7 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+- **Deleting a session folder works again** — Confirming *Delete* on a folder in the Sessions list did nothing; the folder is now removed and its sessions and subfolders move up a level, as before.
 - **Tab style** — *Settings > Appearance > Tab style* picks how session tabs look: *Classic* (square, accent line on top, as before), *Rounded corners* (browser-like cards with rounded tops; the open one joins the page below) or *Pills* (rounded chips, the open one filled with the accent colour). Group, split and broadcast marks show in every style, and many tabs still shrink and then scroll. Kept on this device. In all 10 languages.
 
 ### v26.12.1-dev.6 · 2026-12-07
