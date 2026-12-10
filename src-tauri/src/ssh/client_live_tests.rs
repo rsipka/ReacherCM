@@ -537,6 +537,8 @@ async fn live_config_x11() {
     let x11 = table.prepare_x11().await.expect("X11 prepared");
     let mut p = (*opts.session.clone().unwrap()).clone();
     p.remote_command = None;
+    // A login shell setting gets a terminal; the script wants plain pipes.
+    p.tty = crate::ssh::session_opts::Tty::No;
     let ch = handle.channel_open_session().await.unwrap();
     // One connection with the cookie the server was given, then one with
     // a wrong cookie.
@@ -561,10 +563,24 @@ exit
             ChannelMsg::Data { data } => out.push_str(&String::from_utf8_lossy(&data)),
             ChannelMsg::ExtendedData { data, .. } => out.push_str(&String::from_utf8_lossy(&data)),
             ChannelMsg::ExitStatus { .. } => break,
+            ChannelMsg::Success => {
+                table.x11_answered(true);
+            }
+            ChannelMsg::Failure => {
+                table.x11_answered(false);
+            }
             _ => {}
         }
     }
     println!("{out}");
+    let status = table.x11_status().expect("X11 status");
+    assert_eq!(status.state, crate::ssh::x11::X11State::On, "{status:?}");
+    assert!(status.trusted);
+    let shared: crate::ssh::client::SharedHandle = std::sync::Arc::new(tokio::sync::Mutex::new(handle));
+    let (check, _, _) = crate::ssh::client::exec_on_connection_with_exit_code_timeout(&shared, &crate::ssh::x11_check::check_command(), std::time::Duration::from_secs(20)).await.unwrap();
+    let report = crate::ssh::x11_check::parse_check(&check);
+    println!("{report:?}");
+    assert!(report.ran && report.xauth.is_some() && report.forwarding_on(), "{report:?}");
     assert!(out.contains("GOOD=X11-OK"), "{out}");
     assert!(out.contains("BAD=\n") || out.trim_end().ends_with("BAD="), "{out}");
     let cookie = out.lines().find_map(|l| l.strip_prefix("COOKIE=")).unwrap().to_string();
@@ -574,6 +590,65 @@ exit
     let sent: String = got[32..48].iter().map(|b| format!("{b:02x}")).collect();
     assert_ne!(sent, cookie, "the display got the real cookie, not the fake one");
     assert!(rx.try_recv().is_err(), "the wrong cookie never reached the display");
+    std::fs::remove_file(&kh).ok();
+}
+
+/// X11 forwarding refused by the server (X11Forwarding no): the answer is
+/// seen, and the server check says why. Needs REACH_SSH_NOX11 (a server
+/// with X11Forwarding no) and REACH_SSH_KEYS (k_good).
+#[tokio::test]
+#[ignore = "needs an SSH server"]
+async fn live_config_x11_refused() {
+    use crate::ssh::sshconf::session::SshOptions;
+    let a = std::env::var("REACH_SSH_NOX11").unwrap();
+    let (host, port) = a.rsplit_once(':').unwrap();
+    let port: u16 = port.parse().unwrap();
+    let key = std::fs::read_to_string(std::path::Path::new(&std::env::var("REACH_SSH_KEYS").unwrap()).join("k_good")).unwrap();
+    let kh = std::env::temp_dir().join(format!("reach-nox11-kh-{}", std::process::id()));
+    // SAFETY: no other test in this run reads DISPLAY.
+    unsafe { std::env::set_var("DISPLAY", "127.0.0.1:38") };
+    let lines: Vec<String> = vec![
+        format!("UserKnownHostsFile {}", kh.display().to_string().replace('\\', "/")),
+        "StrictHostKeyChecking accept-new".into(),
+        "ForwardX11 yes".into(),
+        "ForwardX11Trusted yes".into(),
+    ];
+    let o = SshOptions { lines, ..Default::default() };
+    let plan = crate::ssh::sshconf::session::plan_for(Some(&o), host, port, "reach", false);
+    let opts: HopOptions = plan.into();
+    let stream = crate::ssh::sshconf::net::connect(host, port, &opts.socket, false).await.unwrap();
+    let handler = SshClientHandler::new(host, port, None).with_hostkeys(opts.hostkeys.clone()).with_forwards(opts.forwards.clone());
+    let mut handle = russh::client::connect_stream(opts.config.clone(), stream, handler).await.unwrap();
+    let auth = AuthParams { key: Some(KeyAuth { source: KeySource::Material(key), passphrase: None }), password: None, allow_agent: false };
+    crate::ssh::client::login(&mut handle, "reach", &auth, &opts, None, host, port).await.unwrap().into_result().unwrap();
+    let table = opts.forwards.clone().unwrap();
+    let x11 = table.prepare_x11().await.expect("X11 prepared");
+    let mut p = (*opts.session.clone().unwrap()).clone();
+    p.remote_command = None;
+    p.tty = crate::ssh::session_opts::Tty::No;
+    let mut ch = handle.channel_open_session().await.unwrap();
+    crate::ssh::session_opts::setup_channel(&ch, &p, 80, 24, Some("bash -s"), Some(&x11), crate::ssh::terminal::DEFAULT_TERM).await.unwrap();
+    ch.data(&b"echo D=$DISPLAY; exit\n"[..]).await.unwrap();
+    ch.eof().await.unwrap();
+    while let Ok(Some(msg)) = tokio::time::timeout(std::time::Duration::from_secs(15), ch.wait()).await {
+        match msg {
+            ChannelMsg::Success => {
+                table.x11_answered(true);
+            }
+            ChannelMsg::Failure => {
+                table.x11_answered(false);
+            }
+            ChannelMsg::ExitStatus { .. } => break,
+            _ => {}
+        }
+    }
+    let status = table.x11_status().expect("X11 status");
+    assert_eq!(status.state, crate::ssh::x11::X11State::Refused, "{status:?}");
+    let shared: crate::ssh::client::SharedHandle = std::sync::Arc::new(tokio::sync::Mutex::new(handle));
+    let (check, _, _) = crate::ssh::client::exec_on_connection_with_exit_code_timeout(&shared, &crate::ssh::x11_check::check_command(), std::time::Duration::from_secs(20)).await.unwrap();
+    let report = crate::ssh::x11_check::parse_check(&check);
+    println!("{report:?}");
+    assert!(report.ran && !report.forwarding_on(), "{report:?}");
     std::fs::remove_file(&kh).ok();
 }
 

@@ -4,6 +4,10 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+- **X11 forwarding you can see and fix** — An SSH tab with X11 forwarding shows an *X11* mark in its terminal bar: green when it works, amber when the server refused it, the time for new windows ran out, or this computer has no X server (its tooltip says which). Clicking it shows what is going on, and *Check the server* reads (without changing anything) whether the server has `xauth` and `X11Forwarding yes`, with the fix for each. A refusal by the server is now detected and also said in the terminal; before, windows just never appeared. On a Mac without XQuartz the dialog links to it. In all 10 languages.
+  - **Trusted and timeout in the session editor** — Under *X11 forwarding* in the SSH options, *Trusted X11 forwarding* gives programs on the server full access to your display, which some apps need. Untrusted forwarding (the default) now lets you pick how long new windows are allowed: 20 min (as before), 1 hour, 8 hours or no limit.
+  - **tmux** — Shells in tmux panes opened before a reconnect keep the old `DISPLAY`. The X11 dialog of a tmux tab has *Update DISPLAY in this pane*, which types the one-line refresh into the pane's shell.
+  - **Windows X server from this fork** — The VcXsrv the app downloads when you turn on its X server in Settings now comes from Reacher CM's own release (the same unmodified files, same SHA-256), so it no longer depends on Reach's releases staying up.
 - **Deleting a session folder works again** — Confirming *Delete* on a folder in the Sessions list did nothing; the folder is now removed and its sessions and subfolders move up a level, as before.
 - **Start screen follows the session list** — Sessions deleted, restored, saved or imported in the Sessions list now show (or leave) the start screen's *Saved sessions* at once; before, a deleted session stayed there until the app restarted.
 - **No request loop for tag looks** — With no tag looks stored (or the vault still closed), the app asked for them over and over while the Sessions list was open. It now asks once per change.

@@ -25,9 +25,12 @@
 	import { CAMERA_ICON } from '#lib/terminal/snapshot.js';
 	import { formatHops, formatProxyAddress, ROUTE_ICON } from '#lib/utils/route.js';
 	import { wireguardName, wireguardProfiles } from '#lib/state/wireguard.svelte.js';
-	import { sshConnectionAlgorithms } from '#lib/ipc/ssh.js';
+	import { sshConnectionAlgorithms, sshX11Status, type X11Status } from '#lib/ipc/ssh.js';
 	import { pqMark } from '#lib/utils/pqc.js';
 	import { openPqServer } from '#lib/state/pq-server.svelte.js';
+	import { openX11 } from '#lib/state/x11.svelte.js';
+	import { minutesLeft, x11Tone } from '#lib/terminal/x11.js';
+	import { listen } from '@tauri-apps/api/event';
 
 	interface Props {
 		tab: Tab;
@@ -104,6 +107,43 @@
 		};
 		read();
 	});
+	/** X11 forwarding, when the session asks for it: read once the tab is
+	 *  up, again when the server answers, and every half minute (the time
+	 *  left for new windows counts down). */
+	let x11 = $state<X11Status | null>(null);
+	$effect(() => {
+		const id = tab.type === 'ssh' && !tab.link ? (tab.connectionId ?? null) : null;
+		x11 = null;
+		if (!id) return;
+		let gone = false;
+		const read = (): void => {
+			sshX11Status(id)
+				.then((s) => {
+					if (!gone) x11 = s;
+				})
+				.catch(() => {});
+		};
+		read();
+		const timer = setInterval(read, 30_000);
+		const unlisten = listen(`ssh-x11-${id}`, read);
+		return () => {
+			gone = true;
+			clearInterval(timer);
+			void unlisten.then((f) => f());
+		};
+	});
+	let x11Tip = $derived.by(() => {
+		if (!x11) return '';
+		const s = x11.state;
+		const text =
+			s === 'on'
+				? x11.trusted || x11.remainingSecs === null
+					? t('x11.tip_on')
+					: t('x11.tip_on_left', { minutes: minutesLeft(x11.remainingSecs) })
+				: t(`x11.tip_${s}`);
+		return `${text}\n${t('x11.tip_click')}`;
+	});
+
 	/** Post-quantum key exchange, said plainly: a green PQ when it is in use,
 	 *  and (if asked for in Settings) an amber one when it is not. */
 	let pq = $derived(pqMark(negotiatedKex, getSettings().sshPqStatus));
@@ -254,6 +294,7 @@
 	{#if address}<span class="address">{address}</span>{/if}
 	{#if remote || tab.wslDistro}<span class="badge">{protocol}</span>{/if}
 	{#if pq}<button type="button" class="pq {pq}" aria-label={pqTip} title={pqTip} onclick={() => openPqServer(tab.id)}>{@render icon(ICONS.shield, 12)}<span class="pq-text">{pq === 'pq' ? t('pqc.tag') : t('pqc.tag_off')}</span></button>{/if}
+	{#if x11}<button type="button" class="x11 {x11Tone(x11.state)}" aria-label={x11Tip} title={x11Tip} onclick={() => openX11(tab.id)}>X11</button>{/if}
 	{#if jumpTip}<span class="route" role="img" aria-label={jumpTip} title={jumpTip}>{@render icon(ROUTE_ICON.jump, 13)}</span>{/if}
 	{#if proxyTip}<span class="route" role="img" aria-label={proxyTip} title={proxyTip}>{@render icon(ROUTE_ICON.proxy, 13)}</span>{/if}
 	{#if wireguardTip}<span class="route wg" role="img" aria-label={wireguardTip} title={wireguardTip}>{@render icon(ROUTE_ICON.wireguard, 13)}<span class="wg-text">WG</span></span>{/if}
@@ -429,6 +470,33 @@
 		font-size: 0.625rem;
 		font-weight: 600;
 		letter-spacing: 0.02em;
+	}
+
+	/* X11 forwarding: working (green), waiting (grey) or needing a look (amber). */
+	.x11 {
+		flex-shrink: 0;
+		padding: 0 3px;
+		border: none;
+		border-radius: 4px;
+		background: transparent;
+		font: inherit;
+		font-size: 0.625rem;
+		font-weight: 600;
+		letter-spacing: 0.02em;
+		color: var(--color-success);
+		cursor: pointer;
+	}
+
+	.x11:hover {
+		background: var(--color-bg-hover, color-mix(in srgb, currentColor 12%, transparent));
+	}
+
+	.x11.wait {
+		color: var(--color-text-secondary);
+	}
+
+	.x11.warn {
+		color: var(--color-warning);
 	}
 
 	/* Writing to a log file is never silent. */

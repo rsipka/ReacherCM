@@ -46,7 +46,7 @@
 	function choiceChanged(next: string[]): void {
 		text = next.join('\n').replace(/\n+$/, '');
 		let accepted = syncAccepted(acceptedWeakenings, next, catalog);
-		for (const kw of ['ForwardAgent', 'ForwardX11']) {
+		for (const kw of ['ForwardAgent', 'ForwardX11', 'ForwardX11Trusted']) {
 			const key = `${kw} yes`;
 			accepted = accepted.filter((k) => k !== key);
 			if (flagOn(next, kw)) accepted.push(key);

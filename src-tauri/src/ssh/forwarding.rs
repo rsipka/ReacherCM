@@ -35,6 +35,8 @@ pub struct ForwardPolicy {
     pub timeouts: Vec<(String, Duration)>,
     /// ForwardX11, when on and approved.
     pub x11: Option<super::x11::X11Config>,
+    /// ForwardX11 was asked for but cannot be used here, and why.
+    pub x11_off: Option<String>,
     /// Tunnel, when on and approved (see `tun`).
     pub tun: Option<super::tun::TunConfig>,
 }
@@ -68,11 +70,17 @@ pub struct ForwardTable {
     x11_tried: std::sync::atomic::AtomicBool,
     /// Why X11 setup failed, for a session that cannot go on without it.
     x11_error: Mutex<Option<String>>,
+    /// The server's answer to the X11 request: `None` until it comes.
+    x11_answer: Mutex<Option<bool>>,
+    /// X11 connections refused because ForwardX11Timeout ran out.
+    x11_expired_refusals: std::sync::atomic::AtomicU32,
+    /// Why the last X11 connection failed, if it did.
+    x11_last_error: Mutex<Option<String>>,
 }
 
 impl ForwardTable {
     pub fn new(policy: ForwardPolicy) -> Arc<Self> {
-        Arc::new(ForwardTable { remote: Mutex::new(Vec::new()), policy: Mutex::new(policy), x11: Mutex::new(None), x11_tried: Default::default(), x11_error: Mutex::new(None) })
+        Arc::new(ForwardTable { policy: Mutex::new(policy), ..Default::default() })
     }
 
     fn policy(&self) -> ForwardPolicy {
@@ -93,6 +101,61 @@ impl ForwardTable {
     /// The X11 cookies prepared already (`prepare_x11`), if any.
     pub fn prepared_x11(&self) -> Option<super::x11::X11Auth> {
         self.x11.lock().unwrap().clone()
+    }
+
+    /// The server answered the X11 request. Only the first answer counts:
+    /// it is the one request on the channel that asks for a reply. Returns
+    /// whether this was that answer.
+    pub fn x11_answered(&self, ok: bool) -> bool {
+        if self.prepared_x11().is_none() {
+            return false;
+        }
+        let mut a = self.x11_answer.lock().unwrap();
+        if a.is_some() {
+            return false;
+        }
+        *a = Some(ok);
+        true
+    }
+
+    /// What X11 forwarding is doing for this connection, for the terminal
+    /// bar; `None` when the session does not ask for it.
+    pub fn x11_status(&self) -> Option<super::x11::X11Status> {
+        use super::x11::{X11State, X11Status};
+        let p = self.policy();
+        let base = X11Status {
+            state: X11State::Waiting,
+            trusted: false,
+            timeout_secs: None,
+            remaining_secs: None,
+            display: None,
+            reason: None,
+            expired_refusals: self.x11_expired_refusals.load(std::sync::atomic::Ordering::Relaxed),
+            last_error: self.x11_last_error.lock().unwrap().clone(),
+        };
+        let Some(cfg) = p.x11 else {
+            return p.x11_off.map(|r| X11Status { state: X11State::Unavailable, reason: Some(r), ..base });
+        };
+        if let Some(e) = self.x11_error() {
+            return Some(X11Status { state: X11State::Failed, trusted: cfg.trusted, reason: Some(e), ..base });
+        }
+        let Some(a) = self.prepared_x11() else {
+            return Some(X11Status { trusted: cfg.trusted, ..base });
+        };
+        let state = match *self.x11_answer.lock().unwrap() {
+            Some(false) => X11State::Refused,
+            None => X11State::Waiting,
+            Some(true) if a.expired() => X11State::Expired,
+            Some(true) => X11State::On,
+        };
+        Some(X11Status {
+            state,
+            trusted: a.trusted,
+            timeout_secs: a.timeout.map(|t| t.as_secs()),
+            remaining_secs: a.remaining().map(|r| r.as_secs()),
+            display: Some(a.nested().map_or(a.display.clone(), |(d, _)| d.to_string())),
+            ..base
+        })
     }
 
     /// The X11 request for the session channel, when ForwardX11 is on.
@@ -675,7 +738,15 @@ pub fn on_x11(table: Arc<ForwardTable>, channel: Channel<Msg>) -> bool {
         return false;
     };
     let idle = table.policy().timeout_for("x11-connection");
-    tokio::spawn(super::x11::serve(channel.into_stream(), auth, idle));
+    let expired = auth.expired();
+    tokio::spawn(async move {
+        if let Err(e) = super::x11::serve(channel.into_stream(), auth, idle).await {
+            if expired {
+                table.x11_expired_refusals.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            *table.x11_last_error.lock().unwrap() = Some(e);
+        }
+    });
     true
 }
 

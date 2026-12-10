@@ -1160,6 +1160,8 @@ pub(crate) struct ActiveConnection {
     /// What the key exchange settled on; empty on a shared (ControlMaster)
     /// connection, whose handshake was another tab's.
     negotiated: Negotiated,
+    /// ssh_config forwards, X11 among them.
+    forwards: Option<Arc<crate::ssh::forwarding::ForwardTable>>,
 }
 
 /// See [`SshManager::open_headless`]. Dropping it closes the connection.
@@ -1817,6 +1819,12 @@ impl SshManager {
     pub fn algorithms(&self, id: &str) -> Result<Option<NegotiatedAlgorithms>, SshError> {
         let conn = self.connections.get(id).ok_or_else(|| SshError::NotFound(id.to_string()))?;
         Ok(conn.negotiated.lock().unwrap_or_else(|e| e.into_inner()).clone())
+    }
+
+    /// X11 forwarding on the connection, for the terminal bar.
+    pub fn x11_status(&self, id: &str) -> Result<Option<crate::ssh::x11::X11Status>, SshError> {
+        let conn = self.connections.get(id).ok_or_else(|| SshError::NotFound(id.to_string()))?;
+        Ok(conn.forwards.as_ref().and_then(|t| t.x11_status()))
     }
 
     pub fn is_connected(&self, id: &str) -> bool {
@@ -2854,6 +2862,8 @@ async fn into_active_connection(
     let host_label = format!("{}:{}", info.host, info.port);
     // Forwards from ssh_config, set up as ssh does once logged in; under
     // ExitOnForwardFailure one that fails ends the connection.
+    let x11_table = forwards.clone().filter(|t| t.prepared_x11().is_some());
+    let kept_forwards = forwards.clone();
     let (forwarder, forward_notes) = match forwards {
         Some(table) => match crate::ssh::forwarding::Forwarder::start(shared.clone(), table).await {
             Ok((f, notes)) => (Some(f), notes),
@@ -2863,7 +2873,7 @@ async fn into_active_connection(
     };
     tokio::spawn(tracing::Instrument::in_current_span(async move {
         match channel {
-            Some(channel) => ssh_session_task(channel, cmd_rx, task_id, task_handle, flow, log, SessionExtras { policy: session, tty, handle: task_shared, host: host_label, forwarder, notes: forward_notes, connlog: connlog.clone(), terminal: terminal_opts }).await,
+            Some(channel) => ssh_session_task(channel, cmd_rx, task_id, task_handle, flow, log, SessionExtras { policy: session, tty, handle: task_shared, host: host_label, forwarder, notes: forward_notes, connlog: connlog.clone(), terminal: terminal_opts, x11: x11_table }).await,
             None => {
                 if let Some(cl) = connlog.as_ref() {
                     crate::ssh::connlog::close(cl);
@@ -2881,8 +2891,12 @@ async fn into_active_connection(
         sftp: Default::default(),
         jump_handles,
         negotiated,
+        forwards: kept_forwards,
     })
 }
+
+/// Shown in the tab when the server says no to X11 forwarding.
+const X11_REFUSED_NOTE: &str = "\x1b[33mThe server refused X11 forwarding (X11Forwarding no, or no xauth on the server). Click X11 in the terminal bar to check the server.\x1b[0m\r\n";
 
 /// What ssh_config adds to a session's loop.
 struct SessionExtras {
@@ -2897,6 +2911,8 @@ struct SessionExtras {
     connlog: Option<Arc<crate::ssh::connlog::ConnLog>>,
     /// Backspace and encoding (`ssh::terminal`).
     terminal: crate::ssh::terminal::TerminalOptions,
+    /// X11 was asked for on this channel: the server's answer goes here.
+    x11: Option<Arc<crate::ssh::forwarding::ForwardTable>>,
 }
 
 /// SessionType none: the connection carries no session, only what else it
@@ -3088,6 +3104,16 @@ async fn ssh_session_task(
                         tracing::info!("SSH '{}' received EOF", connection_id);
                         if eof_deadline.is_none() {
                             eof_deadline = Some(tokio::time::Instant::now() + std::time::Duration::from_secs(2));
+                        }
+                    }
+                    Some(ChannelMsg::Success) | Some(ChannelMsg::Failure) => {
+                        let ok = matches!(msg, Some(ChannelMsg::Success));
+                        if extras.x11.as_ref().is_some_and(|t| t.x11_answered(ok)) {
+                            let _ = app_handle.emit(&format!("ssh-x11-{connection_id}"), ());
+                            if !ok {
+                                tracing::warn!("X11 forwarding request refused by the server");
+                                deliver!(X11_REFUSED_NOTE.to_string());
+                            }
                         }
                     }
                     None => {
