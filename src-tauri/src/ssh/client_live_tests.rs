@@ -593,6 +593,61 @@ exit
     std::fs::remove_file(&kh).ok();
 }
 
+/// Run X application: a program on a channel of its own, with X11 asked
+/// for there, its exit code and output kept; Stop hangs up a running one.
+/// Needs REACH_SSH_TEST (X11Forwarding yes, xauth) and REACH_SSH_KEYS.
+#[tokio::test]
+#[ignore = "needs an SSH server"]
+async fn live_x11_apps() {
+    use crate::ssh::sshconf::session::SshOptions;
+    let a = std::env::var("REACH_SSH_TEST").unwrap();
+    let (host, port) = a.rsplit_once(':').unwrap();
+    let port: u16 = port.parse().unwrap();
+    let key = std::fs::read_to_string(std::path::Path::new(&std::env::var("REACH_SSH_KEYS").unwrap()).join("k_good")).unwrap();
+    let kh = std::env::temp_dir().join(format!("reach-xapps-kh-{}", std::process::id()));
+    // SAFETY: no other test in this run reads DISPLAY.
+    unsafe { std::env::set_var("DISPLAY", "127.0.0.1:39") };
+    let lines: Vec<String> = vec![
+        format!("UserKnownHostsFile {}", kh.display().to_string().replace('\\', "/")),
+        "StrictHostKeyChecking accept-new".into(),
+        "ForwardX11 yes".into(),
+        "ForwardX11Trusted yes".into(),
+    ];
+    let o = SshOptions { lines, ..Default::default() };
+    let plan = crate::ssh::sshconf::session::plan_for(Some(&o), host, port, "reach", false);
+    let opts: HopOptions = plan.into();
+    let stream = crate::ssh::sshconf::net::connect(host, port, &opts.socket, false).await.unwrap();
+    let handler = SshClientHandler::new(host, port, None).with_hostkeys(opts.hostkeys.clone()).with_forwards(opts.forwards.clone());
+    let mut handle = russh::client::connect_stream(opts.config.clone(), stream, handler).await.unwrap();
+    let auth = AuthParams { key: Some(KeyAuth { source: KeySource::Material(key), passphrase: None }), password: None, allow_agent: false };
+    crate::ssh::client::login(&mut handle, "reach", &auth, &opts, None, host, port).await.unwrap().into_result().unwrap();
+    let x11 = opts.forwards.clone().unwrap().prepare_x11().await.expect("X11 prepared");
+    let shared: crate::ssh::client::SharedHandle = std::sync::Arc::new(tokio::sync::Mutex::new(handle));
+    let conn = format!("live-xapps-{}", std::process::id());
+    use crate::ssh::x11_apps;
+
+    x11_apps::run(&shared, &x11, &conn, "sh -c 'echo D=$DISPLAY; xauth list $DISPLAY | wc -l; exit 3'", None).await.unwrap();
+    let slow = x11_apps::run(&shared, &x11, &conn, "sleep 60", None).await.unwrap();
+    let missing = x11_apps::run(&shared, &x11, &conn, "no-such-x-program-here", None).await.unwrap();
+    assert!(x11_apps::run(&shared, &x11, &conn, "two\nlines", None).await.is_err());
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    assert!(x11_apps::stop(&conn, slow.id));
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    let list = x11_apps::list(&conn);
+    println!("{list:#?}");
+    assert_eq!(list.len(), 3);
+    let first = list.iter().find(|a| a.command.starts_with("sh -c")).unwrap();
+    assert!(!first.running && first.exit_code == Some(3), "{first:?}");
+    assert!(first.output.contains("D=localhost:1"), "{first:?}");
+    assert!(first.output.lines().any(|l| l.trim() == "1"), "xauth holds the session's cookie: {first:?}");
+    let slow = list.iter().find(|a| a.id == slow.id).unwrap();
+    assert!(!slow.running, "Stop ended it: {slow:?}");
+    let missing = list.iter().find(|a| a.id == missing.id).unwrap();
+    assert_eq!(missing.exit_code, Some(127), "{missing:?}");
+    x11_apps::forget(&conn);
+    std::fs::remove_file(&kh).ok();
+}
+
 /// X11 forwarding refused by the server (X11Forwarding no): the answer is
 /// seen, and the server check says why. Needs REACH_SSH_NOX11 (a server
 /// with X11Forwarding no) and REACH_SSH_KEYS (k_good).

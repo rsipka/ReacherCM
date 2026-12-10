@@ -12,6 +12,7 @@
 	import { sshSend, sshX11ServerCheck, sshX11Status, type X11ServerReport, type X11Status } from '#lib/ipc/ssh.js';
 	import { TMUX_DISPLAY_REFRESH, minutesLeft, needsXauth } from '#lib/terminal/x11.js';
 	import { isMac } from '#lib/platform.js';
+	import { openXRun } from '#lib/state/x11.svelte.js';
 	import Modal from '#lib/components/shared/Modal.svelte';
 	import Button from '#lib/components/shared/Button.svelte';
 
@@ -155,6 +156,9 @@
 	{#snippet actions()}
 		{#if status && (tmuxTool === 'tmux' || tmuxTool === 'byobu') && tab.link !== 'down'}
 			<Button variant="secondary" onclick={() => void refreshDisplay()}>{t('x11.tmux_refresh')}</Button>
+		{/if}
+		{#if status && (status.state === 'on' || status.state === 'waiting') && tab.link !== 'down'}
+			<Button variant="secondary" onclick={() => { onclose(); openXRun(tab.id); }}>{t('xrun.menu')}</Button>
 		{/if}
 		{#if status && status.state !== 'unavailable'}
 			<Button variant="secondary" disabled={checking || tab.link === 'down'} onclick={() => void check()}>{report ? t('x11.check_again') : t('x11.check')}</Button>
