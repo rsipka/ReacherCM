@@ -1827,6 +1827,13 @@ impl SshManager {
         Ok(conn.forwards.as_ref().and_then(|t| t.x11_status()))
     }
 
+    /// The connection and its X11 cookies, for starting an X program on
+    /// it; `None` for the cookies when X11 forwarding is not set up.
+    pub fn x11_target(&self, id: &str) -> Result<(SharedHandle, Option<crate::ssh::x11::X11Auth>), SshError> {
+        let conn = self.connections.get(id).ok_or_else(|| SshError::NotFound(id.to_string()))?;
+        Ok((conn.handle.clone(), conn.forwards.as_ref().and_then(|t| t.prepared_x11())))
+    }
+
     pub fn is_connected(&self, id: &str) -> bool {
         self.connections.contains_key(id)
     }

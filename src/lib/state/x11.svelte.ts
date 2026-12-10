@@ -15,3 +15,18 @@ export function closeX11(): void {
 export function x11TabId(): string | null {
 	return tabId;
 }
+
+/** Which SSH tab "Run X application…" is open for. */
+let runTabId = $state<string | null>(null);
+
+export function openXRun(id: string): void {
+	runTabId = id;
+}
+
+export function closeXRun(): void {
+	runTabId = null;
+}
+
+export function xRunTabId(): string | null {
+	return runTabId;
+}

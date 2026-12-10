@@ -908,6 +908,7 @@ pub async fn ssh_disconnect(
     // Transfers on this connection end with it, rather than being left
     // waiting on a channel that is gone (#161).
     crate::ipc::sftp_commands::cancel_transfers_on(&state, &connection_id);
+    crate::ssh::x11_apps::forget(&connection_id);
 
     // Fire-and-forget hook dispatch (see ssh_connect for rationale).
     let hook = hooks::session_disconnected(&connection_id);
@@ -960,6 +961,36 @@ pub async fn ssh_x11_server_check(state: tauri::State<'_, AppState>, connection_
         .await
         .map_err(|e| e.to_string())?;
     Ok(crate::ssh::x11_check::parse_check(&out))
+}
+
+/// Starts an X program on the tab's connection, without a shell (see
+/// `ssh::x11_apps`). Needs X11 forwarding set up for the connection.
+#[tauri::command]
+pub async fn ssh_x11_run(app: tauri::AppHandle, state: tauri::State<'_, AppState>, connection_id: String, command: String) -> Result<crate::ssh::x11_apps::XApp, String> {
+    let (handle, auth) = {
+        let manager = state.ssh_manager.lock().await;
+        manager.x11_target(&connection_id).map_err(|e| e.to_string())?
+    };
+    let auth = auth.ok_or("X11 forwarding is not set up for this connection")?;
+    crate::ssh::x11_apps::run(&handle, &auth, &connection_id, &command, Some(app)).await
+}
+
+/// The X programs started on the connection, newest first.
+#[tauri::command]
+pub async fn ssh_x11_apps(connection_id: String) -> Vec<crate::ssh::x11_apps::XApp> {
+    crate::ssh::x11_apps::list(&connection_id)
+}
+
+/// Ends an X program started on the connection.
+#[tauri::command]
+pub async fn ssh_x11_app_stop(connection_id: String, id: u64) -> bool {
+    crate::ssh::x11_apps::stop(&connection_id, id)
+}
+
+/// Clears the ended programs from the list.
+#[tauri::command]
+pub async fn ssh_x11_apps_clear(connection_id: String) {
+    crate::ssh::x11_apps::clear_ended(&connection_id)
 }
 
 /// OS probes answer at once or not at all.
