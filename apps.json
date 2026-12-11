@@ -23,9 +23,19 @@
       "versions": [
         {
           "version": "26.12.1",
+          "buildVersion": "8",
+          "marketingVersion": "26.12.1-dev.8",
+          "date": "2026-12-11T00:38:39.793Z",
+          "localizedDescription": "Reacher CM Dev 26.12.1-dev.8, a pre-release built from the fork's main.\n\nNew since v26.12.1-dev.6:\n\n- Session log viewer\n- Run X application\n- X11 forwarding you can see and fix\n- Deleting a session folder works again\n- Start screen follows the session list\n- No request loop for tag looks\n- Tab style\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
+          "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.12.1-dev.8/ReacherCM_26.12.1-dev.8_ios_arm64_unsigned.ipa",
+          "size": 37943826,
+          "minOSVersion": "15.0"
+        },
+        {
+          "version": "26.12.1",
           "buildVersion": "6",
           "marketingVersion": "26.12.1-dev.6",
-          "date": "2026-12-07T20:11:40.316Z",
+          "date": "2026-12-07T20:11:42.000Z",
           "localizedDescription": "Reacher CM Dev 26.12.1-dev.6, a pre-release built from the fork's main.\n\nNew since v26.12.1-dev.5:\n\n- Move sessions to another vault\n- Faster account sync\n- Create session folders in a dialog\n- Delete a session from its editor\n- SSH keepalive\n- Folder icon picker opens from the Sessions menu\n- Compare sessions\n- Act on what the top bar search found\n- AND / OR in searches\n- Shorter session menu: Tags\n- Open all opens sessions one at a time\n- Containers and Kubernetes no longer crash on iPhone\n- Terraform in DevOps, and OpenTofu projects like Ansible's\n- Reveal saved passwords after a failed login\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
           "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.12.1-dev.6/ReacherCM_26.12.1-dev.6_ios_arm64_unsigned.ipa",
           "size": 37770489,
@@ -110,23 +120,13 @@
           "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.11.1-dev.12/ReacherCM_26.11.1-dev.12_ios_arm64_unsigned.ipa",
           "size": 35616548,
           "minOSVersion": "15.0"
-        },
-        {
-          "version": "26.11.1",
-          "buildVersion": "11",
-          "marketingVersion": "26.11.1-dev.11",
-          "date": "2026-11-27T23:46:30.000Z",
-          "localizedDescription": "Reacher CM Dev 26.11.1-dev.11, a pre-release built from the fork's main.\n\nNew since v26.11.1-dev.10:\n\n- More preferences sync by default\n- DevOps tab in New session\n- Fewer sidebar buttons\n- Container hosts, database connections and Ansible/OpenTofu projects in the Sessions list\n- Organization vaults on iOS and Android\n- Managed Sync vault access\n- Sync location starts on the Reacher CM account\n- VeNCrypt for VNC sessions\n- DevOps workspaces open as tabs, from the Sessions list\n- Each person's own login in shared vaults\n- My default SSH key\n- Sync, Account and Backup settings reorganised\n- Keys to switch tabs\n- FTP/SFTP/SCP file sessions and the full-pane file manager on phones and tablets\n- Better on Samsung DeX\n- Notification position, history and system notifications\n- Byobu and Zellij\n- Keys no longer repeat by themselves on remote desktops\n- QR code scanning on Android phones without Google\n- Shorter tmux session name\n- Missing session log folders\n- Sync more application preferences\n- Choose which preferences sync on each device\n- Sign in to Account Sync from setup\n- iDRAC VNC on phones and tablets\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
-          "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.11.1-dev.11/ReacherCM_26.11.1-dev.11_ios_arm64_unsigned.ipa",
-          "size": 35056185,
-          "minOSVersion": "15.0"
         }
       ],
       "version": "26.12.1",
-      "versionDate": "2026-12-07T20:11:40.316Z",
-      "versionDescription": "Reacher CM Dev 26.12.1-dev.6, a pre-release built from the fork's main.\n\nNew since v26.12.1-dev.5:\n\n- Move sessions to another vault\n- Faster account sync\n- Create session folders in a dialog\n- Delete a session from its editor\n- SSH keepalive\n- Folder icon picker opens from the Sessions menu\n- Compare sessions\n- Act on what the top bar search found\n- AND / OR in searches\n- Shorter session menu: Tags\n- Open all opens sessions one at a time\n- Containers and Kubernetes no longer crash on iPhone\n- Terraform in DevOps, and OpenTofu projects like Ansible's\n- Reveal saved passwords after a failed login\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
-      "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.12.1-dev.6/ReacherCM_26.12.1-dev.6_ios_arm64_unsigned.ipa",
-      "size": 37770489,
+      "versionDate": "2026-12-11T00:38:39.793Z",
+      "versionDescription": "Reacher CM Dev 26.12.1-dev.8, a pre-release built from the fork's main.\n\nNew since v26.12.1-dev.6:\n\n- Session log viewer\n- Run X application\n- X11 forwarding you can see and fix\n- Deleting a session folder works again\n- Start screen follows the session list\n- No request loop for tag looks\n- Tab style\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
+      "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.12.1-dev.8/ReacherCM_26.12.1-dev.8_ios_arm64_unsigned.ipa",
+      "size": 37943826,
       "appPermissions": {
         "entitlements": [],
         "privacy": {
