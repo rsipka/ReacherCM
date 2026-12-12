@@ -42,6 +42,7 @@ const CHANGED = {
 	heldKeys: false,
 	titlebarButtons: 'left',
 	tabStyle: 'pill',
+	tabColors: 'tags',
 	mobileBarKeys: ['esc', 'tab'],
 	mobileBarShow: 'never',
 	doubleClickToOpen: true,

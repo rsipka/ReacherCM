@@ -81,6 +81,11 @@ export interface Settings {
 	/** How the session tabs look: square with an accent line on top
 	 *  (classic), rounded top corners, or rounded pills. Synced by default. */
 	tabStyle: 'classic' | 'rounded' | 'pill';
+	/** Where session tabs take a colour from: only tab colours set on the
+	 *  session or a folder above (set), also the colour of the nearest
+	 *  coloured folder icon (folder-icons), also its first coloured tag
+	 *  marker (tags), or never (off). Synced by default. */
+	tabColors: 'off' | 'set' | 'folder-icons' | 'tags';
 	/** The extra-keys bar above a phone's keyboard, in order (see
 	 *  #lib/terminal/bar-keys); null is the built-in set. */
 	mobileBarKeys: string[] | null;
@@ -336,6 +341,7 @@ export const defaults: Settings = {
 	heldKeys: true,
 	titlebarButtons: 'right',
 	tabStyle: 'classic',
+	tabColors: 'folder-icons',
 	mobileBarKeys: null,
 	mobileBarShow: 'auto',
 	doubleClickToOpen: false,
@@ -461,6 +467,7 @@ export function readStoredSettings(parsed: Partial<Settings>): Settings {
 	settings.mobileBarShow = parsed.mobileBarShow === 'always' || parsed.mobileBarShow === 'never' ? parsed.mobileBarShow : defaults.mobileBarShow;
 	settings.titlebarButtons = parsed.titlebarButtons === 'left' ? 'left' : defaults.titlebarButtons;
 	settings.tabStyle = parsed.tabStyle === 'rounded' || parsed.tabStyle === 'pill' ? parsed.tabStyle : defaults.tabStyle;
+	settings.tabColors = parsed.tabColors === 'off' || parsed.tabColors === 'set' || parsed.tabColors === 'tags' ? parsed.tabColors : defaults.tabColors;
 	settings.heldKeys = parsed.heldKeys !== false;
 	settings.sshPqStatus = parsed.sshPqStatus === 'warn' || parsed.sshPqStatus === 'off' ? parsed.sshPqStatus : defaults.sshPqStatus;
 	settings.terminalBar = parsed.terminalBar === 'hover' || parsed.terminalBar === 'hidden' ? parsed.terminalBar : defaults.terminalBar;

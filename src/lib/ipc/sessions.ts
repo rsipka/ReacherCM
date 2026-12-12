@@ -98,6 +98,9 @@ export interface SessionConfig {
   credential?: CredentialUse | null;
   /** On the start screen's Favorites. Stored on the session, so it syncs. */
   favorite?: boolean;
+  /** Its tabs' colour by name (data/folder-icons.ts), `none` for none even
+   *  where a folder gives one; unset: as its folder says. Synced. */
+  tab_color?: string | null;
   /** Its place among the sessions of its folder (or those outside any),
    *  lowest first; unset: after those with one. Stored on the session, so
    *  it syncs. Changed only by sessionSetOrder. */
@@ -459,6 +462,9 @@ export interface Folder {
   icon?: string | null;
   /** That icon's colour, by name (see data/folder-icons.ts). */
   color?: string | null;
+  /** The tab colour of the sessions inside, by name, or `none`; unset: as
+   *  the folder above says. */
+  tab_color?: string | null;
   /** Sort this folder's own sessions. Unset follows the session list sort. */
   session_sort?: FolderSessionSort | null;
 }
@@ -526,6 +532,7 @@ export async function sessionCreate(params: {
   bmc?: BmcOptions | null;
   s3?: S3Options | null;
   mqtt?: MqttOptions | null;
+  tabColor?: string | null;
 }): Promise<SessionConfig> {
   return invoke<SessionConfig>('session_create', {
     name: params.name,
@@ -581,6 +588,7 @@ export async function sessionCreate(params: {
     bmc: params.kind === 'bmc' ? (params.bmc ?? null) : null,
     s3: params.kind === 's3' ? (params.s3 ?? {}) : null,
     mqtt: params.kind === 'mqtt' ? (params.mqtt ?? {}) : null,
+    tabColor: params.tabColor || null,
   });
 }
 
@@ -801,6 +809,11 @@ export async function sessionSetFolderCredential(folderId: string, credentialId:
   return invoke<Folder>('session_set_folder_credential', { folderId, credentialId });
 }
 
+/** Set the tab colour of a folder's sessions: a name, `none`, or null to follow the folder above. */
+export async function sessionSetFolderTabColor(folderId: string, tabColor: string | null): Promise<Folder> {
+  return invoke<Folder>('session_set_folder_tab_color', { folderId, tabColor });
+}
+
 /** Set or clear a folder's icon and colour (null: the plain folder, the theme's colour). */
 export async function sessionSetFolderIcon(folderId: string, icon: string | null, color: string | null): Promise<Folder> {
   return invoke<Folder>('session_set_folder_icon', { folderId, icon, color });
@@ -904,6 +917,8 @@ export interface SessionPatch {
   /** The list icon by OS id (`unknown`: none), kept on connect; `'clear'`:
    *  found on connect again (SSH), else none. */
   os_icon?: BulkChange<string>;
+  /** The tab colour by name, or `none`; `'clear'`: as the folder says. */
+  tab_color?: BulkChange<string>;
 }
 
 /** An RD Gateway set on many sessions at once. */

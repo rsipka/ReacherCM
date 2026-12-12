@@ -8,7 +8,8 @@
 	 * that same tab menu, so nothing here is a second copy of it.
 	 */
 	import type { Tab } from '#lib/state/tabs.svelte.js';
-	import { splitWith, unsplit, getSplit, getTabs, getDraggedTab, setDraggedTab, canShowFilesView, toggleFilesView } from '#lib/state/tabs.svelte.js';
+	import { splitWith, unsplit, getSplit, getTabs, getDraggedTab, setDraggedTab, canShowFilesView, toggleFilesView, tabSessionId } from '#lib/state/tabs.svelte.js';
+	import { tabColorOf } from '#lib/state/tab-colors.svelte.js';
 	import { SPLIT_MIN_WIDTH, contains } from '#lib/terminal/split.js';
 	import { isMobile } from '#lib/platform.js';
 	import { actionLabel } from '#lib/state/shortcuts.svelte.js';
@@ -165,6 +166,7 @@
 	const settings = getSettings();
 	let highlighting = $derived(settings.terminalHighlight);
 	let highlightTip = $derived(highlighting ? t('highlight.turn_off') : t('highlight.turn_on'));
+	let barColor = $derived(tabColorOf(tabSessionId(tab)));
 	let split = $derived(getSplit());
 	let inSplit = $derived(contains(split, tab.id));
 	// A phone or tablet has no local shell to open beside a lone tab, and a
@@ -287,7 +289,7 @@
 
 <svelte:window bind:innerWidth />
 
-<div class="term-bar" role="toolbar" aria-label={t('termbar.label')}>
+<div class="term-bar" class:colored={!!barColor} style:--tab-color={barColor} role="toolbar" aria-label={t('termbar.label')}>
 	<span class="state {linkState}" role="img" aria-label={stateLabel} title={stateLabel}></span>
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<span class="name" class:grab={!mobile} title={mobile ? undefined : t('split.drag_hint')} onpointerdown={beginDrag}>{tab.sessionName || tab.title}</span>
@@ -354,6 +356,11 @@
 {/if}
 
 <style>
+	/* The session's tab colour, as a band down the left edge. */
+	.term-bar.colored {
+		box-shadow: inset 3px 0 0 var(--tab-color);
+	}
+
 	.term-bar {
 		display: flex;
 		align-items: center;

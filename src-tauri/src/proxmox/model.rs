@@ -49,10 +49,16 @@ pub fn valid_kind(kind: &str) -> bool {
 }
 
 /// A task id (UPID): `UPID:node:pid:pstart:starttime:type:id:user:`.
+/// A Backup Server escapes its ids' other characters as `\x3a` (`:`).
 pub fn valid_upid(upid: &str) -> bool {
     upid.starts_with("UPID:")
         && upid.len() < 256
-        && upid.chars().all(|c| c.is_ascii_alphanumeric() || ":@!._-=".contains(c))
+        && upid.chars().all(|c| c.is_ascii_alphanumeric() || ":@!._-=\\".contains(c))
+}
+
+/// A task id in an API path: its `\` (a Backup Server's escapes) percent-encoded.
+pub fn upid_in_path(upid: &str) -> String {
+    upid.replace('\\', "%5C")
 }
 
 /// A snapshot name: a letter, then letters, digits, `-` and `_`.

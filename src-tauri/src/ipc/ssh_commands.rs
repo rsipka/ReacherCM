@@ -1142,7 +1142,7 @@ fn looks_like_os_release(text: &str) -> bool {
 
 /// The RouterOS CLI's answer to a command it does not have, such as
 /// `bad command name cat (line 1 column 1)`.
-fn is_routeros_reply(text: &str) -> bool {
+pub(crate) fn is_routeros_reply(text: &str) -> bool {
     let text = text.to_lowercase();
     text.contains("bad command name") || text.contains("expected end of command")
 }
