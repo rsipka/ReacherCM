@@ -130,3 +130,22 @@ pub async fn history_server_commands(
     let (scrubber, _) = crate::history::scrub::Scrubber::new(Vec::new(), &patterns);
     Ok(crate::history::server::parse(&out, &scrubber))
 }
+
+/// Where this computer's Atuin history is, and how many commands it has;
+/// no path when Atuin is not set up here ([`crate::history::atuin`]).
+#[tauri::command]
+pub async fn history_atuin_status() -> crate::history::atuin::Status {
+    crate::history::atuin::status().await
+}
+
+/// Searches this computer's Atuin history, read-only. Secrets are masked;
+/// for the picker (`unique`) such commands are left out instead.
+#[tauri::command]
+pub async fn history_atuin_search(
+    query: crate::history::atuin::Query,
+    patterns: Vec<String>,
+) -> Result<Vec<crate::history::atuin::Hit>, String> {
+    let (scrubber, _) = crate::history::scrub::Scrubber::new(Vec::new(), &patterns);
+    let drop_secrets = query.unique;
+    crate::history::atuin::search(&query, &scrubber, drop_secrets).await
+}

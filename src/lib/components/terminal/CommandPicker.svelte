@@ -10,7 +10,9 @@
 	 * already typed at the prompt, and the chosen command replaces that
 	 * (Settings > Sessions > History can put it in the middle or turn it
 	 * off; #lib/terminal/prompt-line). On an SSH tab the server's own shell
-	 * history follows the app's (#lib/ipc/history historyServerCommands).
+	 * history follows the app's (#lib/ipc/history historyServerCommands);
+	 * on a local shell tab, this computer's Atuin history does
+	 * (historyAtuinSearch, Settings > Sessions > History).
 	 * The full search panel (Ctrl+Shift+H) is still there for output and
 	 * whole runs.
 	 */
@@ -21,7 +23,8 @@
 	import { getTerminalInput, type TerminalAnchor } from '#lib/state/snippets.svelte.js';
 	import { requestTerminalFocus } from '#lib/state/palette.svelte.js';
 	import { matchesAction } from '#lib/state/shortcuts.svelte.js';
-	import { historySearch, historyServerCommands, type HistoryHit, type ServerCommand } from '#lib/ipc/history.js';
+	import { historyAtuinSearch, historySearch, historyServerCommands, type HistoryHit, type ServerCommand } from '#lib/ipc/history.js';
+	import { getTabs } from '#lib/state/tabs.svelte.js';
 	import { getSettings, sessionMaskPatterns } from '#lib/state/settings.svelte.js';
 	import { isMobile } from '#lib/platform.js';
 	import { isMac } from '#lib/platform.js';
@@ -48,6 +51,8 @@
 	let appRows = $state<Row[]>([]);
 	/** The server's history, for the tab it was opened from. */
 	let server = $state<ServerCommand[]>([]);
+	/** The extra list is this computer's Atuin history, not a server's. */
+	let serverLocal = $state(false);
 	let rows = $derived(prefixFirst([...appRows, ...serverRows(appRows, server, text)], text));
 	let selected = $state(0);
 	let error = $state('');
@@ -75,8 +80,10 @@
 		const anchor = commandPickerAtCursor() ? term?.anchor?.() : null;
 		place = anchor ? placeAt(anchor) : null;
 		server = [];
+		serverLocal = false;
 		const conn = !isMobile() && getSettings().commandPickerServer ? term?.connectionId?.() : null;
 		if (conn) void loadServer(conn, o);
+		else if (!isMobile() && getSettings().atuinLocal && isLocalShell(o.tabId)) void loadAtuin(o);
 		scope = o.sessionId ? 'session' : 'all';
 		selected = 0;
 		loaded = false;
@@ -153,6 +160,29 @@
 		}
 		// Still the same opening.
 		if (commandPicker() === from) server = list;
+	}
+
+	/** A shell on this computer itself: not WSL, not a program run in
+	 *  place of the shell (a container's, say). */
+	function isLocalShell(tabId: string | null | undefined): boolean {
+		const tab = tabId ? getTabs().find((x) => x.id === tabId) : undefined;
+		return tab?.type === 'local' && !tab.wslDistro && !tab.localCommand;
+	}
+
+	async function loadAtuin(from: object): Promise<void> {
+		const key = 'atuin:local';
+		const cached = serverCache.get(key);
+		let list = cached && Date.now() - cached.at < SERVER_TTL ? cached.list : null;
+		if (!list) {
+			list = await historyAtuinSearch({ unique: true, limit: 2000 }, sessionMaskPatterns())
+				.then((hits) => hits.map((h): ServerCommand => ({ text: h.text, source: 'atuin' })))
+				.catch(() => [] as ServerCommand[]);
+			serverCache.set(key, { at: Date.now(), list });
+		}
+		if (commandPicker() === from) {
+			server = list;
+			serverLocal = true;
+		}
 	}
 
 	/** The server's commands that match and are not listed already. */
@@ -329,7 +359,7 @@
 					{#if row.hit.exit !== null && row.hit.exit !== 0}<span class="exit" title={`exit ${row.hit.exit}`}>✕</span>{/if}
 					{#if row.count > 1}<span class="count">×{row.count}</span>{/if}
 					{#if row.server}
-						<span class="where server">{t('history.picker_server')} · {row.server}</span>
+						<span class="where server">{serverLocal ? t('history.picker_this_computer') : t('history.picker_server')} · {row.server}</span>
 					{:else}
 						{#if scope === 'all' || !sessionId}<span class="where">{where(row.hit)}</span>{/if}
 						<span class="ago" title={new Date(row.hit.at).toLocaleString()}>{ago(row.hit.at)}</span>

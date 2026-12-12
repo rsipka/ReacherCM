@@ -30,9 +30,8 @@
 	import { t } from '#lib/state/i18n.svelte.js';
 	import TagMarkers from '#lib/components/tags/TagMarkers.svelte';
 	import TagsDialog from '#lib/components/tags/TagsDialog.svelte';
-	import { hasTag, matchesTagQuery, parseTagQuery, removeFrom, renameIn } from '#lib/sessions/tags.js';
+	import { hasTag, matchesTagQuery, parseTagQuery } from '#lib/sessions/tags.js';
 	import { reportTags } from '#lib/state/tags.svelte.js';
-	import { registerTagHandler } from '#lib/state/tag-actions.js';
 	import { k8sClusterSetTags } from '#lib/ipc/k8s.js';
 	import { dbSetConnectionTags } from '#lib/ipc/db.js';
 	import { ansibleSetProjectTags } from '#lib/ipc/ansible.js';
@@ -426,24 +425,6 @@
 			addToast(String(e), 'error');
 		}
 	}
-
-	// Rename or remove a tag everywhere (Settings > Tags) reaches these too.
-	registerTagHandler('devops', async (from, to) => {
-		let changed = 0;
-		let failed = 0;
-		for (const tool of tools) {
-			for (const item of itemsOf(tool.id)) {
-				if (!hasTag(item.tags, from)) continue;
-				try {
-					await saveTags(tool.id, item.id, to ? renameIn(item.tags, from, to) : removeFrom(item.tags, from));
-					changed++;
-				} catch {
-					failed++;
-				}
-			}
-		}
-		return { changed, failed };
-	});
 
 	$effect(() => reportTags('devops', tools.flatMap((tool) => itemsOf(tool.id).map((i) => i.tags))));
 

@@ -17,6 +17,7 @@
 //! than SSH (which logs in its own read loop), so every terminal type can
 //! have one.
 
+pub mod atuin;
 pub mod capture;
 pub mod scrub;
 pub mod server;

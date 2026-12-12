@@ -82,6 +82,15 @@
 		return `${(bytesPerSec / (1024 * 1024 * 1024)).toFixed(2)} GB/s`;
 	}
 
+	// A MikroTik also says how warm it is, its supply voltage and its uptime.
+	let tempColor = $derived.by(() => {
+		const c = stats?.temperature;
+		if (c == null) return 'var(--color-text-secondary)';
+		if (c >= 85) return 'var(--color-danger)';
+		if (c >= 70) return 'var(--color-warning)';
+		return 'var(--color-text-secondary)';
+	});
+
 	let netDown = $derived(stats ? formatSpeed(stats.netDown ?? 0) : '0 B/s');
 	let netUp = $derived(stats ? formatSpeed(stats.netUp ?? 0) : '0 B/s');
 
@@ -160,6 +169,28 @@
 					{netUp}
 				</span>
 			</div>
+
+			{#if stats.temperature != null || stats.voltage != null || stats.uptime}
+				<div class="health">
+					{#if stats.temperature != null}
+						<span class="health-item" title={t('monitoring.temperature')}>
+							<span class="gauge-label">{t('monitoring.temp_short')}</span>
+							<span class="health-value" style="color:{tempColor}">{Math.round(stats.temperature)}°C</span>
+						</span>
+					{/if}
+					{#if stats.voltage != null}
+						<span class="health-item voltage" title={t('monitoring.voltage')}>
+							<span class="health-value">{stats.voltage.toFixed(1)} V</span>
+						</span>
+					{/if}
+					{#if stats.uptime}
+						<span class="health-item uptime" title={t('monitoring.uptime')}>
+							<span class="gauge-label">{t('monitoring.uptime_short')}</span>
+							<span class="health-value">{stats.uptime}</span>
+						</span>
+					{/if}
+				</div>
+			{/if}
 
 			<!-- Per-session MCP controls live in the gap the bar already has between
 			     the network stats and the user count. They belong on this row
@@ -243,6 +274,7 @@
 		align-items: center;
 		gap: 6px;
 		min-width: 0;
+		flex-shrink: 0;
 	}
 
 	.gauge-label {
@@ -304,6 +336,30 @@
 
 	.net-icon.up {
 		color: var(--color-accent, var(--color-accent));
+	}
+
+	/* The router's extras give way first: they clip rather than push the
+	   gauges into each other, and drop out in narrower panes. */
+	.health {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		min-width: 0;
+		overflow: hidden;
+	}
+
+	.health-item {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		white-space: nowrap;
+	}
+
+	.health-value {
+		font-size: 11px;
+		line-height: 1;
+		font-family: var(--font-mono);
+		color: var(--color-text-secondary);
 	}
 
 	.users {
@@ -412,6 +468,7 @@
 
 	.monitoring-bar.stale .gauge,
 	.monitoring-bar.stale .net-stats,
+	.monitoring-bar.stale .health,
 	.monitoring-bar.stale .users {
 		opacity: 0.4;
 		filter: grayscale(1);
@@ -421,6 +478,18 @@
 	@media (max-height: 480px) {
 		.monitoring-bar {
 			height: 26px;
+		}
+	}
+
+	@container (max-width: 1100px) {
+		.health-item.uptime {
+			display: none;
+		}
+	}
+
+	@container (max-width: 960px) {
+		.health-item.voltage {
+			display: none;
 		}
 	}
 
