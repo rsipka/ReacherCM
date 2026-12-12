@@ -14,6 +14,7 @@
 	import BulkSelectRow from './BulkSelectRow.svelte';
 	import SessionOptions from './SessionOptions.svelte';
 	import { byName } from '#lib/sessions/folder-tree.js';
+	import { folderColors } from '#lib/data/palette.js';
 	import OsIconSelect from './OsIconSelect.svelte';
 	import { wireguardProfiles } from '#lib/state/wireguard.svelte.js';
 	import { osChoices } from '#lib/data/distro-icons.js';
@@ -141,6 +142,7 @@
 	let wolPortClear = $state(false);
 	let favorite = $state(KEEP);
 	let osIcon = $state(KEEP);
+	let tabColor = $state(KEEP);
 
 	let phase = $state<'edit' | 'confirm' | 'saving' | 'report'>('edit');
 	let error = $state('');
@@ -164,7 +166,7 @@
 		shellClear = false;
 		fieldsSet = [];
 		fieldsRemove = '';
-		wireguard = connectMode = addressCheck = filesMode = backspace = encoding = gatewayMode = favorite = osIcon = KEEP;
+		wireguard = connectMode = addressCheck = filesMode = backspace = encoding = gatewayMode = favorite = osIcon = tabColor = KEEP;
 		termType = rdpKdc = filesPort = wolBroadcast = wolPort = null;
 		termTypeClear = rdpKdcClear = filesPortClear = wolBroadcastClear = wolPortClear = false;
 		rdpSel = Object.fromEntries(rdpRows.map((r) => [r.key, KEEP]));
@@ -331,6 +333,8 @@
 	let encodings = $derived(nowOf('terminal', (s) => s.terminal?.encoding ?? 'UTF-8'));
 	let wolBroadcasts = $derived(nowOf('wol', (s) => s.wol?.broadcast ?? ''));
 	let wolPorts = $derived(nowOf('wol', (s) => (s.wol?.port ? String(s.wol.port) : '')));
+	const tabColorName = (c: string | null | undefined): string => (!c ? t('tabcolor.inherit') : c === 'none' ? t('tabcolor.none') : c);
+	let tabColors = $derived(nowOf('tab_color', (s) => tabColorName(s.tab_color)));
 	let favorites = $derived(nowOf('favorite', (s) => (s.favorite ? t('bulk.favorite_on') : t('bulk.favorite_off'))));
 	const osOptions = osChoices();
 	const osTitle = (id: string): string => (id === 'unknown' ? t('session.os_none') : (osOptions.find((o) => o.id === id)?.title ?? id));
@@ -535,6 +539,7 @@
 		if (Object.keys(wol).length) p.wol = wol;
 		if (favorite !== KEEP) p.favorite = favorite === 'on';
 		if (osIcon !== KEEP) p.os_icon = osIcon ? { set: osIcon } : 'clear';
+		if (tabColor !== KEEP) p.tab_color = tabColor === 'inherit' ? 'clear' : { set: tabColor };
 		return p;
 	});
 	let fields = $derived(changedFields(patch));
@@ -588,7 +593,8 @@
 			rdp: t('session.protocol_rdp'),
 			wol: t('session.wol'),
 			favorite: t('session.favorite'),
-			os_icon: t('session.os_icon')
+			os_icon: t('session.os_icon'),
+			tab_color: t('tabcolor.label')
 		})[f];
 
 	const onOff = (on: boolean | undefined): string => (on ? t('session.monitoring_on') : t('session.monitoring_off'));
@@ -681,6 +687,8 @@
 				return p.favorite ? t('bulk.favorite_on') : t('bulk.favorite_off');
 			case 'os_icon':
 				return p.os_icon === 'clear' ? (osAuto ? t('session.os_auto') : t('session.os_none')) : osTitle(p.os_icon?.set ?? '');
+			case 'tab_color':
+				return tabColorName(p.tab_color === 'clear' ? null : p.tab_color?.set);
 		}
 	}
 
@@ -1472,6 +1480,16 @@
 				current={currentOf(favorites)}
 				tooltip={tooltipOf(favorites, '')}
 				options={[{ value: 'on', label: t('bulk.favorite_on') }, { value: 'off', label: t('bulk.favorite_off') }]}
+			/>
+
+			<BulkSelectRow
+				id="bulk-tab-color"
+				label={t('tabcolor.label')}
+				bind:value={tabColor}
+				keep={KEEP}
+				current={currentOf(tabColors)}
+				tooltip={tooltipOf(tabColors, '')}
+				options={[{ value: 'inherit', label: t('tabcolor.inherit') }, { value: 'none', label: t('tabcolor.none') }, ...folderColors.map((c) => ({ value: c.key, label: c.key }))]}
 			/>
 
 			{#if shows('os_icon')}

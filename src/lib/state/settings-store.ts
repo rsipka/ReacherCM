@@ -81,6 +81,11 @@ export interface Settings {
 	/** How the session tabs look: square with an accent line on top
 	 *  (classic), rounded top corners, or rounded pills. Synced by default. */
 	tabStyle: 'classic' | 'rounded' | 'pill';
+	/** Where session tabs take a colour from: only tab colours set on the
+	 *  session or a folder above (set), also the colour of the nearest
+	 *  coloured folder icon (folder-icons), also its first coloured tag
+	 *  marker (tags), or never (off). Synced by default. */
+	tabColors: 'off' | 'set' | 'folder-icons' | 'tags';
 	/** The extra-keys bar above a phone's keyboard, in order (see
 	 *  #lib/terminal/bar-keys); null is the built-in set. */
 	mobileBarKeys: string[] | null;
@@ -99,6 +104,9 @@ export interface Settings {
 	/** Floating session windows open when the app closed open again at the
 	 *  next start, where they were, with their saved sessions. */
 	reopenFloatWindows: boolean;
+	/** A saved layout or workspace (by name) opened at start, in place of
+	 *  the floating windows above. Empty: none. */
+	startLayout: string;
 	/** Server monitoring (CPU, memory, disk, users under an SSH or WSL
 	 *  terminal), unless the session chooses otherwise. */
 	serverMonitoring: boolean;
@@ -173,6 +181,10 @@ export interface Settings {
 	/** The command picker also lists the SSH server's own shell history
 	 *  (Atuin, fish, zsh, bash), read when it opens and never stored. */
 	commandPickerServer: boolean;
+	/** This computer's Atuin history: a source in the History panel and,
+	 *  on local shell tabs, in the command picker. Read-only, never stored.
+	 *  Desktop only. */
+	atuinLocal: boolean;
 	/** Output older than this many days is deleted (0: kept). */
 	historyOutputDays: number;
 	/** Commands older than this many days are deleted (0: kept). */
@@ -329,12 +341,14 @@ export const defaults: Settings = {
 	heldKeys: true,
 	titlebarButtons: 'right',
 	tabStyle: 'classic',
+	tabColors: 'folder-icons',
 	mobileBarKeys: null,
 	mobileBarShow: 'auto',
 	doubleClickToOpen: false,
 	showUnsupportedSessions: true,
 	closeTabOnExit: true,
 	reopenFloatWindows: false,
+	startLayout: '',
 	serverMonitoring: true,
 	checkAddresses: true,
 	checkForUpdates: true,
@@ -364,6 +378,7 @@ export const defaults: Settings = {
 	historyMode: 'off',
 	commandPicker: 'cursor',
 	commandPickerServer: true,
+	atuinLocal: true,
 	historyOutputDays: 90,
 	historyCommandDays: 365,
 	historyMaxMb: 2048,
@@ -452,6 +467,7 @@ export function readStoredSettings(parsed: Partial<Settings>): Settings {
 	settings.mobileBarShow = parsed.mobileBarShow === 'always' || parsed.mobileBarShow === 'never' ? parsed.mobileBarShow : defaults.mobileBarShow;
 	settings.titlebarButtons = parsed.titlebarButtons === 'left' ? 'left' : defaults.titlebarButtons;
 	settings.tabStyle = parsed.tabStyle === 'rounded' || parsed.tabStyle === 'pill' ? parsed.tabStyle : defaults.tabStyle;
+	settings.tabColors = parsed.tabColors === 'off' || parsed.tabColors === 'set' || parsed.tabColors === 'tags' ? parsed.tabColors : defaults.tabColors;
 	settings.heldKeys = parsed.heldKeys !== false;
 	settings.sshPqStatus = parsed.sshPqStatus === 'warn' || parsed.sshPqStatus === 'off' ? parsed.sshPqStatus : defaults.sshPqStatus;
 	settings.terminalBar = parsed.terminalBar === 'hover' || parsed.terminalBar === 'hidden' ? parsed.terminalBar : defaults.terminalBar;
@@ -459,6 +475,7 @@ export function readStoredSettings(parsed: Partial<Settings>): Settings {
 	settings.showUnsupportedSessions = parsed.showUnsupportedSessions !== false;
 	settings.closeTabOnExit = parsed.closeTabOnExit ?? defaults.closeTabOnExit;
 	settings.reopenFloatWindows = parsed.reopenFloatWindows === true;
+	settings.startLayout = typeof parsed.startLayout === 'string' ? parsed.startLayout.slice(0, 200) : defaults.startLayout;
 	settings.serverMonitoring = parsed.serverMonitoring ?? defaults.serverMonitoring;
 	settings.checkAddresses = parsed.checkAddresses ?? defaults.checkAddresses;
 	settings.checkForUpdates = parsed.checkForUpdates ?? defaults.checkForUpdates;
@@ -493,6 +510,7 @@ export function readStoredSettings(parsed: Partial<Settings>): Settings {
 	settings.historyMode = parsed.historyMode ?? defaults.historyMode;
 	settings.commandPicker = parsed.commandPicker ?? defaults.commandPicker;
 	settings.commandPickerServer = parsed.commandPickerServer ?? defaults.commandPickerServer;
+	settings.atuinLocal = parsed.atuinLocal ?? defaults.atuinLocal;
 	settings.historyOutputDays = parsed.historyOutputDays ?? defaults.historyOutputDays;
 	settings.historyCommandDays = parsed.historyCommandDays ?? defaults.historyCommandDays;
 	settings.historyMaxMb = parsed.historyMaxMb ?? defaults.historyMaxMb;

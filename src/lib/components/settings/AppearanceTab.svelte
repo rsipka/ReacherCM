@@ -19,7 +19,7 @@
 	import { actionLabel } from '#lib/state/shortcuts.svelte.js';
 	import { sessionLogDefaultDir } from '#lib/ipc/ssh.js';
 	import { pickLogToView } from '#lib/state/log-viewer.svelte.js';
-	import { historyForget, historyStats, historySyncStatus, type HistoryStats, type HistorySyncStatus } from '#lib/ipc/history.js';
+	import { historyAtuinStatus, historyForget, historyStats, historySyncStatus, type AtuinStatus, type HistoryStats, type HistorySyncStatus } from '#lib/ipc/history.js';
 	import { open as pickFolder } from '@tauri-apps/plugin-dialog';
 	import { fontsListInstalled, type InstalledFont } from '#lib/ipc/fonts.js';
 	import { freerdpFind } from '#lib/ipc/freerdp.js';
@@ -201,6 +201,15 @@
 		return () => clearInterval(timer);
 	});
 
+	/** Where this computer's Atuin history was found, for its row. */
+	let atuin = $state<AtuinStatus | null>(null);
+	let atuinText = $derived.by(() => {
+		if (!atuin) return '';
+		if (!atuin.path) return t('history.atuin_none');
+		if (atuin.error) return t('history.atuin_error', { path: atuin.path, error: atuin.error });
+		return t('history.atuin_found', { path: atuin.path, count: atuin.commands ?? 0 });
+	});
+
 	async function forgetAllHistory(): Promise<void> {
 		if (!forgetArmed) {
 			forgetArmed = true;
@@ -226,6 +235,7 @@
 		// Each page loads only what its rows show.
 		if (part === 'logging') sessionLogDefaultDir().then((d) => (logDefaultDir = d)).catch(() => {});
 		if (part === 'history') historyStats().then((s) => (historyInfo = s)).catch(() => {});
+		if (part === 'history' && !isMobile()) historyAtuinStatus().then((s) => (atuin = s)).catch(() => {});
 		if (part === 'appearance') {
 			// Re-read from disk in case a theme was installed or edited since startup.
 			loadInstalledThemes();
@@ -617,6 +627,21 @@
 				<option value="classic">{t('tabs.style_classic')}</option>
 				<option value="rounded">{t('tabs.style_rounded')}</option>
 				<option value="pill">{t('tabs.style_pill')}</option>
+			</select>
+		</div>
+	</div>
+
+	<div class="setting-row">
+		<div class="setting-info">
+			<span class="setting-label">{t('tabs.colors')}</span>
+			<span class="setting-description">{t('tabs.colors_desc')}</span>
+		</div>
+		<div class="setting-control">
+			<select class="log-field" value={settings.tabColors} aria-label={t('tabs.colors')} onchange={(e) => updateSetting('tabColors', (e.currentTarget as HTMLSelectElement).value as 'off' | 'set' | 'folder-icons' | 'tags')}>
+				<option value="off">{t('tabs.colors_off')}</option>
+				<option value="set">{t('tabs.colors_set')}</option>
+				<option value="folder-icons">{t('tabs.colors_folder_icons')}</option>
+				<option value="tags">{t('tabs.colors_tags')}</option>
 			</select>
 		</div>
 	</div>
@@ -1109,6 +1134,24 @@
 				</div>
 			</div>
 		{/if}
+
+		<div class="setting-row">
+			<div class="setting-info">
+				<span class="setting-label">{t('history.settings_atuin')}</span>
+				<span class="setting-description">{t('history.settings_atuin_desc')}</span>
+				{#if settings.atuinLocal && atuinText}
+					<span class="setting-description">{atuinText}</span>
+				{/if}
+			</div>
+			<div class="setting-control">
+				<Toggle
+					hideLabel
+					checked={settings.atuinLocal}
+					label={t('history.settings_atuin')}
+					onchange={(v) => updateSetting('atuinLocal', v)}
+				/>
+			</div>
+		</div>
 	{/if}
 
 	<div class="setting-row">

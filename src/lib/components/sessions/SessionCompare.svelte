@@ -5,11 +5,13 @@
 	until their row's eye (or Show passwords) reveals them.
 -->
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import Modal from '#lib/components/shared/Modal.svelte';
 	import Button from '#lib/components/shared/Button.svelte';
 	import RevealButton from '#lib/components/shared/RevealButton.svelte';
 	import { t } from '#lib/state/i18n.svelte.js';
-	import { compareSessions, type CompareNames } from '#lib/sessions/compare.js';
+	import { compareSessions, handlesIn, isHandle, withSameHandles, type CompareNames } from '#lib/sessions/compare.js';
+	import { revealSecret, secretGroups } from '#lib/ipc/secret-handles.js';
 	import type { SessionConfig } from '#lib/ipc/sessions.js';
 
 	interface Props {
@@ -34,13 +36,63 @@
 		}
 	});
 
+	// Saved secrets come as handles, one per session and field, so two equal
+	// passwords look different. The backend says which are the same.
+	let same = $state<Map<string, string>>(new Map());
+	$effect(() => {
+		const handles = open ? handlesIn(sessions) : [];
+		if (!handles.length) {
+			same = new Map();
+			return;
+		}
+		let current = true;
+		secretGroups(handles)
+			.then((groups) => {
+				if (current) same = new Map(handles.map((h, i) => [h, handles[groups[i] ?? i]]));
+			})
+			.catch(() => {
+				// Unknown: each handle counts as its own value.
+			});
+		return () => {
+			current = false;
+		};
+	});
+
+	// The secrets shown, fetched only when a row is revealed, and dropped
+	// when hidden again or the dialog closes.
+	let secrets = $state<Record<string, string>>({});
+	let wantedNow = new Set<string>();
+	const pending = new Set<string>();
+	$effect(() => {
+		const wanted = new Set<string>();
+		for (const row of rows) {
+			if (!row.secret || !(showAll || revealed.has(row.key))) continue;
+			for (const c of row.cells) if (isHandle(c.text)) wanted.add(c.text);
+		}
+		wantedNow = wanted;
+		untrack(() => {
+			const kept = Object.fromEntries(Object.entries(secrets).filter(([h]) => wanted.has(h)));
+			if (Object.keys(kept).length !== Object.keys(secrets).length) secrets = kept;
+			for (const h of wanted) {
+				if (h in kept || pending.has(h)) continue;
+				pending.add(h);
+				revealSecret(h)
+					.then((secret) => {
+						if (wantedNow.has(h)) secrets = { ...secrets, [h]: secret };
+					})
+					.catch(() => {})
+					.finally(() => pending.delete(h));
+			}
+		});
+	});
+
 	/** The i18n text for a key, or undefined when there is none. */
 	function tr(key: string): string | undefined {
 		const text = t(key);
 		return text && text !== key ? text : undefined;
 	}
 
-	let rows = $derived(open ? compareSessions(sessions, tr, names) : []);
+	let rows = $derived(open ? compareSessions(withSameHandles(sessions, same), tr, names) : []);
 	let diffCount = $derived(rows.filter((r) => r.differs).length);
 	let shownRows = $derived(onlyDiff ? rows.filter((r) => r.differs) : rows);
 
@@ -104,6 +156,8 @@
 										—
 									{:else if row.secret && !shown}
 										<span class="masked" aria-label={t('compare.hidden')}>••••••••</span>
+									{:else if isHandle(cell.text)}
+										{secrets[cell.text] ?? '…'}
 									{:else}
 										{cell.text}
 									{/if}

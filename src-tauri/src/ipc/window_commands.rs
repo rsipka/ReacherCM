@@ -38,6 +38,20 @@ pub struct FloatRect {
     pub height: u32,
     #[serde(default)]
     pub maximized: bool,
+    #[serde(default)]
+    pub fullscreen: bool,
+}
+
+/// Put a window at `r`: size and place first (Wayland ignores the place),
+/// then maximized or full screen as it was kept.
+fn apply_rect(win: &tauri::WebviewWindow, r: &FloatRect) {
+    let _ = win.set_size(tauri::PhysicalSize::new(r.width.max(1), r.height.max(1)));
+    let _ = win.set_position(tauri::PhysicalPosition::new(r.x, r.y));
+    if r.fullscreen {
+        let _ = win.set_fullscreen(true);
+    } else if r.maximized {
+        let _ = win.maximize();
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -103,12 +117,13 @@ pub async fn float_window_open(
     match rect {
         Some(r) => {
             // Wayland ignores a position (the compositor places windows);
-            // the size still applies.
-            let _ = win.set_size(tauri::PhysicalSize::new(r.width, r.height));
-            let _ = win.set_position(tauri::PhysicalPosition::new(r.x, r.y));
+            // the size still applies. Maximized and full screen once shown,
+            // on the screen it was placed on.
+            let shown = FloatRect { maximized: false, fullscreen: false, ..r };
+            apply_rect(&win, &shown);
             let _ = win.show();
-            if r.maximized {
-                let _ = win.maximize();
+            if r.fullscreen || r.maximized {
+                apply_rect(&win, &r);
             }
         }
         None => {
@@ -150,6 +165,29 @@ pub async fn float_window_focus(app: AppHandle, label: String) -> Result<(), Str
     let _ = win.show();
     let _ = win.unminimize();
     win.set_focus().map_err(|e| e.to_string())
+}
+
+/// Move a session window (the main one or a floating one) to `rect`: a
+/// saved workspace opening puts each window back on its screen.
+#[tauri::command]
+pub async fn float_window_place(app: AppHandle, label: String, rect: FloatRect) -> Result<(), String> {
+    if label != "main" && !label.starts_with(FLOAT_PREFIX) {
+        return Err("not a session window".into());
+    }
+    let win = app.get_webview_window(&label).ok_or("no such window")?;
+    // Out of full screen and maximized first, or the move does nothing.
+    if win.is_fullscreen().unwrap_or(false) {
+        let _ = win.set_fullscreen(false);
+    }
+    if win.is_maximized().unwrap_or(false) {
+        let _ = win.unmaximize();
+    }
+    let _ = win.unminimize();
+    apply_rect(&win, &FloatRect { maximized: false, fullscreen: false, ..rect });
+    if rect.fullscreen || rect.maximized {
+        apply_rect(&win, &rect);
+    }
+    Ok(())
 }
 
 /// Labels of RemoteApp windows: `rail-<tab>-<remote window id>`.
@@ -251,6 +289,8 @@ mod tests {
     #[test]
     fn rect_reads_without_maximized() {
         let r: FloatRect = serde_json::from_str(r#"{"x":-1920,"y":40,"width":1200,"height":800}"#).unwrap();
-        assert_eq!((r.x, r.y, r.width, r.height, r.maximized), (-1920, 40, 1200, 800, false));
+        assert_eq!((r.x, r.y, r.width, r.height, r.maximized, r.fullscreen), (-1920, 40, 1200, 800, false, false));
+        let full: FloatRect = serde_json::from_str(r#"{"x":0,"y":0,"width":1920,"height":1080,"fullscreen":true}"#).unwrap();
+        assert!(full.fullscreen && !full.maximized);
     }
 }

@@ -37,7 +37,8 @@ export type BulkField =
 	| 'rdp'
 	| 'wol'
 	| 'favorite'
-	| 'os_icon';
+	| 'os_icon'
+	| 'tab_color';
 
 /** The kinds the session editor offers a WireGuard tunnel for. */
 export const WIREGUARD_KINDS: SessionKind[] = ['ssh', 'telnet', 'rdp', 'vnc', 'spice', 'web', 'winbox'];
@@ -129,6 +130,7 @@ export function appliesTo(
 			// The MAC is each machine's own: only where one is set.
 			return !!s.wol?.mac?.trim();
 		case 'favorite':
+		case 'tab_color':
 			return true;
 		case 'os_icon':
 			return OS_ICON_KINDS.includes(k);
@@ -214,6 +216,7 @@ export function changedFields(p: SessionPatch): BulkField[] {
 	if (p.wol !== undefined && Object.keys(p.wol).length > 0) out.push('wol');
 	if (p.favorite !== undefined) out.push('favorite');
 	if (p.os_icon !== undefined) out.push('os_icon');
+	if (p.tab_color !== undefined) out.push('tab_color');
 	return out;
 }
 

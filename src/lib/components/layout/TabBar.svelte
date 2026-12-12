@@ -11,8 +11,9 @@
 		getTabs, getActiveTab, createTab, closeTab, activateTab, getSplit, splitWith, unsplit, removeFromSplit, getDraggedTab, setDraggedTab, type Tab,
 		getGroups, createGroup, addToGroup, removeFromGroup, renameGroup, setGroupColor, toggleGroup, groupHidden, ungroup, closeGroup,
 		GROUP_COLORS, type GroupColor, type TabGroup,
-		tabsBeside, requestCloseBeside, getPendingClose, confirmPendingClose, cancelPendingClose, isDesktopTab
+		tabsBeside, requestCloseBeside, getPendingClose, confirmPendingClose, cancelPendingClose, isDesktopTab, tabSessionId
 	} from '#lib/state/tabs.svelte.js';
+	import { tabColorOf } from '#lib/state/tab-colors.svelte.js';
 	import { canDuplicate, duplicateTab } from '#lib/terminal/duplicate-tab.js';
 	import { vncSecurity, type VncSecurity } from '#lib/ipc/vnc.js';
 	import { sshConnectionAlgorithms, sshTmuxKill, sshTmuxList, sshTmuxWindows, sshTmuxWindow, type NegotiatedAlgorithms, type TmuxListed, type TmuxWindow, type TmuxWindowOp } from '#lib/ipc/ssh.js';
@@ -37,16 +38,16 @@
 	import Modal from '#lib/components/shared/Modal.svelte';
 	import AuthorizedKeysDialog from '#lib/components/vault/AuthorizedKeysDialog.svelte';
 	import LayoutsDialog from './LayoutsDialog.svelte';
-	import { getLayouts, openLayout } from '#lib/state/layouts.svelte.js';
+	import { getLayouts, openLayout, reloadLayouts } from '#lib/state/layouts.svelte.js';
 	import Button from '#lib/components/shared/Button.svelte';
 	import { DEVOPS_TOOLS } from '#lib/state/devops.svelte.js';
 	import { t } from '#lib/state/i18n.svelte.js';
 	import DistroIcon from '#lib/components/sessions/DistroIcon.svelte';
 	import * as mcp from '#lib/state/mcp.svelte.js';
 	import { onMount } from 'svelte';
-	import { canFloat, isFloatWindow, otherWindows, moveToNewWindow, moveToWindow, type WindowInfo } from '#lib/state/windows.svelte.js';
+	import { canFloat, isFloatWindow, otherWindows, moveToNewWindow, moveToWindow, askMainLayouts, onLayoutsAsked, type WindowInfo } from '#lib/state/windows.svelte.js';
 
-	/** A floating window (#lib/state/windows): its tabs only, no pages or saved layouts. */
+	/** A floating window (#lib/state/windows): its tabs only, no pages. Saved layouts open and are managed in the main window. */
 	const floating = isFloatWindow();
 	/** The other windows open, for "Move to window"; read when a tab's menu opens. */
 	let windows = $state<WindowInfo[]>([]);
@@ -79,6 +80,14 @@
 	// button that cannot do anything is worse than no button: it invites a
 	// click, fails, and teaches people the feature is broken.
 	onMount(() => { mcp.refresh(); });
+	// A floating window's layouts button: the main window opens the layout, or its dialog.
+	onMount(() => {
+		if (floating) return;
+		return onLayoutsAsked((r) => {
+			if (r.open) openLayout(r.open);
+			else if (r.manage) layoutsOpen = true;
+		});
+	});
 
 	/** The id the backend keys output on: the SSH connection, or the PTY id. */
 	function shareIdOf(tab: { id: string; type: string; connectionId?: string }): string | null {
@@ -210,10 +219,13 @@
 	let layoutsOpen = $state(false);
 	const LAYOUT_ICON = 'M3 4h18v16H3zM12 4v16M12 12h9';
 
+	const WORKSPACE_ICON = 'M2 5h12v10H2zM10 9h12v10H10z';
+
 	function layoutItems(): MenuItem[] {
-		const items: MenuItem[] = getLayouts().map((l) => ({ label: l.name, icon: LAYOUT_ICON, action: () => openLayout(l.id) }));
+		const open = (id: string) => (floating ? askMainLayouts({ open: id }) : openLayout(id));
+		const items: MenuItem[] = getLayouts().map((l) => ({ label: l.name, icon: l.workspace ? WORKSPACE_ICON : LAYOUT_ICON, action: () => open(l.id) }));
 		if (items.length) items.push({ label: '', separator: true });
-		items.push({ label: t('layouts.manage'), action: () => (layoutsOpen = true) });
+		items.push({ label: t('layouts.manage'), action: () => (floating ? askMainLayouts({ manage: true }) : (layoutsOpen = true)) });
 		return items;
 	}
 	/** A drag ended on this tab's own pointerup: that is not a click. */
@@ -263,7 +275,7 @@
 		);
 		if (split && contains(split, id)) items.push({ label: t('split.remove'), action: () => removeFromSplit(id) });
 		if (split) items.push({ label: t('split.unsplit'), hint: `${mod}U`, action: unsplit });
-		if (split && !floating) items.push({ label: t('layouts.save_menu'), action: () => (layoutsOpen = true) });
+		if (split) items.push({ label: t('layouts.save_menu'), action: () => (floating ? askMainLayouts({ manage: true }) : (layoutsOpen = true)) });
 
 		// Groups: a new one, any other there is, or out of the one it is in.
 		items.push(...(items.length && !items[items.length - 1].separator ? [{ label: '', separator: true }] : []), { label: t('tabs.group_new'), icon: GROUP_ICON, action: () => startGroupFrom(id) });
@@ -662,8 +674,8 @@
 			return {
 				label: (tab.sessionName || tab.title) + (tab.tmuxWindow?.name ? ` · ${tab.tmuxWindow.name}` : ''),
 				checked: tab.id === activeTab?.id,
-				iconColor: g ? groupColor(g.color) : undefined,
-				icon: g ? GROUP_DOT_ICON : undefined,
+				iconColor: g ? groupColor(g.color) : tabColorOf(tabSessionId(tab)),
+				icon: g || tabColorOf(tabSessionId(tab)) ? GROUP_DOT_ICON : undefined,
 				action: () => activateTab(tab.id)
 			};
 		});
@@ -728,10 +740,13 @@
 				{/if}
 			{/if}
 			{#if !groupHidden(tab)}
+			{@const tabColor = tabColorOf(tabSessionId(tab))}
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
 			<div
 				class="tab"
 				data-tab-id={tab.id}
+				class:colored={!!tabColor}
+				style:--tab-color={tabColor}
 				class:grouped={!!tab.groupId}
 				style:--group={tab.groupId ? groupColor(groups.find((x) => x.id === tab.groupId)?.color ?? 'grey') : undefined}
 				class:active={tab.id === activeTab?.id}
@@ -843,11 +858,13 @@
 		</button>
 	{/if}
 
-	{#if !mobile && !floating}
+	{#if !mobile}
 		<button
 			class="new-tab-btn"
 			onclick={(e) => {
 				const r = e.currentTarget.getBoundingClientRect();
+				// Saved in another window since this one opened: read again.
+				if (floating) reloadLayouts();
 				layoutMenu = { x: r.left, y: r.bottom + 4 };
 			}}
 			title={t('layouts.title')}
@@ -1485,6 +1502,38 @@
 		}
 	}
 
+	/* ---- Tab colours (session > folder > folder icon > tag, see
+	   #lib/sessions/tab-colors) ----
+	   A band down the left edge and a light tint, so a tab says where it
+	   belongs at a glance; the text keeps the theme's colour, so it reads
+	   the same in light and dark themes. Broadcast keeps its own tint. */
+	.tab.colored {
+		position: relative;
+	}
+
+	.tab.colored::before {
+		content: '';
+		position: absolute;
+		left: 0;
+		top: 0;
+		bottom: 0;
+		width: 3px;
+		background: var(--tab-color);
+		pointer-events: none;
+	}
+
+	.tab.colored:not(.broadcast) {
+		background-color: color-mix(in srgb, var(--tab-color) 12%, transparent);
+	}
+
+	.tab.colored:not(.broadcast):hover {
+		background-color: color-mix(in srgb, var(--tab-color) 20%, transparent);
+	}
+
+	.tab.colored.active:not(.broadcast) {
+		background-color: color-mix(in srgb, var(--tab-color) 16%, var(--color-bg-primary));
+	}
+
 	/* ---- Tab styles (Settings > Appearance > Tab style) ----
 	   Classic is the plain rules above. The other two only reshape the tab;
 	   the states (active, split, broadcast, group) keep their colours. */
@@ -1577,6 +1626,34 @@
 	.tabbar.tabs-pill .tab.active.broadcast {
 		background-color: color-mix(in srgb, var(--color-warning) 22%, var(--color-bg-primary));
 		box-shadow: inset 0 0 0 1.5px var(--color-warning);
+	}
+
+	/* Rounded: the band follows the rounded corner. */
+	.tabbar.tabs-rounded .tab.colored {
+		overflow: hidden;
+	}
+
+	/* Pills: a dot before the icon in place of the band, and the pill
+	   tinted; the open one gets a ring in its colour. */
+	.tabbar.tabs-pill .tab.colored::before {
+		position: static;
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
+		flex-shrink: 0;
+	}
+
+	.tabbar.tabs-pill .tab.colored:not(.broadcast) {
+		background-color: color-mix(in srgb, var(--tab-color) 16%, transparent);
+	}
+
+	.tabbar.tabs-pill .tab.colored:not(.broadcast):hover {
+		background-color: color-mix(in srgb, var(--tab-color) 24%, transparent);
+	}
+
+	.tabbar.tabs-pill .tab.colored.active:not(.broadcast) {
+		background-color: color-mix(in srgb, var(--tab-color) 26%, var(--color-bg-primary));
+		box-shadow: inset 0 0 0 1.5px var(--tab-color);
 	}
 
 	.tabbar.tabs-pill .group-chip {

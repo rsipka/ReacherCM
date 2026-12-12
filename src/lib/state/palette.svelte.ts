@@ -14,8 +14,9 @@ import type { TypedAddress } from '#lib/utils/address.js';
 export type SessionRequest =
 	/** `shell` opens the session with another login shell (a container's). */
 	| { kind: 'connect'; sessionId: string; shell?: string }
-	/** Several, one after the other (a saved split layout opening). */
-	| { kind: 'connect-many'; sessionIds: string[] }
+	/** Several, one after the other (a saved split layout opening). `done`
+	 *  is called once each has been asked to connect (or failed). */
+	| { kind: 'connect-many'; sessionIds: string[]; done?: () => void }
 	/** Every session with this tag, after a confirmation that can also
 	 *  broadcast typing to their terminals. */
 	| { kind: 'open-tagged'; tag: string }

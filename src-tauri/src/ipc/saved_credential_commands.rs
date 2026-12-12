@@ -1038,6 +1038,7 @@ mod tests {
             tmux: None,
             icon: None,
             color: None,
+            tab_color: None,
             session_sort: None,
         }
     }
