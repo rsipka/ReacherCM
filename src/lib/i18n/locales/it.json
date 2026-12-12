@@ -672,6 +672,7 @@
   "monitoring.n_users": "{{count}} utenti",
   "monitoring.you": "(tu)",
   "monitoring.off": "Monitoraggio del server disattivato",
+  "monitoring.unavailable": "Monitoraggio del server non disponibile in questa sessione",
   "monitoring.temperature": "Temperatura",
   "monitoring.temp_short": "Temp.",
   "monitoring.voltage": "Tensione",

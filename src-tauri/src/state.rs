@@ -800,6 +800,10 @@ pub struct SystemStats {
     /// Uptime as the device words it (RouterOS, e.g. `1w2d03:04:05`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uptime: Option<String>,
+    /// Monitoring gave up for this session: the host did not answer the
+    /// stats command (a MikroTik that refuses it, or a host taken for one).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unavailable: bool,
 }
 
 /// Main application state.

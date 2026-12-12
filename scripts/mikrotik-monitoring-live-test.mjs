@@ -84,7 +84,7 @@ const auth = { type: 'Password', password: 'x' };
 const SESSIONS = [
 	{ id: 's1', name: 'Router', host: '10.0.0.1', port: 22, username: 'admin', auth_method: auth, folder_id: null, tags: [], detected_os: 'mikrotik' }
 ];
-const STATS = {
+let STATS = {
 	cpu: 7, ram: 12, ramTotal: 1073741824, ramUsed: 130023424, disk: 25,
 	users: ['admin@ssh (10.0.0.5)', 'admin@winbox (10.0.0.6)'],
 	netUp: 2048, netDown: 1536000, temperature: 52, voltage: 23.9, uptime: '1w2d03:04:05'
@@ -191,6 +191,11 @@ try {
 	await sleep(200);
 	const tip = await page.locator('.users-tooltip').boundingBox();
 	if (tip) await shot('users', { x: Math.max(0, tip.x - 400), y: tip.y - 8, width: tip.width + 420, height: wide.y + wide.height - tip.y + 12 });
+
+	console.log('\ngiving up');
+	STATS = { cpu: 0, ram: 0, ramTotal: 0, ramUsed: 0, disk: 0, users: [], netUp: 0, netDown: 0, unavailable: true };
+	check('the bar says monitoring is unavailable', await until(async () => (await bar.innerText()).includes('unavailable for this session'), 8000), await bar.innerText());
+	check('with no gauges', (await bar.locator('.gauge').count()) === 0);
 } catch (e) {
 	failures++;
 	console.log(`  FAIL  ${e.stack ?? e}`);

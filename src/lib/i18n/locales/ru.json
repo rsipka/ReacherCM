@@ -672,6 +672,7 @@
   "monitoring.n_users": "{{count}} users",
   "monitoring.you": "(you)",
   "monitoring.off": "Мониторинг сервера выключен",
+  "monitoring.unavailable": "Мониторинг сервера недоступен в этом сеансе",
   "monitoring.temperature": "Температура",
   "monitoring.temp_short": "Темп.",
   "monitoring.voltage": "Напряжение",
