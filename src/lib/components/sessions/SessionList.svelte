@@ -9,6 +9,7 @@
 	import DevopsGroup from './DevopsGroup.svelte';
 	import Input from '#lib/components/shared/Input.svelte';
 	import PasswordField from '#lib/components/shared/PasswordField.svelte';
+	import SyncVaultSetup from '#lib/components/account/SyncVaultSetup.svelte';
 	import { openHistoryPanel } from '#lib/state/history.svelte.js';
 	import QuickConnect, { type QuickConnectPrefill } from './QuickConnect.svelte';
 	import FaIcon from '#lib/components/shared/FaIcon.svelte';
@@ -111,6 +112,7 @@
 	import { longPress } from '#lib/utils/longPress.js';
 	import { buildFolderTree, byHost, byName, bySavedOrder, canMoveFolder, commonVault, folderPath, foldersInVault, moveStep, placeAt, vaultOf, type FolderTreeNode } from '#lib/sessions/folder-tree.js';
 	import { canScanLinkCode, scanLinkCode } from '#lib/state/link-scan.js';
+	import { getSyncAccount } from '#lib/state/preference-sync.svelte.js';
 	import { vaultState, checkState, initIdentity, importIdentity, linkDevice, ALL_VAULTS, loadVaultFilter, refreshVaults, type VaultFilter } from '#lib/state/vault.svelte.js';
 	import { tmuxFor } from '#lib/terminal/tmux.js';
 	import { openOtherWindows, tmuxView } from '#lib/terminal/tmux-tabs.js';
@@ -1524,6 +1526,7 @@
 		wasOpen = open;
 	});
 	let hasIdentity = $derived(vaultState.hasIdentity);
+	let syncSetupBusy = $state(false);
 	let keychainError = $derived(vaultState.keychainError);
 	let initializing = $state(false);
 	let initError = $state('');
@@ -3052,12 +3055,19 @@
 					<path d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 				</svg>
 			</div>
-			<p class="init-title">{t('session.secure_sessions')}</p>
-			<p class="init-desc">{t('session.secure_sessions_desc')}</p>
+			<!-- Sync first: joining the vaults another device has, or starting
+			     the account's vault, is what most people want here. -->
+			<SyncVaultSetup signIn bind:busy={syncSetupBusy} />
+			{#if getSyncAccount()}
+				<p class="init-desc">{t('vault_setup.local_only')}</p>
+			{:else}
+				<p class="init-title">{t('session.secure_sessions')}</p>
+				<p class="init-desc">{t('session.secure_sessions_desc')}</p>
+			{/if}
 			{#if initError}
 				<p class="init-error">{initError}</p>
 			{/if}
-			<button class="init-btn" onclick={handleInitialize} disabled={initializing || importing}>
+			<button class="init-btn" class:secondary={!!getSyncAccount()} onclick={handleInitialize} disabled={initializing || importing || syncSetupBusy}>
 				{#if initializing}{t('session.initializing')}{:else}{t('session.initialize')}{/if}
 			</button>
 			<!-- Or join the vaults another device already syncs -->
@@ -5250,6 +5260,17 @@
 
 	.init-btn:hover:not(:disabled) {
 		background-color: color-mix(in srgb, var(--color-accent-fill) 88%, black);
+	}
+
+	/* Signed in to Sync: the vault choices above come first. */
+	.init-btn.secondary {
+		color: var(--color-text-primary);
+		background-color: transparent;
+		border: 1px solid var(--color-border);
+	}
+
+	.init-btn.secondary:hover:not(:disabled) {
+		background-color: var(--color-bg-hover, var(--color-bg-elevated));
 	}
 
 	.init-btn:disabled {

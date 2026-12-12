@@ -1,12 +1,15 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { invoke } from '@tauri-apps/api/core';
+	import { listen } from '@tauri-apps/api/event';
 	import Button from '#lib/components/shared/Button.svelte';
 	import { qrSvg } from '#lib/ipc/vault.js';
 	import { t } from '#lib/state/i18n.svelte.js';
 	import { scanLinkCode } from '#lib/state/link-scan.js';
 	import { refreshAfterIdentitySwitch } from '#lib/state/vault.svelte.js';
 	import { isMobile } from '#lib/platform.js';
+	import { getSyncAccount } from '#lib/state/preference-sync.svelte.js';
+	import { approvalQr, parseApprovalQr, sameSyncAccount } from '#lib/sync/vault-approval-qr.js';
 
 	interface Request { id: string; label: string; platform: string }
 	interface Progress { code: string | null; ready: boolean }
@@ -19,7 +22,6 @@
 	} = $props();
 
 	const mobile = isMobile();
-	const qrPrefix = 'reachercm-vault-approve1:';
 	let pending = $state<Request[]>([]);
 	let request = $state<Request | null>(null);
 	let recipient = $state<string | null>(null);
@@ -29,7 +31,10 @@
 	let received = $state(false);
 	let finished = $state(false);
 	let error = $state('');
+	let errorParams = $state<Record<string, string>>({});
 	let message = $state('');
+	/** Checking for other devices' requests failed: said, not hidden. */
+	let discoverFailed = $state(false);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let interval: ReturnType<typeof setInterval> | undefined;
 	let destroyed = false;
@@ -46,7 +51,12 @@
 		if (approvals) {
 			void discover();
 			interval = setInterval(discover, 3000);
-			return () => clearInterval(interval);
+			// The server pushes a hint when another device asks for access.
+			const unlisten = listen('sync-vault-requests', () => void discover(true)).catch(() => undefined);
+			return () => {
+				clearInterval(interval);
+				void unlisten.then((stop) => stop?.());
+			};
 		}
 	});
 
@@ -62,13 +72,18 @@
 		return cause instanceof Error ? cause.message : String(cause);
 	}
 
-	async function discover() {
-		if (document.hidden || request) return;
+	async function discover(pushed = false) {
+		if ((document.hidden && !pushed) || request) return;
 		try {
 			const list = await invoke<Request[]>('sync_vault_enrollment_pending');
-			if (!destroyed) pending = list;
-		} catch {
-			// An offline device can retry once it can reach the server.
+			if (!destroyed) {
+				pending = list;
+				discoverFailed = false;
+			}
+		} catch (cause) {
+			// An offline or busy device retries on the next round.
+			const reason = describe(cause);
+			if (!destroyed && reason !== 'sync_account.busy') discoverFailed = true;
 		}
 	}
 
@@ -76,6 +91,7 @@
 		if (working || recipient || request) return;
 		working = true;
 		error = '';
+		errorParams = {};
 		message = '';
 		try {
 			const id = await invoke<string>('sync_vault_enrollment_start');
@@ -96,6 +112,7 @@
 		if (working || request || recipient) return;
 		working = true;
 		error = '';
+		errorParams = {};
 		message = '';
 		try {
 			await invoke('sync_vault_enrollment_claim', { id: item.id });
@@ -116,15 +133,28 @@
 		try {
 			const link = await scanLinkCode();
 			if (!link) return;
-			const id = link.startsWith(qrPrefix) ? link.slice(qrPrefix.length) : '';
-			if (!/^[A-Za-z0-9_-]{43}$/.test(id)) {
+			errorParams = {};
+			const scanned = parseApprovalQr(link);
+			if (!scanned) {
 				error = 'sync_account.link_qr_invalid';
 				return;
 			}
-			const requests = await invoke<Request[]>('sync_vault_enrollment_pending');
-			const item = requests.find((entry) => entry.id === id);
-			if (item) await claim(item);
-			else error = 'sync_account.link_expired';
+			// A QR from a device signed in elsewhere can never be approved
+			// here: say where each one is signed in.
+			const own = getSyncAccount();
+			if (own && scanned.account && !sameSyncAccount(own, scanned.account)) {
+				error = 'sync_account.link_qr_other_account';
+				errorParams = {
+					theirs: `${scanned.account.username} @ ${scanned.account.server}`,
+					ours: `${own.username} @ ${own.server}`
+				};
+				return;
+			}
+			// Claim it even when this device's list has not shown it yet:
+			// the server then says why it cannot be approved, if it cannot.
+			const item = pending.find((entry) => entry.id === scanned.id)
+				?? { id: scanned.id, label: '', platform: '' };
+			await claim(item);
 		} catch (cause) {
 			error = describe(cause);
 		}
@@ -133,7 +163,7 @@
 	async function showQr() {
 		if (!recipient) return;
 		try {
-			qr = await qrSvg(qrPrefix + recipient);
+			qr = await qrSvg(approvalQr(recipient, getSyncAccount()));
 		} catch (cause) {
 			error = describe(cause);
 		}
@@ -154,6 +184,16 @@
 		} catch (cause) {
 			if (!current()) return;
 			const reason = describe(cause);
+			// A request nobody has picked up yet only lives five minutes on
+			// the server. Open a new one, with a new QR, rather than leave a
+			// QR on screen that every scan reports as expired.
+			if (!approve && reason === 'sync_account.link_expired' && !code) {
+				const showing = qr !== '';
+				clear();
+				await start();
+				if (showing) await showQr();
+				return;
+			}
 			if (reason !== 'sync_account.busy' && reason !== 'sync_account.error_server') {
 				error = reason;
 				clear();
@@ -273,12 +313,15 @@
 					<Button size="sm" disabled={working} onclick={() => claim(item)}>{t('sync_account.link_view_code')}</Button>
 				</div>
 			{/each}
+			{#if discoverFailed}
+				<p class="setting-description" role="status">{t('sync_account.link_check_failed')}</p>
+			{/if}
 			{#if mobile}
 				<Button variant="ghost" size="sm" disabled={working} onclick={scan}>{t('sync_account.link_scan_approval')}</Button>
 			{/if}
 		{/if}
 	{/if}
-	{#if error}<p class="setting-description error" role="alert">{t(error)}</p>{/if}
+	{#if error}<p class="setting-description error" role="alert">{t(error, errorParams)}</p>{/if}
 	{#if message}<p class="setting-description" role="status">{t(message)}</p>{/if}
 </div>
 

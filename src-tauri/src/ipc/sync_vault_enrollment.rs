@@ -83,7 +83,22 @@ async fn send(
         StatusCode::OK => response.sync_json().await.map_err(|_| ERROR),
         StatusCode::GONE => Err(EXPIRED),
         StatusCode::NOT_FOUND => Err("sync_account.link_server_upgrade"),
+        StatusCode::CONFLICT => Err(conflict_reason(&response.bytes().await.unwrap_or_default())),
         _ => Err(ERROR),
+    }
+}
+
+/// Why the server refused a claim of a request that is still open.
+fn conflict_reason(body: &[u8]) -> &'static str {
+    #[derive(Deserialize)]
+    struct Refusal {
+        error: String,
+    }
+    match serde_json::from_slice::<Refusal>(body).map(|refusal| refusal.error) {
+        Ok(reason) if reason == "own_request" => "sync_account.link_own_request",
+        Ok(reason) if reason == "other_account" => "sync_account.link_other_account",
+        Ok(reason) if reason == "already_claimed" => "sync_account.link_already_claimed",
+        _ => ERROR,
     }
 }
 
@@ -438,6 +453,23 @@ mod tests {
             created: Instant::now(),
             peer: None,
         }
+    }
+
+    #[test]
+    fn claim_refusals_name_their_reason() {
+        assert_eq!(
+            conflict_reason(br#"{"error":"own_request"}"#),
+            "sync_account.link_own_request"
+        );
+        assert_eq!(
+            conflict_reason(br#"{"error":"other_account"}"#),
+            "sync_account.link_other_account"
+        );
+        assert_eq!(
+            conflict_reason(br#"{"error":"already_claimed"}"#),
+            "sync_account.link_already_claimed"
+        );
+        assert_eq!(conflict_reason(b"nonsense"), ERROR);
     }
 
     #[test]

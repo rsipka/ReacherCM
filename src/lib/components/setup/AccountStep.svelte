@@ -1,6 +1,6 @@
 <script lang="ts">
 	import AccountSignIn from '#lib/components/account/AccountSignIn.svelte';
-	import VaultEnrollment from '#lib/components/account/VaultEnrollment.svelte';
+	import SyncVaultSetup from '#lib/components/account/SyncVaultSetup.svelte';
 	import Button from '#lib/components/shared/Button.svelte';
 	import { isMobile } from '#lib/platform.js';
 	import { t } from '#lib/state/i18n.svelte.js';
@@ -30,7 +30,11 @@
 			<span>{t('sync_account.signed_in_as')}</span>
 			<strong>{account.username}</strong>
 			<span>{account.server}</span>
-			{#if mobile}<VaultEnrollment autoStart={setupVaults} bind:busy={linkBusy} />{/if}
+		</div>
+		<!-- Signed in: joining or starting the vaults is the next step, here
+		     rather than deep in Settings > Sync. -->
+		<div class="vaults">
+			<SyncVaultSetup autoJoin={setupVaults} bind:busy={linkBusy} />
 		</div>
 	{:else}
 		<div class="sign-in">
@@ -58,7 +62,7 @@
 		color: var(--color-text-primary);
 	}
 	p { margin: 6px 0 0; font-size: 0.8125rem; color: var(--color-text-secondary); }
-	.sign-in, .account-status, .step-actions { width: 100%; max-width: 380px; }
+	.sign-in, .account-status, .vaults, .step-actions { width: 100%; max-width: 380px; }
 	.sign-in, .account-status {
 		padding: 0 16px;
 		border: 1px solid var(--color-border);
