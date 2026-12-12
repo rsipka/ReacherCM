@@ -77,6 +77,7 @@ const CHANGED = {
 	historyMode: 'output',
 	commandPicker: 'off',
 	commandPickerServer: false,
+	atuinLocal: false,
 	historyOutputDays: 7,
 	historyCommandDays: 30,
 	historyMaxMb: 100,

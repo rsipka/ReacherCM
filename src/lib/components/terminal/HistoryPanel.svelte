@@ -1,3 +1,8 @@
+<script lang="ts" module>
+	/** The source chosen last, for the next opening. */
+	let lastSource: 'app' | 'atuin' = 'app';
+</script>
+
 <script lang="ts">
 	/**
 	 * Search the session history: opened from a tab (Ctrl+Shift+H or its
@@ -5,6 +10,11 @@
 	 * menu in the list, or from the command palette. Results can be copied,
 	 * pasted into the tab without Enter (never run), shown in their whole
 	 * run, or forgotten.
+	 *
+	 * On desktop, with Atuin set up on this computer (Settings > Sessions >
+	 * History), a second source lists Atuin's own history, read-only: its
+	 * commands can be copied, pasted and shown with the rest of their shell,
+	 * but deleting them stays Atuin's job.
 	 */
 	import { onMount } from 'svelte';
 	import { listen } from '@tauri-apps/api/event';
@@ -13,13 +23,21 @@
 	import { closeHistoryPanel, historyPanel, pasteHistoryCommand } from '#lib/state/history.svelte.js';
 	import { getTerminalInput } from '#lib/state/snippets.svelte.js';
 	import { getTabs } from '#lib/state/tabs.svelte.js';
-	import { historyForget, historySearch, historyTranscript, type HistoryHit } from '#lib/ipc/history.js';
+	import { historyAtuinSearch, historyAtuinStatus, historyForget, historySearch, historyTranscript, type AtuinHit, type HistoryHit } from '#lib/ipc/history.js';
+	import { getSettings, sessionMaskPatterns } from '#lib/state/settings.svelte.js';
+	import { isMobile } from '#lib/platform.js';
 	import { writeText as clipboardWriteText } from '@tauri-apps/plugin-clipboard-manager';
 
 	let open = $derived(historyPanel() !== null);
 	let text = $state('');
 	let scope = $state<'session' | 'all'>('all');
 	let kind = $state<'all' | 'commands' | 'output'>('all');
+	/** The app's own history, or this computer's Atuin history. */
+	let source = $state<'app' | 'atuin'>(lastSource);
+	/** Whether Atuin's file was found here (checked on the first opening). */
+	let atuinFound = $state(false);
+	let atuinOffered = $derived(atuinFound && !isMobile() && getSettings().atuinLocal);
+	let fromAtuin = $derived(source === 'atuin' && atuinOffered);
 	let hits = $state<HistoryHit[]>([]);
 	let error = $state('');
 	let busy = $state(false);
@@ -41,6 +59,9 @@
 		scope = o.sessionId ? 'session' : 'all';
 		kind = 'all';
 		transcript = null;
+		if (!atuinFound && !isMobile() && getSettings().atuinLocal) {
+			historyAtuinStatus().then((st) => (atuinFound = !!st.path && !st.error)).catch(() => {});
+		}
 		queueMicrotask(() => inputEl?.focus());
 	});
 
@@ -50,11 +71,14 @@
 		if (!from) return;
 		const mine = ++seq;
 		const query = { text, sessionId: scope === 'session' ? sessionId : null, kind, limit: 200 };
-		const current = () => mine === seq && opened === from && query.text === text
+		const atuin = fromAtuin;
+		const current = () => mine === seq && opened === from && query.text === text && atuin === fromAtuin
 			&& query.kind === kind && query.sessionId === (scope === 'session' ? sessionId : null);
 		busy = true;
 		try {
-			const result = await historySearch(query);
+			const result = atuin
+				? (await historyAtuinSearch({ text, limit: 300 }, sessionMaskPatterns())).map(atuinHit)
+				: await historySearch(query);
 			if (!current()) return;
 			hits = result;
 			error = '';
@@ -89,11 +113,30 @@
 		}
 	}
 
+	/** An Atuin command in the shape the list shows: its shell is the run. */
+	function atuinHit(a: AtuinHit): HistoryHit {
+		return {
+			kind: 'command', id: `atuin-${a.id}`, run: `atuin:${a.session}`, at: a.at, text: a.text, cwd: a.cwd,
+			exit: a.exit, redacted: a.redacted, sessionId: null, name: 'Atuin', host: a.host, protocol: 'atuin', device: a.host
+		};
+	}
+
+	function isAtuin(h: HistoryHit): boolean {
+		return h.protocol === 'atuin';
+	}
+
+	function pickSource(value: 'app' | 'atuin'): void {
+		source = value;
+		lastSource = value;
+		transcript = null;
+	}
+
 	// Searches as the user types, a moment after the last key.
 	$effect(() => {
 		void text;
 		void scope;
 		void kind;
+		void fromAtuin;
 		if (!open) return;
 		const timer = setTimeout(() => void search(), 150);
 		return () => clearTimeout(timer);
@@ -146,7 +189,9 @@
 		const from = opened;
 		const mine = ++transcriptSeq;
 		try {
-			const results = await historyTranscript(hit.run);
+			const results = isAtuin(hit)
+				? (await historyAtuinSearch({ session: hit.run.slice('atuin:'.length), limit: 2000 }, sessionMaskPatterns())).map(atuinHit)
+				: await historyTranscript(hit.run);
 			if (opened === from && mine === transcriptSeq) {
 				transcript = { run: hit.run, hits: results, focus: hit.kind + hit.id };
 			}
@@ -179,10 +224,10 @@
 			<div class="bar">
 				<button type="button" class="link" onclick={() => (transcript = null)}>← {t('history.back')}</button>
 				{#if transcript.hits[0]}
-					<span class="meta">{#if transcript.hits[0].name}{transcript.hits[0].name} · {/if}{place(transcript.hits[0])} · {when(transcript.hits[0].at)}</span>
+					<span class="meta">{#if transcript.hits[0].name}{transcript.hits[0].name}{' · '}{/if}{place(transcript.hits[0])} · {when(transcript.hits[0].at)}</span>
 				{/if}
 				<span class="spacer"></span>
-				{#if transcript.hits[0]}
+				{#if transcript.hits[0] && !isAtuin(transcript.hits[0])}
 					<button type="button" class="danger" onclick={() => transcript && transcript.hits[0] && void forgetRun(transcript.hits[0].run)}>{t('history.forget_run')}</button>
 				{/if}
 			</div>
@@ -204,34 +249,45 @@
 					class="query"
 					type="search"
 					spellcheck="false"
-					placeholder={t('history.placeholder')}
-					aria-label={t('history.placeholder')}
+					placeholder={fromAtuin ? t('history.picker_placeholder') : t('history.placeholder')}
+					aria-label={fromAtuin ? t('history.picker_placeholder') : t('history.placeholder')}
 					bind:value={text}
 				/>
-				{#if sessionId}
+				{#if atuinOffered}
+					<select value={source} aria-label={t('history.source')} onchange={(e) => pickSource(e.currentTarget.value as 'app' | 'atuin')}>
+						<option value="app">{t('history.source_app')}</option>
+						<option value="atuin">{t('history.source_atuin')}</option>
+					</select>
+				{/if}
+				{#if sessionId && !fromAtuin}
 					<select bind:value={scope} aria-label={t('history.scope')}>
 						<option value="session">{opened?.sessionName || t('history.this_session')}</option>
 						<option value="all">{t('history.all_sessions')}</option>
 					</select>
 				{/if}
+				{#if !fromAtuin}
 				<select bind:value={kind} aria-label={t('history.kind')}>
 					<option value="all">{t('history.kind_all')}</option>
 					<option value="commands">{t('history.kind_commands')}</option>
 					<option value="output">{t('history.kind_output')}</option>
 				</select>
+				{/if}
 			</div>
+			{#if fromAtuin}
+				<p class="tmux-note">{t('history.atuin_note')}</p>
+			{/if}
 			{#if inTmux}
 				<p class="tmux-note">{t('tmux.history_note')}</p>
 			{/if}
 			{#if error}
 				<p class="error">{error}</p>
 			{:else if !busy && hits.length === 0}
-				<p class="empty">{text.trim() ? t('history.no_results') : t('history.empty')}</p>
+				<p class="empty">{text.trim() ? t('history.no_results') : fromAtuin ? t('history.atuin_empty') : t('history.empty')}</p>
 			{/if}
 			<ul class="hits">
 				{#each groups as g, i (g.run + ':' + i)}
 					<li class="run">
-						<span class="meta">{#if !oneSession && g.first.name}{g.first.name} · {/if}{place(g.first)} · {new Date(g.first.at).toLocaleDateString()}</span>
+						<span class="meta">{#if !oneSession && g.first.name}{g.first.name}{' · '}{/if}{place(g.first)} · {new Date(g.first.at).toLocaleDateString()}</span>
 					</li>
 					{#each g.hits as h (h.kind + h.id)}
 						<li class="hit {h.kind}">
@@ -252,7 +308,9 @@
 									<button type="button" onclick={() => paste(h)}>{t('history.paste')}</button>
 								{/if}
 								<button type="button" onclick={() => void showRun(h)}>{t('history.show_run')}</button>
-								<button type="button" class="danger" onclick={() => void forget(h)}>{t('history.forget')}</button>
+								{#if !isAtuin(h)}
+									<button type="button" class="danger" onclick={() => void forget(h)}>{t('history.forget')}</button>
+								{/if}
 							</div>
 						</li>
 					{/each}

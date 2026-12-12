@@ -115,6 +115,47 @@ export function historyServerCommands(connectionId: string, patterns: string[]):
 	return invoke<ServerCommand[]>('history_server_commands', { connectionId, patterns });
 }
 
+/** Where this computer's Atuin history is (none when Atuin is not set up). */
+export interface AtuinStatus {
+	path: string | null;
+	commands: number | null;
+	error: string | null;
+}
+
+export interface AtuinQuery {
+	/** Words that must all be in the command. */
+	text?: string;
+	/** One Atuin session (a shell), oldest first. */
+	session?: string | null;
+	/** Each command once, at its newest use; secrets left out. */
+	unique?: boolean;
+	limit?: number;
+}
+
+/** A command from this computer's Atuin history. */
+export interface AtuinHit {
+	id: string;
+	/** Milliseconds since 1970. */
+	at: number;
+	durationMs: number | null;
+	text: string;
+	cwd: string | null;
+	exit: number | null;
+	session: string;
+	host: string;
+	user: string;
+	redacted: boolean;
+}
+
+export function historyAtuinStatus(): Promise<AtuinStatus> {
+	return invoke<AtuinStatus>('history_atuin_status');
+}
+
+/** This computer's Atuin history, read-only and never stored. */
+export function historyAtuinSearch(query: AtuinQuery, patterns: string[]): Promise<AtuinHit[]> {
+	return invoke<AtuinHit[]>('history_atuin_search', { query, patterns });
+}
+
 export function historyTranscript(run: string): Promise<HistoryHit[]> {
 	return invoke<HistoryHit[]>('history_transcript', { run });
 }
