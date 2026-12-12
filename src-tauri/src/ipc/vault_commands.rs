@@ -1347,6 +1347,20 @@ pub async fn vault_account_sync_enabled(state: State<'_, AppState>) -> Result<bo
     Ok(current.config() == config)
 }
 
+/// Whether the signed-in Reacher CM Sync account already holds a personal
+/// vault, so a new device should join it rather than start another one.
+#[tauri::command]
+pub async fn vault_account_has_personal() -> Result<bool, String> {
+    use crate::vault::sync_account_store::AccountTarget;
+    let account = organization_account()?;
+    let listed = AccountTarget::from_account(&account, uuid::Uuid::nil())
+        .map_err(|error| error.to_string())?
+        .listed()
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(!listed.is_empty())
+}
+
 /// Move the personal vault to the signed-in Reacher CM Sync account.
 #[tauri::command]
 pub async fn vault_enable_account_sync(state: State<'_, AppState>) -> Result<String, String> {
