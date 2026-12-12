@@ -1,5 +1,8 @@
 <script lang="ts">
 	import SessionOptions from '#lib/components/sessions/SessionOptions.svelte';
+	import ConnectThrough, { routeRows, rowsToRoute, type RouteRow } from '#lib/components/sessions/ConnectThrough.svelte';
+	import { tidyRoute } from '#lib/utils/route.js';
+	import { refreshWireguard, wireguardProfiles } from '#lib/state/wireguard.svelte.js';
 	/**
 	 * Add or edit a cluster. The kubeconfig is pasted or read from a file
 	 * here, sent once with Save, and kept in the encrypted vault; it never
@@ -17,7 +20,7 @@
 	import ConfirmAction from '#lib/components/devops/ConfirmAction.svelte';
 	import { k8sClusterDelete, k8sClusterSave, k8sContexts, type ClusterView, type ContextInfo } from '#lib/ipc/k8s.js';
 	import type { Environment, Route } from '#lib/ipc/containers.js';
-	import { sessionList, sessionKind, type SessionConfig } from '#lib/ipc/sessions.js';
+	import { sessionList, sessionKind, type RouteStep, type SessionConfig } from '#lib/ipc/sessions.js';
 	import { addToast } from '#lib/state/toasts.svelte.js';
 	import { t } from '#lib/state/i18n.svelte.js';
 
@@ -39,6 +42,12 @@
 	let context = $state('');
 	let parseError = $state('');
 	let route = $state<Route>({ kind: 'direct' });
+	/** "Connect through" chosen: its steps, as ConnectThrough edits them. */
+	let useThrough = $state(false);
+	let throughRows = $state<RouteRow[]>([]);
+	const wgProfiles = $derived(wireguardProfiles().map((p) => ({ id: p.id, name: p.name })));
+	/** The steps as they will be saved. */
+	let throughSteps = $derived(tidyRoute(rowsToRoute(throughRows)) as RouteStep[]);
 	let environment = $state<Environment>('none');
 	let readOnly = $state(false);
 	let namespace = $state('');
@@ -59,6 +68,8 @@
 			context = initial?.context ?? '';
 			parseError = '';
 			route = initial?.route.kind === 'session' ? initial.route : { kind: 'direct' };
+			throughRows = routeRows(initial?.through ?? []);
+			useThrough = throughRows.length > 0;
 			environment = initial?.environment ?? 'none';
 			readOnly = initial?.readOnly ?? false;
 			namespace = initial?.namespace ?? '';
@@ -67,6 +78,8 @@
 	});
 
 	onMount(async () => {
+		// Profiles imported since start appear only once the vault is open.
+		void refreshWireguard().catch(() => {});
 		try {
 			sessions = (await sessionList()).filter((s) => sessionKind(s) === 'ssh');
 		} catch {
@@ -102,9 +115,10 @@
 	});
 
 	let chosen = $derived(contexts.find((c) => c.name === context) ?? null);
-	let routeValue = $derived(route.kind === 'session' ? `s:${route.sessionId}` : 'direct');
+	let routeValue = $derived(useThrough ? 'through' : route.kind === 'session' ? `s:${route.sessionId}` : 'direct');
 
 	function setRoute(v: string): void {
+		useThrough = v === 'through';
 		route = v.startsWith('s:') ? { kind: 'session', sessionId: v.slice(2) } : { kind: 'direct' };
 	}
 
@@ -145,6 +159,7 @@
 				yaml: yaml.trim() ? yaml : null,
 				context,
 				route,
+				through: useThrough && throughSteps.length > 0 ? throughSteps : null,
 				environment,
 				readOnly,
 				namespace: namespace.trim() || null
@@ -229,9 +244,13 @@
 			<select value={routeValue} onchange={(e) => setRoute(e.currentTarget.value)}>
 				<option value="direct">{t('k8s.route_direct')}</option>
 				<SessionOptions {sessions} prefix="s:" heading={t('k8s.route_session_group')} />
+				<option value="through">{t('db.route_steps')}</option>
 			</select>
-			<small>{t('k8s.route_hint')}</small>
+			<small>{useThrough ? t('k8s.route_steps_hint') : t('k8s.route_hint')}</small>
 		</label>
+		{#if useThrough}
+			<ConnectThrough bind:rows={throughRows} wireguardProfiles={wgProfiles} sshSessions={sessions} disabled={saving} />
+		{/if}
 
 		<div class="grid2">
 			<label class="field grow">

@@ -69,6 +69,77 @@ pub fn steps_for(s: &SessionConfig, host: &str, port: u16) -> Vec<RouteStep> {
     }
 }
 
+/// Steps as they can be used: a WireGuard step only first (its UDP cannot
+/// go through a proxy or an SSH hop), no step without a target, no SSH step
+/// through `own` (the session the route is on). Proxies tidied.
+pub fn tidy(steps: &mut Vec<RouteStep>, own: Option<&str>) {
+    let mut i = 0;
+    steps.retain(|step| {
+        let keep = match step {
+            RouteStep::Wireguard { id } => i == 0 && !id.trim().is_empty(),
+            RouteStep::Proxy(p) => !p.host.trim().is_empty() && p.port != 0,
+            RouteStep::Ssh { session_id } => !session_id.trim().is_empty() && Some(session_id.as_str()) != own,
+        };
+        if keep {
+            i += 1;
+        }
+        keep
+    });
+    for step in steps.iter_mut() {
+        if let RouteStep::Proxy(p) = step {
+            p.host = p.host.trim().to_string();
+            p.proxy_type = p.proxy_type.to_ascii_lowercase();
+            if p.username.as_deref().is_some_and(|u| u.is_empty()) {
+                p.username = None;
+            }
+        }
+    }
+}
+
+/// The saved SSH sessions on a route, in order, once each.
+pub fn ssh_ids(steps: &[RouteStep]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for step in steps {
+        if let RouteStep::Ssh { session_id } = step {
+            if !out.contains(session_id) {
+                out.push(session_id.clone());
+            }
+        }
+    }
+    out
+}
+
+/// A route's steps without the proxies' passwords, for a window: they are
+/// kept by [`keep_secrets`] when saved back.
+pub fn without_secrets(steps: &[RouteStep]) -> Vec<RouteStep> {
+    steps
+        .iter()
+        .map(|step| match step {
+            RouteStep::Proxy(p) => {
+                let mut p = p.clone();
+                p.password = None;
+                RouteStep::Proxy(p)
+            }
+            other => other.clone(),
+        })
+        .collect()
+}
+
+/// A proxy that came back from a window without its password keeps the
+/// one `old` has for the same proxy (type, address and user).
+pub fn keep_secrets(steps: &mut [RouteStep], old: &[RouteStep]) {
+    for step in steps.iter_mut() {
+        let RouteStep::Proxy(p) = step else { continue };
+        if p.password_ref.is_some() || p.password.as_deref().is_some_and(|x| !x.is_empty()) {
+            continue;
+        }
+        p.password = old.iter().find_map(|o| match o {
+            RouteStep::Proxy(q) if q.proxy_type.eq_ignore_ascii_case(&p.proxy_type) && q.host == p.host && q.port == p.port && q.username == p.username => q.password.clone(),
+            _ => None,
+        });
+    }
+}
+
 /// The WireGuard tunnel a route starts with, for the window to turn on.
 pub fn first_wireguard(steps: &[RouteStep]) -> Option<&str> {
     match steps.first() {
@@ -165,6 +236,38 @@ pub(crate) async fn build(
                 route = Some(Dialer::ssh(ssh, name));
             }
         }
+    }
+    Ok(route)
+}
+
+/// The route of an item kept in this person's own private store (a
+/// database connection, a Kubernetes cluster), built. Its proxies' password
+/// manager entries are the person's own, as the item's own password is (see
+/// `pwmanager::resolve_own`); the SSH sessions on it, which may sit in a
+/// shared vault, are checked as always, each logged in to as it was read in
+/// `pins` when given. `None`: straight.
+pub(crate) async fn build_own(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    name: &str,
+    steps: &[RouteStep],
+    pins: &[SessionConfig],
+) -> Result<Option<Dialer>, String> {
+    if steps.is_empty() {
+        return Ok(None);
+    }
+    let mut steps = steps.to_vec();
+    for step in steps.iter_mut() {
+        if let RouteStep::Proxy(p) = step {
+            if let Some(r) = p.password_ref.as_mut() {
+                r.trusted = true;
+            }
+        }
+    }
+    let reason = crate::pwmanager::Reason::Connect(name.to_string());
+    let route = crate::pwmanager::with_prompt(app, reason, build(app, state, &steps, pins, 0)).await?;
+    if let Some(r) = &route {
+        tracing::info!("{name}: through {}", r.describe());
     }
     Ok(route)
 }

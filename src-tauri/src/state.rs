@@ -483,28 +483,7 @@ impl SessionConfig {
             self.route = None;
         }
         if let Some(steps) = self.route.as_mut() {
-            let own = self.id.clone();
-            let mut i = 0;
-            steps.retain(|step| {
-                let keep = match step {
-                    RouteStep::Wireguard { id } => i == 0 && !id.trim().is_empty(),
-                    RouteStep::Proxy(p) => !p.host.trim().is_empty() && p.port != 0,
-                    RouteStep::Ssh { session_id } => !session_id.trim().is_empty() && *session_id != own,
-                };
-                if keep {
-                    i += 1;
-                }
-                keep
-            });
-            for step in steps.iter_mut() {
-                if let RouteStep::Proxy(p) = step {
-                    p.host = p.host.trim().to_string();
-                    p.proxy_type = p.proxy_type.to_ascii_lowercase();
-                    if p.username.as_deref().is_some_and(|u| u.is_empty()) {
-                        p.username = None;
-                    }
-                }
-            }
+            crate::route::session::tidy(steps, Some(&self.id));
         }
         if self.route.as_ref().is_some_and(|r| r.is_empty()) {
             self.route = None;
@@ -606,7 +585,7 @@ pub struct CredentialUse {
 }
 
 /// One step of a session's route ("Connect through"); see `crate::route`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "lowercase")]
 #[allow(clippy::large_enum_variant)] // a few steps per session
 pub enum RouteStep {
@@ -621,7 +600,7 @@ pub enum RouteStep {
 }
 
 /// Proxy configuration for SSH connections (Tor, SOCKS5, HTTP CONNECT).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ProxyConfig {
     /// Proxy type: "socks5", "socks4", "http"
     pub proxy_type: String,

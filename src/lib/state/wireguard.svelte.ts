@@ -99,3 +99,13 @@ export async function ensureSessionWireguard(sessionId: string | null | undefine
 	// Without the tunnel: the backend connects straight when it is off.
 	if (id) await ensureWireguard(id);
 }
+
+/**
+ * For a "Connect through" route kept on an item of its own (a database
+ * connection, a Kubernetes cluster): turns the WireGuard tunnel it starts
+ * with on first, after asking.
+ */
+export async function ensureRouteWireguard(steps: { type: string; id?: string }[] | null | undefined): Promise<void> {
+	const first = steps?.[0];
+	if (first?.type === 'wireguard' && first.id) await ensureWireguard(first.id);
+}

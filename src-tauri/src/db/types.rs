@@ -103,6 +103,12 @@ pub struct DbConnection {
     pub file_path: Option<String>,
     #[serde(default)]
     pub route: Route,
+    /// "Connect through": WireGuard, proxies and saved SSH sessions in
+    /// order (see `crate::route`). When set, it is the way to the server and
+    /// `route` is direct; older builds read only `route`. A window gets the
+    /// proxies without their passwords; saving keeps the stored ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub through: Option<Vec<crate::state::RouteStep>>,
     #[serde(default)]
     pub tls: TlsMode,
     /// A label colour; the UI tints the connection with it.
@@ -137,6 +143,7 @@ impl From<&DbConnection> for DbConnectionView {
         let has_password = connection.password.as_deref().is_some_and(|p| !p.is_empty());
         connection.password = None;
         connection.route_approval = None;
+        connection.through = connection.through.as_deref().map(crate::route::session::without_secrets);
         Self { connection, has_password }
     }
 }

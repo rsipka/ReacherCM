@@ -57,7 +57,23 @@ async fn complete(state: &State<'_, AppState>, mut conn: DbConnection, keep_pass
         db.store.ensure_loaded(&mut vault).await?;
         conn.password = db.store.get(&conn.id).and_then(|c| c.password.clone());
     }
-    if conn.engine == Engine::Sqlite && conn.route != Route::Direct {
+    // "Connect through": tidied, and the proxies the window got without
+    // their passwords keep the stored ones. It is then the way in: `route`
+    // is direct, for older builds too.
+    if let Some(mut steps) = conn.through.take() {
+        crate::route::session::tidy(&mut steps, None);
+        if !steps.is_empty() {
+            let mut vault = state.vault_manager.lock().await;
+            let mut db = state.db.lock().await;
+            db.store.ensure_loaded(&mut vault).await?;
+            if let Some(old) = db.store.get(&conn.id).and_then(|c| c.through.as_deref()) {
+                crate::route::session::keep_secrets(&mut steps, old);
+            }
+            conn.route = Route::Direct;
+            conn.through = Some(steps);
+        }
+    }
+    if conn.engine == Engine::Sqlite && (conn.route != Route::Direct || conn.through.is_some()) {
         return Err("A SQLite file is opened on this device; it cannot go through SSH".into());
     }
     Ok(conn)
@@ -80,14 +96,14 @@ pub async fn db_save_connection(
     // Saving is the user's word that the password may go through the route
     // session as it now is: signed here, checked on every open.
     conn.route_approval = None;
-    if let Some((r, session_id)) = ref_through_session(&conn).map(|(r, s)| (r.clone(), s.to_owned())) {
-        let s = crate::ipc::session_commands::stored_session(&state, &session_id).await?;
-        require_ssh_session(&s)?;
-        check_route_shown(&conn, &s)?;
+    if let Some((r, ids)) = ref_route_sessions(&conn).map(|(r, ids)| (r.clone(), ids)) {
+        let sessions = route_sessions(&state, &ids).await?;
+        let context = route_context(&conn, &sessions);
+        check_route_shown_ctx(&conn, &context)?;
         let vault = state.vault_manager.lock().await;
         let (key, who) = (vault.approval_key(), vault.get_user_uuid());
         if let (Some(k), Some(w)) = (key.as_deref(), who.as_deref()) {
-            conn.route_approval = Some(sign_route(k, w, &conn.id, &r, &s));
+            conn.route_approval = Some(sign_route_ctx(k, w, &conn.id, &r, &context));
         }
     }
     let mut vault = state.vault_manager.lock().await;
@@ -134,12 +150,57 @@ fn ref_through_session(conn: &DbConnection) -> Option<(&crate::pwmanager::Secret
     }
 }
 
+/// [`ref_through_session`], for "Connect through" too: the entry and the
+/// saved SSH sessions on the way, in order.
+fn ref_route_sessions(conn: &DbConnection) -> Option<(&crate::pwmanager::SecretRef, Vec<String>)> {
+    if let Some((r, id)) = ref_through_session(conn) {
+        return Some((r, vec![id.to_owned()]));
+    }
+    let r = conn.password_ref.as_ref()?;
+    let ids = crate::route::session::ssh_ids(conn.through.as_deref().unwrap_or_default());
+    (!ids.is_empty()).then_some((r, ids))
+}
+
+/// The saved SSH sessions `ids`, as stored now; each must be an SSH session.
+async fn route_sessions(state: &AppState, ids: &[String]) -> Result<Vec<crate::state::SessionConfig>, String> {
+    let mut out = Vec::new();
+    for id in ids {
+        let s = crate::ipc::session_commands::stored_session(state, id).await?;
+        require_ssh_session(&s)?;
+        out.push(s);
+    }
+    Ok(out)
+}
+
+/// What a password manager entry going through the route sessions is
+/// approved against: one session's own `approval_context`, as before
+/// "Connect through"; for a "Connect through" route, every SSH session's on
+/// it, in order.
+fn route_context(conn: &DbConnection, sessions: &[crate::state::SessionConfig]) -> String {
+    chain_context(conn.through.is_some(), sessions)
+}
+
+pub(crate) fn chain_context(through: bool, sessions: &[crate::state::SessionConfig]) -> String {
+    match (through, sessions) {
+        (false, [s]) => crate::ipc::session_commands::approval_context(s),
+        _ => {
+            let mut out = String::from("through");
+            for s in sessions {
+                out.push('\u{1e}');
+                out.push_str(&crate::ipc::session_commands::approval_context(s));
+            }
+            out
+        }
+    }
+}
+
 /// What the user said yes to: this connection sending this entry.
 fn route_what(conn_id: &str, r: &crate::pwmanager::SecretRef) -> String {
     format!("db:{conn_id}\t{}\t{}", r.provider, r.entry_id)
 }
 
 /// The signature stored in `DbConnection::route_approval`.
+#[cfg(test)]
 pub(crate) fn sign_route(
     key: &[u8; 32],
     who: &str,
@@ -147,9 +208,13 @@ pub(crate) fn sign_route(
     r: &crate::pwmanager::SecretRef,
     route_session: &crate::state::SessionConfig,
 ) -> String {
+    sign_route_ctx(key, who, conn_id, r, &crate::ipc::session_commands::approval_context(route_session))
+}
+
+/// [`sign_route`] against a route's context (see [`route_context`]).
+pub(crate) fn sign_route_ctx(key: &[u8; 32], who: &str, conn_id: &str, r: &crate::pwmanager::SecretRef, context: &str) -> String {
     use crate::ssh::sshconf::approvals::{sign, Kind};
-    let context = crate::ipc::session_commands::approval_context(route_session);
-    sign(key, who, Kind::SecretRef, &context, &route_what(conn_id, r))
+    sign(key, who, Kind::SecretRef, context, &route_what(conn_id, r))
 }
 
 /// The message a saved connection is refused with once its route session
@@ -159,6 +224,7 @@ pub const ROUTE_CHANGED: &str = "DB_ROUTE_CHANGED: The session this connection g
 
 /// A saved connection's password may go through its route session as that
 /// session now is: the user's own signature from saving it still holds.
+#[cfg(test)]
 pub(crate) fn check_route_approval(
     key: Option<&[u8; 32]>,
     who: Option<&str>,
@@ -166,11 +232,21 @@ pub(crate) fn check_route_approval(
     r: &crate::pwmanager::SecretRef,
     route_session: &crate::state::SessionConfig,
 ) -> Result<(), String> {
+    check_route_approval_ctx(key, who, conn, r, &crate::ipc::session_commands::approval_context(route_session))
+}
+
+/// [`check_route_approval`] against a route's context (see [`route_context`]).
+pub(crate) fn check_route_approval_ctx(
+    key: Option<&[u8; 32]>,
+    who: Option<&str>,
+    conn: &DbConnection,
+    r: &crate::pwmanager::SecretRef,
+    context: &str,
+) -> Result<(), String> {
     use crate::ssh::sshconf::approvals::{verified, Kind};
-    let context = crate::ipc::session_commands::approval_context(route_session);
     let what = route_what(&conn.id, r);
     let ok = match (key, who, conn.route_approval.as_ref()) {
-        (Some(k), Some(w), Some(a)) => verified(std::slice::from_ref(a), k, w, Kind::SecretRef, &context).contains(&what),
+        (Some(k), Some(w), Some(a)) => verified(std::slice::from_ref(a), k, w, Kind::SecretRef, context).contains(&what),
         _ => false,
     };
     if ok { Ok(()) } else { Err(ROUTE_CHANGED.to_string()) }
@@ -186,9 +262,14 @@ pub const ROUTE_UNCONFIRMED: &str = "DB_ROUTE_UNCONFIRMED: The session this conn
 /// password would go (host, jump hosts, proxy, ssh_config lines) before
 /// choosing it. Picking a session by its name is not enough, since another
 /// member of a shared vault can re-point it.
+#[cfg(test)]
 pub(crate) fn check_route_shown(conn: &DbConnection, route_session: &crate::state::SessionConfig) -> Result<(), String> {
-    let now = crate::ipc::session_commands::approval_context(route_session);
-    if conn.route_context.as_deref() == Some(now.as_str()) { Ok(()) } else { Err(ROUTE_UNCONFIRMED.to_string()) }
+    check_route_shown_ctx(conn, &crate::ipc::session_commands::approval_context(route_session))
+}
+
+/// [`check_route_shown`] against a route's context (see [`route_context`]).
+pub(crate) fn check_route_shown_ctx(conn: &DbConnection, now: &str) -> Result<(), String> {
+    if conn.route_context.as_deref() == Some(now) { Ok(()) } else { Err(ROUTE_UNCONFIRMED.to_string()) }
 }
 
 /// Where a session a connection would go through really leads, for the
@@ -211,6 +292,28 @@ pub async fn db_route_preview(state: State<'_, AppState>, session_id: String) ->
     })
 }
 
+/// Where the saved SSH sessions on a "Connect through" route really lead,
+/// in order, for the editor to show; `context` goes back with Save, Test
+/// and Connect (see [`route_context`]).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StepsPreview {
+    pub routes: Vec<crate::ipc::session_commands::ViaRoute>,
+    pub context: String,
+}
+
+#[tauri::command]
+pub async fn db_route_steps_preview(state: State<'_, AppState>, steps: Vec<crate::state::RouteStep>) -> Result<StepsPreview, String> {
+    devops::require(Tool::Databases)?;
+    let mut steps = steps;
+    crate::route::session::tidy(&mut steps, None);
+    let sessions = route_sessions(&state, &crate::route::session::ssh_ids(&steps)).await?;
+    Ok(StepsPreview {
+        routes: sessions.iter().map(crate::ipc::session_commands::via_route).collect(),
+        context: chain_context(true, &sessions),
+    })
+}
+
 #[tauri::command]
 pub async fn db_delete_connection(state: State<'_, AppState>, id: String) -> Result<(), String> {
     devops::require(Tool::Databases)?;
@@ -226,16 +329,38 @@ pub async fn db_delete_connection(state: State<'_, AppState>, id: String) -> Res
 // ---------------------------------------------------------------------------
 // Connecting
 
-/// The SSH leg, if the connection has one. `pin` as for [`forward_route`].
+/// The way to the server, if not straight. `pins`: the route sessions as
+/// checked for the password's approval, logged in to exactly so.
 async fn forward_for(
     app: &tauri::AppHandle,
     state: &State<'_, AppState>,
     conn: &DbConnection,
-    pin: Option<&str>,
+    pins: &[crate::state::SessionConfig],
 ) -> Result<Option<Forward>, String> {
     let host = if conn.host.trim().is_empty() { "127.0.0.1".to_string() } else { conn.host.trim().to_string() };
     let port = if conn.port == 0 { conn.engine.default_port() } else { conn.port };
-    forward_route_pinned(app, state, &conn.route, host, port, pin).await
+    if let Some(steps) = conn.through.as_deref().filter(|s| !s.is_empty()) {
+        return forward_steps(app, state, &conn.name, steps, pins, host, port).await;
+    }
+    forward_route_pinned(app, state, &conn.route, host, port, pins.first().map(crate::ipc::session_commands::approval_context).as_deref()).await
+}
+
+/// A loopback port that reaches `host:port` through a "Connect through"
+/// route of an item in the person's own store (see
+/// `route::session::build_own`). Shared with clusters.
+pub(crate) async fn forward_steps(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    name: &str,
+    steps: &[crate::state::RouteStep],
+    pins: &[crate::state::SessionConfig],
+    host: String,
+    port: u16,
+) -> Result<Option<Forward>, String> {
+    match crate::route::session::build_own(app, state, name, steps, pins).await? {
+        Some(route) => crate::route::forward(&route, &host, port).await.map(Some).map_err(|e| e.to_string()),
+        None => Ok(None),
+    }
 }
 
 /// The SSH leg to `host:port` for a route, if it has one: a loopback port
@@ -330,18 +455,18 @@ async fn open_live(app: &tauri::AppHandle, state: &State<'_, AppState>, mut conn
     // here, before the password is fetched, that a saved connection's
     // password may go through it as it now is. The login is then made from
     // the session exactly as checked (`pin`).
-    let mut pin = None;
-    if let Some((r, session_id)) = ref_through_session(&conn) {
-        let s = crate::ipc::session_commands::stored_session(state, session_id).await?;
-        require_ssh_session(&s)?;
+    let mut pins = Vec::new();
+    if let Some((r, ids)) = ref_route_sessions(&conn) {
+        let sessions = route_sessions(state, &ids).await?;
+        let context = route_context(&conn, &sessions);
         if origin == Origin::Saved {
             let vault = state.vault_manager.lock().await;
             let (key, who) = (vault.approval_key(), vault.get_user_uuid());
-            check_route_approval(key.as_deref(), who.as_deref(), &conn, r, &s)?;
+            check_route_approval_ctx(key.as_deref(), who.as_deref(), &conn, r, &context)?;
         } else {
-            check_route_shown(&conn, &s)?;
+            check_route_shown_ctx(&conn, &context)?;
         }
-        pin = Some(crate::ipc::session_commands::approval_context(&s));
+        pins = sessions;
     }
     // The password and the SSH leg's entries are one operation: a password
     // manager passphrase that must be asked for is asked once.
@@ -350,7 +475,7 @@ async fn open_live(app: &tauri::AppHandle, state: &State<'_, AppState>, mut conn
         if let Some(r) = conn.password_ref.as_ref() {
             conn.password = Some(crate::pwmanager::resolve_own_to_string(state, r).await?);
         }
-        forward_for(app, state, &conn, pin.as_deref()).await
+        forward_for(app, state, &conn, &pins).await
     })
     .await?;
     Ok(match conn.engine {
@@ -1330,7 +1455,7 @@ mod tests {
     fn conn(read_only: bool, production: bool) -> DbConnection {
         DbConnection {
             id: "c".into(), name: "c".into(), engine: Engine::Postgres, host: String::new(), port: 0,
-            username: String::new(), password: None, password_ref: None, route_approval: None, route_context: None, database: None, file_path: None, route: Route::Direct,
+            username: String::new(), password: None, password_ref: None, route_approval: None, route_context: None, database: None, file_path: None, route: Route::Direct, through: None,
             tls: TlsMode::Prefer, color: None, read_only, production, last_used_at: 0, tags: Vec::new(),
         }
     }
@@ -1473,6 +1598,47 @@ mod tests {
         let mut moved = s.clone();
         moved.host = "new.example".into();
         assert_eq!(check(&saved_by_alice(&moved), &moved), Ok(()));
+    }
+
+    #[test]
+    fn a_connect_through_route_is_approved_for_every_ssh_session_on_it() {
+        let s = route_session("ssh");
+        let mut second = route_session("ssh");
+        second.id = "s-ssh-2".into();
+        second.host = "inner.example".into();
+        let mut c = DbConnection {
+            password_ref: Some(crate::pwmanager::SecretRef { provider: "passbolt".into(), entry_id: "e-db".into(), ..Default::default() }),
+            through: Some(vec![
+                crate::state::RouteStep::Ssh { session_id: "s-ssh".into() },
+                crate::state::RouteStep::Ssh { session_id: "s-ssh-2".into() },
+            ]),
+            ..conn(false, false)
+        };
+        let (_, ids) = ref_route_sessions(&c).unwrap();
+        assert_eq!(ids, vec!["s-ssh".to_string(), "s-ssh-2".to_string()]);
+        let both = [s.clone(), second.clone()];
+        let context = route_context(&c, &both);
+        // Not the one-session form: an approval for one session alone does
+        // not hold for a route through it.
+        assert_ne!(context, crate::ipc::session_commands::approval_context(&s));
+        assert_ne!(chain_context(true, std::slice::from_ref(&s)), crate::ipc::session_commands::approval_context(&s));
+        c.route_approval = Some(sign_route_ctx(&ALICE, "alice", &c.id, c.password_ref.as_ref().unwrap(), &context));
+        assert_eq!(check_route_approval_ctx(Some(&ALICE), Some("alice"), &c, c.password_ref.as_ref().unwrap(), &context), Ok(()));
+        // The second session re-pointed: refused.
+        let mut moved = second.clone();
+        moved.host = "attacker.example".into();
+        let now = route_context(&c, &[s.clone(), moved]);
+        assert_eq!(check_route_approval_ctx(Some(&ALICE), Some("alice"), &c, c.password_ref.as_ref().unwrap(), &now), Err(ROUTE_CHANGED.to_string()));
+        // Without a password manager entry nothing needs approving.
+        c.password_ref = None;
+        assert!(ref_route_sessions(&c).is_none());
+        // The window never gets a proxy's password.
+        let with_proxy = DbConnection {
+            through: Some(vec![crate::state::RouteStep::Proxy(serde_json::from_value(serde_json::json!({ "proxy_type": "socks5", "host": "p.example", "port": 1080, "username": "u", "password": "pw" })).unwrap())]),
+            ..conn(false, false)
+        };
+        let view = serde_json::to_string(&DbConnectionView::from(&with_proxy)).unwrap();
+        assert!(!view.contains("\"pw\""));
     }
 
     #[test]

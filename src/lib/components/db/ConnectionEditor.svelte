@@ -1,5 +1,9 @@
 <script lang="ts">
 	import SessionOptions from '#lib/components/sessions/SessionOptions.svelte';
+	import ConnectThrough, { routeRows, rowsToRoute, type RouteRow } from '#lib/components/sessions/ConnectThrough.svelte';
+	import { tidyRoute } from '#lib/utils/route.js';
+	import { refreshWireguard, wireguardProfiles } from '#lib/state/wireguard.svelte.js';
+	import type { RouteStep } from '#lib/ipc/sessions.js';
 	import PasswordField from '#lib/components/shared/PasswordField.svelte';
 	/**
 	 * New or edited connection. The engine comes first because it decides
@@ -15,7 +19,8 @@
 	import SecretRefField from '#lib/components/pwmanager/SecretRefField.svelte';
 	import { ENGINES, engineInfo } from '#lib/db/engines.js';
 	import type { DbConnection, DbConnectionView, Engine, RoutePreview, TlsMode } from '#lib/ipc/db.js';
-	import { routePreview, testConnection } from '#lib/ipc/db.js';
+	import type { ViaRoute } from '#lib/ipc/sessions.js';
+	import { routePreview, routeStepsPreview, testConnection } from '#lib/ipc/db.js';
 	import { sessionList, type SessionConfig } from '#lib/ipc/sessions.js';
 	import * as dbState from '#lib/state/db.svelte.js';
 	import { addToast } from '#lib/state/toasts.svelte.js';
@@ -49,6 +54,14 @@
 	let route = $state<RoutePreview | null>(null);
 	let routeError = $state<string | null>(null);
 	let routeRead = 0;
+	/** "Connect through" chosen: its steps, as ConnectThrough edits them. */
+	let useThrough = $state(false);
+	let throughRows = $state<RouteRow[]>([]);
+	/** Where the SSH sessions on that route really go, read from the vault now. */
+	let throughRoutes = $state<ViaRoute[]>([]);
+	const wgProfiles = $derived(wireguardProfiles().map((p) => ({ id: p.id, name: p.name })));
+	/** The steps as they will be saved. */
+	let throughSteps = $derived(tidyRoute(rowsToRoute(throughRows)) as RouteStep[]);
 
 	function blank(engine: Engine): DbConnection {
 		const info = engineInfo(engine);
@@ -77,11 +90,15 @@
 		const base = blank(initial?.engine ?? 'postgres');
 		form = { ...base, ...(initial ?? {}), password: null, passwordRef: initial?.passwordRef ?? null } as DbConnection;
 		hasStoredPassword = !!initial?.hasPassword;
+		throughRows = routeRows((initial?.through as RouteStep[] | null | undefined) ?? []);
+		useThrough = throughRows.length > 0;
 		password = (initial?.password as string | undefined) ?? '';
 		testResult = null;
 	});
 
 	onMount(async () => {
+		// Profiles imported since start appear only once the vault is open.
+		void refreshWireguard().catch(() => {});
 		try {
 			sessions = (await sessionList()).filter((s) => (s.kind ?? 'ssh') === 'ssh');
 		} catch {
@@ -99,7 +116,10 @@
 		form.engine = e;
 		if (!form.port || form.port === prevDefault.port) form.port = info.port;
 		if (!form.username || form.username === prevDefault.defaultUser) form.username = info.defaultUser;
-		if (e === 'sqlite') form.route = { kind: 'direct' };
+		if (e === 'sqlite') {
+			form.route = { kind: 'direct' };
+			useThrough = false;
+		}
 	}
 
 	/**
@@ -111,6 +131,29 @@
 	 */
 	async function readRoute(): Promise<void> {
 		const read = ++routeRead;
+		if (useThrough) {
+			throughRoutes = [];
+			route = null;
+			const steps = throughSteps;
+			if (!steps.some((s) => s.type === 'ssh')) {
+				routeError = null;
+				form.routeContext = null;
+				return;
+			}
+			try {
+				const preview = await routeStepsPreview(steps);
+				if (read !== routeRead) return;
+				throughRoutes = preview.routes;
+				routeError = null;
+				form.routeContext = preview.context;
+			} catch (e) {
+				if (read !== routeRead) return;
+				routeError = String(e);
+				form.routeContext = null;
+			}
+			return;
+		}
+		throughRoutes = [];
 		const id = form.route.kind === 'session' ? form.route.sessionId : null;
 		if (!id) {
 			route = null;
@@ -136,6 +179,7 @@
 		if (!open) return;
 		// Re-read whenever another session is chosen.
 		void (form.route.kind === 'session' ? form.route.sessionId : form.route.kind);
+		void (useThrough ? JSON.stringify(throughSteps.filter((s) => s.type === 'ssh')) : '');
 		void readRoute();
 	});
 
@@ -143,10 +187,13 @@
 		return `${r.username}@${r.host}:${r.port}`;
 	}
 
-	let routeValue = $derived(form.route.kind === 'session' ? `s:${form.route.sessionId}` : form.route.kind === 'live' ? 'live' : 'direct');
+	let routeValue = $derived(useThrough ? 'through' : form.route.kind === 'session' ? `s:${form.route.sessionId}` : form.route.kind === 'live' ? 'live' : 'direct');
+	/** Straight to the address typed below. */
+	let direct = $derived(form.route.kind === 'direct' && !useThrough);
 
 	function setRoute(v: string): void {
-		if (v === 'direct') form.route = { kind: 'direct' };
+		useThrough = v === 'through';
+		if (v === 'direct' || v === 'through') form.route = { kind: 'direct' };
 		else if (v.startsWith('s:')) form.route = { kind: 'session', sessionId: v.slice(2) };
 	}
 
@@ -165,7 +212,8 @@
 		// A password manager entry replaces the password: the typed one is not
 		// sent and a stored one is not kept beside it.
 		const ref = form.passwordRef ?? null;
-		const conn: DbConnection = { ...form, password: ref ? null : password || null, passwordRef: ref, name: form.name.trim() || suggestedName() };
+		const through = useThrough && throughSteps.length > 0 ? throughSteps : null;
+		const conn: DbConnection = { ...form, route: through ? { kind: 'direct' } : form.route, through, password: ref ? null : password || null, passwordRef: ref, name: form.name.trim() || suggestedName() };
 		return { conn, keep: !ref && !password && hasStoredPassword };
 	}
 
@@ -253,10 +301,19 @@
 						<option value="live">{t('db.route_live')}</option>
 					{/if}
 					<SessionOptions {sessions} prefix="s:" heading={t('db.route_through_session')} />
+					<option value="through">{t('db.route_steps')}</option>
 				</select>
-				{#if form.route.kind !== 'direct'}
+				{#if !direct}
 					<small>{t('db.route_hint')}</small>
 				{/if}
+				{#each throughRoutes as r (r.session_id)}
+					<span class="route-dest" role="note">
+						<span>{r.session_name}: {t('db.route_goes_to', { target: target(r) })}</span>
+						{#if r.jumps.length > 0 || r.proxy}
+							<span>{t('db.route_through', { route: r.jumps.length > 0 ? r.jumps.join(' → ') : (r.proxy ?? '') })}</span>
+						{/if}
+					</span>
+				{/each}
 				{#if route}
 					<span class="route-dest" role="note">
 						<span>{t('db.route_goes_to', { target: target(route.route) })}</span>
@@ -274,10 +331,13 @@
 					<small class="route-error">{routeError}</small>
 				{/if}
 			</label>
+			{#if useThrough}
+				<ConnectThrough bind:rows={throughRows} wireguardProfiles={wgProfiles} sshSessions={sessions} disabled={saving} />
+			{/if}
 
 			<div class="grid2">
 				<label class="field grow">
-					<span>{form.route.kind === 'direct' ? t('db.host') : t('db.host_from_server')}</span>
+					<span>{direct ? t('db.host') : t('db.host_from_server')}</span>
 					<input bind:value={form.host} class="mono" autocapitalize="off" spellcheck="false" />
 				</label>
 				<label class="field port">
