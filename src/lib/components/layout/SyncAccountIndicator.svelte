@@ -78,8 +78,10 @@
 		const seen = new Set<string>();
 		let stopped = false;
 		let checking = false;
-		async function checkApprovals(): Promise<void> {
-			if (document.hidden || checking) return;
+		/** pushed: the server said a device asked, so check even in the
+		 *  background, where the toast can become a system notification. */
+		async function checkApprovals(pushed = false): Promise<void> {
+			if ((document.hidden && !pushed) || checking) return;
 			checking = true;
 			try {
 				const pending = await invoke<{ id: string; label: string }[]>('sync_vault_enrollment_pending');
@@ -99,10 +101,12 @@
 			}
 		}
 		void checkApprovals();
-		const timer = setInterval(checkApprovals, 5000);
+		const timer = setInterval(() => void checkApprovals(), 5000);
+		const unlisten = listen('sync-vault-requests', () => void checkApprovals(true)).catch(() => undefined);
 		return () => {
 			stopped = true;
 			clearInterval(timer);
+			void unlisten.then((stop) => stop?.());
 		};
 	});
 

@@ -22,6 +22,8 @@ pub(crate) struct Changes {
     pub organization: bool,
     pub organization_vault: Option<(uuid::Uuid, uuid::Uuid)>,
     pub history: bool,
+    /// Another device of the account asked for vault access.
+    pub device_links: bool,
 }
 
 impl Changes {
@@ -31,6 +33,7 @@ impl Changes {
         organization: true,
         organization_vault: None,
         history: true,
+        device_links: true,
     };
 
     fn merge(&mut self, other: Self) {
@@ -38,6 +41,7 @@ impl Changes {
         self.personal |= other.personal;
         self.organization |= other.organization;
         self.history |= other.history;
+        self.device_links |= other.device_links;
         if self.organization
             || matches!(
                 (self.organization_vault, other.organization_vault),
@@ -101,6 +105,9 @@ fn queue(account: &AccountView, changes: Changes, app: &tauri::AppHandle) {
                 organization: changes.organization,
             },
         );
+    }
+    if changes.device_links {
+        let _ = app.emit("sync-vault-requests", account);
     }
     if changes.personal
         || changes.organization
@@ -272,6 +279,7 @@ impl Decoder {
                             changes.organization_vault = None;
                         }
                         b"terminal_history" => changes.history = true,
+                        b"device_links" => changes.device_links = true,
                         _ => {
                             if let Some(target) = part
                                 .strip_prefix(b"organization_vault:")
@@ -334,6 +342,15 @@ mod tests {
         );
         assert!(!decoder.feed(&[b'x'; 1025], |_| panic!("overlong event dispatched")));
     }
+    #[test]
+    fn device_link_hint_is_its_own_change() {
+        let mut decoder = Decoder::default();
+        let mut events = Vec::new();
+        assert!(decoder.feed(b"event: sync\ndata: device_links\n\n", |e| events.push(e)));
+        assert_eq!(events.len(), 1);
+        assert!(events[0].device_links && !events[0].personal && !events[0].preferences);
+    }
+
     #[test]
     fn exact_vault_hint_is_scoped_and_coalesces_to_catch_up() {
         let data = b"event: sync\ndata: organization_vault:10000000-0000-4000-8000-000000000001/10000000-0000-4000-8000-000000000002\n\n";

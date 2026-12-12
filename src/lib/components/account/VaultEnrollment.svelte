@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { invoke } from '@tauri-apps/api/core';
+	import { listen } from '@tauri-apps/api/event';
 	import Button from '#lib/components/shared/Button.svelte';
 	import { qrSvg } from '#lib/ipc/vault.js';
 	import { t } from '#lib/state/i18n.svelte.js';
@@ -50,7 +51,12 @@
 		if (approvals) {
 			void discover();
 			interval = setInterval(discover, 3000);
-			return () => clearInterval(interval);
+			// The server pushes a hint when another device asks for access.
+			const unlisten = listen('sync-vault-requests', () => void discover(true)).catch(() => undefined);
+			return () => {
+				clearInterval(interval);
+				void unlisten.then((stop) => stop?.());
+			};
 		}
 	});
 
@@ -66,8 +72,8 @@
 		return cause instanceof Error ? cause.message : String(cause);
 	}
 
-	async function discover() {
-		if (document.hidden || request) return;
+	async function discover(pushed = false) {
+		if ((document.hidden && !pushed) || request) return;
 		try {
 			const list = await invoke<Request[]>('sync_vault_enrollment_pending');
 			if (!destroyed) {
