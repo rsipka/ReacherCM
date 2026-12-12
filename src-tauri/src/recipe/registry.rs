@@ -16,9 +16,13 @@ use sha2::{Digest, Sha256};
 
 use super::schema::{self, Origin, Recipe};
 
-/// Default registry. The maintainer owns the repo and merges PRs to admit a
-/// recipe, exactly as with plugins and themes.
+/// Default registry: Reacher CM's own registry repo. Its maintainer merges PRs
+/// to admit a recipe, exactly as with plugins and themes.
 pub const DEFAULT_RECIPES_URL: &str =
+    "https://raw.githubusercontent.com/rsipka/ReacherCM-Registry/main/recipes.json";
+
+/// Reach's registry, the default before Reacher CM had its own.
+pub const UPSTREAM_RECIPES_URL: &str =
     "https://raw.githubusercontent.com/alexandrosnt/reach-recipes-registry/main/recipes.json";
 
 /// Recipes are shell scripts — kilobytes. Anything approaching this is a

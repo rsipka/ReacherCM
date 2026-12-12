@@ -13,9 +13,13 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-/// Default registry. The maintainer owns the repo and merges PRs to admit a
-/// theme; that merge is the trust boundary, exactly as for plugins.
+/// Default registry: Reacher CM's own registry repo. Its maintainer merges PRs
+/// to admit a theme; that merge is the trust boundary, exactly as for plugins.
 pub const DEFAULT_THEMES_URL: &str =
+    "https://raw.githubusercontent.com/rsipka/ReacherCM-Registry/main/themes.json";
+
+/// Reach's registry, the default before Reacher CM had its own.
+pub const UPSTREAM_THEMES_URL: &str =
     "https://raw.githubusercontent.com/alexandrosnt/reach-themes-registry/main/themes.json";
 
 /// A theme document is tiny. Anything approaching this is not a theme.
