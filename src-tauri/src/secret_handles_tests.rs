@@ -106,3 +106,19 @@ fn groups_match_equal_secrets_behind_different_handles() {
     assert_ne!(values[0], values[1]);
     assert_eq!(groups(&values), vec![0, 0, 2, 3, 3]);
 }
+
+#[test]
+fn a_typed_in_jump_on_the_route_is_concealed_and_resolves_back() {
+    let mut s = session("s-route", "pw");
+    s.route = Some(vec![
+        serde_json::from_value(serde_json::json!({ "type": "jump", "host": "j.example.com", "port": 22, "username": "j", "auth_method": { "type": "Password", "password": "route-jump-pass" } })).unwrap(),
+        serde_json::from_value(serde_json::json!({ "type": "jump", "host": "k.example.com", "port": 2222, "username": "k", "auth_method": { "type": "Key", "path": "/k", "passphrase": "route-key-pass" } })).unwrap(),
+    ]);
+    let before = secrets(&mut s);
+    assert!(before.contains(&"route-jump-pass".to_string()) && before.contains(&"route-key-pass".to_string()));
+    conceal_session(&mut s);
+    let json = serde_json::to_string(&s).unwrap();
+    assert!(!json.contains("route-jump-pass") && !json.contains("route-key-pass"));
+    s.resolve_secrets().unwrap();
+    assert_eq!(secrets(&mut s), before);
+}

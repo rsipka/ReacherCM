@@ -43,7 +43,8 @@ export function jumpChainToSave<T>(desktop: boolean, enabled: boolean, hops: T[]
 export type RouteStepLike =
 	| { type: 'wireguard'; id: string }
 	| ({ type: 'proxy' } & ProxyLike & { username?: string | null; password?: string | null; password_ref?: unknown })
-	| { type: 'ssh'; session_id: string };
+	| { type: 'ssh'; session_id: string }
+	| { type: 'jump'; host: string; port: number; username: string; auth_method: unknown };
 
 interface RouteSource {
 	kind?: string | null;
@@ -100,6 +101,7 @@ export function tidyRoute(steps: RouteStepLike[]): RouteStepLike[] {
 	return steps.filter((step, i) => {
 		if (step.type === 'wireguard') return i === 0 && !!step.id;
 		if (step.type === 'proxy') return !!step.host.trim() && step.port > 0;
+		if (step.type === 'jump') return !!step.host.trim() && step.port > 0 && !!step.username.trim();
 		return !!step.session_id;
 	});
 }

@@ -602,6 +602,20 @@ pub enum RouteStep {
     /// connection to the next step. As the first step it is reached by its
     /// own route; after others, through them.
     Ssh { session_id: String },
+    /// An SSH server typed into the route itself, used as a jump host the
+    /// same way, without saving a session for it.
+    Jump(RouteJump),
+}
+
+/// An SSH jump host kept in a route step ([`RouteStep::Jump`]). Its secrets
+/// are the session's: concealed for the window and resolved back as the
+/// session's own (see `secret_handles`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RouteJump {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub auth_method: AuthMethod,
 }
 
 /// Proxy configuration for SSH connections (Tor, SOCKS5, HTTP CONNECT).
@@ -629,7 +643,7 @@ pub struct ProxyConfig {
 /// Credentials (password, passphrase, key_content) are stored encrypted in the vault.
 /// A `*_ref` points at a password manager entry instead; it is resolved at
 /// connect time and wins over the plaintext field (see `crate::pwmanager`).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type")]
 pub enum AuthMethod {
     Password {

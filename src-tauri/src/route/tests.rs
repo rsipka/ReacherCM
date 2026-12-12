@@ -1,5 +1,5 @@
 use super::*;
-use crate::state::{RouteStep, SessionConfig, SessionKind};
+use crate::state::{AuthMethod, RouteStep, SessionConfig, SessionKind};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -292,4 +292,39 @@ fn tidy_drops_a_late_tunnel_and_empty_steps() {
     session::tidy(&mut steps, None);
     assert_eq!(steps.len(), 1);
     assert!(matches!(&steps[0], RouteStep::Proxy(p) if p.proxy_type == "socks5"));
+}
+
+#[test]
+fn a_typed_in_jump_is_a_step_of_its_own() {
+    let jump: RouteStep = serde_json::from_value(serde_json::json!({
+        "type": "jump", "host": " [fd00::1] ", "port": 22, "username": "admin",
+        "auth_method": { "type": "Password", "password": "pw" }
+    }))
+    .unwrap();
+    let mut steps = vec![
+        RouteStep::Wireguard { id: "wg".into() },
+        jump,
+        serde_json::from_value(serde_json::json!({ "type": "jump", "host": "", "port": 22, "username": "x", "auth_method": { "type": "Agent" } })).unwrap(),
+    ];
+    session::tidy(&mut steps, None);
+    assert_eq!(steps.len(), 2);
+    let RouteStep::Jump(j) = &steps[1] else { panic!("not a jump") };
+    assert_eq!(j.host, "fd00::1");
+    assert_eq!(session::describe(&steps, &|_| None)[1], "SSH admin@[fd00::1]:22");
+    // Its password manager entry is one of the session's slots.
+    let mut s = session(SessionKind::Rdp);
+    s.route = Some(steps.clone());
+    assert!(session::proxy_slots(&s).is_empty());
+    if let Some(RouteStep::Jump(j)) = s.route.as_mut().and_then(|r| r.get_mut(1)) {
+        j.auth_method = AuthMethod::Password { password: None, password_ref: Some(crate::pwmanager::SecretRef { provider: "passbolt".into(), entry_id: "e1".into(), ..Default::default() }) };
+    }
+    assert_eq!(session::proxy_slots(&s), vec!["route:1:password".to_string()]);
+    // Not a saved session: no SSH session to pin or name.
+    assert!(session::ssh_ids(&steps).is_empty());
+    // A window gets it without the password; saving back keeps it.
+    let shown = session::without_secrets(&steps);
+    assert!(matches!(&shown[1], RouteStep::Jump(j) if matches!(&j.auth_method, AuthMethod::Password { password: None, .. })));
+    let mut back = shown.clone();
+    session::keep_secrets(&mut back, &steps);
+    assert_eq!(back, steps);
 }
