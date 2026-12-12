@@ -685,6 +685,7 @@
   "monitoring.n_users": "{{count}} Benutzer",
   "monitoring.you": "(du)",
   "monitoring.off": "Serverüberwachung aus",
+  "monitoring.unavailable": "Serverüberwachung in dieser Sitzung nicht verfügbar",
   "monitoring.temperature": "Temperatur",
   "monitoring.temp_short": "Temp.",
   "monitoring.voltage": "Spannung",

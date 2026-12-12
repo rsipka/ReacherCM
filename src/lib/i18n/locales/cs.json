@@ -684,6 +684,7 @@
   "monitoring.n_users": "Uživatelé: {{count}}",
   "monitoring.you": "(vy)",
   "monitoring.off": "Monitorování serveru vypnuto",
+  "monitoring.unavailable": "Monitorování serveru není v této relaci dostupné",
   "monitoring.temperature": "Teplota",
   "monitoring.temp_short": "Tepl.",
   "monitoring.voltage": "Napětí",

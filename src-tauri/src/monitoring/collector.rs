@@ -421,6 +421,10 @@ fn looks_like_routeros_error(output: &str) -> bool {
         || (lower.contains("(line ") && lower.contains(" column ") && lower.contains("error"))
 }
 
+/// Failed RouterOS readings in a row before monitoring gives up for the
+/// session.
+const ROUTEROS_MAX_FAILURES: u32 = 3;
+
 /// What one run of [`ROUTEROS_STATS_COMMAND`] read.
 #[derive(Debug, Default, PartialEq)]
 struct RouterOsReading {
@@ -546,6 +550,10 @@ async fn routeros_monitoring_loop(
     let event_name = format!("monitoring-{}", connection_id);
     // Traffic is the change in byte counters since the last reading.
     let mut prev: Option<(std::time::Instant, u64, u64)> = None;
+    // Readings that failed in a row. After a few the loop gives up for the
+    // rest of the session (it does not fall back to the Linux commands):
+    // the bar says monitoring is unavailable instead of asking forever.
+    let mut failures = 0u32;
 
     tracing::info!("RouterOS monitoring loop starting for {}", connection_id);
 
@@ -561,8 +569,10 @@ async fn routeros_monitoring_loop(
             Ok(output) => {
                 let r = parse_routeros_stats(&output);
                 if r.mem_total == 0 {
+                    failures += 1;
                     tracing::warn!("RouterOS monitoring for {}: unexpected answer ({} bytes)", connection_id, output.len());
                 } else {
+                    failures = 0;
                     let now = std::time::Instant::now();
                     let (net_down, net_up) = match prev {
                         Some((at, rx, tx)) if r.interfaces > 0 => {
@@ -589,6 +599,7 @@ async fn routeros_monitoring_loop(
                         temperature: r.temperature,
                         voltage: r.voltage,
                         uptime: r.uptime,
+                        unavailable: false,
                     };
                     {
                         let state = app_handle.state::<AppState>();
@@ -599,8 +610,24 @@ async fn routeros_monitoring_loop(
                 }
             }
             Err(e) => {
+                failures += 1;
                 tracing::warn!("RouterOS monitoring command failed for {}: {}", connection_id, e);
             }
+        }
+
+        if failures >= ROUTEROS_MAX_FAILURES {
+            tracing::warn!(
+                "RouterOS monitoring for {} stopped for this session after {} failed readings",
+                connection_id,
+                failures
+            );
+            let stats = SystemStats { unavailable: true, ..Default::default() };
+            {
+                let state = app_handle.state::<AppState>();
+                state.monitoring.write().await.insert(connection_id.clone(), stats.clone());
+            }
+            let _ = app_handle.emit(&event_name, &stats);
+            break;
         }
 
         tokio::time::sleep(std::time::Duration::from_secs(3)).await;
