@@ -5,7 +5,7 @@
  * Run: node --import ./scripts/resolve-lib.mjs scripts/session-compare-test.mjs
  */
 
-import { compareSessions, labelFor, sessionSettings } from '../src/lib/sessions/compare.ts';
+import { compareSessions, handlesIn, labelFor, sessionSettings, withSameHandles } from '../src/lib/sessions/compare.ts';
 
 let failures = 0;
 const check = (name, cond, extra = '') => {
@@ -79,6 +79,22 @@ check('route wireguard step', r('route[0]').cells[0].text === 'WireGuard: Office
 check('route proxy step', r('route[1]').cells[0].text === 'SOCKS5 p.example.com:1080');
 check('route proxy password secret', r('route[1].password').secret);
 check('route ssh step', r('route[2]').cells[0].text === 'SSH: web-1');
+
+// Saved passwords come as handles, one per session: equal ones are matched
+// through the backend's groups, not by the handle text.
+const h1 = `rcm-secret:${'1'.repeat(32)}`;
+const h2 = `rcm-secret:${'2'.repeat(32)}`;
+const h3 = `rcm-secret:${'3'.repeat(32)}`;
+const ha = { ...a, auth_method: { type: 'Password', password: h1 }, jump_chain: null };
+const hb = { ...b, auth_method: { type: 'Password', password: h2 }, route: [{ type: 'proxy', proxy_type: 'socks5', host: 'p.example.com', port: 1080, password: h3 }] };
+check('handles found', JSON.stringify(handlesIn([ha, hb]).sort()) === JSON.stringify([h1, h2, h3]));
+const pw = (list) => compareSessions(list, tr).find((x) => x.key === 'auth_method.password');
+check('different handles differ', pw([ha, hb]).differs);
+const same = new Map([[h1, h1], [h2, h1], [h3, h3]]);
+const swapped = withSameHandles([ha, hb], same);
+check('same secret, same row', !pw(swapped).differs && pw(swapped).cells[1].text === h1);
+check('other fields kept', swapped[1].route[0].password === h3 && swapped[1].host === hb.host && swapped[1].tags.length === 2);
+check('input untouched', hb.auth_method.password === h2);
 
 console.log(failures ? `\n${failures} failed` : '\nAll passed');
 process.exit(failures ? 1 : 0);

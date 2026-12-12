@@ -11,6 +11,42 @@
 
 import type { SessionConfig } from '#lib/ipc/sessions.js';
 
+/** A saved secret's stand-in, as the backend sends it (see #lib/ipc/secret-handles). */
+const HANDLE = /^rcm-secret:[0-9a-f]{32}$/i;
+
+export function isHandle(value: unknown): value is string {
+	return typeof value === 'string' && HANDLE.test(value);
+}
+
+/** Every secret handle in these sessions, each once. */
+export function handlesIn(sessions: readonly SessionConfig[]): string[] {
+	const out = new Set<string>();
+	const walk = (v: unknown): void => {
+		if (isHandle(v)) out.add(v);
+		else if (Array.isArray(v)) v.forEach(walk);
+		else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+	};
+	sessions.forEach(walk);
+	return [...out];
+}
+
+/**
+ * The sessions with each handle swapped for the first handle of the same
+ * secret (`same`: handle → that handle), so equal passwords compare equal.
+ * Each session's handle is made from its own id, so two sessions with the
+ * same password never have the same handle.
+ */
+export function withSameHandles(sessions: readonly SessionConfig[], same: ReadonlyMap<string, string>): SessionConfig[] {
+	if (!same.size) return [...sessions];
+	const swap = (v: unknown): unknown => {
+		if (isHandle(v)) return same.get(v) ?? v;
+		if (Array.isArray(v)) return v.map(swap);
+		if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, swap(x)]));
+		return v;
+	};
+	return sessions.map((s) => swap(s) as SessionConfig);
+}
+
 export interface CompareCell {
 	/** What the session has, as text; null when it has nothing there. */
 	text: string | null;
