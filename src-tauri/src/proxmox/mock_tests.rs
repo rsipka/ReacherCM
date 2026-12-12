@@ -421,3 +421,50 @@ async fn a_backup_server_shows_its_datastores_and_backups() {
     let shell = ConsoleTarget { node: "localhost".into(), ..other };
     assert!(matches!(conn.term(&shell).await, Err(ProxmoxError::ConsoleLoginNeeded)));
 }
+
+/// A SOCKS5 proxy (no login) on 127.0.0.1 going straight, counting the
+/// connections it opens.
+async fn counting_socks() -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    let used = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = used.clone();
+    tokio::spawn(async move {
+        while let Ok((c, _)) = l.accept().await {
+            let count = count.clone();
+            tokio::spawn(crate::route::socks::serve(c, move |host, port| {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                async move { tokio::net::TcpStream::connect((host.as_str(), port)).await }
+            }));
+        }
+    });
+    (port, used)
+}
+
+#[tokio::test]
+async fn a_routed_session_runs_the_pages_and_consoles_through_its_route() {
+    let port = mock().await;
+    let (proxy_port, used) = counting_socks().await;
+    let proxy = crate::state::ProxyConfig { proxy_type: "socks5".into(), host: "127.0.0.1".into(), port: proxy_port, username: None, password: None, password_ref: None };
+    let dialer = crate::route::Dialer::direct().proxy(proxy);
+    let socks = crate::route::socks(&dialer).await.unwrap();
+    let route = Some(crate::proxmox::client::Route { dialer, socks });
+    let c = Client::new(Params { host: "127.0.0.1".into(), port, product: Product::Pve, trusted: vec![FINGERPRINT.into()], route }).unwrap();
+    let header = Product::Pve.token_header("alice@pam!ci", "11111111-2222-3333-4444-555555555555");
+    let conn = ProxmoxConn::open(c, "s1".into(), Auth::Token { header }, "alice@pam!ci".into()).await.unwrap();
+    assert!(conn.opened().await.routed);
+    assert_eq!(conn.resources().await.unwrap().len(), 5);
+    let api = used.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(api > 0, "the API went straight");
+
+    let login = UserLogin { user: "alice@pam".into(), password: "secret".into(), otp: Some("123456".into()) };
+    let t = conn.client.ticket_login(&login).await.unwrap();
+    conn.client.set_console(t).await;
+    let target = ConsoleTarget { session_id: "s1".into(), node: "pve1".into(), kind: "lxc".into(), vmid: Some(101), serial: None };
+    let before = used.load(std::sync::atomic::Ordering::SeqCst);
+    let mut link = conn.term(&target).await.unwrap();
+    let mut welcome = [0u8; 9];
+    link.read_exact(&mut welcome).await.unwrap();
+    assert_eq!(&welcome, b"welcome\r\n");
+    assert!(used.load(std::sync::atomic::Ordering::SeqCst) > before, "the console went straight");
+}
