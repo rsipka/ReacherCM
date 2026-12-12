@@ -6,6 +6,7 @@ pub async fn monitoring_start(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     connection_id: String,
+    os: Option<String>,
 ) -> Result<(), String> {
     tracing::info!("Starting monitoring for connection {}", connection_id);
 
@@ -15,7 +16,7 @@ pub async fn monitoring_start(
     };
 
     let mut collector = state.monitoring_collector.lock().await;
-    collector.start(&connection_id, handle, app);
+    collector.start(&connection_id, handle, app, os);
 
     Ok(())
 }

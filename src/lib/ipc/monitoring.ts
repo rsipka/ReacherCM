@@ -9,10 +9,18 @@ export interface SystemStats {
   users: string[];
   netUp: number;
   netDown: number;
+  /** °C, where the device reports it (MikroTik). */
+  temperature?: number;
+  /** Volts, where the device reports it (MikroTik). */
+  voltage?: number;
+  /** As the device words it (MikroTik, e.g. 1w2d03:04:05). */
+  uptime?: string;
 }
 
-export async function monitoringStart(connectionId: string): Promise<void> {
-  return invoke('monitoring_start', { connectionId });
+/** `os` is the host's detected OS: a MikroTik is read with RouterOS
+ *  commands from the start. */
+export async function monitoringStart(connectionId: string, os?: string | null): Promise<void> {
+  return invoke('monitoring_start', { connectionId, os: os ?? null });
 }
 
 export async function monitoringStop(connectionId: string): Promise<void> {
