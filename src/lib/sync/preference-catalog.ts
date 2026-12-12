@@ -31,13 +31,13 @@ export const DEFAULT_SYNC_KEYS: readonly PreferenceKey[] = [
 	'terminalBar', 'heldKeys', 'sshPqStatus', 'mobileBarShow', 'mobileBarKeys', 'terminalBellSound', 'terminalBellFlash', 'typeShellSetup',
 	'showLoginMessage', 'terminalWordSeparators', 'closeTabOnExit',
 	'tmuxNewTabWindow', 'tmuxConnectWindows', 'tmuxHideStatus',
-	'commandPicker', 'commandPickerServer',
+	'commandPicker', 'commandPickerServer', 'atuinLocal',
 ];
 export const DEFAULT_SKIPPED_KEYS = PREFERENCE_KEYS.filter((key) => !DEFAULT_SYNC_KEYS.includes(key));
 
 export function unavailablePreferenceKeys(mobile: boolean): readonly PreferenceKey[] {
 	return mobile
-		? ['minimizeToTray', 'uiZoom', 'reopenFloatWindows', 'sessionLogFolder', 'commandPicker', 'commandPickerServer']
+		? ['minimizeToTray', 'uiZoom', 'reopenFloatWindows', 'sessionLogFolder', 'commandPicker', 'commandPickerServer', 'atuinLocal']
 		: ['mobileBarShow', 'mobileBarKeys'];
 }
 
