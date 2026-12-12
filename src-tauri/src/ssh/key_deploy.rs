@@ -236,7 +236,7 @@ try {{
   if ($act -eq 'undo') {{
     if ($bak -and (Test-Path -LiteralPath $bak)) {{ Copy-Item -LiteralPath $bak -Destination $f -Force }}
     elseif (Test-Path -LiteralPath $f) {{
-      $keep = Get-Content -LiteralPath $f | Where-Object {{ -not $_.Contains($key) }}
+      $keep = @(Get-Content -LiteralPath $f | Where-Object {{ -not $_.Contains($key) }})
       [IO.File]::WriteAllLines($f, [string[]]$keep, (New-Object Text.UTF8Encoding $false))
     }}
     Write-Output '@@UNDONE'; exit 0
@@ -251,9 +251,9 @@ try {{
     $b = $f + '.reachercm-' + (Get-Date -Format 'yyyyMMddHHmmss') + '-' + $PID
     Copy-Item -LiteralPath $f -Destination $b
     Write-Output "@@BACKUP $b"
-    $out = Get-Content -LiteralPath $f | ForEach-Object {{
+    $out = @(Get-Content -LiteralPath $f | ForEach-Object {{
       if ($_.Contains($key) -and -not $_.TrimStart().StartsWith('#')) {{ if ($act -eq 'comment') {{ '# removed by Reacher CM: ' + $_ }} }} else {{ $_ }}
-    }}
+    }})
     [IO.File]::WriteAllLines($f, [string[]]$out, (New-Object Text.UTF8Encoding $false))
     if (& $live (Get-Content -LiteralPath $f)) {{ Write-Output '@@FAIL write' }} else {{ Write-Output '@@REMOVED' }}
     exit 0
@@ -359,6 +359,21 @@ pub fn undo_command(
     })
 }
 
+/// The command that puts back a key that a removal took out: the backup
+/// when there is one, else the key added again (RouterOS keeps no backup).
+pub fn restore_command(
+    platform: Platform,
+    target: &Target,
+    public_line: &str,
+    login_user: &str,
+    backup: Option<&str>,
+) -> Result<String, String> {
+    match (platform, backup.filter(|b| !b.is_empty())) {
+        (Platform::Mikrotik, _) | (_, None) => add_command(platform, target, public_line, login_user),
+        (_, Some(b)) => undo_command(platform, target, public_line, login_user, Some(b)),
+    }
+}
+
 /// The command that takes a key out of a server's authorized keys (or,
 /// with `comment_out`, turns its lines into comments), after a backup.
 /// `public_line` may be a bare `type base64`, for a key not in the vault.
@@ -382,7 +397,8 @@ pub fn remove_command(
             }
             let user = mikrotik_user(target, login_user);
             let owner = key_comment(line).ok_or("RouterOS lists keys by their comment, and this key has none.")?;
-            format!("/user ssh-keys remove [find where user={} and key-owner={}]", ros(user), ros(&owner))
+            let find = format!("find where user={} and key-owner={}", ros(user), ros(&owner));
+            format!(":if ([:len [/user ssh-keys {find}]] = 0) do={{:put \"@@ABSENT\"}} else={{/user ssh-keys remove [{find}]}}")
         }
     })
 }
@@ -446,6 +462,9 @@ pub fn parse_mikrotik(stdout: &str, stderr: &str, undo: bool) -> Outcome {
     let said = format!("{stdout}\n{stderr}");
     let said = said.trim();
     let done = if undo { Status::Undone } else { Status::Added };
+    if said.lines().any(|l| l.trim() == "@@ABSENT") {
+        return Outcome { status: Status::Absent, code: None, detail: String::new(), file: None, backup: None };
+    }
     if said.is_empty() {
         return Outcome { status: done, code: None, detail: String::new(), file: None, backup: None };
     }

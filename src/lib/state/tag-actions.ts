@@ -8,6 +8,16 @@ import { sessionBulkUpdate, sessionList } from '#lib/ipc/sessions.js';
 import { savedCredentialList, savedCredentialSetTags } from '#lib/ipc/savedCredentials.js';
 import { sshKeyList, sshKeySetTags } from '#lib/ipc/sshkeys.js';
 import { hasTag, removeFrom, renameIn, tagKey } from '#lib/sessions/tags.js';
+import { k8sClusters, k8sClusterSetTags } from '#lib/ipc/k8s.js';
+import { ctrHosts, ctrHostSetTags } from '#lib/ipc/containers.js';
+import { listConnections, dbSetConnectionTags } from '#lib/ipc/db.js';
+import { ansibleListProjects, ansibleSetProjectTags } from '#lib/ipc/ansible.js';
+import { tofuListProjects, tofuSetProjectTags } from '#lib/ipc/tofu.js';
+import { clustersChanged } from '#lib/state/k8s.svelte.js';
+import { hostsChanged } from '#lib/state/containers.svelte.js';
+import * as dbState from '#lib/state/db.svelte.js';
+import * as ansible from '#lib/state/ansible.svelte.js';
+import * as tofu from '#lib/state/tofu.svelte.js';
 
 export interface TagChangeResult {
 	changed: number;
@@ -57,10 +67,30 @@ function eachItem<T extends { id: string; tags?: string[] }>(list: () => Promise
 	};
 }
 
+/** One DevOps kind, read fresh from the backend (the sidebar's copy may be
+ *  old, or never loaded), then told to reload when anything changed. */
+function devopsKind<T extends { id: string; tags?: string[] | null }>(
+	list: () => Promise<T[]>,
+	set: (id: string, tags: string[]) => Promise<unknown>,
+	reload: () => unknown
+): Handler {
+	const each = eachItem(async () => (await list()).map((x) => ({ ...x, tags: x.tags ?? [] })), set, 'reach:devops-tags-changed');
+	return async (from, to) => {
+		const r = await each(from, to);
+		if (r.changed) void reload();
+		return r;
+	};
+}
+
 const handlers = new Map<string, Handler>([
 	['sessions', sessions],
 	['credentials', eachItem(savedCredentialList, savedCredentialSetTags, 'reach:credentials-changed')],
-	['keys', eachItem(sshKeyList, sshKeySetTags, 'reach:ssh-keys-changed')]
+	['keys', eachItem(sshKeyList, sshKeySetTags, 'reach:ssh-keys-changed')],
+	['kubernetes', devopsKind(k8sClusters, k8sClusterSetTags, clustersChanged)],
+	['containers', devopsKind(ctrHosts, ctrHostSetTags, hostsChanged)],
+	['databases', devopsKind(listConnections, dbSetConnectionTags, dbState.loadConnections)],
+	['ansible', devopsKind(ansibleListProjects, ansibleSetProjectTags, ansible.loadProjects)],
+	['tofu', devopsKind(tofuListProjects, tofuSetProjectTags, tofu.loadProjects)]
 ]);
 
 /** Adds (or replaces) the handler for another kind of item. */
