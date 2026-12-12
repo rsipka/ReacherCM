@@ -182,7 +182,6 @@ See the [contributor guide](CONTRIBUTING.md) for project-specific dependencies, 
 
 ## Community
 
-- **[Reach Discord](https://discord.gg/CSbEybvDVV)**: the upstream Reach community.
 - **[Reacher CM issues](https://github.com/rsipka/ReacherCM/issues)**: bugs in Reacher CM and in the features it adds.
 - **[Reach issues](https://github.com/alexandrosnt/Reach/issues)**: bugs that Reach has too belong upstream. For a larger change, open an issue there first.
 - **[Changelog](CHANGELOG.md)**: what changed in each release.
