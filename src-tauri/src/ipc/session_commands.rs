@@ -862,6 +862,7 @@ pub async fn session_create(
     bmc: Option<crate::bmc::BmcOptions>,
     s3: Option<crate::s3::S3Options>,
     mqtt: Option<crate::mqtt::MqttOptions>,
+    tab_color: Option<String>,
 ) -> Result<SessionConfig, String> {
     let mut manager = state.vault_manager.lock().await;
     let kind = kind.unwrap_or_default();
@@ -929,6 +930,7 @@ pub async fn session_create(
         ssh_options: ssh_options.filter(|o| !o.is_empty()),
         credential_id: credential_id.filter(|c| !c.is_empty()),
         favorite: false,
+        tab_color: tab_color_value(tab_color),
         order: None,
         credential: None,
         notes,
@@ -1095,6 +1097,7 @@ async fn prepare_update(
     mut session: SessionConfig,
 ) -> Result<(SessionLoc, Prepared), String> {
     session.tidy_documentation();
+    session.tab_color = tab_color_value(session.tab_color.take());
     session.rdp_clipboard = rdp_clipboard_setting(session.rdp_clipboard.take(), session.kind);
     if session.kind != crate::state::SessionKind::Rdp {
         session.rdp_use_freerdp = false;
@@ -1520,6 +1523,7 @@ async fn create_folder(
         tmux: None,
         icon: None,
         color: None,
+        tab_color: None,
         session_sort: None,
     };
 
@@ -1980,6 +1984,48 @@ pub(crate) fn folder_icon_value(value: Option<String>, what: &str) -> Result<Opt
         && value.matches(':').count() <= 1
         && value.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':'));
     if ok { Ok(Some(value)) } else { Err(format!("Not a folder {what}: {value}")) }
+}
+
+/// A tab colour as stored: a colour name or `none`; anything else (empty,
+/// too long, not a plain name) is no colour of its own.
+pub(crate) fn tab_color_value(value: Option<String>) -> Option<String> {
+    folder_icon_value(value, "tab colour").ok().flatten().filter(|v| !v.contains(':'))
+}
+
+/// Set or clear the tab colour of a folder's sessions: a colour name,
+/// `none` for none, or `None` to follow the folder above. Part of the
+/// folder's record, so it syncs with it.
+#[tauri::command]
+#[tracing::instrument(skip(state))]
+pub async fn session_set_folder_tab_color(
+    state: State<'_, AppState>,
+    folder_id: String,
+    tab_color: Option<String>,
+) -> Result<Folder, String> {
+    let tab_color = match folder_icon_value(tab_color, "tab colour")? {
+        Some(c) if c.contains(':') => return Err(format!("Not a folder tab colour: {c}")),
+        c => c,
+    };
+    let manager = state.vault_manager.lock().await;
+    if manager.is_locked() {
+        return Err("Vault is locked".to_string());
+    }
+    let mut folder = read_folders(&manager)
+        .await?
+        .into_iter()
+        .find(|f| f.id == folder_id)
+        .ok_or_else(|| format!("Folder not found: {folder_id}"))?;
+    folder.tab_color = tab_color;
+    let vault_id = find_folder_vault(&manager, &folder.id)
+        .await
+        .ok_or_else(|| format!("Folder not found: {}", folder.id))?;
+    let json = serde_json::to_vec(&folder).map_err(|e| e.to_string())?;
+    manager
+        .update_secret(&vault_id, &folder.id, SecretBox::new(Box::new(json)))
+        .await
+        .map_err(|e| e.to_string())?;
+    tracing::info!("Folder {} tab colour {:?}", folder.id, folder.tab_color);
+    Ok(folder)
 }
 
 /// Set or clear a folder's icon and its colour. Both are part of the

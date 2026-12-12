@@ -404,10 +404,14 @@ jobs:
 
       # The pinned Tauri CLI passes the app version through to RPM as-is.
       # RPM reserves hyphens, so put the dev suffix in its Release field.
-      - name: Bundle and upload the RPM
+      # The package is signed with the repository key before it is uploaded:
+      # RPM 6 (newer Fedora) refuses unsigned packages by default.
+      - name: Bundle, sign and upload the RPM
         if: matrix.platform == 'ubuntu-22.04'
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+          REPO_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
         run: |
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
@@ -415,6 +419,7 @@ jobs:
           [[ "$version" != *-dev.* ]] || release="0.${version#*-}"
           npx tauri bundle --ci --bundles rpm \
             --config "{\"version\":\"${version%-dev.*}\",\"bundle\":{\"createUpdaterArtifacts\":false,\"linux\":{\"rpm\":{\"release\":\"$release\"}}}}"
+          bash scripts/sign-rpm.sh src-tauri/target/release/bundle/rpm/*.rpm
           gh release upload "$GITHUB_REF_NAME" src-tauri/target/release/bundle/rpm/*.rpm --clobber
 
   build-flatpak:
@@ -492,14 +497,16 @@ jobs:
           [ "$apks" -ge 2 ] || { echo "::error::The Android APKs are missing from the release."; exit 1; }
           echo "Every platform is in latest.json, and the APKs are attached."
 
-      # Stable releases only: apt install reacher-cm / dnf install reacher-cm. The indexes are signed with
+      # Stable and dev releases: apt install reacher-cm / dnf install reacher-cm
+      # (dev builds have their own apt-dev/ and rpm-dev/ on the website).
+      # The indexes are signed with
       # the repository key (secrets APT_GPG_PRIVATE_KEY, APT_GPG_PASSPHRASE)
       # and nothing is published without them: a missing key stops the
       # release here, as a draft. APT's flat index goes into the release
       # beside the .deb; dnf's repodata cannot (asset names have no
-      # folders), so it travels as one archive that pages.yml unpacks on the website.
+      # folders), so it travels as one archive. pages.yml puts both on the website.
       - name: Sign the apt and dnf repositories
-        if: ${{ !contains(github.ref_name, '-dev.') }}
+        if: ${{ !endsWith(github.ref_name, '.nightly') }}
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ needs.create-release.outputs.id }}
@@ -623,7 +630,7 @@ jobs:
       # raises "release published" for other workflows, and workflow_dispatch
       # is the one event that rule exempts, so ask directly.
       - name: Publish the dnf repository on the website
-        if: ${{ !contains(github.ref_name, '-dev.') }}
+        if: ${{ !endsWith(github.ref_name, '.nightly') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main

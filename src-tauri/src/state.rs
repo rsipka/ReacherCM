@@ -182,6 +182,11 @@ pub struct SessionConfig {
     /// syncs with it; omitted from disk when off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub favorite: bool,
+    /// The colour of the session's tabs, by name (`red`, `blue`…), or
+    /// `none` for no colour even where a folder gives one. Unset: as its
+    /// folder says. Kept on the session so it syncs with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_color: Option<String>,
     /// Where the session stands among the others in its folder (or among
     /// the sessions outside any folder), lowest first; set by moving it in
     /// the list or sorting the folder. Kept on the session so it syncs with
@@ -742,6 +747,10 @@ pub struct Folder {
     /// theme's folder colour, or a logo's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// The tab colour of the sessions inside (at any depth), by name, unless
+    /// a session or a nearer folder says otherwise; `none` for no colour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_color: Option<String>,
     /// Sort the folder's own sessions. Unset follows the device's list sort.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_sort: Option<FolderSessionSort>,
@@ -775,7 +784,7 @@ pub enum TunnelStatus {
 }
 
 /// System statistics collected from a remote host.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SystemStats {
     pub cpu: f64,
@@ -790,6 +799,16 @@ pub struct SystemStats {
     /// Network download bytes per second
     #[serde(default)]
     pub net_down: u64,
+    /// Board or CPU temperature in °C, where the device reports one
+    /// (MikroTik RouterOS health).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<f64>,
+    /// Supply voltage in volts, where the device reports one (RouterOS).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voltage: Option<f64>,
+    /// Uptime as the device words it (RouterOS, e.g. `1w2d03:04:05`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uptime: Option<String>,
 }
 
 /// Main application state.

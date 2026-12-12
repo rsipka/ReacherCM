@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { takeTmuxTitle } from '#lib/terminal/tmux-tabs.js';
-	import { getTabs, getActiveTab, updateTabTitle, updateTabConnection, setTelnetConnection, setSerialConnection, createTab, activateTab, getSplit, setSplitRatio, getDraggedTab, setDraggedTab, splitWith, unsplit, dropTab, canShowFilesView, toggleFilesView, isReleased } from '#lib/state/tabs.svelte.js';
+	import { getTabs, getActiveTab, updateTabTitle, updateTabConnection, setTelnetConnection, setSerialConnection, createTab, activateTab, getSplit, setSplitRatio, getDraggedTab, setDraggedTab, splitWith, unsplit, dropTab, canShowFilesView, toggleFilesView, isReleased, tabSessionId } from '#lib/state/tabs.svelte.js';
+	import { tabColorOf } from '#lib/state/tab-colors.svelte.js';
 	import { canFloat, isFloatWindow, tearOff } from '#lib/state/windows.svelte.js';
 	import { geometry, paneStyle, dividerStyle, ratioAt, dropAt as dropAtPoint, leaves, neighbour, SPLIT_MIN_WIDTH, type Drop, type DividerRect, type Zone } from '#lib/terminal/split.js';
 	import { getActivePage } from '#lib/state/navigation.svelte.js';
@@ -279,7 +280,7 @@
 				const connId = tab.connectionId;
 				monitoredConnections.add(connId);
 
-				monitoringStart(connId).catch((err) => {
+				monitoringStart(connId, tab.detectedOs).catch((err) => {
 					console.error(`Failed to start monitoring for ${connId}:`, err);
 				});
 
@@ -419,7 +420,9 @@
 							class:pane={pane !== null}
 							class:focused={pane !== null && focused}
 							class:broadcast={broadcastTargets.includes(tab.id)}
+							class:colored={pane !== null && !!tabColorOf(tabSessionId(tab))}
 							style={pane ? paneStyle(pane) : undefined}
+							style:--tab-color={pane ? tabColorOf(tabSessionId(tab)) : undefined}
 							onpointerdowncapture={() => {
 								if (pane && !focused) activateTab(tab.id);
 							}}
@@ -715,6 +718,11 @@
 
 	.terminal-wrapper.pane.focused::after {
 		border: 2px solid var(--color-accent);
+	}
+
+	/* A pane of a session with a tab colour carries it along its top edge. */
+	.terminal-wrapper.pane.colored::after {
+		border-top: 3px solid var(--tab-color);
 	}
 
 	/* In a broadcast: what is typed into one of these goes to all of them.

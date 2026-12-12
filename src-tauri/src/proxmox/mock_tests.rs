@@ -153,9 +153,32 @@ fn answer(r: &Req) -> (u16, &'static str, Value) {
             assert!(r.query.contains("backup-time=1732000000") && r.query.contains("ns=lab"), "{}", r.query);
             Value::Null
         }
+        ("POST", "/admin/datastore/store1/prune") => {
+            assert_eq!((&r.body["keep-last"], &r.body["backup-id"], &r.body["ns"]), (&json!(1), &json!("100"), &json!("lab")));
+            assert!(r.body.get("keep-daily").is_none(), "{}", r.body);
+            json!([
+                {"backup-type": "vm", "backup-id": "100", "backup-time": 1732000000, "keep": false, "protected": false, "ns": "lab"},
+                {"backup-type": "vm", "backup-id": "100", "backup-time": 1733000000, "keep": true, "protected": false, "ns": "lab"}
+            ])
+        }
+        ("POST", "/admin/datastore/store1/prune-datastore") => {
+            assert_eq!(r.body, json!({"keep-weekly": 4}));
+            json!("UPID:pbs1:000004D4:00001630:00000005:6750A1B4:prune:store1\\x3a:alice@pbs!ci:")
+        }
+        // An older server: no garbage collection job list, no sync direction.
+        ("GET", "/admin/gc") => return (404, "Not Found", json!({"data": null})),
+        ("GET", "/admin/prune") => json!([{"id": "nightly", "store": "store1", "schedule": "daily", "keep-last": 3, "next-run": 1733100000, "last-run-state": "OK", "last-run-endtime": 1733000500, "last-run-upid": "UPID:pbs1:00000002:00000002:00000002:6750A100:prunejob:store1\\x3anightly:root@pam:"}]),
+        ("GET", "/admin/verify") => return (403, "Forbidden", json!({"data": null})),
+        ("GET", "/admin/sync") => {
+            if r.query.contains("sync-direction") {
+                return (400, "parameter verification failed - 'sync-direction': schema does not allow additional properties", json!({"data": null}));
+            }
+            json!([{"id": "s-offsite", "store": "store1", "remote": "offsite", "remote-store": "copy", "schedule": "hourly", "last-run-state": "error: connection refused"}])
+        }
+        ("POST", "/admin/prune/nightly/run") => json!("UPID:pbs1:000004D5:00001631:00000006:6750A1B5:prunejob:store1\\x3anightly:alice@pbs!ci:"),
         ("GET", "/nodes/localhost/tasks") => json!([
             {"upid": GC_UPID, "node": "pbs1", "worker_type": "garbage_collection", "worker_id": "store1", "user": "alice@pbs!ci", "starttime": 1733000000},
-            {"upid": "UPID:pbs1:00000001:00000001:00000001:6750A000:backup:store1%3Avm%2F100:alice@pbs:", "node": "pbs1", "worker_type": "backup", "worker_id": "store1:vm/100", "starttime": 1732990000, "endtime": 1732990100, "status": "OK"}
+            {"upid": "UPID:pbs1:00000001:00000001:00000001:6750A000:backup:store1\\x3avm-100:alice@pbs:", "node": "pbs1", "worker_type": "backup", "worker_id": "store1:vm/100", "starttime": 1732990000, "endtime": 1732990100, "status": "OK"}
         ]),
         ("GET", p) if p.starts_with("/nodes/localhost/tasks/") && p.ends_with("/log") => json!([{"n": 1, "t": "starting garbage collection on store store1"}]),
         ("GET", p) if p.starts_with("/nodes/localhost/tasks/") && p.ends_with("/status") => json!({"status": "stopped", "exitstatus": "OK"}),
@@ -405,10 +428,32 @@ async fn a_backup_server_shows_its_datastores_and_backups() {
     conn.pbs_protect("store1", "lab", "vm", "100", 1733000000, true).await.unwrap();
     conn.pbs_forget("store1", "lab", "vm", "100", 1732000000).await.unwrap();
 
+    // Prune: a group's preview, a datastore's task; no rule is refused.
+    let keep = pbs::KeepOptions { last: Some(1), daily: Some(0), ..Default::default() };
+    let p = conn.pbs_prune_group("store1", "lab", "vm", "100", &keep, true).await.unwrap();
+    assert_eq!(p.iter().map(|i| (i.time, i.keep)).collect::<Vec<_>>(), vec![(1733000000, true), (1732000000, false)]);
+    assert!(conn.pbs_prune_group("store1", "lab", "vm", "100", &pbs::KeepOptions::default(), true).await.is_err());
+    let weekly = pbs::KeepOptions { weekly: Some(4), ..Default::default() };
+    assert!(conn.pbs_prune_store("store1", "", &weekly).await.unwrap().contains(":prune:"));
+
+    // Jobs: the lists the server has and allows; a missing or refused one is left out.
+    let jobs = conn.pbs_jobs().await.unwrap();
+    assert_eq!(jobs.iter().map(|j| (j.kind.as_str(), j.id.as_str())).collect::<Vec<_>>(), vec![("prune", "nightly"), ("sync", "s-offsite")]);
+    assert_eq!(jobs[0].detail.as_deref(), Some("last 3"));
+    assert_eq!(jobs[1].detail.as_deref(), Some("← offsite:copy"));
+    // The last run's log can be opened.
+    assert!(conn.task_log("pbs1", jobs[0].last_upid.as_deref().unwrap(), 0).await.is_ok());
+    assert!(conn.pbs_run_job("prune", "nightly").await.unwrap().contains("prunejob"));
+    assert!(conn.pbs_run_job("tape", "x").await.is_err());
+    assert!(conn.pbs_run_job("sync", "../x").await.is_err());
+
     // Tasks: PBS's field names, read through localhost.
     let tasks = conn.tasks().await.unwrap();
     assert_eq!((tasks[0].kind.as_str(), tasks[0].id.as_deref(), tasks[0].node.as_str()), ("garbage_collection", Some("store1"), "pbs1"));
     assert!(tasks[0].running);
+    // A Backup Server escapes `:` in its task ids; such a task is listed and its log opens.
+    assert_eq!(tasks.len(), 2);
+    assert!(conn.task_log("pbs1", &tasks[1].upid, 0).await.is_ok());
     let log = conn.task_log("pbs1", GC_UPID, 0).await.unwrap();
     assert_eq!(log.lines, vec!["starting garbage collection on store store1"]);
     assert_eq!(log.exitstatus.as_deref(), Some("OK"));

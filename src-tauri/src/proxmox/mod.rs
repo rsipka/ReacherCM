@@ -374,7 +374,7 @@ impl ProxmoxConn {
     /// A task's log from line `start` on, and whether it still runs.
     pub async fn task_log(&self, node: &str, upid: &str, start: u64) -> Result<TaskLog, ProxmoxError> {
         self.check_task(node, upid)?;
-        let base = format!("/api2/json/nodes/{}/tasks/{upid}", self.task_node(node));
+        let base = format!("/api2/json/nodes/{}/tasks/{}", self.task_node(node), upid_in_path(upid));
         let (p_log, p_status) = (format!("{base}/log"), format!("{base}/status"));
         let query = [("start", start.to_string()), ("limit", LOG_LINES.to_string())];
         let (log, status) = tokio::join!(self.client.get_q(&p_log, &query), self.client.get(&p_status));
@@ -383,7 +383,7 @@ impl ProxmoxConn {
 
     pub async fn task_stop(&self, node: &str, upid: &str) -> Result<(), ProxmoxError> {
         self.check_task(node, upid)?;
-        self.client.delete(&format!("/api2/json/nodes/{}/tasks/{upid}", self.task_node(node))).await.map(|_| ())
+        self.client.delete(&format!("/api2/json/nodes/{}/tasks/{}", self.task_node(node), upid_in_path(upid))).await.map(|_| ())
     }
 
     /// The node a task's API calls name: a Backup Server's is always localhost,

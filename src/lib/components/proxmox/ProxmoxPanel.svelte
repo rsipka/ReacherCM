@@ -40,6 +40,7 @@
 	import ProxmoxGuest from './ProxmoxGuest.svelte';
 	import ProxmoxTasks from './ProxmoxTasks.svelte';
 	import ProxmoxBackup from './ProxmoxBackup.svelte';
+	import ProxmoxBackupJobs from './ProxmoxBackupJobs.svelte';
 	import { bytes, share, cpu, uptime, stateClass, stateLabel, proxmoxError } from './proxmox-format.js';
 
 	interface Props {
@@ -57,9 +58,9 @@
 		| { kind: 'error'; message: string }
 		| { kind: 'up' };
 
-	type Page = 'overview' | 'guests' | 'storage' | 'datastores' | 'tasks';
+	type Page = 'overview' | 'guests' | 'storage' | 'datastores' | 'jobs' | 'tasks';
 	const PVE_PAGES: Page[] = ['overview', 'guests', 'storage', 'tasks'];
-	const PBS_PAGES: Page[] = ['overview', 'datastores', 'tasks'];
+	const PBS_PAGES: Page[] = ['overview', 'datastores', 'jobs', 'tasks'];
 	/** The pages read again this often while they are shown. */
 	const REFRESH_MS = 10_000;
 
@@ -498,6 +499,8 @@
 					{/if}
 				{:else if page === 'tasks'}
 					<ProxmoxTasks {connectionId} refresh={refreshCount} {active} />
+				{:else if pbs && page === 'jobs'}
+					<ProxmoxBackupJobs {connectionId} refresh={refreshCount} {active} />
 				{:else if pbs && (page === 'overview' || page === 'datastores')}
 					<ProxmoxBackup
 						{connectionId}

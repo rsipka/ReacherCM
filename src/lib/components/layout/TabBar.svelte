@@ -11,8 +11,9 @@
 		getTabs, getActiveTab, createTab, closeTab, activateTab, getSplit, splitWith, unsplit, removeFromSplit, getDraggedTab, setDraggedTab, type Tab,
 		getGroups, createGroup, addToGroup, removeFromGroup, renameGroup, setGroupColor, toggleGroup, groupHidden, ungroup, closeGroup,
 		GROUP_COLORS, type GroupColor, type TabGroup,
-		tabsBeside, requestCloseBeside, getPendingClose, confirmPendingClose, cancelPendingClose, isDesktopTab
+		tabsBeside, requestCloseBeside, getPendingClose, confirmPendingClose, cancelPendingClose, isDesktopTab, tabSessionId
 	} from '#lib/state/tabs.svelte.js';
+	import { tabColorOf } from '#lib/state/tab-colors.svelte.js';
 	import { canDuplicate, duplicateTab } from '#lib/terminal/duplicate-tab.js';
 	import { vncSecurity, type VncSecurity } from '#lib/ipc/vnc.js';
 	import { sshConnectionAlgorithms, sshTmuxKill, sshTmuxList, sshTmuxWindows, sshTmuxWindow, type NegotiatedAlgorithms, type TmuxListed, type TmuxWindow, type TmuxWindowOp } from '#lib/ipc/ssh.js';
@@ -673,8 +674,8 @@
 			return {
 				label: (tab.sessionName || tab.title) + (tab.tmuxWindow?.name ? ` · ${tab.tmuxWindow.name}` : ''),
 				checked: tab.id === activeTab?.id,
-				iconColor: g ? groupColor(g.color) : undefined,
-				icon: g ? GROUP_DOT_ICON : undefined,
+				iconColor: g ? groupColor(g.color) : tabColorOf(tabSessionId(tab)),
+				icon: g || tabColorOf(tabSessionId(tab)) ? GROUP_DOT_ICON : undefined,
 				action: () => activateTab(tab.id)
 			};
 		});
@@ -739,10 +740,13 @@
 				{/if}
 			{/if}
 			{#if !groupHidden(tab)}
+			{@const tabColor = tabColorOf(tabSessionId(tab))}
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
 			<div
 				class="tab"
 				data-tab-id={tab.id}
+				class:colored={!!tabColor}
+				style:--tab-color={tabColor}
 				class:grouped={!!tab.groupId}
 				style:--group={tab.groupId ? groupColor(groups.find((x) => x.id === tab.groupId)?.color ?? 'grey') : undefined}
 				class:active={tab.id === activeTab?.id}
@@ -1498,6 +1502,38 @@
 		}
 	}
 
+	/* ---- Tab colours (session > folder > folder icon > tag, see
+	   #lib/sessions/tab-colors) ----
+	   A band down the left edge and a light tint, so a tab says where it
+	   belongs at a glance; the text keeps the theme's colour, so it reads
+	   the same in light and dark themes. Broadcast keeps its own tint. */
+	.tab.colored {
+		position: relative;
+	}
+
+	.tab.colored::before {
+		content: '';
+		position: absolute;
+		left: 0;
+		top: 0;
+		bottom: 0;
+		width: 3px;
+		background: var(--tab-color);
+		pointer-events: none;
+	}
+
+	.tab.colored:not(.broadcast) {
+		background-color: color-mix(in srgb, var(--tab-color) 12%, transparent);
+	}
+
+	.tab.colored:not(.broadcast):hover {
+		background-color: color-mix(in srgb, var(--tab-color) 20%, transparent);
+	}
+
+	.tab.colored.active:not(.broadcast) {
+		background-color: color-mix(in srgb, var(--tab-color) 16%, var(--color-bg-primary));
+	}
+
 	/* ---- Tab styles (Settings > Appearance > Tab style) ----
 	   Classic is the plain rules above. The other two only reshape the tab;
 	   the states (active, split, broadcast, group) keep their colours. */
@@ -1590,6 +1626,34 @@
 	.tabbar.tabs-pill .tab.active.broadcast {
 		background-color: color-mix(in srgb, var(--color-warning) 22%, var(--color-bg-primary));
 		box-shadow: inset 0 0 0 1.5px var(--color-warning);
+	}
+
+	/* Rounded: the band follows the rounded corner. */
+	.tabbar.tabs-rounded .tab.colored {
+		overflow: hidden;
+	}
+
+	/* Pills: a dot before the icon in place of the band, and the pill
+	   tinted; the open one gets a ring in its colour. */
+	.tabbar.tabs-pill .tab.colored::before {
+		position: static;
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
+		flex-shrink: 0;
+	}
+
+	.tabbar.tabs-pill .tab.colored:not(.broadcast) {
+		background-color: color-mix(in srgb, var(--tab-color) 16%, transparent);
+	}
+
+	.tabbar.tabs-pill .tab.colored:not(.broadcast):hover {
+		background-color: color-mix(in srgb, var(--tab-color) 24%, transparent);
+	}
+
+	.tabbar.tabs-pill .tab.colored.active:not(.broadcast) {
+		background-color: color-mix(in srgb, var(--tab-color) 26%, var(--color-bg-primary));
+		box-shadow: inset 0 0 0 1.5px var(--tab-color);
 	}
 
 	.tabbar.tabs-pill .group-chip {

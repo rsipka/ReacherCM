@@ -22,6 +22,10 @@
 	import Button from '#lib/components/shared/Button.svelte';
 	import KeyPicker from './KeyPicker.svelte';
 	import OsIconSelect from './OsIconSelect.svelte';
+	import TabColorPicker from './TabColorPicker.svelte';
+	import { inheritedTabColor } from '#lib/sessions/tab-colors.js';
+	import { tagColorCss } from '#lib/sessions/tags.js';
+	import { tagMarkers } from '#lib/state/tags.svelte.js';
 	import { RDP_INTERVALS, RDP_KEYBOARDS, RDP_RESOLUTIONS, RDP_SCALES, rdpIntervalLabel } from '#lib/sessions/rdp-choices.js';
 	import { osChoices } from '#lib/data/distro-icons.js';
 	import Input from '#lib/components/shared/Input.svelte';
@@ -769,6 +773,21 @@
 	let tryAgentKeys = $state(false);
 	let shell = $state('');
 	let tags = $state<string[]>([]);
+	/** Its tabs' colour: a name, `none`, or null for as its folder says. */
+	let tabColor = $state<string | null>(null);
+	/** What "as its folder says" gives, shown on that choice. */
+	let inheritedTabColorCss = $derived.by(() => {
+		const source = getSettings().tabColors;
+		const map = new Map(folders.map((f) => [f.id, f]));
+		const tagColor = (list: readonly string[]) => {
+			for (const m of tagMarkers(list, sessionVault ?? null)) {
+				const css = tagColorCss(m.color);
+				if (css) return { css, tag: m.tag };
+			}
+			return null;
+		};
+		return inheritedTabColor(folderIdStr || null, map, source, tags, tagColor)?.css ?? null;
+	});
 	let folderIdStr = $state('');
 	/** Documentation: free notes and named fields, like RDM's Documentation tab. */
 	let notes = $state('');
@@ -972,6 +991,7 @@
 			shell = editSession.shell ?? '';
 			sshOptions = editSession.ssh_options ?? {};
 			tags = [...editSession.tags];
+			tabColor = editSession.tab_color ?? null;
 			folderIdStr = editSession.folder_id ?? '';
 			notes = editSession.notes ?? '';
 			wolMac = editSession.wol?.mac ?? '';
@@ -1056,6 +1076,7 @@
 			shell = '';
 			sshOptions = {};
 			tags = [];
+			tabColor = null;
 			folderIdStr = folderId ?? '';
 			notes = '';
 			wolMac = '';
@@ -1268,6 +1289,7 @@
 					auth_method: filled ? editSession.auth_method : authMethod,
 					folder_id: folderIdStr || null,
 					tags,
+					tab_color: tabColor,
 					jump_chain: jumpChain,
 					proxy: proxyConfig,
 					wireguard_id: routeSaved.wireguard_id,
@@ -1332,6 +1354,7 @@
 					authMethod: authMethod,
 					folderId: folderIdStr || null,
 					tags,
+					tabColor,
 					vaultId: sessionVault,
 					jumpChain,
 					proxy: proxyConfig,
@@ -2593,6 +2616,11 @@
 				</select>
 			</div>
 		{/if}
+
+		<div class="folder-section">
+			<span class="folder-label">{t('tabcolor.label')}</span>
+			<TabColorPicker value={tabColor} inherited={inheritedTabColorCss} inheritLabel={t('tabcolor.inherit')} onchange={(v) => (tabColor = v)} />
+		</div>
 
 		{#if opensTerminal}
 			<Disclosure title={t('termtheme.session_title')} summary={colorsSummary} bind:open={colorsOpen}>
