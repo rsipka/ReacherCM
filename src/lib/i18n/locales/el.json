@@ -685,6 +685,7 @@
   "monitoring.n_users": "{{count}} χρήστες",
   "monitoring.you": "(εσύ)",
   "monitoring.off": "Η παρακολούθηση διακομιστή είναι ανενεργή",
+  "monitoring.unavailable": "Η παρακολούθηση διακομιστή δεν είναι διαθέσιμη σε αυτή τη συνεδρία",
   "monitoring.temperature": "Θερμοκρασία",
   "monitoring.temp_short": "Θερμ.",
   "monitoring.voltage": "Τάση",

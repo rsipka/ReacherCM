@@ -10,6 +10,8 @@ export interface SystemStats {
 	temperature?: number;
 	voltage?: number;
 	uptime?: string;
+	/** Monitoring gave up for this session (the host did not answer). */
+	unavailable?: boolean;
 }
 
 // Use a plain reactive object for better Svelte 5 $derived tracking

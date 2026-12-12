@@ -20,7 +20,10 @@
 
 	let { connectionId, sshUser, sessionId, monitoringOff = false }: Props = $props();
 
-	let stats = $derived(connectionId && !monitoringOff ? getStats(connectionId) : undefined);
+	let reading = $derived(connectionId && !monitoringOff ? getStats(connectionId) : undefined);
+	// Monitoring gave up for this session: no figures, and say so.
+	let unavailable = $derived(!!reading?.unavailable);
+	let stats = $derived(unavailable ? undefined : reading);
 
 	// This bar is the window's bottom row while it shows (monitor-bar.svelte.ts),
 	// so it carries what the status bar said: the connection's state, as the
@@ -221,7 +224,7 @@
 			</div>
 		{:else}
 			<!-- A local shell has nothing to monitor and can still be shared. -->
-			<span class="disconnected-text">{monitoringOff && connectionId ? t('monitoring.off') : t('monitoring.not_connected')}</span>
+			<span class="disconnected-text">{monitoringOff && connectionId ? t('monitoring.off') : unavailable ? t('monitoring.unavailable') : t('monitoring.not_connected')}</span>
 			<ShareBar />
 		{/if}
 	</div>

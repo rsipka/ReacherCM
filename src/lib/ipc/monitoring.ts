@@ -15,6 +15,8 @@ export interface SystemStats {
   voltage?: number;
   /** As the device words it (MikroTik, e.g. 1w2d03:04:05). */
   uptime?: string;
+  /** Monitoring gave up for this session (the host did not answer). */
+  unavailable?: boolean;
 }
 
 /** `os` is the host's detected OS: a MikroTik is read with RouterOS
