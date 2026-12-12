@@ -280,7 +280,7 @@
 				const connId = tab.connectionId;
 				monitoredConnections.add(connId);
 
-				monitoringStart(connId).catch((err) => {
+				monitoringStart(connId, tab.detectedOs).catch((err) => {
 					console.error(`Failed to start monitoring for ${connId}:`, err);
 				});
 
