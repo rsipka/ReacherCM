@@ -105,7 +105,10 @@ curl -fsSL https://rsipka.github.io/ReacherCM/reachercm-packages.asc \
 echo "deb [signed-by=/usr/share/keyrings/reachercm.gpg] https://rsipka.github.io/ReacherCM/apt ./" \
   | sudo tee /etc/apt/sources.list.d/reachercm.list
 sudo apt update &amp;&amp; sudo apt install reacher-cm</pre>
-  <p>For dev builds instead, use <code>https://rsipka.github.io/ReacherCM/apt-dev</code>.</p>
+  <p><strong>Dev builds on Ubuntu and Debian</strong> (use instead of the stable line, same key)</p>
+<pre>echo "deb [signed-by=/usr/share/keyrings/reachercm.gpg] https://rsipka.github.io/ReacherCM/apt-dev ./" \
+  | sudo tee /etc/apt/sources.list.d/reachercm.list
+sudo apt update &amp;&amp; sudo apt install reacher-cm</pre>
   <p><strong>Fedora, RHEL and derivatives</strong></p>
 <pre>sudo tee /etc/yum.repos.d/reachercm.repo &lt;&lt;'EOF'
 [reachercm]
@@ -117,7 +120,17 @@ repo_gpgcheck=1
 gpgkey=https://rsipka.github.io/ReacherCM/reachercm-packages.asc
 EOF
 sudo dnf install reacher-cm</pre>
-  <p>For dev builds instead, use <code>baseurl=https://rsipka.github.io/ReacherCM/rpm-dev</code> (and <code>name=Reacher CM Dev</code>).</p>
+  <p><strong>Dev builds on Fedora and RHEL</strong> (use instead of the stable repository)</p>
+<pre>sudo tee /etc/yum.repos.d/reachercm.repo &lt;&lt;'EOF'
+[reachercm]
+name=Reacher CM Dev
+baseurl=https://rsipka.github.io/ReacherCM/rpm-dev
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=https://rsipka.github.io/ReacherCM/reachercm-packages.asc
+EOF
+sudo dnf install reacher-cm</pre>
   <p>The key is trusted for this repository only. Every index and every <code>.rpm</code> is signed with it, and each package is checked against the checksum in the signed index.</p>
   <p><strong>A downloaded <code>.rpm</code></strong>: import the key once, then install the file.</p>
 <pre>sudo rpm --import https://rsipka.github.io/ReacherCM/reachercm-packages.asc
