@@ -61,6 +61,7 @@ pub async fn k8s_cluster_save(
     yaml: Option<String>,
     context: String,
     route: Route,
+    through: Option<Vec<crate::state::RouteStep>>,
     environment: Environment,
     read_only: bool,
     namespace: Option<String>,
@@ -81,12 +82,18 @@ pub async fn k8s_cluster_save(
     if !list.iter().any(|c| c.name == context) {
         return Err(format!("The kubeconfig has no context called {context}"));
     }
+    // "Connect through": tidied; when it has steps it is the way in and
+    // `route` is direct.
+    let mut through = through.unwrap_or_default();
+    crate::route::session::tidy(&mut through, None);
+    let route = if through.is_empty() { route } else { Route::Direct };
     let cluster = SavedCluster {
         id: if id.is_empty() { uuid::Uuid::new_v4().to_string() } else { id },
         name: name.trim().to_string(),
         kubeconfig,
         context,
         route,
+        through: (!through.is_empty()).then_some(through),
         environment,
         read_only,
         namespace: namespace.filter(|n| !n.is_empty()),
@@ -97,9 +104,14 @@ pub async fn k8s_cluster_save(
     let mut store = state.devops_store.lock().await;
     store.ensure_loaded(&mut vault).await?;
     // Tags are set from the Sessions list (k8s_cluster_set_tags); the editor
-    // keeps them as they are.
-    let tags = store.cluster(&cluster.id).map(|c| c.tags.clone()).unwrap_or_default();
-    let cluster = SavedCluster { tags, ..cluster };
+    // keeps them as they are. Proxies sent back without their passwords
+    // keep the stored ones.
+    let old = store.cluster(&cluster.id).cloned();
+    let tags = old.as_ref().map(|c| c.tags.clone()).unwrap_or_default();
+    let mut cluster = SavedCluster { tags, ..cluster };
+    if let (Some(steps), Some(old)) = (cluster.through.as_mut(), old.as_ref().and_then(|c| c.through.as_deref())) {
+        crate::route::session::keep_secrets(steps, old);
+    }
     let view = cluster.view();
     store.save_cluster(cluster, &mut vault).await?;
     // A changed setting (read-only, route) takes effect on the next open.
@@ -167,9 +179,13 @@ async fn open_cluster(app: tauri::AppHandle, state: State<'_, AppState>, cluster
     let selected = Selection::new(&s.kubeconfig, &s.context)?;
     let server = selected.server()?.to_owned();
     let config = selected.authorize(None, |m| confirm_access(&app, m)).await?;
-    let forward = match s.route {
-        Route::Direct => None,
-        ref r => {
+    let forward = match (&s.through, &s.route) {
+        (Some(steps), _) if !steps.is_empty() => {
+            let (host, port) = k8s::server_addr(&server)?;
+            crate::ipc::db_commands::forward_steps(&app, &state, &s.name, steps, &[], host, port).await?
+        }
+        (_, Route::Direct) => None,
+        (_, r) => {
             let (host, port) = k8s::server_addr(&server)?;
             crate::ipc::db_commands::forward_route(&app, &state, r, host, port).await?
         }
@@ -361,6 +377,9 @@ pub async fn k8s_helm_run(
     let s = saved(&state, &cluster_id).await?;
     if s.read_only {
         return Err("This cluster is read-only. Turn that off in its settings to make changes.".into());
+    }
+    if s.through.as_ref().is_some_and(|t| !t.is_empty()) {
+        return Err("Helm runs on this computer or on a saved SSH session, and cannot follow Connect through. Choose a saved SSH session as the way to the cluster to use Helm.".into());
     }
     let args = helm::arguments(action, &namespace, &name, revision, &s.context)?;
     let selected = Selection::new(&s.kubeconfig, &s.context)?;

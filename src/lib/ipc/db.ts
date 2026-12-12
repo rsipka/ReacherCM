@@ -2,8 +2,9 @@ import { connectWithSignal } from './connect-attempt.js';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { SecretRef } from './pwmanager';
-import { explainUntrustedRefs, type ViaRoute } from './sessions';
+import { explainUntrustedRefs, type RouteStep, type ViaRoute } from './sessions';
 import { t } from '#lib/state/i18n.svelte.js';
+import { ensureRouteWireguard } from '#lib/state/wireguard.svelte.js';
 
 export type Engine = 'postgres' | 'mysql' | 'mariadb' | 'sqlite' | 'mssql' | 'redis';
 export type TlsMode = 'prefer' | 'require' | 'disable';
@@ -28,6 +29,8 @@ export interface DbConnection {
 	database?: string | null;
 	filePath?: string | null;
 	route: Route;
+	/** "Connect through": WireGuard, proxies and SSH sessions in order; when set, `route` is direct. Proxies come without their passwords; saving keeps the stored ones. */
+	through?: RouteStep[] | null;
 	tls: TlsMode;
 	color?: string | null;
 	readOnly: boolean;
@@ -296,17 +299,31 @@ export interface RoutePreview {
 
 export const routePreview = (sessionId: string) => invoke<RoutePreview>('db_route_preview', { sessionId });
 
+/** Where the SSH sessions on a "Connect through" route really lead, in order, as stored now. */
+export interface StepsPreview {
+	routes: ViaRoute[];
+	context: string;
+}
+
+export const routeStepsPreview = (steps: RouteStep[]) => invoke<StepsPreview>('db_route_steps_preview', { steps });
+
 export const listConnections = () => invoke<DbConnectionView[]>('db_list_connections');
 export const saveConnection = (connection: DbConnection, keepPassword: boolean) =>
 	explainRouteChanged(invoke<DbConnectionView>('db_save_connection', { connection, keepPassword }));
 export const dbSetConnectionTags = (id: string, tags: string[]) => invoke<DbConnectionView>('db_set_connection_tags', { id, tags });
 
 export const deleteConnection = (id: string) => invoke<void>('db_delete_connection', { id });
-export const testConnection = (connection: DbConnection, keepPassword: boolean) =>
-	explainRouteChanged(explainUntrustedRefs(invoke<ServerInfo>('db_test_connection', { connection, keepPassword })));
-export const connect = (id: string, connection?: DbConnection, signal?: AbortSignal) =>
-	explainRouteChanged(explainUntrustedRefs(connectWithSignal('db', id, signal, (reservation) =>
+export const testConnection = async (connection: DbConnection, keepPassword: boolean) => {
+	await ensureRouteWireguard(connection.through);
+	return explainRouteChanged(explainUntrustedRefs(invoke<ServerInfo>('db_test_connection', { connection, keepPassword })));
+};
+export const connect = async (id: string, connection?: DbConnection, signal?: AbortSignal) => {
+	// A route's WireGuard tunnel is turned on first, after asking.
+	const through = connection ? connection.through : (await listConnections().catch(() => [] as DbConnectionView[])).find((c) => c.id === id)?.through;
+	await ensureRouteWireguard(through);
+	return explainRouteChanged(explainUntrustedRefs(connectWithSignal('db', id, signal, (reservation) =>
 		invoke<Connected>('db_connect', { id, connection: connection ?? null, reservation }))));
+};
 export const disconnect = (id: string) => invoke<void>('db_disconnect', { id });
 
 // --- Tree
