@@ -302,3 +302,30 @@ pub async fn proxmox_pbs_protect(state: State<'_, AppState>, connection_id: Stri
 pub async fn proxmox_pbs_forget(state: State<'_, AppState>, connection_id: String, store: String, ns: String, kind: String, id: String, time: u64) -> Result<(), String> {
     conn(&state, &connection_id)?.pbs_forget(&store, &ns, &kind, &id, time).await.map_err(err)
 }
+
+/// Preview (`dry_run`) or run a prune of one backup group.
+#[tauri::command]
+#[tracing::instrument(skip(state))]
+#[allow(clippy::too_many_arguments)]
+pub async fn proxmox_pbs_prune_group(state: State<'_, AppState>, connection_id: String, store: String, ns: String, kind: String, id: String, keep: crate::proxmox::pbs::KeepOptions, dry_run: bool) -> Result<Vec<crate::proxmox::pbs::PruneItem>, String> {
+    conn(&state, &connection_id)?.pbs_prune_group(&store, &ns, &kind, &id, &keep, dry_run).await.map_err(err)
+}
+
+/// Prune a datastore or namespace; its task.
+#[tauri::command]
+#[tracing::instrument(skip(state))]
+pub async fn proxmox_pbs_prune_store(state: State<'_, AppState>, connection_id: String, store: String, ns: String, keep: crate::proxmox::pbs::KeepOptions) -> Result<String, String> {
+    conn(&state, &connection_id)?.pbs_prune_store(&store, &ns, &keep).await.map_err(err)
+}
+
+#[tauri::command]
+#[tracing::instrument(skip(state))]
+pub async fn proxmox_pbs_jobs(state: State<'_, AppState>, connection_id: String) -> Result<Vec<crate::proxmox::pbs::PbsJob>, String> {
+    conn(&state, &connection_id)?.pbs_jobs().await.map_err(err)
+}
+
+#[tauri::command]
+#[tracing::instrument(skip(state))]
+pub async fn proxmox_pbs_run_job(state: State<'_, AppState>, connection_id: String, kind: String, id: String) -> Result<String, String> {
+    conn(&state, &connection_id)?.pbs_run_job(&kind, &id).await.map_err(err)
+}

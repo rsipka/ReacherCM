@@ -1,6 +1,8 @@
 //! A Proxmox Backup Server's pages: the server and its datastores, the
 //! backups in them (by namespace, group and snapshot), and what can be done
-//! with them: garbage collection, verifying, protecting and forgetting.
+//! with them: garbage collection, verifying, protecting, pruning and
+//! forgetting; and the scheduled jobs (garbage collection, prune, verify,
+//! sync) with how their last run went.
 //!
 //! The API is PBS's own (`/admin/datastore`, `/status/datastore-usage`);
 //! the node is always `localhost`, as the PBS web UI calls it.
@@ -9,7 +11,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use super::client::{Product, ProxmoxError};
-use super::model::{node_status, NodeStatus};
+use super::model::{node_status, valid_upid, NodeStatus};
 use super::ProxmoxConn;
 
 /// How a PBS calls itself in node paths.
@@ -238,6 +240,137 @@ pub fn snapshots(v: &Value) -> Vec<BackupSnapshot> {
     list
 }
 
+/// How many backups a prune keeps, by PBS's `keep-*` options. A count not
+/// given keeps nothing by that rule.
+#[derive(Debug, Clone, Default, serde::Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct KeepOptions {
+    pub last: Option<u64>,
+    pub hourly: Option<u64>,
+    pub daily: Option<u64>,
+    pub weekly: Option<u64>,
+    pub monthly: Option<u64>,
+    pub yearly: Option<u64>,
+}
+
+impl KeepOptions {
+    /// The `keep-*` fields PBS takes, only those given and above zero.
+    pub fn to_json(&self) -> serde_json::Map<String, Value> {
+        let mut m = serde_json::Map::new();
+        for (key, n) in [("keep-last", self.last), ("keep-hourly", self.hourly), ("keep-daily", self.daily), ("keep-weekly", self.weekly), ("keep-monthly", self.monthly), ("keep-yearly", self.yearly)] {
+            if let Some(n) = n.filter(|n| *n > 0) {
+                m.insert(key.into(), json!(n));
+            }
+        }
+        m
+    }
+
+    /// PBS keeps everything when no rule is given; such a prune is refused
+    /// here rather than run for nothing (or misread as "remove all").
+    pub fn keeps_something(&self) -> bool {
+        !self.to_json().is_empty()
+    }
+}
+
+/// One backup in a group's prune: kept or removed (or would be, in a preview).
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PruneItem {
+    pub time: u64,
+    pub keep: bool,
+    pub protected: bool,
+}
+
+/// A group prune's answer, newest first.
+pub fn prune_items(v: &Value) -> Vec<PruneItem> {
+    let mut list: Vec<PruneItem> = v
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| Some(PruneItem { time: u(e, "backup-time")?, keep: flag(e, "keep"), protected: flag(e, "protected") }))
+        .collect();
+    list.sort_by_key(|i| std::cmp::Reverse(i.time));
+    list
+}
+
+/// A scheduled job on the server, with how its last run went.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PbsJob {
+    /// `gc`, `prune`, `verify` or `sync`.
+    pub kind: String,
+    /// The job's id; a garbage collection's is its datastore.
+    pub id: String,
+    pub store: String,
+    pub ns: Option<String>,
+    pub schedule: Option<String>,
+    pub disabled: bool,
+    pub next_run: Option<u64>,
+    /// `OK`, a warning or the error, as PBS writes it; none: never ran.
+    pub last_state: Option<String>,
+    pub last_end: Option<u64>,
+    pub last_upid: Option<String>,
+    pub comment: Option<String>,
+    /// What it does, in short: a prune's keep rules, a sync's other end.
+    pub detail: Option<String>,
+}
+
+fn keep_summary(e: &Value) -> Option<String> {
+    let parts: Vec<String> = ["last", "hourly", "daily", "weekly", "monthly", "yearly"]
+        .iter()
+        .filter_map(|k| u(e, &format!("keep-{k}")).filter(|n| *n > 0).map(|n| format!("{k} {n}")))
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(", "))
+}
+
+/// One of `/admin/{gc,prune,verify,sync}`'s lists, sorted by datastore, then id.
+pub fn jobs(kind: &str, v: &Value) -> Vec<PbsJob> {
+    let mut list: Vec<PbsJob> = v
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            let store = s(e, "store").filter(|n| valid_store(n))?;
+            let id = if kind == "gc" { store.clone() } else { s(e, "id").filter(|i| valid_job_id(i))? };
+            let detail = match kind {
+                "prune" => keep_summary(e),
+                "verify" => flag(e, "ignore-verified").then(|| "skip verified".to_string()),
+                "sync" => {
+                    let other = [s(e, "remote"), s(e, "remote-store")].into_iter().flatten().collect::<Vec<_>>().join(":");
+                    let push = s(e, "sync-direction").as_deref() == Some("push");
+                    (!other.is_empty()).then(|| if push { format!("→ {other}") } else { format!("← {other}") })
+                }
+                _ => None,
+            };
+            // A garbage collection's last run: its status's own task, else the job state's.
+            let last_upid = s(e, "last-run-upid").or_else(|| s(e, "upid"));
+            Some(PbsJob {
+                kind: kind.to_string(),
+                id,
+                store,
+                ns: s(e, "ns"),
+                schedule: s(e, "schedule"),
+                disabled: flag(e, "disable"),
+                next_run: u(e, "next-run").filter(|t| *t > 0),
+                last_state: s(e, "last-run-state"),
+                last_end: u(e, "last-run-endtime").filter(|t| *t > 0),
+                last_upid,
+                comment: s(e, "comment"),
+                detail,
+            })
+        })
+        .collect();
+    list.sort_by(|a, b| a.store.cmp(&b.store).then_with(|| a.id.cmp(&b.id)));
+    list
+}
+
+/// A job id: as a datastore's name, up to 32 characters.
+pub fn valid_job_id(id: &str) -> bool {
+    safe_id(id, 32)
+}
+
+pub const JOB_KINDS: [&str; 4] = ["gc", "prune", "verify", "sync"];
+
 /// The query naming one backup (and its namespace, when not the root).
 fn snapshot_query(ns: &str, kind: &str, id: &str, time: u64) -> Vec<(&'static str, String)> {
     let mut q = vec![("backup-type", kind.to_string()), ("backup-id", id.to_string()), ("backup-time", time.to_string())];
@@ -381,7 +514,93 @@ impl ProxmoxConn {
         let q = snapshot_query(ns, kind, id, time);
         self.client.send_as(None, reqwest::Method::DELETE, &format!("{base}/snapshots"), &q, None).await.map(|_| ())
     }
+    /// Preview (`dry_run`) or run a prune of one backup group; what it keeps
+    /// and removes.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn pbs_prune_group(&self, store: &str, ns: &str, kind: &str, id: &str, keep: &KeepOptions, dry_run: bool) -> Result<Vec<PruneItem>, ProxmoxError> {
+        let base = self.check_store(store).await?;
+        check_backup(ns, kind, id)?;
+        if !keep.keeps_something() {
+            return Err(ProxmoxError::Other("Say how many backups to keep".into()));
+        }
+        let mut body = Value::Object(keep.to_json());
+        body["backup-type"] = json!(kind);
+        body["backup-id"] = json!(id);
+        body["dry-run"] = json!(dry_run);
+        if !ns.is_empty() {
+            body["ns"] = json!(ns);
+        }
+        Ok(prune_items(&self.client.post(&format!("{base}/prune"), &body).await?))
+    }
+
+    /// Prune a whole datastore (or a namespace and those under it); its task.
+    pub async fn pbs_prune_store(&self, store: &str, ns: &str, keep: &KeepOptions) -> Result<String, ProxmoxError> {
+        let base = self.check_store(store).await?;
+        if !valid_ns(ns) {
+            return Err(bad("namespace"));
+        }
+        if !keep.keeps_something() {
+            return Err(ProxmoxError::Other("Say how many backups to keep".into()));
+        }
+        let mut body = Value::Object(keep.to_json());
+        if !ns.is_empty() {
+            body["ns"] = json!(ns);
+        }
+        let v = self.client.post(&format!("{base}/prune-datastore"), &body).await?;
+        Ok(self.started(&v))
+    }
+
+    /// Every scheduled job this login may see: garbage collection, prune,
+    /// verify and sync (both ways). A list the server lacks (older versions
+    /// have no `/admin/gc`) or refuses is left out; all refused is an error.
+    pub async fn pbs_jobs(&self) -> Result<Vec<PbsJob>, ProxmoxError> {
+        self.pbs_only()?;
+        let sync = async {
+            match self.client.get_q("/api2/json/admin/sync", &[("sync-direction", "all".to_string())]).await {
+                // Before push sync (PBS 3.3) the parameter is unknown.
+                Err(ProxmoxError::Status { code: 400, .. }) => self.client.get("/api2/json/admin/sync").await,
+                r => r,
+            }
+        };
+        let (gc, prune, verify, sync) = tokio::join!(self.client.get("/api2/json/admin/gc"), self.client.get("/api2/json/admin/prune"), self.client.get("/api2/json/admin/verify"), sync);
+        let mut list = Vec::new();
+        let mut first_err = None;
+        let mut any_ok = false;
+        for (kind, r) in [("gc", gc), ("prune", prune), ("verify", verify), ("sync", sync)] {
+            match r {
+                Ok(v) => {
+                    any_ok = true;
+                    list.extend(jobs(kind, &v));
+                }
+                Err(e) => {
+                    first_err.get_or_insert(e);
+                }
+            }
+        }
+        if !any_ok {
+            if let Some(e) = first_err {
+                return Err(e);
+            }
+        }
+        // Their last runs' logs may be opened from the page.
+        self.remember_tasks(list.iter().filter_map(|j| j.last_upid.as_deref()).filter(|u| valid_upid(u)));
+        Ok(list)
+    }
+
+    /// Run a scheduled job now; its task.
+    pub async fn pbs_run_job(&self, kind: &str, id: &str) -> Result<String, ProxmoxError> {
+        self.pbs_only()?;
+        if !JOB_KINDS.contains(&kind) || !valid_job_id(id) {
+            return Err(bad("job"));
+        }
+        if kind == "gc" {
+            return self.pbs_gc(id).await;
+        }
+        let v = self.client.post(&format!("/api2/json/admin/{kind}/{id}/run"), &json!({})).await?;
+        Ok(self.started(&v))
+    }
 }
+
 
 #[cfg(test)]
 #[path = "pbs_tests.rs"]

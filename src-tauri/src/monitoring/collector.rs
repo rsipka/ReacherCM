@@ -28,18 +28,28 @@ impl MonitoringCollector {
         }
     }
 
+    /// `os` is the host's detected OS when the app knows it: a MikroTik
+    /// (`mikrotik`) is read with RouterOS commands from the start. A host
+    /// the app has not detected yet is tried as Linux, and a RouterOS answer
+    /// switches it over.
     pub fn start(
         &mut self,
         connection_id: &str,
         handle: SharedHandle,
         app_handle: tauri::AppHandle,
+        os: Option<String>,
     ) {
         // Stop existing task if any
         self.stop(connection_id);
 
         let id = connection_id.to_string();
+        let routeros = os.as_deref() == Some("mikrotik");
         let task = tokio::spawn(async move {
-            monitoring_loop(id, handle, app_handle).await;
+            if routeros {
+                routeros_monitoring_loop(id, handle, app_handle).await;
+            } else {
+                monitoring_loop(id, handle, app_handle).await;
+            }
         });
         self.tasks.insert(connection_id.to_string(), task);
         tracing::info!("Started monitoring for {}", connection_id);
@@ -162,6 +172,16 @@ async fn monitoring_loop(
 
         // Fetch memory, disk, users
         match exec_on_connection(&handle, STATS_COMMAND).await {
+            // RouterOS runs exec commands in its own CLI, which answers the
+            // shell line with an error: read it the RouterOS way from now on.
+            Ok(output)
+                if !output.contains("===REACH_SEP===")
+                    && looks_like_routeros_error(&output) =>
+            {
+                tracing::info!("Monitoring {}: RouterOS host, switching to RouterOS commands", connection_id);
+                routeros_monitoring_loop(connection_id, handle, app_handle).await;
+                return;
+            }
             Ok(output) => {
                 tracing::info!("Monitoring data: {} bytes, sections: {}", output.len(), output.matches("===REACH_SEP===").count());
 
@@ -191,6 +211,7 @@ async fn monitoring_loop(
                     users,
                     net_up,
                     net_down,
+                    ..Default::default()
                 };
 
                 // Store in AppState for polling
@@ -357,6 +378,235 @@ fn parse_users(output: &str) -> Vec<String> {
 }
 
 
+// ==================== MikroTik RouterOS ====================
+
+/// One RouterOS CLI line that prints everything the bar shows as
+/// `key=value` lines. RouterOS has no /proc, `df` or `who`; its scripting
+/// `get` answers plain numbers (bytes, percent), so nothing depends on how
+/// `print` lays out or rounds them.
+///
+/// - CPU: `cpu-load` is already a percentage over the last second.
+/// - RAM and disk: free and total bytes from `/system resource`.
+/// - Traffic: byte counters of running physical ports (Ethernet, SFP,
+///   wireless, LTE). Bridges, VLANs and tunnels carry the same packets again,
+///   so counting them would double the rate.
+/// - Users: `/user active` (who is signed in, and over what: ssh, winbox…).
+/// - Health: RouterOS 7 lists sensors in `/system health`; RouterOS 6 has
+///   fixed `temperature` and `voltage` properties. Each part is wrapped in
+///   `on-error`, so a device without sensors (CHR) prints nothing for it.
+///
+/// Tried on a RouterOS 7.16 CHR.
+const ROUTEROS_STATS_COMMAND: &str = concat!(
+    ":put (\"cpu=\".[/system resource get cpu-load]); ",
+    ":put (\"mem=\".[/system resource get free-memory].\"/\".[/system resource get total-memory]); ",
+    ":put (\"hdd=\".[/system resource get free-hdd-space].\"/\".[/system resource get total-hdd-space]); ",
+    ":put (\"uptime=\".[/system resource get uptime]); ",
+    ":do {:foreach i in=[/interface find where running && (type=\"ether\" || type=\"wlan\" || type=\"wifi\" || type=\"wifiwave2\" || type=\"lte\")] do={",
+    ":put (\"if=\".[/interface get $i rx-byte].\"/\".[/interface get $i tx-byte])}} on-error={}; ",
+    ":do {:foreach u in=[/user active find] do={",
+    ":put (\"user=\".[/user active get $u name].\"|\".[/user active get $u via].\"|\".[/user active get $u address])}} on-error={}; ",
+    ":do {:foreach h in=[/system health print as-value] do={",
+    ":put (\"health=\".($h->\"name\").\"|\".($h->\"value\"))}} on-error={}; ",
+    // RouterOS 7 refuses the RouterOS 6 form when it parses the line, which
+    // `on-error` cannot catch, so it is parsed when it runs instead.
+    ":do {:local f [:parse \":put (\\\"health=temperature|\\\".[/system health get temperature])\"]; $f} on-error={}; ",
+    ":do {:local f [:parse \":put (\\\"health=voltage|\\\".[/system health get voltage])\"]; $f} on-error={}"
+);
+
+/// The RouterOS CLI's answer to a shell line: `syntax error (line 1
+/// column 37)` for the stats command, `bad command name …` for others.
+fn looks_like_routeros_error(output: &str) -> bool {
+    let lower = output.to_lowercase();
+    crate::ipc::ssh_commands::is_routeros_reply(&lower)
+        || (lower.contains("(line ") && lower.contains(" column ") && lower.contains("error"))
+}
+
+/// What one run of [`ROUTEROS_STATS_COMMAND`] read.
+#[derive(Debug, Default, PartialEq)]
+struct RouterOsReading {
+    cpu: f64,
+    mem_free: u64,
+    mem_total: u64,
+    hdd_free: u64,
+    hdd_total: u64,
+    uptime: Option<String>,
+    rx_bytes: u64,
+    tx_bytes: u64,
+    /// Interfaces counted, to tell "no traffic" from "no counters".
+    interfaces: usize,
+    users: Vec<String>,
+    temperature: Option<f64>,
+    voltage: Option<f64>,
+}
+
+/// The leading number of a value such as `45`, `45C` or `24.1V`.
+fn leading_number(text: &str) -> Option<f64> {
+    let text = text.trim();
+    let end = text
+        .char_indices()
+        .find(|(i, c)| !(c.is_ascii_digit() || *c == '.' || (*i == 0 && *c == '-')))
+        .map(|(i, _)| i)
+        .unwrap_or(text.len());
+    text[..end].parse().ok()
+}
+
+fn parse_pair(value: &str) -> Option<(u64, u64)> {
+    let (a, b) = value.split_once('/')?;
+    Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
+}
+
+fn parse_routeros_stats(output: &str) -> RouterOsReading {
+    let mut r = RouterOsReading::default();
+    // Sensor names differ between boards: prefer the CPU's own temperature,
+    // then a plain "temperature", then any board temperature.
+    let mut temp_rank = 0u8;
+    let mut volt_rank = 0u8;
+    for line in output.lines() {
+        let line = line.trim();
+        let Some((key, value)) = line.split_once('=') else { continue };
+        match key {
+            "cpu" => r.cpu = leading_number(value).unwrap_or(0.0).clamp(0.0, 100.0),
+            "mem" => {
+                if let Some((free, total)) = parse_pair(value) {
+                    r.mem_free = free;
+                    r.mem_total = total;
+                }
+            }
+            "hdd" => {
+                if let Some((free, total)) = parse_pair(value) {
+                    r.hdd_free = free;
+                    r.hdd_total = total;
+                }
+            }
+            "uptime" if !value.trim().is_empty() => r.uptime = Some(value.trim().to_string()),
+            "if" => {
+                if let Some((rx, tx)) = parse_pair(value) {
+                    r.rx_bytes = r.rx_bytes.saturating_add(rx);
+                    r.tx_bytes = r.tx_bytes.saturating_add(tx);
+                    r.interfaces += 1;
+                }
+            }
+            "user" => {
+                let mut parts = value.split('|');
+                let name = parts.next().unwrap_or("").trim();
+                if name.is_empty() {
+                    continue;
+                }
+                let via = parts.next().unwrap_or("").trim();
+                let address = parts.next().unwrap_or("").trim();
+                let mut entry = if via.is_empty() { name.to_string() } else { format!("{}@{}", name, via) };
+                if !address.is_empty() {
+                    entry.push_str(&format!(" ({})", address));
+                }
+                r.users.push(entry);
+            }
+            "health" => {
+                let Some((name, value)) = value.split_once('|') else { continue };
+                let name = name.trim().to_lowercase();
+                let Some(number) = leading_number(value) else { continue };
+                if name.contains("temperature") {
+                    let rank = match name.as_str() {
+                        "cpu-temperature" => 3,
+                        "temperature" => 2,
+                        _ => 1,
+                    };
+                    if rank > temp_rank {
+                        temp_rank = rank;
+                        r.temperature = Some(number);
+                    }
+                } else if name.contains("voltage") {
+                    let rank = if name == "voltage" { 2 } else { 1 };
+                    if rank > volt_rank {
+                        volt_rank = rank;
+                        r.voltage = Some(number);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    r.users.sort();
+    r.users.dedup();
+    r
+}
+
+/// Percent of `total` in use, given what is free.
+fn used_percent(free: u64, total: u64) -> f64 {
+    if total == 0 {
+        return 0.0;
+    }
+    (total.saturating_sub(free) as f64 / total as f64 * 100.0).round()
+}
+
+async fn routeros_monitoring_loop(
+    connection_id: String,
+    handle: SharedHandle,
+    app_handle: tauri::AppHandle,
+) {
+    let event_name = format!("monitoring-{}", connection_id);
+    // Traffic is the change in byte counters since the last reading.
+    let mut prev: Option<(std::time::Instant, u64, u64)> = None;
+
+    tracing::info!("RouterOS monitoring loop starting for {}", connection_id);
+
+    loop {
+        if handle.lock().await.is_closed() {
+            tracing::info!("Monitoring for {} stopped: connection closed", connection_id);
+            let state = app_handle.state::<AppState>();
+            state.monitoring.write().await.remove(&connection_id);
+            break;
+        }
+
+        match exec_on_connection(&handle, ROUTEROS_STATS_COMMAND).await {
+            Ok(output) => {
+                let r = parse_routeros_stats(&output);
+                if r.mem_total == 0 {
+                    tracing::warn!("RouterOS monitoring for {}: unexpected answer ({} bytes)", connection_id, output.len());
+                } else {
+                    let now = std::time::Instant::now();
+                    let (net_down, net_up) = match prev {
+                        Some((at, rx, tx)) if r.interfaces > 0 => {
+                            let secs = now.duration_since(at).as_secs_f64().max(0.001);
+                            (
+                                (r.rx_bytes.saturating_sub(rx) as f64 / secs) as u64,
+                                (r.tx_bytes.saturating_sub(tx) as f64 / secs) as u64,
+                            )
+                        }
+                        _ => (0, 0),
+                    };
+                    prev = Some((now, r.rx_bytes, r.tx_bytes));
+
+                    let ram_used = r.mem_total.saturating_sub(r.mem_free);
+                    let stats = SystemStats {
+                        cpu: r.cpu.round(),
+                        ram: used_percent(r.mem_free, r.mem_total),
+                        ram_total: r.mem_total,
+                        ram_used,
+                        disk: used_percent(r.hdd_free, r.hdd_total),
+                        users: r.users,
+                        net_up,
+                        net_down,
+                        temperature: r.temperature,
+                        voltage: r.voltage,
+                        uptime: r.uptime,
+                    };
+                    {
+                        let state = app_handle.state::<AppState>();
+                        let mut monitoring = state.monitoring.write().await;
+                        monitoring.insert(connection_id.clone(), stats.clone());
+                    }
+                    let _ = app_handle.emit(&event_name, &stats);
+                }
+            }
+            Err(e) => {
+                tracing::warn!("RouterOS monitoring command failed for {}: {}", connection_id, e);
+            }
+        }
+
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    }
+}
+
 // ==================== WSL Monitoring ====================
 
 const WSL_ALL_STATS_COMMAND: &str = concat!(
@@ -471,6 +721,7 @@ async fn wsl_monitoring_loop(
                     users,
                     net_up,
                     net_down,
+                    ..Default::default()
                 };
 
                 {
@@ -483,5 +734,57 @@ async fn wsl_monitoring_loop(
         }
 
         tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    }
+}
+
+#[cfg(test)]
+mod routeros_tests {
+    use super::*;
+
+    #[test]
+    fn reads_a_routeros_7_answer() {
+        let out = "cpu=7\r\nmem=943718400/1073741824\r\nhdd=100663296/134217728\r\nuptime=1w2d03:04:05\r\n\
+if=1000/2000\r\nif=500/250\r\n\
+user=admin|ssh|10.0.0.5\r\nuser=admin|winbox|10.0.0.6\r\n\
+health=fan1-speed|5040\r\nhealth=board-temperature1|41\r\nhealth=cpu-temperature|52\r\nhealth=psu1-voltage|24.1\r\nhealth=voltage|23.9\r\n";
+        let r = parse_routeros_stats(out);
+        assert_eq!(r.cpu, 7.0);
+        assert_eq!((r.mem_free, r.mem_total), (943718400, 1073741824));
+        assert_eq!(used_percent(r.hdd_free, r.hdd_total), 25.0);
+        assert_eq!(r.uptime.as_deref(), Some("1w2d03:04:05"));
+        assert_eq!((r.rx_bytes, r.tx_bytes, r.interfaces), (1500, 2250, 2));
+        assert_eq!(r.users, vec!["admin@ssh (10.0.0.5)", "admin@winbox (10.0.0.6)"]);
+        assert_eq!(r.temperature, Some(52.0));
+        assert_eq!(r.voltage, Some(23.9));
+    }
+
+    #[test]
+    fn reads_a_routeros_6_answer_and_a_chr_without_sensors() {
+        let v6 = "cpu=0\nmem=1/2\nhdd=1/2\nuptime=3d\nhealth=temperature|38\nhealth=voltage|12.2\nhealth=voltage|\n";
+        let r = parse_routeros_stats(v6);
+        assert_eq!(r.temperature, Some(38.0));
+        assert_eq!(r.voltage, Some(12.2));
+
+        let chr = "cpu=1\nmem=200000000/268435456\nhdd=80000000/100000000\nuptime=00:05:12\n";
+        let r = parse_routeros_stats(chr);
+        assert_eq!(r.temperature, None);
+        assert_eq!(r.voltage, None);
+        assert_eq!(r.interfaces, 0);
+        assert!(r.users.is_empty());
+    }
+
+    #[test]
+    fn routeros_reply_to_the_linux_command() {
+        assert!(looks_like_routeros_error("syntax error (line 1 column 37)\r\n"));
+        assert!(looks_like_routeros_error("bad command name cat (line 1 column 1)"));
+        assert!(!looks_like_routeros_error("cat: /proc/meminfo: No such file or directory"));
+    }
+
+    #[test]
+    fn leading_numbers() {
+        assert_eq!(leading_number("45C"), Some(45.0));
+        assert_eq!(leading_number(" 24.1V"), Some(24.1));
+        assert_eq!(leading_number("-3"), Some(-3.0));
+        assert_eq!(leading_number(""), None);
     }
 }

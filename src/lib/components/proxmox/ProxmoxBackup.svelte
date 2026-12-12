@@ -4,7 +4,8 @@
 	 * its shell, reboot and shutdown) and each datastore's usage, with garbage
 	 * collection and verifying. *Datastores*: the backups in a datastore, by
 	 * namespace and group; a group opens its snapshots, which can be
-	 * verified, protected and forgotten.
+	 * verified, protected and forgotten, and the group (or the whole
+	 * datastore) pruned.
 	 */
 	import { t } from '#lib/state/i18n.svelte.js';
 	import { addToast } from '#lib/state/toasts.svelte.js';
@@ -24,6 +25,7 @@
 	} from '#lib/ipc/proxmox.js';
 	import Button from '#lib/components/shared/Button.svelte';
 	import Modal from '#lib/components/shared/Modal.svelte';
+	import ProxmoxPrune from './ProxmoxPrune.svelte';
 	import { bytes, share, cpu, uptime, when, proxmoxError } from './proxmox-format.js';
 
 	interface Props {
@@ -60,6 +62,8 @@
 	let snaps = $state<PbsSnapshot[] | null>(null);
 	let snapError = $state<string | null>(null);
 	let forgetting = $state<PbsSnapshot | null>(null);
+	/** What the prune dialog is open on. */
+	let pruning = $state<{ store: string; ns: string; group: PbsGroup | null } | null>(null);
 
 	let hostname = $derived(overview?.node.name || 'localhost');
 	let shownGroups = $derived.by(() => {
@@ -248,6 +252,7 @@
 				<Button variant="secondary" size="sm" onclick={() => browse(d)}>{t('proxmox.pbs_browse')}</Button>
 				<Button variant="ghost" size="sm" disabled={busy || !!d.error} onclick={() => void run(t('proxmox.pbs_gc'), d.store, () => pbsGc(connectionId, d.store), loadOverview)}>{t('proxmox.pbs_gc')}</Button>
 				<Button variant="ghost" size="sm" disabled={busy || !!d.error} onclick={() => void run(t('proxmox.pbs_verify_all'), d.store, () => pbsVerify(connectionId, d.store, ''))}>{t('proxmox.pbs_verify_all')}</Button>
+				<Button variant="ghost" size="sm" disabled={busy || !!d.error} onclick={() => (pruning = { store: d.store, ns: '', group: null })}>{t('proxmox.pbs_prune')}…</Button>
 			</div>
 			{#if d.error}
 				<p class="note error">{d.error}</p>
@@ -291,6 +296,7 @@
 				</label>
 			{/if}
 			<input class="filter" type="search" bind:value={filter} placeholder={t('proxmox.pbs_filter')} autocomplete="off" spellcheck="false" />
+			<Button variant="ghost" size="sm" disabled={busy || !store} onclick={() => (pruning = { store, ns, group: null })}>{t('proxmox.pbs_prune')}…</Button>
 		</div>
 		{#if groupError}<p class="note error">{groupError}</p>{/if}
 		{#if !groups && !groupError}<p class="note">{t('proxmox.loading')}</p>{/if}
@@ -325,7 +331,10 @@
 <Modal open={group !== null} onclose={() => (group = null)} title={group ? `${group.kind}/${group.id}` : ''} maxWidth="720px">
 	{#if group}
 		<div class="snaps-box">
-			<p class="dim">{[store, ns || null].filter(Boolean).join(' · ')}</p>
+			<div class="snaps-head">
+				<p class="dim">{[store, ns || null].filter(Boolean).join(' · ')}</p>
+				<Button variant="secondary" size="sm" disabled={busy} onclick={() => (pruning = { store, ns, group })}>{t('proxmox.pbs_prune')}…</Button>
+			</div>
 			{#if snapError}<p class="note error">{snapError}</p>{/if}
 			{#if !snaps && !snapError}<p class="note">{t('proxmox.loading')}</p>{/if}
 			{#if snaps && snaps.length === 0}<p class="note">{t('proxmox.snap_none')}</p>{/if}
@@ -353,6 +362,13 @@
 		</div>
 	{/if}
 </Modal>
+
+<ProxmoxPrune
+	{connectionId}
+	target={pruning}
+	onclose={() => (pruning = null)}
+	ondone={() => void Promise.all([loadSnaps(), loadGroups(), loadOverview()])}
+/>
 
 <Modal open={forgetting !== null} onclose={() => (forgetting = null)} title={t('proxmox.confirm_title')} maxWidth="420px" zIndex={110}>
 	{#if forgetting}
@@ -575,6 +591,12 @@
 		min-width: 160px;
 		display: flex;
 		flex-direction: column;
+	}
+	.snaps-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
 	}
 	.actions {
 		display: flex;

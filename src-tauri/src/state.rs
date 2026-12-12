@@ -775,7 +775,7 @@ pub enum TunnelStatus {
 }
 
 /// System statistics collected from a remote host.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SystemStats {
     pub cpu: f64,
@@ -790,6 +790,16 @@ pub struct SystemStats {
     /// Network download bytes per second
     #[serde(default)]
     pub net_down: u64,
+    /// Board or CPU temperature in °C, where the device reports one
+    /// (MikroTik RouterOS health).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<f64>,
+    /// Supply voltage in volts, where the device reports one (RouterOS).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voltage: Option<f64>,
+    /// Uptime as the device words it (RouterOS, e.g. `1w2d03:04:05`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uptime: Option<String>,
 }
 
 /// Main application state.

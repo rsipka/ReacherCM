@@ -1053,36 +1053,51 @@ async fn account_request(
     matches: impl Fn(&AccountView) -> bool,
     request: impl Fn(&Client, &Url) -> reqwest::RequestBuilder,
 ) -> Result<Response> {
-    // Preference reporting, preference sync and vault sync can overlap. Let
-    // their requests take turns so refresh-token rotation stays serialized.
-    let _action = lock_account_request().await?;
-    let mut stored = saved()?.filter(|stored| !stored.needs_sign_in).ok_or(REVOKED)?;
-    if !matches(&stored.account) {
-        return Err(REVOKED);
-    }
-    let server = origin(&stored.account.server)?;
-    let http = http(&server)?;
-    let mut access = access_for(&http, &server, &mut stored).await?;
+    // Preference reporting, preference sync and vault sync can overlap. Only
+    // getting or refreshing the access token takes turns, so refresh-token
+    // rotation stays serialized while a slow vault transfer runs unlocked and
+    // does not leave the other requests waiting until they report "busy".
+    let (server, http, mut access) = {
+        let _action = lock_account_request().await?;
+        let mut stored = account_for(&matches)?;
+        let server = origin(&stored.account.server)?;
+        let http = http(&server)?;
+        let access = access_for(&http, &server, &mut stored).await?;
+        (server, http, access)
+    };
     for attempt in 0..2 {
         let response = request(&http, &server)
             .bearer_auth(access.as_str())
             .send()
             .await
             .map_err(|_| SERVER_ERROR)?;
-        let status = response.status();
-        if status == StatusCode::UNAUTHORIZED {
-            if attempt == 0 {
-                access =
-                    remember_access(&server, refresh_access(&http, &server, &mut stored).await?)
-                        .await;
-                continue;
-            }
-            require_sign_in(&mut stored).await?;
-            return Err(REVOKED);
+        if response.status() != StatusCode::UNAUTHORIZED {
+            return Ok(response);
         }
-        return Ok(response);
+        let _action = lock_account_request().await?;
+        let mut stored = account_for(&matches)?;
+        if attempt == 0 {
+            // Another request may have refreshed while this one was in flight.
+            let fresh = access_for(&http, &server, &mut stored).await?;
+            access = if *fresh != *access {
+                fresh
+            } else {
+                remember_access(&server, refresh_access(&http, &server, &mut stored).await?).await
+            };
+            continue;
+        }
+        require_sign_in(&mut stored).await?;
+        return Err(REVOKED);
     }
     Err(SERVER_ERROR)
+}
+
+fn account_for(matches: impl Fn(&AccountView) -> bool) -> Result<StoredAccount> {
+    let stored = saved()?.filter(|stored| !stored.needs_sign_in).ok_or(REVOKED)?;
+    if !matches(&stored.account) {
+        return Err(REVOKED);
+    }
+    Ok(stored)
 }
 
 #[cfg(test)]
@@ -1250,7 +1265,7 @@ mod tests {
 
     #[cfg(desktop)]
     #[tokio::test]
-    async fn organization_listing_waits_for_a_preference_report() {
+    async fn organization_listing_runs_beside_a_slow_preference_report() {
         use axum::routing::put;
 
         let _account = VAULT_TEST_ACCOUNT.lock().await;
@@ -1286,14 +1301,15 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(5), entered.notified())
             .await
             .unwrap();
-        let mut listing = std::pin::pin!(crate::vault::manager::VaultManager::organizations(&account));
-        tokio::select! {
-            biased;
-            _ = &mut listing => panic!("organization listing completed during report"),
-            _ = std::future::ready(()) => {}
-        }
+        // A slow transfer must not hold the account lock: the listing finishes
+        // while the report is still waiting for its response.
+        let organizations = tokio::time::timeout(
+            Duration::from_secs(5),
+            crate::vault::manager::VaultManager::organizations(&account),
+        )
+        .await
+        .expect("organization listing waited for a slow report");
         finish.notify_one();
-        let organizations = listing.await;
         let report_result = report.await;
         clear_vault_test_account().await;
         service.abort();
