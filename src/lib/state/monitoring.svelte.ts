@@ -7,6 +7,9 @@ export interface SystemStats {
 	users: string[];
 	netUp: number;
 	netDown: number;
+	temperature?: number;
+	voltage?: number;
+	uptime?: string;
 }
 
 // Use a plain reactive object for better Svelte 5 $derived tracking

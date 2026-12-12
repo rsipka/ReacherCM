@@ -4,6 +4,7 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+- **Server monitoring for MikroTik** — SSH sessions to a MikroTik router now fill the monitoring bar too: CPU load, RAM, storage, network traffic of its running ports (Ethernet, SFP, wireless, LTE; bridges and VLANs left out so traffic is not counted twice) and who is signed in, with how (SSH, WinBox, web…). Where the router has sensors, the bar also shows its temperature and supply voltage, and the router's uptime. Works with RouterOS 7 and 6, read with RouterOS's own commands over the same SSH connection; nothing is installed or changed on the router. Monitoring is now on for MikroTik sessions like for other servers (it was off, because the Linux commands it used do not exist on RouterOS), and the session's own *Server monitoring* choice still wins. A router not yet recognised as MikroTik switches over by itself. In all 10 languages.
 - **More settings sync with your account** — *Tab style* now syncs to your other devices by default. *Top bar buttons* (left or right) and *Update channel* can be synced too: tick them under *Settings > Sync*. They are off by default, since a Mac and a PC put their window buttons at opposite ends, and each install may follow its own channel. Needs a Reacher CM Sync server that accepts these preferences; an older one keeps them on this device, as before.
 
 ### v26.12.1-dev.8 · 2026-12-11
