@@ -21,3 +21,9 @@ export async function revealSecret(value: string): Promise<string> {
 	if (!isSecretHandle(value)) return value;
 	return invoke<string>('secret_reveal', { handle: value });
 }
+
+/** Which of `values` hold the same secret, without any secret coming here:
+ *  for each, the index of the first value equal to it. */
+export async function secretGroups(values: string[]): Promise<number[]> {
+	return invoke<number[]>('secret_groups', { values });
+}
