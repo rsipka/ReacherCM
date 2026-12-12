@@ -76,7 +76,7 @@
 	import { webSessionOpen, webSessionUrl } from '#lib/ipc/sessions.js';
 	import { openUrl } from '@tauri-apps/plugin-opener';
 	import { sessionKind, sessionGet, sessionList, sessionDelete, sessionUpdate, sessionListFolders, sessionCreateFolder, sessionUpdateFolderParent, sessionDeleteFolder, sessionRenameFolder, sessionMoveToFolder, sessionSetFavorite, sessionSetOrder, sessionSetFolderCredential, sessionSetFolderTmux,
-		sessionSetFolderIcon, sessionSetFolderSort, sessionBulkUndo, sessionTrashRestore, type BulkResult, type SessionConfig, type Folder } from '#lib/ipc/sessions.js';
+		sessionSetFolderIcon, sessionSetFolderTabColor, sessionSetFolderSort, sessionBulkUndo, sessionTrashRestore, type BulkResult, type SessionConfig, type Folder } from '#lib/ipc/sessions.js';
 	import { setActivePage } from '#lib/state/navigation.svelte.js';
 	import * as share from '#lib/state/share.svelte.js';
 	import { DEFAULT_TELNET_OPTIONS } from '#lib/ipc/telnet.js';
@@ -114,6 +114,10 @@
 	import { vaultState, checkState, initIdentity, importIdentity, linkDevice, ALL_VAULTS, loadVaultFilter, refreshVaults, type VaultFilter } from '#lib/state/vault.svelte.js';
 	import { tmuxFor } from '#lib/terminal/tmux.js';
 	import { openOtherWindows, tmuxView } from '#lib/terminal/tmux-tabs.js';
+	import { attachPublisher, publishSessionData } from '#lib/state/tab-colors.svelte.js';
+	import { inheritedTabColor, NO_TAB_COLOR } from '#lib/sessions/tab-colors.js';
+	import { folderColorCss } from '#lib/data/palette.js';
+	import TabColorPicker from './TabColorPicker.svelte';
 
 	let showQuickConnect = $state(false);
 	let showEditor = $state(false);
@@ -217,6 +221,10 @@
 		showAddMenu = false;
 		action();
 	}
+
+	// Tabs take their colour from the sessions and folders held here.
+	$effect(() => attachPublisher());
+	$effect(() => publishSessionData(sessions, folders));
 
 	// Something outside the list changed what it holds: a vault joined twice
 	// was merged back into one, or a favorite was set on the start screen.
@@ -1435,7 +1443,7 @@
 	}
 
 	/** Which list a folder's menu shows: the main one, or one of its choices. */
-	let folderMenuPage = $state<'main' | 'move' | 'login' | 'tmux' | 'sort'>('main');
+	let folderMenuPage = $state<'main' | 'move' | 'login' | 'tmux' | 'sort' | 'tabcolor'>('main');
 	/** Which list a session's menu shows: the main one, or Connect to (an
 	 *  address and a login for one connect). */
 	let sessionMenuPage = $state<'main' | 'connect' | 'move' | 'tags'>('main');
@@ -1581,6 +1589,24 @@
 		} catch (err) {
 			addToast(String(err), 'error');
 		}
+	}
+
+	/** Set the tab colour of a folder's sessions (null: as the folder above says). */
+	async function setFolderTabColor(folder: Folder, value: string | null): Promise<void> {
+		closeContextMenu();
+		if ((folder.tab_color ?? null) === value) return;
+		try {
+			await sessionSetFolderTabColor(folder.id, value);
+			folders = await sessionListFolders();
+		} catch (err) {
+			addToast(String(err), 'error');
+		}
+	}
+
+	/** What a folder's sessions get with no tab colour set on the folder. */
+	function folderInheritedTabColor(folder: Folder): string | null {
+		const map = new Map(folders.map((f) => [f.id, f.id === folder.id ? { ...f, tab_color: null } : f]));
+		return inheritedTabColor(folder.id, map, getSettings().tabColors)?.css ?? null;
 	}
 
 	/** The folder whose icon is being picked. */
@@ -3632,6 +3658,11 @@
 					<button class="context-item" onclick={() => contextNewFolder(folder)} type="button">{t('folder.new_subfolder')}</button>
 					<button class="context-item" onclick={() => startRename(folder)} type="button">{t('folder.rename')}<kbd class="context-kbd">F2</kbd></button>
 					<button class="context-item context-icon-item" onclick={() => pickFolderIcon(folder)} type="button"><span>{t('folder.icon')}</span><FolderIcon icon={folder.icon} color={folder.color} /></button>
+					<button class="context-item context-sub" onclick={() => (folderMenuPage = 'tabcolor')} type="button">
+						<span class="context-sub-label">{t('tabcolor.folder_menu')}</span>
+						<span class="context-sub-value">{#if folder.tab_color === NO_TAB_COLOR}{t('tabcolor.none')}{:else if folderColorCss(folder.tab_color)}<span class="tabcolor-dot" style:background={folderColorCss(folder.tab_color)}></span>{:else}{t('tabcolor.inherit_short')}{/if}</span>
+						<FaIcon icon={faChevronRight} size={9} />
+					</button>
 					<div class="context-sep"></div>
 					<button class="context-item" disabled={inside.length === 0} onclick={() => selectFolderSessions(folder)} type="button">{t('bulk.select_folder')}</button>
 					<button class="context-item" disabled={inside.length === 0} onclick={() => editFolderSessions(folder)} type="button">{t('folder.edit_inside')}</button>
@@ -3663,7 +3694,7 @@
 				{:else}
 					<button class="context-item context-back" onclick={() => (folderMenuPage = 'main')} type="button">
 						<FaIcon icon={faChevronLeft} size={9} />
-						<span>{t({ move: 'session.move_to_folder', login: 'credential.folder_menu', tmux: 'tmux.folder_menu', sort: 'folder.sort_sessions' }[folderMenuPage])}</span>
+						<span>{t({ move: 'session.move_to_folder', login: 'credential.folder_menu', tmux: 'tmux.folder_menu', sort: 'folder.sort_sessions', tabcolor: 'tabcolor.folder_menu' }[folderMenuPage])}</span>
 					</button>
 					<div class="context-sep"></div>
 					{@const folderTargets = folderMenuPage === 'move' ? folders.filter(f => f.id === folder.parent_id || canMoveFolder(folder.id, f.id, folders)) : []}
@@ -3688,6 +3719,11 @@
 							{#each credentialsFor(savedCredentials, folder.vault_id) as c (c.id)}
 								<button class="context-item context-folder-item" class:context-current={folder.credential_id === c.id} onclick={() => void setFolderCredential(folder, c.id)} type="button">{c.name} ({c.username})</button>
 							{/each}
+						{:else if folderMenuPage === 'tabcolor'}
+							<div class="context-tabcolor">
+								<TabColorPicker value={folder.tab_color ?? null} inherited={folderInheritedTabColor(folder)} inheritLabel={t('tabcolor.inherit_parent')} onchange={(v) => void setFolderTabColor(folder, v)} />
+								<p class="context-tabcolor-hint">{t('tabcolor.folder_hint')}</p>
+							</div>
 						{:else if folderMenuPage === 'sort'}
 							{@const descendants = foldersInside(folder)}
 							{#each folderSortOptions as [value, label] (label)}
@@ -4669,6 +4705,27 @@
 
 	.context-sub-label {
 		flex-shrink: 0;
+	}
+
+	.tabcolor-dot {
+		display: inline-block;
+		width: 10px;
+		height: 10px;
+		border-radius: 50%;
+		vertical-align: middle;
+		box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15);
+	}
+
+	.context-tabcolor {
+		padding: 6px 10px 4px;
+		max-width: 232px;
+	}
+
+	.context-tabcolor-hint {
+		margin: 8px 0 2px;
+		font-size: 0.72rem;
+		line-height: 1.35;
+		color: var(--color-text-secondary);
 	}
 
 	.context-sub-value {

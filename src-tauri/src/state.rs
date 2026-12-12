@@ -182,6 +182,11 @@ pub struct SessionConfig {
     /// syncs with it; omitted from disk when off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub favorite: bool,
+    /// The colour of the session's tabs, by name (`red`, `blue`…), or
+    /// `none` for no colour even where a folder gives one. Unset: as its
+    /// folder says. Kept on the session so it syncs with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_color: Option<String>,
     /// Where the session stands among the others in its folder (or among
     /// the sessions outside any folder), lowest first; set by moving it in
     /// the list or sorting the folder. Kept on the session so it syncs with
@@ -742,6 +747,10 @@ pub struct Folder {
     /// theme's folder colour, or a logo's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// The tab colour of the sessions inside (at any depth), by name, unless
+    /// a session or a nearer folder says otherwise; `none` for no colour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_color: Option<String>,
     /// Sort the folder's own sessions. Unset follows the device's list sort.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_sort: Option<FolderSessionSort>,
