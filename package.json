@@ -60,6 +60,8 @@
     "workspaces:live": "node scripts/workspaces-live-test.mjs",
     "broadcast:test": "node scripts/broadcast-test.mjs",
     "tags:test": "node scripts/tags-test.mjs",
+    "tab-colors:test": "node scripts/tab-colors-test.mjs",
+    "tab-colors:live": "node scripts/tab-colors-live-test.mjs",
     "authorized-overview:test": "node scripts/authorized-overview-test.mjs",
     "authorized-overview:live": "node scripts/authorized-overview-live-test.mjs",
     "tab-style:live": "node scripts/tab-style-live-test.mjs",

@@ -630,6 +630,21 @@
 			</select>
 		</div>
 	</div>
+
+	<div class="setting-row">
+		<div class="setting-info">
+			<span class="setting-label">{t('tabs.colors')}</span>
+			<span class="setting-description">{t('tabs.colors_desc')}</span>
+		</div>
+		<div class="setting-control">
+			<select class="log-field" value={settings.tabColors} aria-label={t('tabs.colors')} onchange={(e) => updateSetting('tabColors', (e.currentTarget as HTMLSelectElement).value as 'off' | 'set' | 'folder-icons' | 'tags')}>
+				<option value="off">{t('tabs.colors_off')}</option>
+				<option value="set">{t('tabs.colors_set')}</option>
+				<option value="folder-icons">{t('tabs.colors_folder_icons')}</option>
+				<option value="tags">{t('tabs.colors_tags')}</option>
+			</select>
+		</div>
+	</div>
 	{/if}
 
 	{#if part === 'text'}

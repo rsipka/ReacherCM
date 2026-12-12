@@ -115,6 +115,9 @@ pub struct SessionPatch {
     /// so connecting keeps it; `Clear`: found on connect again (SSH), or
     /// none.
     pub os_icon: Option<Change<String>>,
+    /// The tab colour by name, or `none` for none even where a folder gives
+    /// one; `Clear`: as the folder says.
+    pub tab_color: Option<Change<String>>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -691,6 +694,12 @@ fn apply_patch(s: &mut SessionConfig, patch: &SessionPatch, uses_credential: imp
     if let Some(f) = patch.favorite {
         s.favorite = f;
     }
+    if let Some(c) = &patch.tab_color {
+        s.tab_color = match c {
+            Change::Set(name) => crate::ipc::session_commands::tab_color_value(Some(name.clone())),
+            Change::Clear => None,
+        };
+    }
     if let Some(o) = &patch.os_icon {
         if takes_os_icon(s.kind) {
             match o {
@@ -1266,6 +1275,23 @@ mod tests {
         assert_eq!(apply_patch(&mut rdp, &p, NO_CREDENTIAL), vec!["os_icon"]);
         assert!(rdp.favorite);
         assert_eq!(rdp.detected_os.as_deref(), Some("windows"));
+    }
+
+    #[test]
+    fn tab_colours() {
+        let mut s = session(serde_json::json!({}));
+        assert!(apply_patch(&mut s, &patch(serde_json::json!({ "tab_color": { "set": "teal" } })), NO_CREDENTIAL).is_empty());
+        assert_eq!(s.tab_color.as_deref(), Some("teal"));
+        // Every kind takes one.
+        let mut rdp = session(serde_json::json!({ "kind": "rdp" }));
+        assert!(apply_patch(&mut rdp, &patch(serde_json::json!({ "tab_color": { "set": "none" } })), NO_CREDENTIAL).is_empty());
+        assert_eq!(rdp.tab_color.as_deref(), Some("none"));
+        // Not a colour name: nothing stored.
+        apply_patch(&mut s, &patch(serde_json::json!({ "tab_color": { "set": "url(x)" } })), NO_CREDENTIAL);
+        assert!(s.tab_color.is_none());
+        s.tab_color = Some("red".into());
+        apply_patch(&mut s, &patch(serde_json::json!({ "tab_color": "clear" })), NO_CREDENTIAL);
+        assert!(s.tab_color.is_none());
     }
 
     #[test]
