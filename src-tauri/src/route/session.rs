@@ -34,10 +34,15 @@ pub fn own_steps(s: &SessionConfig) -> Vec<RouteStep> {
     s.wireguard_id.iter().filter(|w| !w.trim().is_empty()).map(|id| RouteStep::Wireguard { id: id.clone() }).collect()
 }
 
-/// Whether `host:port` is the session's main address. A server management
-/// session's text console is SSH to the same controller on another port.
-fn is_main(s: &SessionConfig, host: &str, port: u16) -> bool {
-    s.host == host && (s.port == port || s.kind == SessionKind::Bmc)
+/// Whether `host:port` is the session's main address, reached by its own
+/// route. A server management session's text console is SSH to the same
+/// controller on another port; an RDP session's file manager is SFTP to the
+/// same machine on its files port.
+pub(crate) fn is_main(s: &SessionConfig, host: &str, port: u16) -> bool {
+    s.host == host
+        && (s.port == port
+            || s.kind == SessionKind::Bmc
+            || (s.kind == SessionKind::Rdp && port == crate::rdp::options::RdpOptions::files_port(s.rdp.as_ref())))
 }
 
 /// The steps a saved session takes to `host:port`: its own route for its

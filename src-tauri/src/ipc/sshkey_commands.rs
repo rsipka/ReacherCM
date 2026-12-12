@@ -614,6 +614,7 @@ pub async fn ssh_key_deploy(
         "remove" => kd::remove_command(platform, &target, &public, &login_user, false)?,
         "comment" => kd::remove_command(platform, &target, &public, &login_user, true)?,
         "undo" => kd::undo_command(platform, &target, &public, &login_user, backup.as_deref())?,
+        "restore" => kd::restore_command(platform, &target, &public, &login_user, backup.as_deref())?,
         "dropbackup" => kd::drop_backup_command(platform, &target, backup.as_deref().unwrap_or(""))?,
         other => return Err(format!("Unknown action '{other}'.")),
     };
@@ -628,16 +629,23 @@ pub async fn ssh_key_deploy(
     )
     .await
     .map_err(|e| e.to_string())?;
-    Ok(match platform {
+    let mut o = match platform {
         kd::Platform::Mikrotik => {
-            let mut o = kd::parse_mikrotik(&out, &err, action != "add");
+            let adds = action == "add" || action == "restore";
+            let mut o = kd::parse_mikrotik(&out, &err, !adds);
             if action == "remove" && o.status == kd::Status::Undone {
                 o.status = kd::Status::Removed;
             }
             o
         }
         _ => kd::parse(&out, &err),
-    })
+    };
+    // Putting a removed key back counts as undone, whether it was added
+    // again or was already there.
+    if action == "restore" && matches!(o.status, kd::Status::Added | kd::Status::Present) {
+        o.status = kd::Status::Undone;
+    }
+    Ok(o)
 }
 
 #[cfg(test)]

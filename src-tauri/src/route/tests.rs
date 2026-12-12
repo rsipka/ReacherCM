@@ -235,3 +235,27 @@ fn a_route_is_part_of_what_was_approved() {
     }
     assert_ne!(approval_context(&s), with);
 }
+
+#[test]
+fn an_rdp_sessions_file_manager_goes_its_way() {
+    use super::session::{is_main, steps_for};
+    use crate::ipc::ssh_commands::wireguard_route;
+    let mut rdp = session(SessionKind::Rdp);
+    rdp.route = Some(vec![RouteStep::Ssh { session_id: "jump".into() }]);
+    // SFTP on the files port (22 unless set) takes the RDP session's route.
+    assert!(is_main(&rdp, "server.example", 22));
+    assert_eq!(steps_for(&rdp, "server.example", 22).len(), 1);
+    // Another port of that host is not the session's.
+    assert!(!is_main(&rdp, "server.example", 2222));
+    assert!(steps_for(&rdp, "server.example", 2222).is_empty());
+
+    // A WireGuard tunnel saved before Connect through.
+    rdp.route = None;
+    rdp.wireguard_id = Some("office".into());
+    assert_eq!(wireguard_route(&rdp, "server.example", 22), Some("office"));
+    assert_eq!(wireguard_route(&rdp, "server.example", 2222), None);
+
+    // An SSH session's other port is not its main address.
+    let ssh = session(SessionKind::Ssh);
+    assert!(!is_main(&ssh, "server.example", 22));
+}

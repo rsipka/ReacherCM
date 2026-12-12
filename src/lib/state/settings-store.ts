@@ -176,6 +176,10 @@ export interface Settings {
 	/** The command picker also lists the SSH server's own shell history
 	 *  (Atuin, fish, zsh, bash), read when it opens and never stored. */
 	commandPickerServer: boolean;
+	/** This computer's Atuin history: a source in the History panel and,
+	 *  on local shell tabs, in the command picker. Read-only, never stored.
+	 *  Desktop only. */
+	atuinLocal: boolean;
 	/** Output older than this many days is deleted (0: kept). */
 	historyOutputDays: number;
 	/** Commands older than this many days are deleted (0: kept). */
@@ -368,6 +372,7 @@ export const defaults: Settings = {
 	historyMode: 'off',
 	commandPicker: 'cursor',
 	commandPickerServer: true,
+	atuinLocal: true,
 	historyOutputDays: 90,
 	historyCommandDays: 365,
 	historyMaxMb: 2048,
@@ -498,6 +503,7 @@ export function readStoredSettings(parsed: Partial<Settings>): Settings {
 	settings.historyMode = parsed.historyMode ?? defaults.historyMode;
 	settings.commandPicker = parsed.commandPicker ?? defaults.commandPicker;
 	settings.commandPickerServer = parsed.commandPickerServer ?? defaults.commandPickerServer;
+	settings.atuinLocal = parsed.atuinLocal ?? defaults.atuinLocal;
 	settings.historyOutputDays = parsed.historyOutputDays ?? defaults.historyOutputDays;
 	settings.historyCommandDays = parsed.historyCommandDays ?? defaults.historyCommandDays;
 	settings.historyMaxMb = parsed.historyMaxMb ?? defaults.historyMaxMb;

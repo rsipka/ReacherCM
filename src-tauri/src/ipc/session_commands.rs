@@ -47,18 +47,18 @@ pub async fn session_list(state: State<'_, AppState>) -> Result<Vec<SessionConfi
 
     // 2. Get sessions from all user vaults (shared vaults)
     let user_vaults = manager.list_vaults().await.unwrap_or_default();
-    tracing::info!("session_list: checking {} user vaults", user_vaults.len());
+    tracing::debug!("session_list: checking {} user vaults", user_vaults.len());
     for vault_info in user_vaults {
         // Skip internal vaults
         if vault_info.name.starts_with("__") {
             continue;
         }
 
-        tracing::info!("session_list: checking vault {} ({})", vault_info.name, vault_info.id);
+        tracing::debug!("session_list: checking vault {} ({})", vault_info.name, vault_info.id);
         // Session secrets only, including the legacy "custom:session" category.
         match manager.read_secrets_in(&vault_info.id, &["session", "custom:session"]).await {
             Ok(secrets) => {
-                tracing::info!("session_list: vault {} has {} sessions", vault_info.name, secrets.len());
+                tracing::debug!("session_list: vault {} has {} sessions", vault_info.name, secrets.len());
                 for (secret, plaintext) in secrets {
                     match plaintext {
                         Ok(plaintext) => {
@@ -69,7 +69,6 @@ pub async fn session_list(state: State<'_, AppState>) -> Result<Vec<SessionConfi
                                     // Ensure vault_id is set correctly
                                     session.vault_id = Some(vault_info.id.clone());
                                     creds::fill(&mut session, Some(&vault_info.id), &logins.folders, &logins.creds, &logins.choices);
-                                    tracing::info!("session_list: loaded session: {}", session.name);
                                     sessions.push(session);
                                 }
                             }

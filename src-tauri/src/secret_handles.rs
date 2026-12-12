@@ -302,6 +302,32 @@ pub async fn secret_reveal(state: tauri::State<'_, crate::state::AppState>, hand
     reveal(&handle).map(|s| s.to_string())
 }
 
+/// Which of `values` hold the same secret: for each, the index of the first
+/// value equal to it. A handle stands for its secret; anything else, and a
+/// handle this run did not make, stands for itself.
+pub fn groups(values: &[String]) -> Vec<usize> {
+    let opened: Vec<Zeroizing<String>> = values
+        .iter()
+        .map(|v| if is_handle(v) { open(v).unwrap_or_else(|_| Zeroizing::new(v.clone())) } else { Zeroizing::new(v.clone()) })
+        .collect();
+    (0..opened.len())
+        .map(|i| (0..=i).find(|&j| *opened[j] == *opened[i]).unwrap_or(i))
+        .collect()
+}
+
+/// For Compare: which saved secrets are the same, without any of them
+/// going to the window (see [`groups`]). Only while the vault is open.
+#[tauri::command]
+pub async fn secret_groups(state: tauri::State<'_, crate::state::AppState>, values: Vec<String>) -> Result<Vec<usize>, String> {
+    if values.len() > 2000 {
+        return Err("Too many values to compare".into());
+    }
+    if state.vault_manager.lock().await.is_locked() {
+        return Err("Vault is locked".into());
+    }
+    Ok(groups(&values))
+}
+
 #[cfg(test)]
 #[path = "secret_handles_tests.rs"]
 mod tests;
