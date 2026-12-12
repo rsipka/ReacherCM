@@ -5,7 +5,8 @@
  */
 
 import { invoke, Channel } from '@tauri-apps/api/core';
-import { explainUntrustedRefs } from './sessions';
+import { explainUntrustedRefs, type RouteStep } from './sessions';
+import { ensureRouteWireguard } from '#lib/state/wireguard.svelte.js';
 import type { Environment, Route } from '#lib/ipc/containers.js';
 
 export interface ContextInfo {
@@ -23,6 +24,8 @@ export interface ClusterView {
 	server: string;
 	user: string;
 	route: Route;
+	/** "Connect through"; when set, `route` is direct. Proxies come without their passwords. */
+	through?: RouteStep[] | null;
 	environment: Environment;
 	readOnly: boolean;
 	namespace: string | null;
@@ -124,6 +127,7 @@ export const k8sClusterSave = (c: {
 	yaml: string | null;
 	context: string;
 	route: Route;
+	through: RouteStep[] | null;
 	environment: Environment;
 	readOnly: boolean;
 	namespace: string | null;
@@ -131,7 +135,12 @@ export const k8sClusterSave = (c: {
 export const k8sClusterSetTags = (id: string, tags: string[]) => invoke<ClusterView>('k8s_cluster_set_tags', { id, tags });
 export const k8sClusterDelete = (id: string) => invoke<void>('k8s_cluster_delete', { id });
 
-export const k8sOpen = (clusterId: string) => explainUntrustedRefs(invoke<OpenedCluster>('k8s_open', { clusterId }));
+export const k8sOpen = async (clusterId: string) => {
+	// A route's WireGuard tunnel is turned on first, after asking.
+	const cluster = (await k8sClusters().catch(() => [] as ClusterView[])).find((c) => c.id === clusterId);
+	await ensureRouteWireguard(cluster?.through);
+	return explainUntrustedRefs(invoke<OpenedCluster>('k8s_open', { clusterId }));
+};
 export const k8sClose = (key: string) => invoke<void>('k8s_close', { key });
 
 export const k8sNamespaces = (key: string) => invoke<string[]>('k8s_namespaces', { key });

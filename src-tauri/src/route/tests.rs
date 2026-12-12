@@ -259,3 +259,37 @@ fn an_rdp_sessions_file_manager_goes_its_way() {
     let ssh = session(SessionKind::Ssh);
     assert!(!is_main(&ssh, "server.example", 22));
 }
+
+#[test]
+fn a_devops_items_route_keeps_proxy_passwords_out_of_the_window() {
+    let mut stored = vec![
+        RouteStep::Wireguard { id: "wg".into() },
+        RouteStep::Proxy(proxy("socks5", 1080, Some(("u", "secret")))),
+        RouteStep::Ssh { session_id: "jump".into() },
+    ];
+    session::tidy(&mut stored, None);
+    assert_eq!(stored.len(), 3);
+    let shown = session::without_secrets(&stored);
+    assert!(matches!(&shown[1], RouteStep::Proxy(p) if p.password.is_none()));
+    // Saved back unchanged: the stored password stays.
+    let mut back = shown.clone();
+    session::keep_secrets(&mut back, &stored);
+    assert_eq!(back, stored);
+    // Another proxy, or another user, does not get it.
+    let mut other = vec![RouteStep::Proxy(proxy("socks5", 1081, Some(("u", ""))))];
+    session::keep_secrets(&mut other, &stored);
+    assert!(matches!(&other[0], RouteStep::Proxy(p) if p.password.is_none()));
+    assert_eq!(session::ssh_ids(&stored), vec!["jump".to_string()]);
+}
+
+#[test]
+fn tidy_drops_a_late_tunnel_and_empty_steps() {
+    let mut steps = vec![
+        RouteStep::Ssh { session_id: "".into() },
+        RouteStep::Proxy(proxy("SOCKS5", 1080, None)),
+        RouteStep::Wireguard { id: "wg".into() },
+    ];
+    session::tidy(&mut steps, None);
+    assert_eq!(steps.len(), 1);
+    assert!(matches!(&steps[0], RouteStep::Proxy(p) if p.proxy_type == "socks5"));
+}
