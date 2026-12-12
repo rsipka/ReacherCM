@@ -287,9 +287,10 @@ export async function deployTo(h: DeployHost, run: DeployRun): Promise<HostResul
 		return step(r);
 	};
 	/** Put a change back; the result says whether that worked. */
-	const undo = async (key: { keyId?: string; publicKey?: string }, out: DeployOutcome, refused: string, done: string, kept: string): Promise<HostResult> => {
+	// 'undo' takes an added key back out; 'restore' puts a removed one back.
+	const undo = async (how: 'undo' | 'restore', key: { keyId?: string; publicKey?: string }, out: DeployOutcome, refused: string, done: string, kept: string): Promise<HostResult> => {
 		step({ state: 'undoing', file: out.file });
-		const back = await act('undo', key, out.backup).catch((e) => ({ status: 'failed', detail: String(e) }) as DeployOutcome);
+		const back = await act(how, key, out.backup).catch((e) => ({ status: 'failed', detail: String(e) }) as DeployOutcome);
 		const ok = back.status === 'undone';
 		return step({ state: 'done', result: 'failed', reason: ok ? done : kept, detail: ok ? refused : `${refused}\n${back.detail}`.trim(), file: out.file });
 	};
@@ -309,7 +310,7 @@ export async function deployTo(h: DeployHost, run: DeployRun): Promise<HostResul
 			if (ownLogin(target)) {
 				step({ state: 'testing', file: out.file });
 				const refused = await tryLogin(params);
-				if (refused !== null) return undo(key, out, refused, 'sshkeys.deploy_fail_lockout_undone', 'sshkeys.deploy_fail_login_kept');
+				if (refused !== null) return undo('restore', key, out, refused, 'sshkeys.deploy_fail_lockout_undone', 'sshkeys.deploy_fail_login_kept');
 			}
 			return finish({ state: 'done', result: 'removed', file: out.file });
 		}
@@ -335,7 +336,7 @@ export async function deployTo(h: DeployHost, run: DeployRun): Promise<HostResul
 			const refused = await tryLogin(withKey(params, target, newKey, op.passphrase));
 			if (refused !== null) {
 				if (added.status === 'present') return step({ state: 'done', result: 'failed', reason: 'sshkeys.deploy_fail_new_refused', detail: refused, file: added.file });
-				return undo({ keyId: newKey }, added, refused, 'sshkeys.deploy_fail_login_undone', 'sshkeys.deploy_fail_login_kept');
+				return undo('undo', { keyId: newKey }, added, refused, 'sshkeys.deploy_fail_login_undone', 'sshkeys.deploy_fail_login_kept');
 			}
 		}
 		if (op.kind === 'deploy') return finish({ state: 'done', result: 'added', file: added.file });
@@ -356,7 +357,7 @@ export async function deployTo(h: DeployHost, run: DeployRun): Promise<HostResul
 		if (removed.status === 'removed' && target.kind !== 'path') {
 			step({ state: 'testing', file: removed.file });
 			const refused = await tryLogin(withKey(params, target, newKey, op.passphrase));
-			if (refused !== null) return undo(old, removed, refused, 'sshkeys.deploy_fail_lockout_undone', 'sshkeys.deploy_fail_login_kept');
+			if (refused !== null) return undo('restore', old, removed, refused, 'sshkeys.deploy_fail_lockout_undone', 'sshkeys.deploy_fail_login_kept');
 		}
 		return finish({ state: 'done', result: 'rotated', file: added.file, usesOldKey: loginKey === op.oldKeyId });
 	} finally {
