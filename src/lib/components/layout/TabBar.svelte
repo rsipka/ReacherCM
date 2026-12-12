@@ -37,16 +37,16 @@
 	import Modal from '#lib/components/shared/Modal.svelte';
 	import AuthorizedKeysDialog from '#lib/components/vault/AuthorizedKeysDialog.svelte';
 	import LayoutsDialog from './LayoutsDialog.svelte';
-	import { getLayouts, openLayout } from '#lib/state/layouts.svelte.js';
+	import { getLayouts, openLayout, reloadLayouts } from '#lib/state/layouts.svelte.js';
 	import Button from '#lib/components/shared/Button.svelte';
 	import { DEVOPS_TOOLS } from '#lib/state/devops.svelte.js';
 	import { t } from '#lib/state/i18n.svelte.js';
 	import DistroIcon from '#lib/components/sessions/DistroIcon.svelte';
 	import * as mcp from '#lib/state/mcp.svelte.js';
 	import { onMount } from 'svelte';
-	import { canFloat, isFloatWindow, otherWindows, moveToNewWindow, moveToWindow, type WindowInfo } from '#lib/state/windows.svelte.js';
+	import { canFloat, isFloatWindow, otherWindows, moveToNewWindow, moveToWindow, askMainLayouts, onLayoutsAsked, type WindowInfo } from '#lib/state/windows.svelte.js';
 
-	/** A floating window (#lib/state/windows): its tabs only, no pages or saved layouts. */
+	/** A floating window (#lib/state/windows): its tabs only, no pages. Saved layouts open and are managed in the main window. */
 	const floating = isFloatWindow();
 	/** The other windows open, for "Move to window"; read when a tab's menu opens. */
 	let windows = $state<WindowInfo[]>([]);
@@ -79,6 +79,14 @@
 	// button that cannot do anything is worse than no button: it invites a
 	// click, fails, and teaches people the feature is broken.
 	onMount(() => { mcp.refresh(); });
+	// A floating window's layouts button: the main window opens the layout, or its dialog.
+	onMount(() => {
+		if (floating) return;
+		return onLayoutsAsked((r) => {
+			if (r.open) openLayout(r.open);
+			else if (r.manage) layoutsOpen = true;
+		});
+	});
 
 	/** The id the backend keys output on: the SSH connection, or the PTY id. */
 	function shareIdOf(tab: { id: string; type: string; connectionId?: string }): string | null {
@@ -210,10 +218,13 @@
 	let layoutsOpen = $state(false);
 	const LAYOUT_ICON = 'M3 4h18v16H3zM12 4v16M12 12h9';
 
+	const WORKSPACE_ICON = 'M2 5h12v10H2zM10 9h12v10H10z';
+
 	function layoutItems(): MenuItem[] {
-		const items: MenuItem[] = getLayouts().map((l) => ({ label: l.name, icon: LAYOUT_ICON, action: () => openLayout(l.id) }));
+		const open = (id: string) => (floating ? askMainLayouts({ open: id }) : openLayout(id));
+		const items: MenuItem[] = getLayouts().map((l) => ({ label: l.name, icon: l.workspace ? WORKSPACE_ICON : LAYOUT_ICON, action: () => open(l.id) }));
 		if (items.length) items.push({ label: '', separator: true });
-		items.push({ label: t('layouts.manage'), action: () => (layoutsOpen = true) });
+		items.push({ label: t('layouts.manage'), action: () => (floating ? askMainLayouts({ manage: true }) : (layoutsOpen = true)) });
 		return items;
 	}
 	/** A drag ended on this tab's own pointerup: that is not a click. */
@@ -263,7 +274,7 @@
 		);
 		if (split && contains(split, id)) items.push({ label: t('split.remove'), action: () => removeFromSplit(id) });
 		if (split) items.push({ label: t('split.unsplit'), hint: `${mod}U`, action: unsplit });
-		if (split && !floating) items.push({ label: t('layouts.save_menu'), action: () => (layoutsOpen = true) });
+		if (split) items.push({ label: t('layouts.save_menu'), action: () => (floating ? askMainLayouts({ manage: true }) : (layoutsOpen = true)) });
 
 		// Groups: a new one, any other there is, or out of the one it is in.
 		items.push(...(items.length && !items[items.length - 1].separator ? [{ label: '', separator: true }] : []), { label: t('tabs.group_new'), icon: GROUP_ICON, action: () => startGroupFrom(id) });
@@ -843,11 +854,13 @@
 		</button>
 	{/if}
 
-	{#if !mobile && !floating}
+	{#if !mobile}
 		<button
 			class="new-tab-btn"
 			onclick={(e) => {
 				const r = e.currentTarget.getBoundingClientRect();
+				// Saved in another window since this one opened: read again.
+				if (floating) reloadLayouts();
 				layoutMenu = { x: r.left, y: r.bottom + 4 };
 			}}
 			title={t('layouts.title')}

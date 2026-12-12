@@ -56,6 +56,8 @@
     "split:test": "node scripts/split-test.mjs",
     "layouts:test": "node scripts/layouts-test.mjs",
     "float-windows:test": "node --import ./scripts/resolve-lib.mjs scripts/float-windows-test.mjs",
+    "workspaces:test": "node --import ./scripts/resolve-lib.mjs scripts/workspaces-test.mjs",
+    "workspaces:live": "node scripts/workspaces-live-test.mjs",
     "broadcast:test": "node scripts/broadcast-test.mjs",
     "tags:test": "node scripts/tags-test.mjs",
     "authorized-overview:test": "node scripts/authorized-overview-test.mjs",

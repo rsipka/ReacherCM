@@ -10,6 +10,7 @@
  */
 
 import type { Branch, Layout, Node } from './split.js';
+import type { Workspace } from '#lib/terminal/workspaces.js';
 
 export type SavedLeaf =
 	| { session: string; name?: string }
@@ -20,7 +21,10 @@ export type SavedNode = { kind: 'pane'; leaf: SavedLeaf } | { kind: 'split'; dir
 export interface SavedLayout {
 	id: string;
 	name: string;
-	tree: SavedNode;
+	/** The split; null for a workspace (its main window's split is in it). */
+	tree: SavedNode | null;
+	/** Every window with its screen and place (see #lib/terminal/workspaces). */
+	workspace?: Workspace;
 }
 
 /** What a tab needs to say for it to be saved. */
