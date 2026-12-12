@@ -214,7 +214,7 @@ export interface DeployOutcome {
 	backup: string | null;
 }
 
-export type DeployAction = 'add' | 'remove' | 'comment' | 'undo' | 'dropbackup';
+export type DeployAction = 'add' | 'remove' | 'comment' | 'undo' | 'restore' | 'dropbackup';
 
 /** Change a server's authorized keys over an open connection. The key is a
  *  vault key (`keyId`) or a public line seen on a server (`publicKey`). */

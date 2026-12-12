@@ -260,7 +260,29 @@ fn a_key_can_be_commented_out_instead() {
 #[test]
 fn mikrotik_removes_by_comment_and_cannot_comment_out() {
     let cmd = remove_command(Platform::Mikrotik, &Target::Login, LINE, "admin", false).unwrap();
-    assert!(cmd.starts_with("/user ssh-keys remove [find where user=\"admin\" and key-owner="));
+    assert!(cmd.starts_with(":if ([:len [/user ssh-keys find where user=\"admin\" and key-owner="));
+    assert!(cmd.contains("else={/user ssh-keys remove [find where user=\"admin\" and key-owner="));
+    assert_eq!(parse_mikrotik("@@ABSENT\n", "", true).status, Status::Absent);
     assert!(remove_command(Platform::Mikrotik, &Target::Login, LINE, "admin", true).is_err());
     assert!(remove_command(Platform::Mikrotik, &Target::Login, &key_body(LINE).unwrap(), "admin", false).is_err());
+}
+
+#[test]
+fn undoing_a_removal_puts_the_key_back() {
+    // RouterOS has no backup: the key is added again, never removed again.
+    let mt = restore_command(Platform::Mikrotik, &Target::Login, LINE, "admin", None).unwrap();
+    assert_eq!(mt, add_command(Platform::Mikrotik, &Target::Login, LINE, "admin").unwrap());
+    // Without a backup a server gets the key added; with one, the backup comes back.
+    let posix = restore_command(Platform::Posix, &tilde(), LINE, "me", None).unwrap();
+    assert_eq!(posix, add_command(Platform::Posix, &tilde(), LINE, "me").unwrap());
+    let back = restore_command(Platform::Posix, &tilde(), LINE, "me", Some("/x/.reachercm-1")).unwrap();
+    assert_eq!(back, undo_command(Platform::Posix, &tilde(), LINE, "me", Some("/x/.reachercm-1")).unwrap());
+}
+
+#[test]
+fn windows_keeps_working_when_no_line_is_left() {
+    let cmd = windows_script("remove", &Target::Login, LINE, &key_body(LINE).unwrap(), "");
+    assert!(cmd.contains("$out = @(Get-Content"));
+    let undo = windows_script("undo", &Target::Login, LINE, &key_body(LINE).unwrap(), "");
+    assert!(undo.contains("$keep = @(Get-Content"));
 }
