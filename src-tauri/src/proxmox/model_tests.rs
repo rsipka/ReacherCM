@@ -12,6 +12,10 @@ fn names_and_ids_are_checked() {
     assert!(valid_upid("UPID:pve1:0000ABCD:00112233:6750A1B2:qmstart:100:alice@pam!ci:"));
     assert!(!valid_upid("UPID:pve1:x/../y"));
     assert!(!valid_upid("pve1"));
+    // A Backup Server's escaped ids, sent percent-encoded.
+    let pbs = "UPID:pbs1:00000F6A:0000162E:00000003:6750A1B2:verificationjob:store1\\x3av\\x2dstore1:root@pam:";
+    assert!(valid_upid(pbs));
+    assert!(!upid_in_path(pbs).contains('\\') && upid_in_path(pbs).contains("store1%5Cx3av%5Cx2dstore1"));
     assert!(valid_snapshot("before_update-2"));
     assert!(!valid_snapshot("2fast"));
     assert!(!valid_snapshot("a b"));

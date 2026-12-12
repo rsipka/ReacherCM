@@ -4,6 +4,7 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+- **Proxmox Backup Server: prune and jobs** — A Backup Server tab has a new *Jobs* page listing its scheduled garbage collection, prune, verify and sync jobs (pull and push) with their schedule, how the last run went (click it for the log) and the next run, and *Run now* on each. *Prune…* is on each datastore (Overview), on the Datastores page for the namespace shown, and in a backup group's snapshot list: set how many backups to keep (last, hourly, daily, weekly, monthly, yearly). For a group it previews what is kept and removed before anything is deleted; for a datastore or namespace it starts a prune task. Protected backups always stay. Older servers without the garbage collection job list still show the other jobs. In all 10 languages.
 - **More settings sync with your account** — *Tab style* now syncs to your other devices by default. *Top bar buttons* (left or right) and *Update channel* can be synced too: tick them under *Settings > Sync*. They are off by default, since a Mac and a PC put their window buttons at opposite ends, and each install may follow its own channel. Needs a Reacher CM Sync server that accepts these preferences; an older one keeps them on this device, as before.
 
 ### v26.12.1-dev.8 · 2026-12-11

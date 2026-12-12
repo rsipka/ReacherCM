@@ -301,3 +301,60 @@ export function pbsProtect(connectionId: string, store: string, ns: string, kind
 export function pbsForget(connectionId: string, store: string, ns: string, kind: string, id: string, time: number): Promise<void> {
 	return invoke('proxmox_pbs_forget', { connectionId, store, ns, kind, id, time });
 }
+
+/** How many backups a prune keeps by each rule; null or 0: not by that rule. */
+export interface PbsKeep {
+	last: number | null;
+	hourly: number | null;
+	daily: number | null;
+	weekly: number | null;
+	monthly: number | null;
+	yearly: number | null;
+}
+
+/** One backup in a group's prune (or its preview). */
+export interface PbsPruneItem {
+	time: number;
+	keep: boolean;
+	protected: boolean;
+}
+
+/** Preview (`dryRun`) or run a prune of one backup group. */
+export function pbsPruneGroup(connectionId: string, store: string, ns: string, kind: string, id: string, keep: PbsKeep, dryRun: boolean): Promise<PbsPruneItem[]> {
+	return invoke('proxmox_pbs_prune_group', { connectionId, store, ns, kind, id, keep, dryRun });
+}
+
+/** Prune a whole datastore (or a namespace and those under it); its task. */
+export function pbsPruneStore(connectionId: string, store: string, ns: string, keep: PbsKeep): Promise<string> {
+	return invoke('proxmox_pbs_prune_store', { connectionId, store, ns, keep });
+}
+
+export type PbsJobKind = 'gc' | 'prune' | 'verify' | 'sync';
+
+/** A scheduled job on a Backup Server, with how its last run went. */
+export interface PbsJob {
+	kind: PbsJobKind;
+	/** The job's id; a garbage collection's is its datastore. */
+	id: string;
+	store: string;
+	ns: string | null;
+	schedule: string | null;
+	disabled: boolean;
+	nextRun: number | null;
+	/** `OK`, `WARNINGS: n` or the error; null: never ran. */
+	lastState: string | null;
+	lastEnd: number | null;
+	lastUpid: string | null;
+	comment: string | null;
+	/** A prune's keep rules, a sync's other end. */
+	detail: string | null;
+}
+
+export function pbsJobs(connectionId: string): Promise<PbsJob[]> {
+	return invoke('proxmox_pbs_jobs', { connectionId });
+}
+
+/** Run a scheduled job now; its task. */
+export function pbsRunJob(connectionId: string, kind: PbsJobKind, id: string): Promise<string> {
+	return invoke('proxmox_pbs_run_job', { connectionId, kind, id });
+}
