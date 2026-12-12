@@ -99,6 +99,9 @@ export interface Settings {
 	/** Floating session windows open when the app closed open again at the
 	 *  next start, where they were, with their saved sessions. */
 	reopenFloatWindows: boolean;
+	/** A saved layout or workspace (by name) opened at start, in place of
+	 *  the floating windows above. Empty: none. */
+	startLayout: string;
 	/** Server monitoring (CPU, memory, disk, users under an SSH or WSL
 	 *  terminal), unless the session chooses otherwise. */
 	serverMonitoring: boolean;
@@ -335,6 +338,7 @@ export const defaults: Settings = {
 	showUnsupportedSessions: true,
 	closeTabOnExit: true,
 	reopenFloatWindows: false,
+	startLayout: '',
 	serverMonitoring: true,
 	checkAddresses: true,
 	checkForUpdates: true,
@@ -459,6 +463,7 @@ export function readStoredSettings(parsed: Partial<Settings>): Settings {
 	settings.showUnsupportedSessions = parsed.showUnsupportedSessions !== false;
 	settings.closeTabOnExit = parsed.closeTabOnExit ?? defaults.closeTabOnExit;
 	settings.reopenFloatWindows = parsed.reopenFloatWindows === true;
+	settings.startLayout = typeof parsed.startLayout === 'string' ? parsed.startLayout.slice(0, 200) : defaults.startLayout;
 	settings.serverMonitoring = parsed.serverMonitoring ?? defaults.serverMonitoring;
 	settings.checkAddresses = parsed.checkAddresses ?? defaults.checkAddresses;
 	settings.checkForUpdates = parsed.checkForUpdates ?? defaults.checkForUpdates;

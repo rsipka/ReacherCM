@@ -291,6 +291,7 @@
 							addToast(t('tabs.session_gone'), 'error');
 						}
 					}
+					r.done?.();
 				})();
 			} else {
 				void sessionGet(r.sessionId)

@@ -20,7 +20,8 @@ import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { tick } from 'svelte';
 import { isMobile } from '#lib/platform.js';
 import { getTabs, getSplit, getActiveTab, adoptTabs, releaseTab, closeTab, clearHandoff, type Tab } from './tabs.svelte';
-import { subLayout, rectAt, restoreRect, toPlacement, parsePlacement, parseKept, keepWindow, type MonitorInfo, type Placement, type Rect, type KeptWindow } from '#lib/terminal/float-windows.js';
+import { subLayout, rectAt, restoreRect, toPlacement, parsePlacement, parseKept, keepWindow, type MonitorInfo, type Placement, type Rect, type KeptWindow, type WindowRect } from '#lib/terminal/float-windows.js';
+import { leafOf } from '#lib/terminal/layouts.js';
 import { toSaved } from '#lib/terminal/layouts.js';
 import type { Layout } from '#lib/terminal/split.js';
 
@@ -123,7 +124,7 @@ function lastSize(): { width: number; height: number } {
 }
 
 /** Open a new window showing these tabs (their split kept), at `rect` if given. */
-export async function moveToNewWindow(ids: string[], rect?: Rect & { maximized?: boolean }, layout?: Layout): Promise<void> {
+export async function moveToNewWindow(ids: string[], rect?: Rect & { maximized?: boolean; fullscreen?: boolean }, layout?: Layout): Promise<void> {
 	const payload = payloadFor(ids, layout);
 	if (!payload) return;
 	try {
@@ -279,7 +280,7 @@ function lastPlacement(): Placement | null {
 	}
 }
 
-async function monitorList(): Promise<MonitorInfo[]> {
+export async function monitorList(): Promise<MonitorInfo[]> {
 	try {
 		const ms = await availableMonitors();
 		return ms.map((m) => ({ name: m.name, position: { x: m.position.x, y: m.position.y }, size: { width: m.size.width, height: m.size.height }, scaleFactor: m.scaleFactor }));
@@ -290,16 +291,18 @@ async function monitorList(): Promise<MonitorInfo[]> {
 
 /** Where a new window opens: where the last one was, a little down and right
  *  when a window is already there. Null: let the system centre it. */
-async function placementForNew(): Promise<(Rect & { maximized: boolean }) | null> {
+async function placementForNew(): Promise<WindowRect | null> {
 	const p = lastPlacement();
 	if (!p) return null;
 	const r = restoreRect(p, await monitorList());
 	const open = (await otherWindows()).filter((w) => w.label !== 'main').length;
-	if (open > 0 && !r.maximized) {
+	// A new window never opens full screen; it was the last one's choice.
+	const { fullscreen: _full, ...rect } = r;
+	if (open > 0 && !rect.maximized) {
 		const step = 32 * Math.min(open, 6);
-		return { ...r, x: r.x + step, y: r.y + step };
+		return { ...rect, x: rect.x + step, y: rect.y + step };
 	}
-	return r;
+	return rect;
 }
 
 function readKept(): Record<string, unknown> {
@@ -336,20 +339,40 @@ function forgetSelf(): void {
 	writeKept(all);
 }
 
-async function notePlacement(): Promise<void> {
+/**
+ * Where this window is now, as kept: its screen and its place there. Null
+ * while minimized (no place to keep) or without a window (browser preview).
+ * `before`: the place kept last, whose size a maximized or full screen
+ * window comes back to.
+ */
+async function placementNow(before: Placement | null): Promise<Placement | null> {
 	try {
 		const w = getCurrentWindow();
-		if (await w.isMinimized()) return;
-		const [pos, size, max] = await Promise.all([w.outerPosition(), w.innerSize(), w.isMaximized()]);
+		if (await w.isMinimized()) return null;
+		const [pos, size, max, full] = await Promise.all([w.outerPosition(), w.innerSize(), w.isMaximized(), w.isFullscreen().catch(() => false)]);
 		const monitors = await monitorList();
-		const p = toPlacement({ x: pos.x, y: pos.y, width: size.width, height: size.height }, max, monitors);
-		// Maximized, the size is the screen's; the one to come back to is the last one before.
-		placement = max && placement ? { ...placement, monitor: p.monitor, maximized: true } : p;
-		localStorage.setItem(LAST_KEY, JSON.stringify(placement));
-		keepSelf();
+		const p = toPlacement({ x: pos.x, y: pos.y, width: size.width, height: size.height }, max, monitors, full);
+		// Maximized or full screen, the size is the screen's; the one to come back to is the last one before.
+		if ((max || full) && before && before.monitor?.name === p.monitor?.name) {
+			const { fullscreen: _f, ...rest } = before;
+			return { ...rest, monitor: p.monitor, maximized: max, ...(full ? { fullscreen: true } : {}) };
+		}
+		return p;
 	} catch {
-		// No window to ask (browser preview).
+		return null;
 	}
+}
+
+async function notePlacement(): Promise<void> {
+	const p = await placementNow(placement);
+	if (!p) return;
+	placement = p;
+	try {
+		localStorage.setItem(LAST_KEY, JSON.stringify(placement));
+	} catch {
+		// Storage full: the next window opens where the system puts it.
+	}
+	keepSelf();
 }
 
 /** The window is closing: everything it shows goes back to the main window. */
@@ -376,6 +399,32 @@ export async function closeSelf(): Promise<void> {
 	}
 }
 
+/** What a floating window's layouts button asks the main window to do. */
+export interface LayoutsAsk {
+	open?: string;
+	manage?: boolean;
+}
+
+/** From a floating window: the main window opens a saved layout, or its layouts dialog (and comes forward for that). */
+export function askMainLayouts(r: LayoutsAsk): void {
+	void emitTo('main', 'float-layouts', r).catch(() => {});
+	if (r.manage) focusMain();
+}
+
+/** In the main window: a floating window asked for a layout. Returns the stop. */
+export function onLayoutsAsked(fn: (r: LayoutsAsk) => void): () => void {
+	if (!canFloat() || isFloatWindow()) return () => {};
+	let stop: UnlistenFn | undefined;
+	let gone = false;
+	void getCurrentWebviewWindow()
+		.listen<LayoutsAsk>('float-layouts', (e) => fn(e.payload))
+		.then((un) => (gone ? un() : (stop = un)));
+	return () => {
+		gone = true;
+		stop?.();
+	};
+}
+
 /** Bring the main window to the front (to unlock the vault, say). */
 export function focusMain(): void {
 	void invoke('float_window_focus', { label: 'main' }).catch(() => {});
@@ -398,6 +447,14 @@ async function startFloat(): Promise<void> {
 	};
 	stops.push(await w.onMoved(later));
 	stops.push(await w.onResized(later));
+	// The main window saves a workspace: what this window shows and where, now.
+	stops.push(
+		await getCurrentWebviewWindow().listen<{ replyTo: string; id: string }>('float-report', async (e) => {
+			await notePlacement();
+			const kept = keepWindow(getTabs(), toSaved(getSplit(), getTabs()), placement);
+			void emitTo(e.payload.replyTo, 'float-report-reply', { id: e.payload.id, label: windowLabel(), kept }).catch(() => {});
+		})
+	);
 
 	// Typing here is using the app: the main window's auto-lock hears of it.
 	let lastSent = 0;
@@ -453,9 +510,65 @@ export function takeKeptWindows(): KeptWindow[] {
 	return kept;
 }
 
-/** Open a kept window again around tabs already opened here (see openKept in #lib/state/layouts). */
-export async function reopenAround(ids: string[], kept: KeptWindow, layout: Layout): Promise<void> {
+/**
+ * Open a kept window again around tabs already opened here (see openKept in
+ * #lib/state/layouts), at `rect` if given, else where it was kept.
+ */
+export async function reopenAround(ids: string[], kept: KeptWindow, layout: Layout, rect?: WindowRect | null): Promise<void> {
 	if (ids.length === 0) return;
-	const rect = kept.placement ? restoreRect(kept.placement, await monitorList()) : undefined;
-	await moveToNewWindow(ids, rect, layout);
+	const at = rect ?? (kept.placement ? restoreRect(kept.placement, await monitorList()) : undefined);
+	await moveToNewWindow(ids, at ?? undefined, layout);
+}
+
+// ---- Workspaces (multi-monitor layouts) -----------------------------------
+
+/** How long the main window waits for floating windows to say what they show. */
+const REPORT_WAIT_MS = 1500;
+
+/**
+ * The main window as it stands, for a workspace: its place, and its tabs that
+ * can open again with their split.
+ */
+export async function mainWindowNow(): Promise<KeptWindow> {
+	const tabs = getTabs()
+		.map((t) => leafOf(t))
+		.filter((l): l is NonNullable<typeof l> => !!l);
+	return { placement: await placementNow(null), tabs, tree: toSaved(getSplit(), getTabs()) };
+}
+
+/**
+ * Every floating window open now, as each says it stands (its screen, place,
+ * tabs and split), in the order they were opened. A window that does not
+ * answer in time is left out.
+ */
+export async function floatWindowsNow(): Promise<KeptWindow[]> {
+	const others = (await otherWindows()).filter((w) => w.label !== 'main');
+	if (others.length === 0) return [];
+	const id = crypto.randomUUID();
+	const got = new Map<string, KeptWindow | null>();
+	let stop: UnlistenFn | undefined;
+	await new Promise<void>((resolve) => {
+		const timer = setTimeout(resolve, REPORT_WAIT_MS);
+		void getCurrentWebviewWindow()
+			.listen<{ id: string; label: string; kept: KeptWindow | null }>('float-report-reply', (e) => {
+				if (e.payload.id !== id) return;
+				got.set(e.payload.label, e.payload.kept);
+				if (got.size === others.length) {
+					clearTimeout(timer);
+					resolve();
+				}
+			})
+			.then((un) => {
+				stop = un;
+				for (const w of others) void emitTo(w.label, 'float-report', { replyTo: windowLabel(), id }).catch(() => {});
+			});
+	});
+	stop?.();
+	return others.map((w) => got.get(w.label)).filter((k): k is KeptWindow => !!k);
+}
+
+/** Put the main window where a workspace keeps it (its screen, size, maximized or full screen). */
+export async function placeMain(rect: WindowRect): Promise<void> {
+	if (!canFloat()) return;
+	await invoke('float_window_place', { label: 'main', rect }).catch((err) => console.error('Placing the main window failed:', err));
 }

@@ -1109,6 +1109,7 @@ pub fn run() {
             float_window_take,
             float_window_list,
             float_window_focus,
+            float_window_place,
             // Web sessions (see `web`)
             web_session_open,
             web_session_cert_answer,

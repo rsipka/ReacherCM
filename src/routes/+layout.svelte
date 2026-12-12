@@ -8,7 +8,7 @@
 	import AppShell from '#lib/components/layout/AppShell.svelte';
 	import FloatShell from '#lib/components/layout/FloatShell.svelte';
 	import { isFloatWindow, startWindows, announceLock, announceSettings, onOtherSettings, takeKeptWindows } from '#lib/state/windows.svelte.js';
-	import { openKept } from '#lib/state/layouts.svelte.js';
+	import { openKept, layoutNamed, openLayout } from '#lib/state/layouts.svelte.js';
 	import { readState } from '#lib/state/vault.svelte.js';
 	import { listen } from '@tauri-apps/api/event';
 	import WelcomeScreen from '#lib/components/setup/WelcomeScreen.svelte';
@@ -254,14 +254,20 @@
 	// Settings > General > "Reopen floating windows": once the vault is open
 	// (their sessions need it), the windows open when the app last closed
 	// open again, one after another, where they were.
+	// Settings > General > "Open at start" wins over that: a saved layout or
+	// workspace (all its windows, each on its screen) opens instead.
+	let startDone = false;
 	$effect(() => {
-		if (isFloat || isEditorWindow || vaultState.locked || kept.length === 0) return;
+		if (isFloat || isEditorWindow || vaultState.locked || startDone || !settingsLoaded) return;
+		startDone = true;
 		const list = kept;
 		kept = [];
-		if (!settings.reopenFloatWindows) return;
+		const start = settings.startLayout ? layoutNamed(settings.startLayout) : undefined;
+		if (!start && (list.length === 0 || !settings.reopenFloatWindows)) return;
 		// After the session list has mounted and can connect.
 		setTimeout(async () => {
-			for (const w of list) await openKept(w);
+			if (start) openLayout(start.id);
+			else for (const w of list) await openKept(w);
 		}, 1500);
 	});
 
