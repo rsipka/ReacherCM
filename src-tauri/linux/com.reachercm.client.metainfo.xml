@@ -8,8 +8,8 @@
   <project_license>MIT</project_license>
   <name>Reacher CM</name>
   <summary>SSH client and remote server manager</summary>
-  <developer id="com.github.alexandrosnt">
-    <name>Alexander Nt.</name>
+  <developer id="io.github.rsipka">
+    <name>Radek Sipka</name>
   </developer>
   <description>
     <p>

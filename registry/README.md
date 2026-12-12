@@ -1,8 +1,9 @@
-# Reach recipes registry
+# Recipes registry
 
-This directory is a registry repo in a box. Copy it into
-`reach-recipes-registry`, push, and Reach clients will find it at the default
-URL. Nothing here is imported by the app.
+The registry the app reads is [rsipka/ReacherCM-Registry](https://github.com/rsipka/ReacherCM-Registry);
+add or change recipes there. This directory keeps a copy of its recipes and
+tooling because the app's own tests parse these scripts (see
+`src-tauri/src/recipe/mod.rs`), so keep the two in step.
 
 ## What a recipe is
 

@@ -55,6 +55,10 @@ pub struct Cluster {
     pub kubeconfig: String,
     pub context: String,
     pub route: Route,
+    /// "Connect through" (see `crate::route`); when set, `route` is direct.
+    /// Proxies' passwords stay here, never in [`ClusterView`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub through: Option<Vec<crate::state::RouteStep>>,
     #[serde(default)]
     pub environment: Environment,
     #[serde(default)]
@@ -78,6 +82,7 @@ pub struct ClusterView {
     pub server: String,
     pub user: String,
     pub route: Route,
+    pub through: Option<Vec<crate::state::RouteStep>>,
     pub environment: Environment,
     pub read_only: bool,
     pub namespace: Option<String>,
@@ -97,6 +102,7 @@ impl Cluster {
             server: ctx.as_ref().map(|c| c.server.clone()).unwrap_or_default(),
             user: ctx.map(|c| c.user).unwrap_or_default(),
             route: self.route.clone(),
+            through: self.through.as_deref().map(crate::route::session::without_secrets),
             environment: self.environment,
             read_only: self.read_only,
             namespace: self.namespace.clone(),
@@ -276,6 +282,7 @@ mod tests {
             kubeconfig: "apiVersion: v1\nkind: Config\nclusters:\n- name: c\n  cluster: {server: 'https://k:6443'}\ncontexts:\n- name: x\n  context: {cluster: c, user: u}\nusers:\n- name: u\n  user: {token: SECRET-TOKEN}\n".into(),
             context: "x".into(),
             route: Route::Direct,
+            through: None,
             environment: Environment::Production,
             read_only: true,
             namespace: None,

@@ -1,10 +1,10 @@
 <script lang="ts" module>
-	import type { RouteStep } from '#lib/ipc/sessions.js';
+	import type { AuthMethod, RouteStep } from '#lib/ipc/sessions.js';
 	import type { SecretRef } from '#lib/ipc/pwmanager.js';
 
 	/** One step of the route as the editor holds it: ports as typed. */
 	export interface RouteRow {
-		type: 'wireguard' | 'proxy' | 'ssh';
+		type: 'wireguard' | 'proxy' | 'ssh' | 'jump';
 		/** WireGuard: the profile. */
 		wireguard: string;
 		/** SSH: the saved session. */
@@ -15,10 +15,32 @@
 		username: string;
 		password: string;
 		passwordRef: SecretRef | null;
+		/** A typed-in SSH server: how it logs in (host, port, user above). */
+		authType: 'Password' | 'Key' | 'Agent';
+		keyPath: string;
+		/** A key imported into the vault, kept as it was read. */
+		keyId: string;
+		passphrase: string;
+		passphraseRef: SecretRef | null;
 	}
 
 	function blank(type: RouteRow['type']): RouteRow {
-		return { type, wireguard: '', sessionId: '', proxyType: 'socks5', host: '', port: '', username: '', password: '', passwordRef: null };
+		return {
+			type,
+			wireguard: '',
+			sessionId: '',
+			proxyType: 'socks5',
+			host: '',
+			port: '',
+			username: '',
+			password: '',
+			passwordRef: null,
+			authType: 'Password',
+			keyPath: '',
+			keyId: '',
+			passphrase: '',
+			passphraseRef: null
+		};
 	}
 
 	/** The editor's rows for a stored route. */
@@ -26,6 +48,22 @@
 		return steps.map((s) => {
 			if (s.type === 'wireguard') return { ...blank('wireguard'), wireguard: s.id };
 			if (s.type === 'ssh') return { ...blank('ssh'), sessionId: s.session_id };
+			if (s.type === 'jump') {
+				const a = s.auth_method;
+				return {
+					...blank('jump'),
+					host: s.host,
+					port: String(s.port),
+					username: s.username,
+					authType: a.type,
+					password: a.type === 'Password' ? (a.password ?? '') : '',
+					passwordRef: a.type === 'Password' ? (a.password_ref ?? null) : null,
+					keyPath: a.path ?? '',
+					keyId: a.key_id ?? '',
+					passphrase: a.type === 'Key' ? (a.passphrase ?? '') : '',
+					passphraseRef: a.type === 'Key' ? (a.passphrase_ref ?? null) : null
+				};
+			}
 			const kind = (['socks5', 'socks4', 'http'] as const).find((k) => k === s.proxy_type.toLowerCase()) ?? 'socks5';
 			return {
 				...blank('proxy'),
@@ -44,6 +82,20 @@
 		return rows.map((r): RouteStep => {
 			if (r.type === 'wireguard') return { type: 'wireguard', id: r.wireguard };
 			if (r.type === 'ssh') return { type: 'ssh', session_id: r.sessionId };
+			if (r.type === 'jump') {
+				let auth: AuthMethod;
+				if (r.authType === 'Password') auth = { type: 'Password', password: r.passwordRef ? undefined : r.password || undefined, password_ref: r.passwordRef ?? undefined };
+				else if (r.authType === 'Key')
+					auth = {
+						type: 'Key',
+						path: r.keyPath.trim() || undefined,
+						key_id: r.keyPath.trim() ? undefined : r.keyId || undefined,
+						passphrase: r.passphraseRef ? undefined : r.passphrase || undefined,
+						passphrase_ref: r.passphraseRef ?? undefined
+					};
+				else auth = { type: 'Agent' };
+				return { type: 'jump', host: r.host.trim(), port: parseInt(r.port, 10) || 22, username: r.username.trim(), auth_method: auth };
+			}
 			return {
 				type: 'proxy',
 				proxy_type: r.proxyType,
@@ -102,6 +154,10 @@
 			rows = [row, ...rows];
 		} else {
 			if (type === 'ssh') row.sessionId = '';
+			if (type === 'jump') {
+				row.port = '22';
+				row.username = 'root';
+			}
 			rows = [...rows, row];
 		}
 		open = true;
@@ -132,6 +188,7 @@
 	function stepText(r: RouteRow): string {
 		if (r.type === 'wireguard') return wireguardProfiles.find((w) => w.id === r.wireguard)?.name ?? 'WireGuard';
 		if (r.type === 'ssh') return r.sessionId ? sessionName(r.sessionId) : t('route.step_ssh');
+		if (r.type === 'jump') return r.host ? `${r.username ? `${r.username}@` : ''}${r.host}` : t('route.step_jump');
 		return `${r.proxyType.toUpperCase()} ${r.host || '?'}`;
 	}
 
@@ -144,7 +201,7 @@
 			<div class="step">
 				<div class="head">
 					<span class="n">{i + 1}</span>
-					<span class="kind">{row.type === 'wireguard' ? t('route.step_wireguard') : row.type === 'proxy' ? t('route.step_proxy') : t('route.step_ssh')}</span>
+					<span class="kind">{row.type === 'wireguard' ? t('route.step_wireguard') : row.type === 'proxy' ? t('route.step_proxy') : row.type === 'jump' ? t('route.step_jump') : t('route.step_ssh')}</span>
 					<span class="tools">
 						<button type="button" class="icon" onclick={() => move(i, -1)} disabled={disabled || !canMove(i, -1)} title={t('session.move_up')} aria-label={t('session.move_up')}>↑</button>
 						<button type="button" class="icon" onclick={() => move(i, 1)} disabled={disabled || !canMove(i, 1)} title={t('session.move_down')} aria-label={t('session.move_down')}>↓</button>
@@ -175,6 +232,29 @@
 						{/if}
 					</select>
 					<p class="hint">{i === 0 ? t('route.ssh_first_hint') : t('route.ssh_hint')}</p>
+				{:else if row.type === 'jump'}
+					<div class="line">
+						<input class="user" type="text" bind:value={row.username} placeholder={t('session.username')} aria-label={t('session.username')} autocapitalize="off" spellcheck="false" {disabled} />
+						<span class="at">@</span>
+						<input class="host" type="text" bind:value={row.host} placeholder="jump.example.com" aria-label={t('session.host')} autocapitalize="off" spellcheck="false" {disabled} />
+						<input class="port" type="number" bind:value={row.port} placeholder="22" aria-label={t('session.port')} {disabled} />
+					</div>
+					<div class="line">
+						<select class="type" bind:value={row.authType} aria-label={t('session.auth_password')} {disabled}>
+							<option value="Password">{t('session.auth_password')}</option>
+							<option value="Key">{t('session.auth_key')}</option>
+							<option value="Agent">{t('session.auth_agent')}</option>
+						</select>
+						{#if row.authType === 'Key'}
+							<input class="host" type="text" bind:value={row.keyPath} placeholder={row.keyId && !row.keyPath ? t('route.jump_imported_key') : '~/.ssh/id_ed25519'} aria-label={t('session.key_path')} autocapitalize="off" spellcheck="false" {disabled} />
+						{/if}
+					</div>
+					{#if row.authType === 'Password'}
+						<SecretRefField approvable label={t('session.password_optional')} bind:value={row.password} bind:secretRef={row.passwordRef} {disabled} onpick={(e) => { if (!row.username.trim() && e.username) row.username = e.username; }} />
+					{:else if row.authType === 'Key'}
+						<SecretRefField approvable label={t('session.passphrase_optional')} bind:value={row.passphrase} bind:secretRef={row.passphraseRef} {disabled} />
+					{/if}
+					<p class="hint">{t('route.jump_hint')}</p>
 				{:else}
 					<div class="line">
 						<select class="type" bind:value={row.proxyType} aria-label={t('route.step_proxy')} {disabled}>
@@ -207,6 +287,7 @@
 			{#if sshSessions.length}
 				<button type="button" class="link-btn" onclick={() => add('ssh')} {disabled}>+ {t('route.step_ssh')}</button>
 			{/if}
+			<button type="button" class="link-btn" onclick={() => add('jump')} {disabled}>+ {t('route.step_jump')}</button>
 		</div>
 	</div>
 </Disclosure>
@@ -276,6 +357,14 @@
 
 	.host {
 		flex: 3 1 100px;
+	}
+
+	.user {
+		flex: 1 1 70px;
+	}
+
+	.at {
+		color: var(--color-text-secondary);
 	}
 
 	.port {

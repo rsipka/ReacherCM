@@ -8,13 +8,11 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
-// Not about the app: the Discord tooling is Reach's own.
-const SKIP = new Set(['discord:test']);
 
 const { scripts } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const only = process.argv.slice(2).map((n) => (n.endsWith(':test') ? n : `${n}:test`));
 const names = Object.keys(scripts).filter(
-	(n) => n.endsWith(':test') && !SKIP.has(n) && (only.length === 0 || only.includes(n)),
+	(n) => n.endsWith(':test') && (only.length === 0 || only.includes(n)),
 );
 
 const failed = [];

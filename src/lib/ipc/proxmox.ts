@@ -1,5 +1,6 @@
 import { reserveConnection } from './connect-attempt.js';
 import { invoke } from '@tauri-apps/api/core';
+import { ensureSessionWireguard } from '#lib/state/wireguard.svelte.js';
 
 /** Proxmox sessions: a Proxmox VE node or cluster over its API. See
  *  src-tauri/src/proxmox. Every page call names the tab's connection id. */
@@ -32,6 +33,8 @@ export interface ProxmoxOpened {
 	/** Logged in with an API token: the consoles need a user login too. */
 	token: boolean;
 	user: string;
+	/** Through Connect through: a browser on this computer would go straight. */
+	routed?: boolean;
 }
 
 export interface ProxmoxResource {
@@ -158,6 +161,7 @@ export interface ProxmoxConsole {
 }
 
 export async function proxmoxConnect(id: string, sessionId: string, password: string | undefined, otp: string | undefined, isCurrent: () => boolean): Promise<ProxmoxOpened> {
+	await ensureSessionWireguard(sessionId);
 	const reservation = await reserveConnection('proxmox', id, isCurrent);
 	return invoke('proxmox_connect', { id, sessionId, reservation, password: password || null, otp: otp || null });
 }

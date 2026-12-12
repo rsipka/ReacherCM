@@ -157,6 +157,11 @@ pub(crate) fn approval_context(s: &SessionConfig) -> String {
             .iter()
             .map(|step| match step {
                 crate::state::RouteStep::Proxy(p) => crate::state::RouteStep::Proxy(without_secret(p)),
+                // Where it goes, as for the jump hosts above; not its login.
+                crate::state::RouteStep::Jump(j) => crate::state::RouteStep::Jump(crate::state::RouteJump {
+                    auth_method: crate::state::AuthMethod::Agent,
+                    ..j.clone()
+                }),
                 other => other.clone(),
             })
             .collect();
@@ -360,10 +365,18 @@ pub(crate) fn ref_slots(s: &SessionConfig) -> Vec<(String, &crate::pwmanager::Se
         out.push(("proxy".to_string(), r));
     }
     for (i, step) in s.route.iter().flatten().enumerate() {
-        if let crate::state::RouteStep::Proxy(p) = step {
-            if let Some(r) = p.password_ref.as_ref() {
-                out.push((format!("route:{i}:proxy"), r));
+        match step {
+            crate::state::RouteStep::Proxy(p) => {
+                if let Some(r) = p.password_ref.as_ref() {
+                    out.push((format!("route:{i}:proxy"), r));
+                }
             }
+            crate::state::RouteStep::Jump(j) => {
+                if let Some((field, r)) = auth_ref(&j.auth_method) {
+                    out.push((format!("route:{i}:{field}"), r));
+                }
+            }
+            _ => {}
         }
     }
     out
@@ -384,10 +397,18 @@ fn ref_slots_mut(s: &mut SessionConfig) -> Vec<(String, &mut crate::pwmanager::S
         out.push(("proxy".to_string(), r));
     }
     for (i, step) in route.iter_mut().flatten().enumerate() {
-        if let crate::state::RouteStep::Proxy(p) = step {
-            if let Some(r) = p.password_ref.as_mut() {
-                out.push((format!("route:{i}:proxy"), r));
+        match step {
+            crate::state::RouteStep::Proxy(p) => {
+                if let Some(r) = p.password_ref.as_mut() {
+                    out.push((format!("route:{i}:proxy"), r));
+                }
             }
+            crate::state::RouteStep::Jump(j) => {
+                if let Some((field, r)) = auth_ref_mut(&mut j.auth_method) {
+                    out.push((format!("route:{i}:{field}"), r));
+                }
+            }
+            _ => {}
         }
     }
     out

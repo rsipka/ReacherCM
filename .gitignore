@@ -38,6 +38,4 @@ npm-debug.log*
 *.key
 *.pem
 
-# Discord webhook URLs — posting credentials, never commit
-.discord/
 src-tauri/vendor/*/Cargo.lock

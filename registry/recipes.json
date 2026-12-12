@@ -5,7 +5,7 @@
 		"version": "1.0.0",
 		"description": "Where the space went: largest directories, inode pressure and mounts.",
 		"author": "alexandrosnt",
-		"repo": "alexandrosnt/reach-recipes-registry",
+		"repo": "rsipka/ReacherCM-Registry",
 		"tags": [
 			"diagnostics",
 			"disk"
@@ -17,7 +17,7 @@
 			"alpine"
 		],
 		"danger": "benign",
-		"url": "https://raw.githubusercontent.com/alexandrosnt/reach-recipes-registry/main/recipes/disk-report.sh",
+		"url": "https://raw.githubusercontent.com/rsipka/ReacherCM-Registry/main/recipes/disk-report.sh",
 		"sha256": "41d8a631ff4de11d1d871006d8b07a5c94560b760acb39073d6909a3fd166bb2"
 	},
 	{
@@ -26,7 +26,7 @@
 		"version": "1.0.0",
 		"description": "Installs fail2ban and configures a sensible sshd jail in jail.local.",
 		"author": "alexandrosnt",
-		"repo": "alexandrosnt/reach-recipes-registry",
+		"repo": "rsipka/ReacherCM-Registry",
 		"tags": [
 			"security",
 			"fail2ban",
@@ -38,7 +38,7 @@
 			"rhel"
 		],
 		"danger": "sensitive",
-		"url": "https://raw.githubusercontent.com/alexandrosnt/reach-recipes-registry/main/recipes/fail2ban-baseline.sh",
+		"url": "https://raw.githubusercontent.com/rsipka/ReacherCM-Registry/main/recipes/fail2ban-baseline.sh",
 		"sha256": "78920db3efe65667069826d1aa29c01c749a20a7e7fca46743193562fd04251c"
 	},
 	{
@@ -47,7 +47,7 @@
 		"version": "1.0.0",
 		"description": "Disables root login and password auth, then reloads sshd only if the config parses.",
 		"author": "alexandrosnt",
-		"repo": "alexandrosnt/reach-recipes-registry",
+		"repo": "rsipka/ReacherCM-Registry",
 		"tags": [
 			"security",
 			"ssh",
@@ -59,7 +59,7 @@
 			"rhel"
 		],
 		"danger": "sensitive",
-		"url": "https://raw.githubusercontent.com/alexandrosnt/reach-recipes-registry/main/recipes/harden-ssh.sh",
+		"url": "https://raw.githubusercontent.com/rsipka/ReacherCM-Registry/main/recipes/harden-ssh.sh",
 		"sha256": "b712d8b220e4f8eedd98831c9c6ba334f77afe43aa1db4032e5bbe141e7625b7"
 	}
 ]
