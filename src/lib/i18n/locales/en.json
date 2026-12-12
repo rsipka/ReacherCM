@@ -5527,7 +5527,6 @@
   "route.ssh_first_hint": "This session's server opens the connection to the next step. It is reached the way it is set up to be (its own Connect through and jump hosts).",
   "route.ssh_hint": "This session's server opens the connection to the next step. It is reached through the steps above, not its own route.",
   "route.socks4_user": "User ID (optional)",
-  "route.freerdp_note": "FreeRDP cannot use Connect through yet. Connecting is refused while both are set: use the built-in client, or remove the steps.",
   "tags.page": "Tags",
   "tags.page_hint": "Give a tag a marker (circle, square or hexagon) and a colour to show it next to sessions. Tags without a marker show nothing in lists, but still work in search: type tag:production, or -tag:dev to leave one out.",
   "tags.looks_for": "Looks for",

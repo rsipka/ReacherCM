@@ -127,18 +127,34 @@ fn x11_accepts_saved_sha256_certificates_and_disables_console_prompts() {
 }
 
 #[test]
-fn freerdp_refuses_any_route_it_cannot_follow() {
+fn freerdp_refuses_a_route_only_with_a_gateway() {
     let mut s: crate::state::SessionConfig = serde_json::from_value(serde_json::json!({
         "id": "s1", "name": "n", "host": "server.example", "port": 3389, "username": "u",
         "auth_method": { "type": "Password", "password": null }, "folder_id": null, "tags": [],
         "kind": "rdp",
     }))
     .unwrap();
-    assert!(!refuses_route(&s));
-    // A WireGuard tunnel saved before Connect through.
+    assert!(route_refusal(&s).is_none());
+    // A WireGuard tunnel saved before Connect through, and a route: followed.
     s.wireguard_id = Some("office".into());
-    assert!(refuses_route(&s));
+    assert!(route_refusal(&s).is_none());
     s.wireguard_id = None;
     s.route = Some(vec![crate::state::RouteStep::Ssh { session_id: "jump".into() }]);
-    assert!(refuses_route(&s));
+    assert!(route_refusal(&s).is_none());
+    // Through an RD Gateway FreeRDP would not go where the route leads.
+    s.rdp = Some(serde_json::from_value(serde_json::json!({ "gateway": "gw.example.com" })).unwrap());
+    assert!(route_refusal(&s).is_some());
+    s.route = None;
+    assert!(route_refusal(&s).is_none());
+}
+
+#[test]
+fn routed_freerdp_connects_to_the_local_port_and_checks_the_server_name() {
+    let mut session = params();
+    session.local_port = Some(40123);
+    let input = session.input("example", None).unwrap();
+    let lines: Vec<&str> = input.lines().collect();
+    assert!(lines.contains(&"/v:127.0.0.1:40123"));
+    assert!(lines.iter().any(|l| l.starts_with("/server-name:") && !l.contains("127.0.0.1")));
+    assert!(!params().input("example", None).unwrap().lines().any(|l| l.starts_with("/server-name:")));
 }

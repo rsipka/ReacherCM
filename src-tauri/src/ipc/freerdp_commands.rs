@@ -111,6 +111,11 @@ pub struct FreerdpLaunchParams {
     /// The session's own RDP settings; the ones FreeRDP has a switch for are passed on.
     #[serde(default)]
     rdp: Option<crate::rdp::options::RdpOptions>,
+    /// A port on 127.0.0.1 that relays to the server through the session's
+    /// route ("Connect through"): FreeRDP connects there and still checks
+    /// the server by its own name. Never from the webview.
+    #[serde(skip)]
+    local_port: Option<u16>,
 }
 
 impl FreerdpLaunchParams {
@@ -127,10 +132,10 @@ impl FreerdpLaunchParams {
         if host.is_empty() || self.port == 0 {
             return Err("FreeRDP requires a host and port.".into());
         }
-        let address = if host.contains(':') {
-            format!("[{host}]:{}", self.port)
-        } else {
-            format!("{host}:{}", self.port)
+        let address = match self.local_port {
+            Some(local) => format!("127.0.0.1:{local}"),
+            None if host.contains(':') => format!("[{host}]:{}", self.port),
+            None => format!("{host}:{}", self.port),
         };
 
         // FreeRDP accepts one argument per line. Reject line and NUL injection
@@ -160,6 +165,13 @@ impl FreerdpLaunchParams {
             None => "/dynamic-resolution\n".to_owned(),
         };
         let mut input = Zeroizing::new(format!("/v:{address}\n/u:{}\n{size}", self.username));
+        if self.local_port.is_some() {
+            // Through the route's local port: the certificate and Kerberos
+            // are checked against the server's own name, not 127.0.0.1.
+            input.push_str("/server-name:");
+            input.push_str(host);
+            input.push('\n');
+        }
         input.push_str(&freerdp_option_args(&options)?);
         if let Some(domain) = self.domain.as_deref().filter(|s| !s.is_empty()) {
             input.push_str("/d:");
@@ -383,10 +395,14 @@ pub async fn freerdp_launch(
         .await
 }
 
-/// Whether the session goes through anything FreeRDP cannot follow: its
-/// route ("Connect through") or an older WireGuard tunnel.
-fn refuses_route(stored: &crate::state::SessionConfig) -> bool {
-    !crate::route::session::own_steps(stored).is_empty()
+/// Why FreeRDP cannot follow the session's route ("Connect through", or a
+/// WireGuard tunnel saved before it), if it cannot: through an RD Gateway
+/// FreeRDP connects to the gateway, not to the server the route leads to,
+/// and going straight would bypass what the session asks for.
+fn route_refusal(stored: &crate::state::SessionConfig) -> Option<&'static str> {
+    let routed = !crate::route::session::own_steps(stored).is_empty();
+    let gateway = stored.rdp.as_ref().is_some_and(|o| o.gateway_endpoint().is_some());
+    (routed && gateway).then_some("FreeRDP cannot use Connect through together with an RD Gateway. Use the built-in client, or remove the gateway or the route.")
 }
 
 async fn launch(
@@ -398,15 +414,23 @@ async fn launch(
     attempt: &crate::ipc::connect_attempt::Attempt<'_>,
     reservation: Option<uuid::Uuid>,
 ) -> Result<(), String> {
-    // FreeRDP opens its own connection to the address it is given; a
+    // FreeRDP opens its own connection to the address it is given. A
     // session's route ("Connect through", or a WireGuard tunnel saved before
-    // it) is not passed to it yet, and going straight instead would bypass
-    // what the session asks for. A session that cannot be read is not let
-    // through either.
-    let stored = crate::ipc::session_commands::stored_session(state, &session_id).await?;
-    if refuses_route(&stored) {
-        return Err("FreeRDP cannot use this session's Connect through route or WireGuard tunnel yet. Turn off Open in FreeRDP for it, or remove the route.".into());
+    // it) is followed by giving it a port on 127.0.0.1 that relays there,
+    // kept open while FreeRDP runs; what it cannot follow is refused rather
+    // than bypassed. A session that cannot be read is not let through either.
+    let (stored, vias) = crate::ipc::session_commands::stored_session_and_via(state, &session_id).await?;
+    if stored.kind != SessionKind::Rdp {
+        return Err("Not an RDP session".into());
     }
+    if let Some(why) = route_refusal(&stored) {
+        return Err(why.into());
+    }
+    let forward = crate::route::session::forward_for_session(app_handle, state, Some(&session_id), &stored.host, stored.port, stored.port, Some((&stored, &vias))).await?;
+    if forward.is_some() && (params.host.trim().trim_matches(['[', ']']) != stored.host.trim().trim_matches(['[', ']']) || params.port != stored.port) {
+        return Err("The session changed. Reload the session list and connect again.".into());
+    }
+    params.local_port = forward.as_ref().map(|f| f.port);
     let remote_app = params.rdp.as_ref().is_some_and(crate::rdp::options::RdpOptions::is_remote_app);
     let program = find_program(params.program.as_deref(), remote_app).ok_or_else(|| {
         "FreeRDP was not found. Install a FreeRDP 3 desktop client or set its executable in Settings > Remote desktop.".to_string()
@@ -481,7 +505,10 @@ async fn launch(
     // Report startup failures to the caller. Reap longer-lived sessions and
     // report any later failures without holding up the connection dialog.
     match tokio::time::timeout(Duration::from_millis(300), child.wait()).await {
-        Ok(status) => check_exit(status, x11_client),
+        Ok(status) => {
+            drop(forward);
+            check_exit(status, x11_client)
+        }
         Err(_) => {
             attempt.complete(|| {
                 let handoffs = state.freerdp_handoffs.clone();
@@ -491,6 +518,8 @@ async fn launch(
                     (reservation, rx)
                 });
                 tauri::async_runtime::spawn(async move {
+                    // The route's local port lives as long as FreeRDP does.
+                    let _forward = forward;
                     if let Some(status) = wait_for_client(child, handoffs, handoff).await {
                         if let Err(error) = check_exit(status, x11_client) {
                             let _ = on_failure.send(error);
