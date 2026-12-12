@@ -101,6 +101,10 @@ pub struct SpiceConnectParams {
     /// open connection at each connect (its ticket lasts 30 seconds).
     #[serde(default)]
     pub proxmox: Option<crate::proxmox::ConsoleTarget>,
+    /// What the connection's route keeps open (a Proxmox session's local
+    /// port to its spiceproxy); never from the webview.
+    #[serde(skip)]
+    pub keep: Option<crate::route::Held>,
 }
 
 impl SpiceConnectParams {

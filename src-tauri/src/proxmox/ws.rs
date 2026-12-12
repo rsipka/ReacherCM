@@ -110,11 +110,21 @@ pub async fn open(client: &Client, login: &Ticket, path: &str, port: u16, ticket
     let url = socket_url(client.base(), path, port, ticket).map_err(ProxmoxError::Other)?;
     let (config, refused) = crate::ftp::tls::pinning_config(client.trusted()).map_err(ProxmoxError::Other)?;
     let host = client.host.clone();
-    let tcp = tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::TcpStream::connect((host.as_str(), client.port)))
-        .await
-        .map_err(|_| ProxmoxError::Other(format!("{}:{} did not answer in time", url_host(&host), client.port)))?
-        .map_err(|e| ProxmoxError::Other(format!("Could not reach {}:{}: {e}", url_host(&host), client.port)))?;
-    let _ = tcp.set_nodelay(true);
+    // Through the session's route when it has one ("Connect through").
+    let tcp: crate::route::Stream = match client.route() {
+        Some(route) => tokio::time::timeout(CONNECT_TIMEOUT, route.dial(&host, client.port))
+            .await
+            .map_err(|_| ProxmoxError::Other(format!("{}:{} did not answer in time", url_host(&host), client.port)))?
+            .map_err(|e| ProxmoxError::Other(format!("Could not reach {}:{} through {}: {e}", url_host(&host), client.port, route.describe())))?,
+        None => {
+            let tcp = tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::TcpStream::connect((host.as_str(), client.port)))
+                .await
+                .map_err(|_| ProxmoxError::Other(format!("{}:{} did not answer in time", url_host(&host), client.port)))?
+                .map_err(|e| ProxmoxError::Other(format!("Could not reach {}:{}: {e}", url_host(&host), client.port)))?;
+            let _ = tcp.set_nodelay(true);
+            Box::new(tcp)
+        }
+    };
     let name = rustls::pki_types::ServerName::try_from(host.clone()).map_err(|e| ProxmoxError::Other(format!("{host}: {e}")))?;
     let tls = tokio_rustls::TlsConnector::from(Arc::new(config)).connect(name, tcp).await.map_err(|e| {
         match refused.lock().ok().and_then(|mut r| r.take()) {
