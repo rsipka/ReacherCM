@@ -5530,7 +5530,6 @@
   "route.ssh_first_hint": "Сървърът на тази сесия отваря връзката към следващата стъпка. До него се стига както е настроен (собственото му Свързване през и междинни хостове).",
   "route.ssh_hint": "Сървърът на тази сесия отваря връзката към следващата стъпка. До него се стига през стъпките по-горе, не по собствения му път.",
   "route.socks4_user": "Потребителски ID (по избор)",
-  "route.freerdp_note": "FreeRDP все още не може да използва Свързване през. Докато са зададени и двете, връзката се отказва: използвайте вградения клиент или премахнете стъпките.",
   "tags.page": "Етикети",
   "tags.page_hint": "Give a tag a marker (circle, square or hexagon) and a colour to show it next to sessions. Tags without a marker show nothing in lists, but still work in search: type tag:production, or -tag:dev to leave one out.",
   "tags.looks_for": "Изглед за",

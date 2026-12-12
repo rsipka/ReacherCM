@@ -14,9 +14,9 @@
 use serde::Serialize;
 
 use crate::ipc::settings_commands::{delete_setting_by_key, read_setting_by_key, write_setting_by_key};
-use crate::recipe::registry::DEFAULT_RECIPES_URL;
+use crate::recipe::registry::{DEFAULT_RECIPES_URL, UPSTREAM_RECIPES_URL};
 use crate::state::AppState;
-use crate::theme::DEFAULT_THEMES_URL;
+use crate::theme::{DEFAULT_THEMES_URL, UPSTREAM_THEMES_URL};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Registry {
@@ -47,6 +47,15 @@ impl Registry {
             Self::Recipes => DEFAULT_RECIPES_URL,
         }
     }
+
+    /// Reach's registry, the default before Reacher CM had its own. A saved
+    /// address equal to it counts as none, so the default applies.
+    fn upstream_url(self) -> &'static str {
+        match self {
+            Self::Themes => UPSTREAM_THEMES_URL,
+            Self::Recipes => UPSTREAM_RECIPES_URL,
+        }
+    }
 }
 
 /// An address the registry may be fetched from: https, with a host.
@@ -69,6 +78,9 @@ async fn saved_url(state: &AppState, registry: Registry) -> Option<String> {
         return None;
     }
     let url = read_setting_by_key(&manager, registry.key()).await?;
+    if url.trim() == registry.upstream_url() {
+        return None;
+    }
     match check_url(&url) {
         Ok(url) => Some(url),
         Err(e) => {
@@ -146,11 +158,15 @@ mod tests {
     }
 
     #[test]
-    fn defaults_are_unchanged() {
+    fn defaults_are_reacher_cm_registry() {
         assert_eq!(Registry::parse("themes").unwrap().default_url(), DEFAULT_THEMES_URL);
         assert_eq!(Registry::parse("recipes").unwrap().default_url(), DEFAULT_RECIPES_URL);
-        assert!(DEFAULT_THEMES_URL.contains("alexandrosnt/reach-themes-registry"));
-        assert!(DEFAULT_RECIPES_URL.contains("alexandrosnt/reach-recipes-registry"));
+        assert!(DEFAULT_THEMES_URL.contains("rsipka/ReacherCM-Registry/main/themes.json"));
+        assert!(DEFAULT_RECIPES_URL.contains("rsipka/ReacherCM-Registry/main/recipes.json"));
+        assert!(crate::plugin::marketplace::DEFAULT_INDEX_URL.contains("rsipka/ReacherCM-Registry/main/plugins.json"));
+        for url in [DEFAULT_THEMES_URL, DEFAULT_RECIPES_URL, crate::plugin::marketplace::DEFAULT_INDEX_URL] {
+            assert!(!url.contains("alexandrosnt"), "{url} still points at Reach");
+        }
         assert!(Registry::parse("plugins").is_err());
     }
 }

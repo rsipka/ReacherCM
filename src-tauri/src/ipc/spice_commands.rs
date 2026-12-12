@@ -47,6 +47,14 @@ pub async fn spice_connect(
             params.ca = t.ca;
             params.host_subject = t.host_subject;
             params.proxy = t.proxy;
+            // A routed session ("Connect through"): spiceproxy is reached
+            // through the route, by a local port relaying to it.
+            if let (Some(route), Some(proxy)) = (conn.client.route(), params.proxy.clone()) {
+                let (host, port) = spice_proxy_addr(&proxy)?;
+                let forward = crate::route::forward(route, &host, port).await.map_err(|e| format!("SPICE proxy through {}: {e}", route.describe()))?;
+                params.proxy = Some(format!("http://127.0.0.1:{}", forward.port));
+                params.keep = Some(crate::route::Held::new(forward));
+            }
             let mut manager = state.spice_manager.lock().await;
             attempt.check()?;
             manager.connect(app_handle, params, None, on_frame);
@@ -195,4 +203,21 @@ pub async fn spice_read_vv(app_handle: tauri::AppHandle, path: String) -> Result
         }
     }
     Ok(file)
+}
+
+/// The host and port of a SPICE proxy URL (`http://host:3128`).
+fn spice_proxy_addr(proxy: &str) -> Result<(String, u16), String> {
+    let url = url::Url::parse(proxy.trim()).map_err(|e| format!("SPICE proxy {proxy}: {e}"))?;
+    let host = url.host_str().ok_or_else(|| format!("SPICE proxy {proxy}: no host"))?.trim_matches(['[', ']']).to_string();
+    Ok((host, url.port_or_known_default().unwrap_or(3128)))
+}
+
+#[cfg(test)]
+mod proxy_addr_tests {
+    #[test]
+    fn spice_proxy_addr() {
+        assert_eq!(super::spice_proxy_addr("http://10.0.0.2:3128").unwrap(), ("10.0.0.2".into(), 3128));
+        assert_eq!(super::spice_proxy_addr("http://[fd00::2]:3128").unwrap(), ("fd00::2".into(), 3128));
+        assert_eq!(super::spice_proxy_addr("http://pve.example.com").unwrap(), ("pve.example.com".into(), 80));
+    }
 }

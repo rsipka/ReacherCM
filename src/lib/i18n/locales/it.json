@@ -5530,7 +5530,6 @@
   "route.ssh_first_hint": "Il server di questa sessione apre la connessione verso il passaggio successivo. Si raggiunge come è configurato (il suo Connetti tramite e i suoi host di salto).",
   "route.ssh_hint": "Il server di questa sessione apre la connessione verso il passaggio successivo. Si raggiunge tramite i passaggi sopra, non con il proprio percorso.",
   "route.socks4_user": "ID utente (facoltativo)",
-  "route.freerdp_note": "FreeRDP non può ancora usare Connetti tramite. Finché sono impostati entrambi, la connessione viene rifiutata: usa il client integrato o rimuovi i passaggi.",
   "tags.page": "Tag",
   "tags.page_hint": "Give a tag a marker (circle, square or hexagon) and a colour to show it next to sessions. Tags without a marker show nothing in lists, but still work in search: type tag:production, or -tag:dev to leave one out.",
   "tags.looks_for": "Aspetto per",

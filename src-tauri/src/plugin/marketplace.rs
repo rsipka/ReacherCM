@@ -8,9 +8,14 @@ use sha2::{Digest, Sha256};
 
 use crate::plugin::schema::PluginPermission;
 
-/// Default registry URL. The user owns this repo and merges PRs to admit
-/// plugins to the marketplace; that PR-merge is the trust boundary.
+/// Default registry URL: Reacher CM's own registry repo. Its maintainer merges
+/// PRs to admit plugins to the marketplace; that PR-merge is the trust boundary.
 pub const DEFAULT_INDEX_URL: &str =
+    "https://raw.githubusercontent.com/rsipka/ReacherCM-Registry/main/plugins.json";
+
+/// Reach's registry, the default before Reacher CM had its own. A saved
+/// address equal to it is treated as no saved address, so it moves on too.
+pub const UPSTREAM_INDEX_URL: &str =
     "https://raw.githubusercontent.com/alexandrosnt/reach-plugins-registry/main/plugins.json";
 
 /// Marketplace download client — separate from the per-plugin HTTP client so

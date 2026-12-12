@@ -172,6 +172,16 @@ pub struct Params {
     pub product: Product,
     /// Fingerprints (`AB:CD:..`) of certificates trusted for this session.
     pub trusted: Vec<String>,
+    /// The session's route ("Connect through"; see `crate::route`): the API
+    /// goes through `socks`, a local SOCKS5 proxy into it, and the consoles
+    /// dial through it. `None`: straight.
+    pub route: Option<Route>,
+}
+
+/// A session's route as the client uses it.
+pub struct Route {
+    pub dialer: crate::route::Dialer,
+    pub socks: crate::route::Socks,
 }
 
 pub struct Client {
@@ -187,17 +197,26 @@ pub struct Client {
     /// user login made for them (a token cannot open a console).
     console: tokio::sync::Mutex<Option<Ticket>>,
     refused: Arc<Mutex<Option<String>>>,
+    /// Kept while the session is open (see [`Params::route`]).
+    route: Option<Route>,
 }
 
 impl Client {
-    pub fn new(p: &Params) -> Result<Self, ProxmoxError> {
+    pub fn new(p: Params) -> Result<Self, ProxmoxError> {
         let (tls, refused) = crate::ftp::tls::pinning_config(&p.trusted).map_err(ProxmoxError::Other)?;
         let http = crate::http::client_builder()
             .tls_backend_preconfigured(tls)
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)
             .redirect(reqwest::redirect::Policy::none())
-            .no_proxy()
+            .no_proxy();
+        // Never the system's proxy; the route's own when the session has one
+        // (names resolved at its far end: socks5h).
+        let http = match &p.route {
+            Some(r) => http.proxy(reqwest::Proxy::all(format!("socks5h://127.0.0.1:{}", r.socks.port)).map_err(|e| ProxmoxError::Other(e.to_string()))?),
+            None => http,
+        };
+        let http = http
             .build()
             .map_err(|e| ProxmoxError::Other(format!("HTTPS setup failed: {e}")))?;
         let port = if p.port == 0 { if p.product == Product::Pbs { 8007 } else { 8006 } } else { p.port };
@@ -211,7 +230,13 @@ impl Client {
             auth: tokio::sync::Mutex::new(None),
             console: tokio::sync::Mutex::new(None),
             refused,
+            route: p.route,
         })
+    }
+
+    /// The route the session goes through, if any.
+    pub fn route(&self) -> Option<&crate::route::Dialer> {
+        self.route.as_ref().map(|r| &r.dialer)
     }
 
     pub fn base(&self) -> &str {

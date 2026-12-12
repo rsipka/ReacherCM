@@ -57,7 +57,7 @@ interface RouteSource {
 
 /** The session types that open a network connection of their own, and so
  *  can go through a route. */
-export const ROUTE_KINDS = ['ssh', 'telnet', 'rdp', 'vnc', 'spice', 'web', 'winbox', 'ftp', 'bmc', 'mqtt', 's3'];
+export const ROUTE_KINDS = ['ssh', 'telnet', 'rdp', 'vnc', 'spice', 'web', 'winbox', 'ftp', 'bmc', 'proxmox', 'mqtt', 's3'];
 
 /** A session's route as the editor shows it: its "Connect through", or for
  *  a session saved before that existed, what it had then (a WireGuard

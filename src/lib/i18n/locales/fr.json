@@ -5530,7 +5530,6 @@
   "route.ssh_first_hint": "Le serveur de cette session ouvre la connexion vers l'étape suivante. Il est atteint comme il est configuré (son propre Se connecter via et ses hôtes de rebond).",
   "route.ssh_hint": "Le serveur de cette session ouvre la connexion vers l'étape suivante. Il est atteint par les étapes au-dessus, pas par son propre chemin.",
   "route.socks4_user": "ID utilisateur (facultatif)",
-  "route.freerdp_note": "FreeRDP ne peut pas encore utiliser Se connecter via. Tant que les deux sont définis, la connexion est refusée : utilisez le client intégré ou retirez les étapes.",
   "tags.page": "Étiquettes",
   "tags.page_hint": "Give a tag a marker (circle, square or hexagon) and a colour to show it next to sessions. Tags without a marker show nothing in lists, but still work in search: type tag:production, or -tag:dev to leave one out.",
   "tags.looks_for": "Apparence pour",
