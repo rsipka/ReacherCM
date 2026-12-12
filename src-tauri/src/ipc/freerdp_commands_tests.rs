@@ -125,3 +125,20 @@ fn x11_accepts_saved_sha256_certificates_and_disables_console_prompts() {
     let input = params().input("dummy", Some(&policy)).unwrap();
     assert!(input.lines().any(|argument| argument == policy));
 }
+
+#[test]
+fn freerdp_refuses_any_route_it_cannot_follow() {
+    let mut s: crate::state::SessionConfig = serde_json::from_value(serde_json::json!({
+        "id": "s1", "name": "n", "host": "server.example", "port": 3389, "username": "u",
+        "auth_method": { "type": "Password", "password": null }, "folder_id": null, "tags": [],
+        "kind": "rdp",
+    }))
+    .unwrap();
+    assert!(!refuses_route(&s));
+    // A WireGuard tunnel saved before Connect through.
+    s.wireguard_id = Some("office".into());
+    assert!(refuses_route(&s));
+    s.wireguard_id = None;
+    s.route = Some(vec![crate::state::RouteStep::Ssh { session_id: "jump".into() }]);
+    assert!(refuses_route(&s));
+}

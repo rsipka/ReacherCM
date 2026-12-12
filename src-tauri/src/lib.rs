@@ -473,6 +473,7 @@ pub fn run() {
     {
         builder = builder.invoke_handler(refuse_web_pages(tauri::generate_handler![
             secret_handles::secret_reveal,
+            secret_handles::secret_groups,
             vault_enable_account_sync,
             vault_account_sync_enabled,
             vault_organizations,
@@ -1214,6 +1215,7 @@ pub fn run() {
     {
         builder = builder.invoke_handler(refuse_web_pages(tauri::generate_handler![
             secret_handles::secret_reveal,
+            secret_handles::secret_groups,
             vault_enable_account_sync,
             vault_account_sync_enabled,
             vault_organizations,

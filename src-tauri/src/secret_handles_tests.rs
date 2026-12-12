@@ -93,3 +93,16 @@ fn a_credential_is_concealed_too() {
     let AuthMethod::Password { password, .. } = &c.auth_method else { panic!() };
     assert_eq!(password.as_deref(), Some("cred-pass"));
 }
+
+#[test]
+fn groups_match_equal_secrets_behind_different_handles() {
+    let mut a = session("g1", "same-secret");
+    let mut b = session("g2", "same-secret");
+    let mut c = session("g3", "other-secret");
+    conceal_session(&mut a);
+    conceal_session(&mut b);
+    conceal_session(&mut c);
+    let values = vec![secrets(&mut a)[0].clone(), secrets(&mut b)[0].clone(), secrets(&mut c)[0].clone(), "typed".to_string(), "typed".to_string()];
+    assert_ne!(values[0], values[1]);
+    assert_eq!(groups(&values), vec![0, 0, 2, 3, 3]);
+}

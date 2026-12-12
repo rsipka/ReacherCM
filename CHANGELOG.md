@@ -10,6 +10,9 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 - **Removing the last key on Windows** — Removing (or undoing) the only key in a Windows `authorized_keys` file failed with a PowerShell error. The file is now left empty.
 - **Renaming a tag updates DevOps items** — Renaming or removing a tag in the tag manager now also updates Kubernetes clusters, container hosts, databases, Ansible and Terraform projects, also when the DevOps group is closed. Before, it only worked while that group was shown.
 - **Quieter app log** — Opening the vault no longer writes the name of every saved session to the app log.
+- **Session Compare shows real differences in saved secrets** — Since saved passwords are kept behind per-session handles, *Compare* marked every password, passphrase and key as different, and *Show* revealed the handle instead of the secret. It now compares the secrets themselves (equal passwords show as equal, still masked) and the eye shows the real value. Needs the vault unlocked.
+- **RDP file manager follows the session's route** — *Open file manager (SFTP)* on an RDP session now goes through the same *Connect through* route or WireGuard tunnel as the RDP connection. Before, only the RDP port used the route, so the file manager tried to reach the server directly and failed on hosts behind a tunnel or jump host.
+- **FreeRDP and older WireGuard tunnels** — *Open in FreeRDP* refused sessions with a *Connect through* route but not sessions that still use the older WireGuard tunnel setting, which FreeRDP then tried to reach directly. Both are now refused with the same message.
 
 ### v26.12.1-dev.8 · 2026-12-11
 

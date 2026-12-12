@@ -383,6 +383,12 @@ pub async fn freerdp_launch(
         .await
 }
 
+/// Whether the session goes through anything FreeRDP cannot follow: its
+/// route ("Connect through") or an older WireGuard tunnel.
+fn refuses_route(stored: &crate::state::SessionConfig) -> bool {
+    !crate::route::session::own_steps(stored).is_empty()
+}
+
 async fn launch(
     state: &crate::state::AppState,
     app_handle: &tauri::AppHandle,
@@ -393,12 +399,13 @@ async fn launch(
     reservation: Option<uuid::Uuid>,
 ) -> Result<(), String> {
     // FreeRDP opens its own connection to the address it is given; a
-    // session's route ("Connect through") is not passed to it yet, and
-    // going straight instead would bypass what the session asks for.
-    if let Ok(stored) = crate::ipc::session_commands::stored_session(state, &session_id).await {
-        if stored.route.as_ref().is_some_and(|r| !r.is_empty()) {
-            return Err("FreeRDP cannot use this session's Connect through route yet. Turn off Open in FreeRDP for it, or remove the route.".into());
-        }
+    // session's route ("Connect through", or a WireGuard tunnel saved before
+    // it) is not passed to it yet, and going straight instead would bypass
+    // what the session asks for. A session that cannot be read is not let
+    // through either.
+    let stored = crate::ipc::session_commands::stored_session(state, &session_id).await?;
+    if refuses_route(&stored) {
+        return Err("FreeRDP cannot use this session's Connect through route or WireGuard tunnel yet. Turn off Open in FreeRDP for it, or remove the route.".into());
     }
     let remote_app = params.rdp.as_ref().is_some_and(crate::rdp::options::RdpOptions::is_remote_app);
     let program = find_program(params.program.as_deref(), remote_app).ok_or_else(|| {
