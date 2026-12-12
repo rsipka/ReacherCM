@@ -445,7 +445,9 @@ export interface ProxySessionConfig {
 export type RouteStep =
   | { type: 'wireguard'; id: string }
   | ({ type: 'proxy' } & ProxySessionConfig)
-  | { type: 'ssh'; session_id: string };
+  | { type: 'ssh'; session_id: string }
+  /** An SSH server typed into the route itself, not a saved session. */
+  | { type: 'jump'; host: string; port: number; username: string; auth_method: AuthMethod };
 
 export type FolderSessionSort = 'manual' | 'name' | 'host';
 

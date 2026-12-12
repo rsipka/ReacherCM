@@ -406,6 +406,26 @@ pub(crate) fn open_saved_through<'a>(
     })
 }
 
+/// An SSH server typed into a route ([`crate::state::RouteStep::Jump`]),
+/// logged in to as a step of that route: through `lead` (the steps before
+/// it) or straight. Its password manager entries must already be approved
+/// (`trusted`): the route's owner checked them as its own slots. Its host
+/// key is checked against this device's own list.
+pub(crate) async fn open_route_jump(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    j: &crate::state::RouteJump,
+    lead: Option<crate::route::Dialer>,
+) -> Result<HeadlessConnection, String> {
+    let who = LoginFor { app, host: &j.host, port: j.port, username: &j.username };
+    let auth = auth_for(state, &j.auth_method, false, who).await?;
+    let mut opts: crate::ssh::client::HopOptions = crate::ssh::sshconf::session::plan_for(None, &j.host, j.port, &j.username, true).into();
+    opts.lead = lead;
+    SshManager::open_headless(&j.host, j.port, &j.username, auth, Vec::new(), None, app.clone(), opts)
+        .await
+        .map_err(|e| format!("SSH to {}@{}: {e}", j.username, crate::route::host_port(&j.host, j.port)))
+}
+
 /// The WireGuard profile a saved session reaches `host:port` through: an
 /// other address's own, else the session's for its main address.
 pub(crate) fn wireguard_route<'a>(s: &'a crate::state::SessionConfig, host: &str, port: u16) -> Option<&'a str> {

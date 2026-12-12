@@ -241,8 +241,10 @@ impl Secrets for SessionConfig {
             proxy.each_secret(&slot(prefix, "proxy"), f);
         }
         for (i, step) in self.route.iter_mut().flatten().enumerate() {
-            if let RouteStep::Proxy(proxy) = step {
-                proxy.each_secret(&slot(prefix, &format!("route{i}")), f);
+            match step {
+                RouteStep::Proxy(proxy) => proxy.each_secret(&slot(prefix, &format!("route{i}")), f),
+                RouteStep::Jump(jump) => jump.auth_method.each_secret(&slot(prefix, &format!("route{i}.auth")), f),
+                _ => {}
             }
         }
         if let Some(rdp) = &mut self.rdp {

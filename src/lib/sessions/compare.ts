@@ -313,7 +313,10 @@ export function sessionSettings(s: SessionConfig, tr: Translate, names: CompareN
 				const at = `route[${i}]`;
 				if (step?.type === 'wireguard') out.set(at, `WireGuard: ${named(String(step.id), names.wireguard)}`);
 				else if (step?.type === 'ssh') out.set(at, `SSH: ${named(String(step.session_id), names.session)}`);
-				else if (step?.type === 'proxy') {
+				else if (step?.type === 'jump') {
+					out.set(at, `SSH: ${step.username}@${step.host}:${step.port}`);
+					flatten(step.auth_method, `${at}.auth_method`, out, ctx);
+				} else if (step?.type === 'proxy') {
 					out.set(at, `${String(step.proxy_type ?? 'proxy').toUpperCase()} ${step.host}:${step.port}`);
 					for (const k of ['username', 'password', 'password_ref']) flatten(step[k], `${at}.${k}`, out, ctx);
 				}

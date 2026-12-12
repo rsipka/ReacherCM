@@ -7,7 +7,7 @@
 //! `session_commands::ref_context`): the SSH sessions on its route are part
 //! of that, and each is logged in to exactly as it was when checked (`pins`).
 
-use crate::state::{AppState, RouteStep, SessionConfig, SessionKind};
+use crate::state::{AppState, AuthMethod, RouteStep, SessionConfig, SessionKind};
 
 use super::Dialer;
 
@@ -79,6 +79,7 @@ pub fn tidy(steps: &mut Vec<RouteStep>, own: Option<&str>) {
             RouteStep::Wireguard { id } => i == 0 && !id.trim().is_empty(),
             RouteStep::Proxy(p) => !p.host.trim().is_empty() && p.port != 0,
             RouteStep::Ssh { session_id } => !session_id.trim().is_empty() && Some(session_id.as_str()) != own,
+            RouteStep::Jump(j) => !j.host.trim().is_empty() && j.port != 0 && !j.username.trim().is_empty(),
         };
         if keep {
             i += 1;
@@ -86,12 +87,19 @@ pub fn tidy(steps: &mut Vec<RouteStep>, own: Option<&str>) {
         keep
     });
     for step in steps.iter_mut() {
-        if let RouteStep::Proxy(p) = step {
-            p.host = p.host.trim().to_string();
-            p.proxy_type = p.proxy_type.to_ascii_lowercase();
-            if p.username.as_deref().is_some_and(|u| u.is_empty()) {
-                p.username = None;
+        match step {
+            RouteStep::Proxy(p) => {
+                p.host = p.host.trim().to_string();
+                p.proxy_type = p.proxy_type.to_ascii_lowercase();
+                if p.username.as_deref().is_some_and(|u| u.is_empty()) {
+                    p.username = None;
+                }
             }
+            RouteStep::Jump(j) => {
+                j.host = j.host.trim().trim_matches(['[', ']']).to_string();
+                j.username = j.username.trim().to_string();
+            }
+            _ => {}
         }
     }
 }
@@ -109,8 +117,9 @@ pub fn ssh_ids(steps: &[RouteStep]) -> Vec<String> {
     out
 }
 
-/// A route's steps without the proxies' passwords, for a window: they are
-/// kept by [`keep_secrets`] when saved back.
+/// A route's steps without the proxies' passwords and the typed-in SSH
+/// servers' passwords, passphrases and keys, for a window: they are kept by
+/// [`keep_secrets`] when saved back.
 pub fn without_secrets(steps: &[RouteStep]) -> Vec<RouteStep> {
     steps
         .iter()
@@ -120,15 +129,51 @@ pub fn without_secrets(steps: &[RouteStep]) -> Vec<RouteStep> {
                 p.password = None;
                 RouteStep::Proxy(p)
             }
+            RouteStep::Jump(j) => {
+                let mut j = j.clone();
+                match &mut j.auth_method {
+                    AuthMethod::Password { password, .. } => *password = None,
+                    AuthMethod::Key { passphrase, key_content, .. } => {
+                        *passphrase = None;
+                        *key_content = None;
+                    }
+                    AuthMethod::Agent => {}
+                }
+                RouteStep::Jump(j)
+            }
             other => other.clone(),
         })
         .collect()
 }
 
 /// A proxy that came back from a window without its password keeps the
-/// one `old` has for the same proxy (type, address and user).
+/// one `old` has for the same proxy (type, address and user); a typed-in
+/// SSH server, the secrets `old` has for the same server and user with the
+/// same kind of login.
 pub fn keep_secrets(steps: &mut [RouteStep], old: &[RouteStep]) {
     for step in steps.iter_mut() {
+        if let RouteStep::Jump(j) = step {
+            let was = old.iter().find_map(|o| match o {
+                RouteStep::Jump(q) if q.host == j.host && q.port == j.port && q.username == j.username => Some(&q.auth_method),
+                _ => None,
+            });
+            let blank = |v: &Option<String>| v.as_deref().is_none_or(str::is_empty);
+            match (&mut j.auth_method, was) {
+                (AuthMethod::Password { password, password_ref: None }, Some(AuthMethod::Password { password: old, .. })) if blank(password) => {
+                    password.clone_from(old);
+                }
+                (AuthMethod::Key { passphrase, key_content, passphrase_ref, .. }, Some(AuthMethod::Key { passphrase: old_pass, key_content: old_key, .. })) => {
+                    if blank(passphrase) && passphrase_ref.is_none() {
+                        passphrase.clone_from(old_pass);
+                    }
+                    if blank(key_content) {
+                        key_content.clone_from(old_key);
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        }
         let RouteStep::Proxy(p) = step else { continue };
         if p.password_ref.is_some() || p.password.as_deref().is_some_and(|x| !x.is_empty()) {
             continue;
@@ -161,16 +206,23 @@ pub fn via_ids(s: &SessionConfig) -> Vec<String> {
     out
 }
 
-/// The password manager slots of the proxies on a session's route:
-/// `route:<step>:proxy`.
+/// The password manager slots on a session's route: `route:<step>:proxy`
+/// for a proxy's password, `route:<step>:password` or
+/// `route:<step>:passphrase` for an SSH server typed into it.
 pub fn proxy_slots(s: &SessionConfig) -> Vec<String> {
-    s.route
-        .iter()
-        .flatten()
-        .enumerate()
-        .filter(|(_, step)| matches!(step, RouteStep::Proxy(p) if p.password_ref.is_some()))
-        .map(|(i, _)| format!("route:{i}:proxy"))
-        .collect()
+    let mut out = Vec::new();
+    for (i, step) in s.route.iter().flatten().enumerate() {
+        match step {
+            RouteStep::Proxy(p) if p.password_ref.is_some() => out.push(format!("route:{i}:proxy")),
+            RouteStep::Jump(j) => {
+                if let Some((field, _)) = crate::ipc::session_commands::auth_ref(&j.auth_method) {
+                    out.push(format!("route:{i}:{field}"));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// The steps for messages: "WireGuard → SOCKS5 proxy:1080 → SSH name".
@@ -188,6 +240,7 @@ pub fn describe(steps: &[RouteStep], names: &dyn Fn(&str) -> Option<String>) -> 
                 }
             }
             RouteStep::Ssh { session_id } => format!("SSH {}", names(session_id).unwrap_or_else(|| session_id.clone())),
+            RouteStep::Jump(j) => format!("SSH {}@{}", j.username, super::host_port(&j.host, j.port)),
         })
         .map(|line| crate::pwmanager::sanitize_display(&line, 200))
         .collect()
@@ -235,6 +288,11 @@ pub(crate) async fn build(
                 let name = crate::ipc::session_commands::stored_session(state, session_id).await.map(|s| s.name).unwrap_or_else(|_| session_id.clone());
                 route = Some(Dialer::ssh(ssh, name));
             }
+            RouteStep::Jump(j) => {
+                let lead = route.take();
+                let ssh = crate::ipc::ssh_commands::open_route_jump(app, state, j, lead).await?;
+                route = Some(Dialer::ssh(ssh, format!("{}@{}", j.username, super::host_port(&j.host, j.port))));
+            }
         }
     }
     Ok(route)
@@ -258,10 +316,18 @@ pub(crate) async fn build_own(
     }
     let mut steps = steps.to_vec();
     for step in steps.iter_mut() {
-        if let RouteStep::Proxy(p) = step {
-            if let Some(r) = p.password_ref.as_mut() {
-                r.trusted = true;
+        match step {
+            RouteStep::Proxy(p) => {
+                if let Some(r) = p.password_ref.as_mut() {
+                    r.trusted = true;
+                }
             }
+            RouteStep::Jump(j) => {
+                if let Some((_, r)) = crate::ipc::session_commands::auth_ref_mut(&mut j.auth_method) {
+                    r.trusted = true;
+                }
+            }
+            _ => {}
         }
     }
     let reason = crate::pwmanager::Reason::Connect(name.to_string());
