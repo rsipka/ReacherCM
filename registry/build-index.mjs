@@ -1,7 +1,7 @@
 /**
  * Rebuilds recipes.json from the .sh files in recipes/.
  *
- * The index carries a SHA-256 for every recipe and Reach refuses to install
+ * The index carries a SHA-256 for every recipe and Reacher CM refuses to install
  * one that does not match. That hash is the only thing standing between "the
  * maintainer reviewed these bytes" and "these bytes ran as root", so it is
  * generated from the file rather than typed by anyone.
@@ -25,11 +25,11 @@ const WRITE = process.argv.includes('--write');
 /** Where clients fetch the raw files from. */
 const RAW_BASE =
 	process.env.RECIPES_RAW_BASE ??
-	'https://raw.githubusercontent.com/alexandrosnt/reach-recipes-registry/main/recipes';
+	'https://raw.githubusercontent.com/rsipka/ReacherCM-Registry/main/recipes';
 
-const REPO = process.env.RECIPES_REPO ?? 'alexandrosnt/reach-recipes-registry';
+const REPO = process.env.RECIPES_REPO ?? 'rsipka/ReacherCM-Registry';
 
-/** Mirrors the Rust parser in src-tauri/src/recipe/schema.rs. */
+/** Mirrors the Rust parser in src-tauri/src/recipe/schema.rs in rsipka/ReacherCM. */
 function parseHeader(source, file) {
 	if (!source.includes('@reach-recipe')) {
 		throw new Error(`${file}: no @reach-recipe marker`);

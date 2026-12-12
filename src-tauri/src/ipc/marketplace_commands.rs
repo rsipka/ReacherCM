@@ -2,7 +2,7 @@ use crate::ipc::settings_commands::{
     delete_setting_by_key, read_setting_by_key, write_setting_by_key,
 };
 use crate::plugin::marketplace::{
-    fetch_index, install_entry, uninstall_entry, MarketplaceEntry, DEFAULT_INDEX_URL,
+    fetch_index, install_entry, uninstall_entry, MarketplaceEntry, DEFAULT_INDEX_URL, UPSTREAM_INDEX_URL,
 };
 use crate::state::AppState;
 
@@ -124,6 +124,9 @@ pub async fn marketplace_load_url(state: tauri::State<'_, AppState>) -> Result<S
             read_setting_by_key(&manager, MARKETPLACE_URL_KEY).await
         }
     };
+
+    // A saved copy of Reach's old default address means "the default".
+    let persisted = persisted.filter(|url| url.trim() != UPSTREAM_INDEX_URL);
 
     if let Some(url) = persisted {
         if url.starts_with("https://") || url.starts_with("http://") {

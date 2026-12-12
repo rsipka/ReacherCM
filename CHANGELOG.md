@@ -4,6 +4,7 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+- **Own registry for recipes, plugins and themes** — The Recipes registry, the plugin Marketplace (also in first-run setup) and the theme list in *Settings > Appearance* now come from Reacher CM's own [registry](https://github.com/rsipka/ReacherCM-Registry) instead of Reach's, so what they offer is reviewed here and no longer changes with Reach. It starts with the same three recipes; the plugin and theme lists are empty for now (Reach's two themes are already built in). A saved address that was Reach's old default now follows the new one; any other address you set is kept.
 - **More settings sync with your account** — *Tab style* now syncs to your other devices by default. *Top bar buttons* (left or right) and *Update channel* can be synced too: tick them under *Settings > Sync*. They are off by default, since a Mac and a PC put their window buttons at opposite ends, and each install may follow its own channel. Needs a Reacher CM Sync server that accepts these preferences; an older one keeps them on this device, as before.
 
 ### v26.12.1-dev.8 · 2026-12-11
