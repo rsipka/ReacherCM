@@ -1,8 +1,9 @@
 name: Deploy website to GitHub Pages
 
 # The website is plain HTML in docs/, published as is: no build step.
-# It also hosts the signed dnf repository of the latest stable release
-# (rpm/ and reachercm-packages.asc), unpacked from the release's assets.
+# It also hosts the signed dnf repositories, unpacked from release assets:
+# rpm/ follows the newest stable release and rpm-dev/ the newest dev
+# pre-release, with the public key as reachercm-packages.asc.
 # The apt index needs no hosting: it is in the release itself.
 on:
   push:
@@ -31,22 +32,38 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Add the dnf repository of the latest release
+      - name: Add the dnf repositories of the newest releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           cp -r docs site
-          # releases/latest: the newest stable release (dev builds are
-          # pre-releases and are skipped). None yet leaves the site without it.
-          if gh release download --repo "$GITHUB_REPOSITORY" \
-              --pattern rpm-repodata.tar.gz --pattern reachercm-packages.asc --dir dl; then
-            mkdir -p site/rpm
-            tar -xzf dl/rpm-repodata.tar.gz -C site/rpm
+          # Picked by tag and asset, not by "latest": the release marked latest
+          # can be another download (such as the Windows X server), and dev
+          # builds are pre-releases. Nightlies (drafts) are skipped.
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[]' > releases.jsonl
+          pick() { # pick true|false: tag of the newest (pre-)release that has a dnf repository
+            jq -rs --argjson pre "$1" '
+              [.[] | select(.draft | not) | select(.prerelease == $pre)
+                   | select(.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+(-dev\\.[0-9]+)?$"))
+                   | select(any(.assets[]; .name == "rpm-repodata.tar.gz"))]
+              | sort_by(.published_at) | last | .tag_name // empty' releases.jsonl
+          }
+          for channel in rpm:false rpm-dev:true; do
+            dir=${channel%%:*}
+            tag=$(pick "${channel#*:}")
+            if [ -z "$tag" ]; then
+              echo "No release with a dnf repository for $dir/ yet."
+              continue
+            fi
+            echo "$dir/ <- $tag"
+            rm -rf dl && mkdir dl
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" \
+              --pattern rpm-repodata.tar.gz --pattern reachercm-packages.asc --dir dl
+            mkdir -p "site/$dir"
+            tar -xzf dl/rpm-repodata.tar.gz -C "site/$dir"
             cp dl/reachercm-packages.asc site/reachercm-packages.asc
-          else
-            echo "No stable release with a dnf repository yet."
-          fi
+          done
 
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
         with:

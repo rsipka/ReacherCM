@@ -117,7 +117,29 @@ Get Reacher CM from its [releases page](https://github.com/rsipka/ReacherCM/rele
 - Android: `.apk`
 - iPhone and iPad: unsigned `.ipa` for [LiveContainer](https://github.com/LiveContainer/LiveContainer) or sideloading. Add the source `https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json` in LiveContainer's Sources tab and each release shows up as an update.
 
-The native desktop packages can check for updates from those releases. On Ubuntu, Debian, Fedora and RHEL, stable releases are also available from the signed apt and dnf repositories. Setup is on the [website](https://rsipka.github.io/ReacherCM/#linux).
+The native desktop packages can check for updates from those releases. On Ubuntu, Debian, Fedora and RHEL, stable releases are also available from the signed apt and dnf repositories (dnf also has a dev channel). Setup is on the [website](https://rsipka.github.io/ReacherCM/#linux).
+
+The `.rpm` is signed. Newer Fedora releases (RPM 6) refuse unsigned packages, so import the key before installing a downloaded file:
+
+```bash
+sudo rpm --import https://rsipka.github.io/ReacherCM/reachercm-packages.asc
+sudo dnf install ./reacher-cm-*.rpm
+```
+
+Or add the dnf repository (stable in `rpm/`, dev builds in `rpm-dev/`):
+
+```bash
+sudo tee /etc/yum.repos.d/reachercm.repo <<'EOF'
+[reachercm]
+name=Reacher CM
+baseurl=https://rsipka.github.io/ReacherCM/rpm
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=https://rsipka.github.io/ReacherCM/reachercm-packages.asc
+EOF
+sudo dnf install reacher-cm
+```
 
 Flatpak update notifications open the matching bundle download in your browser. To install or update, run `flatpak install --user --or-update ./ReacherCM_X.Y.Z_amd64.flatpak` with the downloaded filename.
 
