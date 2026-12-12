@@ -97,7 +97,12 @@ export interface Placement {
 	width: number;
 	height: number;
 	maximized: boolean;
+	/** Full screen (optional: places kept before it was noted have none). */
+	fullscreen?: boolean;
 }
+
+/** Where to open a window: its rect, and how it shows there. */
+export type WindowRect = Rect & { maximized: boolean; fullscreen?: boolean };
 
 /** The smallest window kept or opened, in physical pixels. */
 export const MIN_WIDTH = 480;
@@ -110,9 +115,10 @@ function within(r: Rect, m: MonitorInfo): boolean {
 }
 
 /** A window's place as it is kept: on the monitor its middle is on. */
-export function toPlacement(window: Rect, maximized: boolean, monitors: MonitorInfo[]): Placement {
+export function toPlacement(window: Rect, maximized: boolean, monitors: MonitorInfo[], fullscreen = false): Placement {
 	const m = monitors.find((x) => within(window, x)) ?? null;
 	return {
+		...(fullscreen ? { fullscreen: true } : {}),
 		monitor: m ? { name: m.name, width: m.size.width, height: m.size.height } : null,
 		x: m ? window.x - m.position.x : window.x,
 		y: m ? window.y - m.position.y : window.y,
@@ -140,9 +146,10 @@ export function monitorFor(p: Placement, monitors: MonitorInfo[]): MonitorInfo |
  * that changed size scales the place with it; a window bigger than the
  * screen is made to fit.
  */
-export function restoreRect(p: Placement, monitors: MonitorInfo[]): Rect & { maximized: boolean } {
+export function restoreRect(p: Placement, monitors: MonitorInfo[]): WindowRect {
+	const full = p.fullscreen ? { fullscreen: true } : {};
 	const m = monitorFor(p, monitors);
-	if (!m) return { x: p.x, y: p.y, width: Math.max(MIN_WIDTH, p.width), height: Math.max(MIN_HEIGHT, p.height), maximized: p.maximized };
+	if (!m) return { x: p.x, y: p.y, width: Math.max(MIN_WIDTH, p.width), height: Math.max(MIN_HEIGHT, p.height), maximized: p.maximized, ...full };
 	const sameSize = p.monitor && p.monitor.width === m.size.width && p.monitor.height === m.size.height;
 	const sx = !sameSize && p.monitor && p.monitor.width > 0 ? m.size.width / p.monitor.width : 1;
 	const sy = !sameSize && p.monitor && p.monitor.height > 0 ? m.size.height / p.monitor.height : 1;
@@ -150,7 +157,7 @@ export function restoreRect(p: Placement, monitors: MonitorInfo[]): Rect & { max
 	const height = Math.min(m.size.height, Math.max(MIN_HEIGHT, Math.round(p.height * sy)));
 	const x = Math.min(m.size.width - width, Math.max(0, Math.round(p.x * sx)));
 	const y = Math.min(m.size.height - height, Math.max(0, Math.round(p.y * sy)));
-	return { x: m.position.x + x, y: m.position.y + y, width, height, maximized: p.maximized };
+	return { x: m.position.x + x, y: m.position.y + y, width, height, maximized: p.maximized, ...full };
 }
 
 /**
@@ -233,7 +240,8 @@ function isPlacement(p: unknown): p is Placement {
 	const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
 	const m = o.monitor as Record<string, unknown> | null | undefined;
 	const monitorOk = m === null || (!!m && typeof m === 'object' && (m.name === null || typeof m.name === 'string') && num(m.width) && num(m.height));
-	return monitorOk && num(o.x) && num(o.y) && num(o.width) && num(o.height) && typeof o.maximized === 'boolean';
+	const fullOk = o.fullscreen === undefined || typeof o.fullscreen === 'boolean';
+	return monitorOk && fullOk && num(o.x) && num(o.y) && num(o.width) && num(o.height) && typeof o.maximized === 'boolean';
 }
 
 export function parsePlacement(raw: unknown): Placement | null {

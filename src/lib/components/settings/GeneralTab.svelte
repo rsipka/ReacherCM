@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { canFloat } from '#lib/state/windows.svelte.js';
+	import { getLayouts } from '#lib/state/layouts.svelte.js';
 	import { allowNotifications } from '#lib/terminal/bell.js';
 	import { enable, disable, isEnabled } from '@tauri-apps/plugin-autostart';
 	import { isMobile } from '#lib/platform.js';
@@ -47,6 +48,15 @@
 		changeLocale(value);
 		updateSetting('locale', value);
 	}
+
+	/** Settings > General > "Open at start": none, or a saved layout by name. A
+	 *  name saved here whose layout was deleted (or not on this computer) stays listed. */
+	let startLayoutOptions = $derived.by(() => {
+		const names = getLayouts().map((l) => l.name);
+		const current = settings.startLayout;
+		if (current && !names.some((n) => n.toLowerCase() === current.toLowerCase())) names.push(current);
+		return [{ label: t('settings.start_layout_none'), value: '' }, ...names.map((n) => ({ label: n, value: n }))];
+	});
 
 	const shellOptions = [
 		{ label: 'Bash', value: '/bin/bash' },
@@ -625,6 +635,16 @@
 			</div>
 		</div>
 	{/if}
+
+	<div class="setting-row">
+		<div class="setting-info">
+			<span class="setting-label">{t('settings.start_layout')}</span>
+			<span class="setting-description">{t('settings.start_layout_desc')}</span>
+		</div>
+		<div class="setting-control">
+			<Dropdown options={startLayoutOptions} selected={settings.startLayout} onchange={(v) => updateSetting('startLayout', v)} />
+		</div>
+	</div>
 
 	<div class="setting-row">
 		<div class="setting-info">

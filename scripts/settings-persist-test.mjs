@@ -48,6 +48,7 @@ const CHANGED = {
 	showUnsupportedSessions: false,
 	closeTabOnExit: false,
 	reopenFloatWindows: true,
+	startLayout: 'Desk',
 	serverMonitoring: false,
 	checkAddresses: false,
 	checkForUpdates: false,
