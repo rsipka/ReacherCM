@@ -100,11 +100,12 @@
   <p>Add the signed repository once, and your system's own updates keep Reacher CM up to date. It follows stable releases, or dev builds if you choose; every build is also on the <a href="https://github.com/rsipka/ReacherCM/releases">releases page</a>.</p>
   <p><strong>Ubuntu, Debian and derivatives</strong></p>
 <pre>sudo apt install -y curl gpg
-curl -fsSL https://github.com/rsipka/ReacherCM/releases/latest/download/reachercm-packages.asc \
+curl -fsSL https://rsipka.github.io/ReacherCM/reachercm-packages.asc \
   | sudo gpg --dearmor -o /usr/share/keyrings/reachercm.gpg
-echo "deb [signed-by=/usr/share/keyrings/reachercm.gpg] https://github.com/rsipka/ReacherCM/releases/latest/download ./" \
+echo "deb [signed-by=/usr/share/keyrings/reachercm.gpg] https://rsipka.github.io/ReacherCM/apt ./" \
   | sudo tee /etc/apt/sources.list.d/reachercm.list
 sudo apt update &amp;&amp; sudo apt install reacher-cm</pre>
+  <p>For dev builds instead, use <code>https://rsipka.github.io/ReacherCM/apt-dev</code>.</p>
   <p><strong>Fedora, RHEL and derivatives</strong></p>
 <pre>sudo tee /etc/yum.repos.d/reachercm.repo &lt;&lt;'EOF'
 [reachercm]

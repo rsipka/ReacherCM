@@ -498,13 +498,13 @@ jobs:
           echo "Every platform is in latest.json, and the APKs are attached."
 
       # Stable and dev releases: apt install reacher-cm / dnf install reacher-cm
-      # (dev builds have their own dnf repository, rpm-dev/ on the website).
+      # (dev builds have their own apt-dev/ and rpm-dev/ on the website).
       # The indexes are signed with
       # the repository key (secrets APT_GPG_PRIVATE_KEY, APT_GPG_PASSPHRASE)
       # and nothing is published without them: a missing key stops the
       # release here, as a draft. APT's flat index goes into the release
       # beside the .deb; dnf's repodata cannot (asset names have no
-      # folders), so it travels as one archive that pages.yml unpacks on the website.
+      # folders), so it travels as one archive. pages.yml puts both on the website.
       - name: Sign the apt and dnf repositories
         if: ${{ !endsWith(github.ref_name, '.nightly') }}
         env:

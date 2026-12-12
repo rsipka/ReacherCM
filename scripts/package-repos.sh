@@ -12,9 +12,12 @@
 #
 # APT: a flat repository (Debian's "flat repository format": no dists/ or
 # pool/, the index next to the packages). The index files are uploaded
-# into the GitHub release beside the .deb, so the source line is
-#   deb [signed-by=…] https://github.com/OWNER/REPO/releases/latest/download ./
-# and `latest` always serves the newest release. InRelease is the index
+# into the GitHub release beside the .deb; pages.yml copies them and the
+# .deb to the website (apt/ for stable, apt-dev/ for dev builds), so the
+# source line is
+#   deb [signed-by=…] https://OWNER.github.io/REPO/apt ./
+# It does not use releases/latest, which can be a release without them.
+# InRelease is the index
 # signed inline; apt checks it against the key the user installed with
 # signed-by, and the .deb against the SHA-256 in it.
 #

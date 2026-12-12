@@ -117,9 +117,21 @@ Get Reacher CM from its [releases page](https://github.com/rsipka/ReacherCM/rele
 - Android: `.apk`
 - iPhone and iPad: unsigned `.ipa` for [LiveContainer](https://github.com/LiveContainer/LiveContainer) or sideloading. Add the source `https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json` in LiveContainer's Sources tab and each release shows up as an update.
 
-The native desktop packages can check for updates from those releases. On Ubuntu, Debian, Fedora and RHEL, stable releases are also available from the signed apt and dnf repositories (dnf also has a dev channel). Setup is on the [website](https://rsipka.github.io/ReacherCM/#linux).
+The native desktop packages can check for updates from those releases. On Ubuntu, Debian, Fedora and RHEL, stable releases are also available from the signed apt and dnf repositories (both also have a dev channel). Setup is on the [website](https://rsipka.github.io/ReacherCM/#linux).
 
-The `.rpm` is signed. Newer Fedora releases (RPM 6) refuse unsigned packages, so import the key before installing a downloaded file:
+Debian and Ubuntu:
+
+```bash
+curl -fsSL https://rsipka.github.io/ReacherCM/reachercm-packages.asc \
+  | sudo gpg --dearmor -o /usr/share/keyrings/reachercm.gpg
+echo "deb [signed-by=/usr/share/keyrings/reachercm.gpg] https://rsipka.github.io/ReacherCM/apt ./" \
+  | sudo tee /etc/apt/sources.list.d/reachercm.list
+sudo apt update && sudo apt install reacher-cm
+```
+
+For dev builds, use `apt-dev` in place of `apt`. A downloaded `.deb` installs with `sudo apt install ./ReacherCM_*_amd64.deb`; Debian checks the repository index, not the package file, so it needs no key.
+
+Fedora and RHEL: the `.rpm` is signed. Newer Fedora releases (RPM 6) refuse unsigned packages, so import the key before installing a downloaded file:
 
 ```bash
 sudo rpm --import https://rsipka.github.io/ReacherCM/reachercm-packages.asc
