@@ -409,9 +409,9 @@ pub(crate) fn open_saved_through<'a>(
 /// The WireGuard profile a saved session reaches `host:port` through: an
 /// other address's own, else the session's for its main address.
 pub(crate) fn wireguard_route<'a>(s: &'a crate::state::SessionConfig, host: &str, port: u16) -> Option<&'a str> {
-    // A server management session's text console is SSH to the same
-    // controller on another port.
-    if s.host == host && (s.port == port || s.kind == crate::state::SessionKind::Bmc) {
+    // A server management session's text console and an RDP session's file
+    // manager are SSH to the same machine on another port.
+    if crate::route::session::is_main(s, host, port) {
         // Its route's tunnel, when it has a route ("Connect through").
         if let Some(route) = s.route.as_deref() {
             return crate::route::session::first_wireguard(route);
@@ -623,7 +623,9 @@ pub async fn ssh_connect(
         let mut wireguard = wireguard;
         if let Some(sid) = session_id.as_deref().filter(|s| !s.is_empty()) {
             let (stored, vias) = crate::ipc::session_commands::stored_session_and_via(&state, sid).await?;
-            let main = stored.host == host && stored.port == port;
+            // An RDP session's file manager and a server management
+            // session's text console go the session's way too.
+            let main = crate::route::session::is_main(&stored, &host, port);
             let uses_route = stored.route.is_some()
                 && match stored.alt_address(&host, port) {
                     Some(a) if !main => a.via_wireguard.is_none() && a.via_session_id.is_none() && !a.direct,

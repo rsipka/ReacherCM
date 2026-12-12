@@ -7,6 +7,8 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 - **More settings sync with your account** — *Tab style* now syncs to your other devices by default. *Top bar buttons* (left or right) and *Update channel* can be synced too: tick them under *Settings > Sync*. They are off by default, since a Mac and a PC put their window buttons at opposite ends, and each install may follow its own channel. Needs a Reacher CM Sync server that accepts these preferences; an older one keeps them on this device, as before.
 
 - **Session Compare shows real differences in saved secrets** — Since saved passwords are kept behind per-session handles, *Compare* marked every password, passphrase and key as different, and *Show* revealed the handle instead of the secret. It now compares the secrets themselves (equal passwords show as equal, still masked) and the eye shows the real value. Needs the vault unlocked.
+- **RDP file manager follows the session's route** — *Open file manager (SFTP)* on an RDP session now goes through the same *Connect through* route or WireGuard tunnel as the RDP connection. Before, only the RDP port used the route, so the file manager tried to reach the server directly and failed on hosts behind a tunnel or jump host.
+- **FreeRDP and older WireGuard tunnels** — *Open in FreeRDP* refused sessions with a *Connect through* route but not sessions that still use the older WireGuard tunnel setting, which FreeRDP then tried to reach directly. Both are now refused with the same message.
 
 ### v26.12.1-dev.8 · 2026-12-11
 
