@@ -360,7 +360,7 @@
 				{#if opened?.token}
 					<span class="pill" title={t('proxmox.token_hint', { user: opened.user })}>{t('proxmox.token_pill')}</span>
 				{/if}
-				{#if !isMobile()}
+				{#if !isMobile() && !opened?.routed}
 					<Button variant="ghost" size="sm" onclick={openWeb}>{t('proxmox.open_web')}</Button>
 				{/if}
 				<Button variant="secondary" size="sm" disabled={loading} onclick={() => void load(page, true)}>{t('proxmox.refresh')}</Button>

@@ -54,14 +54,29 @@ async fn password_for(state: &AppState, app: &tauri::AppHandle, stored: &crate::
     })
 }
 
-fn client_for(stored: &crate::state::SessionConfig) -> Result<Client, ProxmoxError> {
+/// The session's client: through its route ("Connect through": a
+/// WireGuard tunnel the webview turned on, proxies, SSH sessions) when it
+/// has one, by a local SOCKS5 proxy into it for the API and the route
+/// itself for the consoles; kept while the session is open.
+async fn client_for(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    stored: &crate::state::SessionConfig,
+    vias: &[crate::state::SessionConfig],
+) -> Result<Client, String> {
     let opts = stored.proxmox.clone().unwrap_or_default();
-    Client::new(&crate::proxmox::Params {
+    let mut params = crate::proxmox::Params {
         host: stored.host.clone(),
         port: stored.port,
         product: Product::for_port(stored.port),
         trusted: opts.certs,
-    })
+        route: None,
+    };
+    if let Some(dialer) = crate::route::session::for_session(app, state, Some(&stored.id), &stored.host, stored.port, Some((stored, vias))).await? {
+        let socks = crate::route::socks(&dialer).await.map_err(|e| e.to_string())?;
+        params.route = Some(crate::proxmox::client::Route { dialer, socks });
+    }
+    Client::new(params).map_err(err)
 }
 
 /// Connect a saved Proxmox session under the connection id `id`: with its
@@ -87,8 +102,9 @@ pub async fn proxmox_connect(
     let attempt = state.pending_connects.start(&key, reservation)?;
     let (conn, opened) = attempt.run(async {
         let stored = stored_proxmox(&state, &session_id).await?;
+        let (stored, vias) = crate::ipc::session_commands::stored_session_and_via(&state, &stored.id).await?;
         let opts = stored.proxmox.clone().unwrap_or_default();
-        let client = client_for(&stored).map_err(err)?;
+        let client = client_for(&app, &state, &stored, &vias).await?;
         let (auth, user) = match opts.token() {
             Some((token_id, secret)) => {
                 if !crate::proxmox::valid_token_id(token_id) {

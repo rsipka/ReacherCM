@@ -1,6 +1,7 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { reserveConnection } from './connect-attempt.js';
 import type { RdpOptions } from './rdp';
+import { ensureSessionWireguard } from '#lib/state/wireguard.svelte.js';
 
 interface FreerdpLaunchParams {
 	host: string;
@@ -26,6 +27,9 @@ export async function freerdpLaunch(
 	onError: (error: string) => void,
 	signal?: AbortSignal
 ): Promise<void> {
+	// FreeRDP goes through the session's route by a local port; its
+	// WireGuard tunnel is turned on first, after asking.
+	await ensureSessionWireguard(sessionId);
 	const onFailure = new Channel<string>(onError);
 	const attemptId = crypto.randomUUID();
 	if (!signal) return invoke('freerdp_launch', { params, sessionId, onFailure, attemptId });

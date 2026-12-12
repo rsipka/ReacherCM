@@ -1627,9 +1627,6 @@
 			{/if}
 			{#if ROUTE_KINDS.includes(kind)}
 				<ConnectThrough bind:rows={routeSteps} wireguardProfiles={wgProfiles} sshSessions={sshSessions.filter((s) => s.id !== editSession?.id)} withJumps={kind === 'ssh'} disabled={saving} />
-				{#if kind === 'rdp' && rdpClient === 'freerdp' && routeSteps.length > 0}
-					<p class="shell-hint">{t('route.freerdp_note')}</p>
-				{/if}
 			{/if}
 		{/if}
 

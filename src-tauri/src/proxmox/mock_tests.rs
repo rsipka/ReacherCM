@@ -266,7 +266,7 @@ async fn mock() -> u16 {
 }
 
 fn client(port: u16, trusted: Vec<String>) -> Client {
-    Client::new(&Params { host: "127.0.0.1".into(), port, product: Product::Pve, trusted }).unwrap()
+    Client::new(Params { host: "127.0.0.1".into(), port, product: Product::Pve, trusted, route: None }).unwrap()
 }
 
 #[tokio::test]
@@ -368,7 +368,7 @@ async fn a_wrong_token_is_a_refused_login() {
 #[tokio::test]
 async fn a_backup_server_shows_its_datastores_and_backups() {
     let port = mock().await;
-    let c = Client::new(&Params { host: "127.0.0.1".into(), port, product: Product::Pbs, trusted: vec![FINGERPRINT.into()] }).unwrap();
+    let c = Client::new(Params { host: "127.0.0.1".into(), port, product: Product::Pbs, trusted: vec![FINGERPRINT.into()], route: None }).unwrap();
     let header = Product::Pbs.token_header("alice@pbs!ci", "11111111-2222-3333-4444-555555555555");
     let conn = ProxmoxConn::open(c, "s2".into(), Auth::Token { header }, "alice@pbs!ci".into()).await.unwrap();
     assert_eq!(conn.opened().await.product, Product::Pbs);

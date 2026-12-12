@@ -5470,7 +5470,6 @@
   "route.ssh_first_hint": "Server této relace otevře spojení k dalšímu kroku. Připojí se k němu tak, jak má nastaveno (vlastní Připojit přes a skokové servery).",
   "route.ssh_hint": "Server této relace otevře spojení k dalšímu kroku. Připojí se k němu přes kroky výše, ne vlastní cestou.",
   "route.socks4_user": "ID uživatele (nepovinné)",
-  "route.freerdp_note": "FreeRDP zatím neumí Připojit přes. Dokud je nastaveno obojí, připojení se odmítne: použijte vestavěného klienta, nebo kroky odeberte.",
   "tags.page": "Štítky",
   "tags.page_hint": "Dejte štítku značku (kolečko, čtverec nebo šestiúhelník) a barvu, aby se ukazoval vedle relací. Štítky bez značky se v seznamech neukazují, ale fungují ve vyhledávání: napište tag:production, nebo -tag:dev pro vynechání.",
   "tags.looks_for": "Vzhled pro",

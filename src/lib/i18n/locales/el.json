@@ -5470,7 +5470,6 @@
   "route.ssh_first_hint": "Ο διακομιστής αυτής της συνεδρίας ανοίγει τη σύνδεση προς το επόμενο βήμα. Η σύνδεση σε αυτόν γίνεται όπως είναι ρυθμισμένος (δική του Σύνδεση μέσω και ενδιάμεσοι κόμβοι).",
   "route.ssh_hint": "Ο διακομιστής αυτής της συνεδρίας ανοίγει τη σύνδεση προς το επόμενο βήμα. Η σύνδεση σε αυτόν γίνεται μέσω των παραπάνω βημάτων, όχι με τη δική του διαδρομή.",
   "route.socks4_user": "Αναγνωριστικό χρήστη (προαιρετικό)",
-  "route.freerdp_note": "Το FreeRDP δεν υποστηρίζει ακόμη τη Σύνδεση μέσω. Όσο είναι ορισμένα και τα δύο, η σύνδεση απορρίπτεται: χρησιμοποιήστε τον ενσωματωμένο πελάτη ή αφαιρέστε τα βήματα.",
   "tags.page": "Ετικέτες",
   "tags.page_hint": "Give a tag a marker (circle, square or hexagon) and a colour to show it next to sessions. Tags without a marker show nothing in lists, but still work in search: type tag:production, or -tag:dev to leave one out.",
   "tags.looks_for": "Εμφάνιση για",

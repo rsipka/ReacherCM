@@ -86,6 +86,9 @@ pub struct Opened {
     pub token: bool,
     /// `user@realm` (or the token's id) the pages run as.
     pub user: String,
+    /// Through a route ("Connect through"): a web browser on this computer
+    /// would not go the same way.
+    pub routed: bool,
 }
 
 /// A console a tab opens: a guest's, or a node's shell.
@@ -140,7 +143,7 @@ impl ProxmoxConn {
     }
 
     pub async fn opened(&self) -> Opened {
-        Opened { product: self.client.product, version: self.version.clone(), token: self.client.uses_token().await, user: self.user.clone() }
+        Opened { product: self.client.product, version: self.version.clone(), token: self.client.uses_token().await, user: self.user.clone(), routed: self.client.route().is_some() }
     }
 
     fn pve_only(&self) -> Result<(), ProxmoxError> {
