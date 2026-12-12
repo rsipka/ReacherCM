@@ -25,6 +25,17 @@ printf '%s\n' "$REPO_GPG_PRIVATE_KEY" | gpg --batch --quiet --import
 fpr=$(gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr/ {print $10; exit}')
 [ -n "$fpr" ] || { echo "No secret key was imported" >&2; exit 1; }
 
+# A passphrase pasted into the secret from Windows or a web form can end in
+# a carriage return or newline that is not part of it: drop those. Then
+# prove the passphrase unlocks the key, so a wrong one says which secret to
+# fix instead of a bare "Bad passphrase" from the signing tool.
+REPO_GPG_PASSPHRASE=${REPO_GPG_PASSPHRASE%%[$'\r\n']*}
+if ! printf 'check\n' | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 3 --local-user "$fpr" \
+	--clearsign --output /dev/null 3<<<"$REPO_GPG_PASSPHRASE" 2>/dev/null; then
+	echo "::error::The secret APT_GPG_PASSPHRASE does not unlock the key in APT_GPG_PRIVATE_KEY ($fpr). Set it to that key's passphrase." >&2
+	exit 1
+fi
+
 pass="$GNUPGHOME/passphrase"
 (umask 077; printf '%s' "$REPO_GPG_PASSPHRASE" > "$pass")
 
