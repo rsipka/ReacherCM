@@ -26,11 +26,27 @@ function webStrings(): Plugin {
 	};
 }
 
+// version.json tells the Sync server's web service and support which build
+// is served. Releases attach the build as reachercm-web.tar.gz.
+function buildInfo(): Plugin {
+	return {
+		name: 'reachercm-web-version',
+		apply: 'build',
+		generateBundle() {
+			this.emitFile({
+				type: 'asset',
+				fileName: 'version.json',
+				source: JSON.stringify({ version: pkg.version, commit: process.env.GITHUB_SHA ?? '' }) + '\n'
+			});
+		}
+	};
+}
+
 export default defineConfig({
 	root: fileURLToPath(new URL('.', import.meta.url)),
 	base: '/web/',
 	publicDir: false,
-	plugins: [webStrings(), svelte()],
+	plugins: [webStrings(), svelte(), buildInfo()],
 	define: { APP_VERSION: JSON.stringify(pkg.version) },
 	build: {
 		outDir: fileURLToPath(new URL('../build/web', import.meta.url)),

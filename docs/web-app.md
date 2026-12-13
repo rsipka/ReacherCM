@@ -23,6 +23,10 @@ Not yet: multi-step routes, keys stored only on another device, agent forwarding
 
 The app's tests open bundles, organization keys, password copies and device approvals that the app itself writes with this reader, so the two cannot drift apart.
 
+## Releases
+
+Every release (stable, dev and nightly; `build-web` in `.github/workflows/release.yml`) attaches `reachercm-web.tar.gz` (the contents of `build/web`, with `version.json`), its `.sha256` and a `.sig` made with the app's update signing key. The Sync server's `web` service installs it from there and checks for newer builds; see the Sync server's `docs/web-app.md`.
+
 ## Build
 
 Needs the `wasm32-unknown-unknown` Rust target and `wasm-bindgen-cli` of the version in `src-tauri/crates/vault-reader/Cargo.lock` (`web-ssh` uses the same):
