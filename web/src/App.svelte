@@ -98,11 +98,12 @@
 		});
 	}
 
-	async function onSignOut() {
-		// Signing out forgets this browser, so the next sign-in needs a new
-		// approval; Lock is the everyday way to close the vaults.
+	/** Sign out of the account here for good: the device is revoked and
+	 *  everything the page kept is deleted, so the next sign-in needs a new
+	 *  approval. (Sign out in the header only locks.) */
+	async function forgetBrowser() {
 		if (stage === 'locked' || stage === 'open') {
-			if (!confirm(t('web.sign_out_confirm'))) return;
+			if (!confirm(t('web.forget_browser_confirm'))) return;
 		}
 		lock();
 		await request?.cancel();
@@ -215,13 +216,6 @@
 		if (identity) idle = setTimeout(lock, IDLE_LOCK_MS);
 	}
 
-	async function forgetVaults() {
-		lock();
-		await store.remove(TRANSFER);
-		transfer = null;
-		stage = 'approve';
-	}
-
 	/** A saved session by id in any open vault, with its vault's credentials. */
 	function lookup(id: string): Found | undefined {
 		for (const vault of vaults) {
@@ -260,10 +254,11 @@
 		<span class="spacer"></span>
 		{#if stage === 'open'}
 			<button onclick={reload} disabled={busy}>{t('web.refresh')}</button>
-			<button onclick={lock} title={t('web.lock_title')}>{t('web.lock')}</button>
-		{/if}
-		{#if stage !== 'signed-out' && stage !== 'loading'}
-			<button onclick={onSignOut} title={t('web.sign_out_title')}>{t('web.sign_out')}</button>
+			<!-- Closes the vaults and sessions; the browser stays approved, so
+			     the master password opens them again. -->
+			<button onclick={lock} title={t('web.sign_out_title')}>{t('web.sign_out')}</button>
+		{:else if stage === 'approve' || stage === 'locked'}
+			<button onclick={forgetBrowser} title={t('web.forget_browser_title')}>{t('web.forget_browser')}</button>
 		{/if}
 	</header>
 
@@ -309,7 +304,7 @@
 				<button class="primary" type="submit" disabled={busy || !password}>
 					{busy ? t('web.unlocking') : t('web.unlock')}
 				</button>
-				<button type="button" class="link" onclick={forgetVaults} disabled={busy}>{t('web.forget_vaults')}</button>
+				<button type="button" class="link" onclick={forgetBrowser} disabled={busy}>{t('web.forget_browser')}</button>
 			</div>
 		</form>
 	{/if}
