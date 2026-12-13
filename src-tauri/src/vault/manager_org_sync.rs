@@ -1179,7 +1179,7 @@ mod tests {
         let encoded = wrap_for_member(&owner, &master, &peer, &target, scope).unwrap();
         let web = reader::Identity::new(
             "recipient",
-            [0; 32],
+            rand::random(),
             recipient.with_secret(|secret| secret.to_bytes()),
         );
         let (org, id) = (org.to_string(), id.to_string());

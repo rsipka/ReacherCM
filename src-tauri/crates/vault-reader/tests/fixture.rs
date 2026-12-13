@@ -45,7 +45,7 @@ fn owner_and_member_read_the_same_session() {
 #[test]
 fn a_stranger_is_not_a_member() {
     let (bundle, _) = fixture();
-    let stranger = Identity::new("someone-else", [7; 32], [9; 32]);
+    let stranger = Identity::new("someone-else", random(), random());
     assert!(matches!(open(&bundle, &stranger), Err(Error::NotMember)));
 }
 
@@ -55,4 +55,11 @@ fn a_changed_byte_is_refused() {
     let mut text = String::from_utf8(bundle).unwrap();
     text = text.replacen("\"Team\"", "\"Tean\"", 1);
     assert!(open(text.as_bytes(), &identity(&raw, "owner")).is_err());
+}
+
+/// Random test key material, so no fixed values sit in the source.
+fn random() -> [u8; 32] {
+    let mut bytes = [0; 32];
+    getrandom::fill(&mut bytes).unwrap();
+    bytes
 }
