@@ -50,7 +50,8 @@
 				server, label: label.trim() || (mobile ? t('sync_account.mobile_device') : '')
 			});
 			server = signedIn.server;
-			onSignedIn?.(mobile);
+			// Every device: go on to its vaults (joined when the account has them).
+			onSignedIn?.(true);
 			bindPreferenceAccount(signedIn);
 		} catch (cause) {
 			error = syncAccountErrorKey(cause);
@@ -95,7 +96,7 @@
 			const paired = await invoke<SyncAccount>('sync_account_pair', { code: pairingCode, label, verification });
 			server = paired.server;
 			bindPreferenceAccount(paired);
-			onSignedIn?.(false);
+			onSignedIn?.(true);
 		} catch (cause) {
 			error = syncAccountErrorKey(cause);
 		} finally {

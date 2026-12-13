@@ -917,6 +917,23 @@
 			/>
 		</div>
 	</div>
+
+	{#if settings.terminalLineNumbers || settings.terminalTimestamps}
+	<div class="setting-row">
+		<div class="setting-info">
+			<span class="setting-label">{t('settings.gutter_phones')}</span>
+			<span class="setting-description">{t('settings.gutter_phones_desc')}</span>
+		</div>
+		<div class="setting-control">
+			<Toggle
+				hideLabel
+				checked={settings.terminalGutterPhones}
+				label={t('settings.gutter_phones')}
+				onchange={(v) => updateSetting('terminalGutterPhones', v)}
+			/>
+		</div>
+	</div>
+	{/if}
 	{/if}
 
 	{#if part === 'term-adv'}

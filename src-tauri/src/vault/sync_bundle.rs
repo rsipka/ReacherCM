@@ -555,17 +555,20 @@ mod tests {
     fn the_web_apps_reader_unlocks_with_the_master_password() {
         use crate::vault::manager::{derive_kek_from_password, encrypt_with_password};
         use base64::{engine::general_purpose::STANDARD as B64, Engine};
-        let salt = [9u8; 32];
-        let secret = [21u8; 32];
-        let kek = derive_kek_from_password(b"correct horse battery", &salt).unwrap();
+        // Random test values, so no fixed key material sits in the source.
+        let salt: [u8; 32] = rand::random();
+        let secret: [u8; 32] = rand::random();
+        let password = format!("correct horse {}", rand::random::<u64>());
+        let wrong = format!("{password}!");
+        let kek = derive_kek_from_password(password.as_bytes(), &salt).unwrap();
         let (encrypted_key, nonce) = encrypt_with_password(&kek, &secret).unwrap();
         let public = B64.encode(x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from(secret)).as_bytes());
         let salt = B64.encode(salt);
-        let unlock = |password| {
+        let unlock = |password: &str| {
             reachercm_vault_reader::Identity::unlock("me", &salt, &encrypted_key, &nonce, &public, password)
         };
-        assert_eq!(unlock("correct horse battery").unwrap().public_key(), *x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from(secret)).as_bytes());
-        assert_eq!(unlock("wrong").err(), Some(reachercm_vault_reader::Error::WrongPassword));
+        assert_eq!(unlock(&password).unwrap().public_key(), *x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from(secret)).as_bytes());
+        assert_eq!(unlock(&wrong).err(), Some(reachercm_vault_reader::Error::WrongPassword));
     }
 
     /// The web app opens bundles with its own reader (crates/vault-reader):
@@ -577,15 +580,17 @@ mod tests {
         use reachercm_vault_reader as reader;
         use x25519_dalek::{PublicKey, StaticSecret};
 
-        let (owner_secret, owner_salt) = ([7u8; 32], [8u8; 32]);
-        let (member_secret, member_salt) = ([9u8; 32], [10u8; 32]);
+        let random = rand::random::<[u8; 32]>;
+        let (owner_secret, owner_salt) = (random(), random());
+        let (member_secret, member_salt) = (random(), random());
         let master = generate_dek();
         let kek = crate::vault::manager::derive_kek_from_secret_key(&owner_secret, &owner_salt).unwrap();
         let owner_wrapped = serde_json::to_string(&wrap_dek(&kek, &master).unwrap()).unwrap();
         // A member's copy, as an invite writes it.
         let member_public = PublicKey::from(&StaticSecret::from(member_secret));
         let shared = StaticSecret::from(owner_secret).diffie_hellman(&member_public);
-        let mut wrapping = [0u8; 32];
+        // Overwritten by HKDF; random start so no fixed value looks like a key.
+        let mut wrapping: [u8; 32] = random();
         hkdf::Hkdf::<Sha256>::new(None, shared.as_bytes()).expand(b"vault-member-dek", &mut wrapping).unwrap();
         let member_wrapped = serde_json::to_string(&wrap_dek_with_key(&wrapping, &master).unwrap()).unwrap();
         let owner_public = BASE64.encode(PublicKey::from(&StaticSecret::from(owner_secret)).as_bytes());
@@ -647,8 +652,8 @@ mod tests {
             assert_eq!((item.id.as_str(), item.name.as_str(), item.category.as_str()), ("s1", "web", "session"));
             assert_eq!(item.data.as_slice(), session);
         }
-        assert_eq!(reader::open(&data, &reader::Identity::new("stranger", [1; 32], [2; 32])).unwrap_err(), reader::Error::NotMember);
-        assert!(reader::open(&data, &reader::Identity::new("owner-uuid", owner_salt, [3; 32])).is_err(), "another identity's key");
+        assert_eq!(reader::open(&data, &reader::Identity::new("stranger", random(), random())).unwrap_err(), reader::Error::NotMember);
+        assert!(reader::open(&data, &reader::Identity::new("owner-uuid", owner_salt, random())).is_err(), "another identity's key");
         let mut file: serde_json::Value = serde_json::from_slice(&data).unwrap();
         file["header"][1] = serde_json::json!({ "t": "renamed" });
         assert!(reader::open(&serde_json::to_vec(&file).unwrap(), &reader::Identity::new("owner-uuid", owner_salt, owner_secret)).is_err());

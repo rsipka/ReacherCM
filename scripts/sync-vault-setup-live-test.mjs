@@ -4,8 +4,9 @@
  *
  * What it proves:
  *   - Signed in to Sync with no local vault yet, the start screen offers
- *     "Join your synced vaults" and "Start a new personal vault" above
- *     Initialize, and Create vault makes the identity and moves it to Sync.
+ *     "Join your synced vaults" and "Start a new personal vault" (no
+ *     local-only Initialize), and Create vault makes the identity and moves
+ *     it to Sync.
  *   - When the account already has a personal vault, creating is not
  *     offered; Request access starts a request, its QR names the server
  *     and account, and an unclaimed request that expires is renewed.
@@ -86,9 +87,9 @@ const ID1 = 'A'.repeat(43);
 const ID2 = 'B'.repeat(43);
 const browser = await chromium.launch({ args: ['--disable-webgl', '--disable-3d-apis'] });
 
-async function open({ signedIn = true, remotePersonal = false, setup = false, width = 1200 } = {}) {
+async function open({ signedIn = true, remotePersonal = false, setup = false, width = 1200, identity = false, synced = false, pending = [] } = {}) {
 	const page = await browser.newPage({ viewport: { width, height: 760 }, deviceScaleFactor: process.env.SHOT_DIR ? 2 : 1 });
-	const state = { identity: false, calls: [], starts: 0, expireFirst: true };
+	const state = { identity, calls: [], starts: 0, expireFirst: true, polls: 0 };
 	page.on('pageerror', (e) => console.log(`  page error: ${e.message}`));
 	await page.addInitScript((setup) => {
 		localStorage.setItem('reach-settings', JSON.stringify({ setupComplete: !setup, seenFeatures: [], checkForUpdates: false, terminalBar: 'hidden', serverMonitoring: false }));
@@ -114,20 +115,24 @@ async function open({ signedIn = true, remotePersonal = false, setup = false, wi
 			case 'vault_account_has_personal':
 				return remotePersonal;
 			case 'vault_account_sync_enabled':
-				return state.calls.some((c) => c.cmd === 'vault_enable_account_sync');
+				return synced || state.calls.some((c) => c.cmd === 'vault_enable_account_sync');
 			case 'vault_enable_account_sync':
 				return 'vault-1';
 			case 'sync_vault_enrollment_start':
 				state.starts++;
 				return state.starts === 1 ? ID1 : ID2;
 			case 'sync_vault_enrollment_status':
-				if (args.id === ID1 && state.expireFirst) {
+				if (args.id === ID1 && state.expireFirst && !args.approve) {
 					await new Promise((r) => setTimeout(r, 1200));
 					throw 'sync_account.link_expired';
 				}
+				// The other device picks the renewed request up after a few polls.
+				if (args.approve || ++state.polls > 3) return { code: '482913', ready: false };
 				return { code: null, ready: false };
 			case 'sync_vault_enrollment_pending':
-				return [];
+				return pending;
+			case 'sync_vault_enrollment_claim':
+				return null;
 			case 'qr_svg':
 				return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#000"/><rect x="2" y="2" width="6" height="6" fill="#fff"/></svg>';
 			case 'session_list':
@@ -186,10 +191,8 @@ try {
 		const { page, state } = await open({ remotePersonal: false });
 		const setup = page.locator('.init-section .vault-setup');
 		check('vault choices show', await until(async () => (await setup.isVisible()) && (await setup.innerText()).includes('Join your synced vaults')));
-		const text = await page.locator('.init-section').innerText();
-		check('they come before Initialize', text.indexOf('Join your synced vaults') >= 0 && text.indexOf('Join your synced vaults') < text.indexOf('Initialize'));
 		check('creating is offered', await until(() => page.getByRole('button', { name: 'Create vault' }).isVisible()));
-		check('Initialize is the quiet choice', await page.locator('.init-btn.secondary').isVisible());
+		check('no local-only Initialize while signed in', !(await page.locator('.init-btn').isVisible()));
 		await shot(page, 'start-new-account');
 		await page.getByRole('button', { name: 'Create vault' }).click();
 		check('identity made then moved to Sync', await until(() => state.calls.some((c) => c.cmd === 'vault_enable_account_sync'))
@@ -205,13 +208,20 @@ try {
 		await shot(page, 'start-existing-vault');
 		await page.locator('.vault-setup').getByRole('button', { name: 'Request access' }).click();
 		check('a request starts', await until(() => state.starts === 1));
-		await page.getByRole('button', { name: 'Show approval QR' }).click();
+		check('QR shows without a click', await until(() => page.locator('.waiting .qr svg').isVisible()));
+		check('steps say what to do', await page.getByText('Approve this device').isVisible()
+			&& await page.getByText('Settings > Sync > Scan an approval QR').isVisible());
+		check('renewal countdown shows', await until(() => page.getByText(/New QR code in [45]:\d\d/).isVisible()));
+		await shot(page, 'join-waiting');
 		check('QR names server and account', await until(() => state.calls.some((c) => c.cmd === 'qr_svg'
 			&& c.args.text === `reachercm-vault-approve2:${ID1}?s=https%3A%2F%2Fsync.example.com%2F&u=alex`)));
 		check('an expired request is renewed', await until(() => state.starts === 2, 8000));
 		check('with a new QR', await until(() => state.calls.some((c) => c.cmd === 'qr_svg' && c.args.text.includes(ID2))));
 		check('no expired message', !(await page.getByText('canceled or expired').isVisible()));
-		await shot(page, 'start-request-qr');
+		check('the comparison code replaces the QR', await until(() => page.locator('.waiting .verification').isVisible(), 10000)
+			&& (await page.locator('.waiting .verification').innerText()) === '482913'
+			&& !(await page.locator('.waiting .qr').isVisible()));
+		await shot(page, 'join-code');
 		await page.close();
 	}
 
@@ -221,6 +231,35 @@ try {
 		check('sign in offered', await until(() => page.getByRole('button', { name: 'Sign in to Sync' }).isVisible()));
 		check('Initialize still there', await page.locator('.init-btn').isVisible());
 		await shot(page, 'start-signed-out');
+		await page.close();
+	}
+
+	const settings = (page, target) => page.evaluate(async (target) => (await import('/src/lib/state/shortcuts.svelte.ts')).openSettings(target), target);
+
+	console.log('\nSettings > Sync on a device that syncs');
+	{
+		const { page } = await open({ identity: true, synced: true, remotePersonal: true });
+		await page.waitForSelector('.tabbar', { timeout: 30000 });
+		await sleep(500);
+		await settings(page, 'sync');
+		check('vaults card says it syncs', await until(() => page.getByText('Your personal vault syncs through Reacher CM Sync.').first().isVisible()));
+		check('no "Join your synced vaults" there', !(await page.locator('.modal, [role=dialog]').getByText('Join your synced vaults').count()));
+		check('approvals card says nothing is waiting', await page.getByText('No requests from other devices right now.').isVisible());
+		await shot(page, 'settings-synced');
+		await page.close();
+	}
+
+	console.log('\nreviewing a request from its notice');
+	{
+		const { page, state } = await open({ identity: true, synced: true, remotePersonal: true, pending: [{ id: ID1, label: 'Pixel 9', platform: 'Android' }] });
+		const review = page.getByRole('button', { name: 'Review' }).first();
+		check('a notice offers Review', await until(() => review.isVisible()));
+		await review.click();
+		check('Review claims that request', await until(() => state.calls.some((c) => c.cmd === 'sync_vault_enrollment_claim' && c.args.id === ID1)));
+		check('it asks to approve the device by name', await until(() => page.getByText('Approve Pixel 9?').isVisible()));
+		check('with the code', await until(() => page.locator('.review .verification').isVisible()));
+		check('Deny is offered', await page.getByRole('button', { name: 'Deny' }).isVisible());
+		await shot(page, 'approve-review');
 		await page.close();
 	}
 

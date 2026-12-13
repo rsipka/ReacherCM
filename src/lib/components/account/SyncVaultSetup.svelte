@@ -14,11 +14,15 @@
 	 * vault here. Shown in the setup wizard after sign-in and on the start
 	 * screen, so nobody has to find it under Settings > Sync.
 	 */
-	let { autoJoin = false, signIn = false, busy = $bindable(false) }: {
-		/** Request access straight away (sign-in asked to set up vaults). */
+	let { autoJoin = false, signIn = false, heading = true, onLinked, busy = $bindable(false) }: {
+		/** Just signed in: request access at once when the account already
+		 *  has a personal vault this device does not sync. */
 		autoJoin?: boolean;
 		/** Signed out: offer to sign in (the start screen). */
 		signIn?: boolean;
+		/** Its own title (off inside a titled card). */
+		heading?: boolean;
+		onLinked?: () => void;
 		busy?: boolean;
 	} = $props();
 
@@ -32,7 +36,10 @@
 	let error = $state('');
 
 	$effect(() => { busy = creating || joinBusy; });
-	$effect(() => { if (autoJoin) joining = true; });
+	let loaded = $state(false);
+	$effect(() => {
+		if (autoJoin && loaded && remotePersonal === true && !syncing && !creating) joining = true;
+	});
 	$effect(() => {
 		void account?.deviceId;
 		void vaultState.hasIdentity;
@@ -53,6 +60,7 @@
 		} catch {
 			syncing = false;
 		}
+		loaded = true;
 	}
 
 	async function create(): Promise<void> {
@@ -75,16 +83,18 @@
 
 {#if account}
 	<section class="vault-setup">
-		<p class="title">{t('vault_setup.title')}</p>
-		<p class="desc">{t('vault_setup.signed_in', { username: account.username })}</p>
+		{#if heading}
+			<p class="title">{t('vault_setup.title')}</p>
+			<p class="desc">{t('vault_setup.signed_in', { username: account.username })}</p>
+		{/if}
 		{#if syncing}
 			<p class="desc ok" role="status">{t('vault_setup.ready')}</p>
 		{:else}
 			<div class="choice" class:recommended={remotePersonal !== false}>
 				<p class="label">{t('vault_setup.join_title')}</p>
-				<p class="desc">{t('vault_setup.join_desc')}</p>
+				{#if !joining}<p class="desc">{t('vault_setup.join_desc')}</p>{/if}
 				{#if joining}
-					<VaultEnrollment autoStart bind:busy={joinBusy} onLinked={() => void load()} />
+					<VaultEnrollment autoStart bind:busy={joinBusy} onLinked={() => { void load(); onLinked?.(); }} />
 				{:else}
 					<Button size="sm" variant={remotePersonal === false ? 'secondary' : 'primary'} disabled={creating}
 						onclick={() => (joining = true)}>{t('sync_account.link_start')}</Button>
