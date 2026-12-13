@@ -361,7 +361,7 @@ async fn session(
 
     // The older Mac login is readable on the way, so it is used only where
     // nobody can be on the way: through SSH, or to this machine.
-    let private_path = forward.is_some() || is_loopback(&params.host);
+    let private_path = forward.is_some() || apple::is_loopback(&params.host);
     let login = apple::Login { username: &params.username, password: &params.password, private_path };
     let via_ssh = forward.is_some();
     let opening = async {
@@ -414,11 +414,6 @@ async fn session(
     status(RdpStatus::Closed { reason, clean: false });
     // The SSH leg goes last, once nothing is using it.
     drop(forward);
-}
-
-fn is_loopback(host: &str) -> bool {
-    host.eq_ignore_ascii_case("localhost")
-        || host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 async fn connect_tcp(host: &str, port: u16) -> Result<TcpStream, String> {
