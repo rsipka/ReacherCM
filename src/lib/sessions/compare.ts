@@ -313,6 +313,7 @@ export function sessionSettings(s: SessionConfig, tr: Translate, names: CompareN
 				const at = `route[${i}]`;
 				if (step?.type === 'wireguard') out.set(at, `WireGuard: ${named(String(step.id), names.wireguard)}`);
 				else if (step?.type === 'ssh') out.set(at, `SSH: ${named(String(step.session_id), names.session)}`);
+				else if (step?.type === 'link') out.set(at, `Reacher Link: ${String(step.name || step.agent)}`);
 				else if (step?.type === 'jump') {
 					out.set(at, `SSH: ${step.username}@${step.host}:${step.port}`);
 					flatten(step.auth_method, `${at}.auth_method`, out, ctx);

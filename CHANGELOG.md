@@ -4,6 +4,10 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+### Unreleased
+
+- **Reacher Link agents in Connect through** — *Connect through* has a new first step, *Reacher Link agent*: an agent that runs inside the target's network and keeps an outbound connection to your Reacher CM Sync server carries the connection, so no VPN, tunnel or open port is needed. Pick one of the agents your organization lets you use (the list shows whether each is online and what it may reach); further proxies or SSH jump hosts can follow it. Each connection gets a one-time pass from the Sync server, which needs two-factor sign-in or a passkey on your account, and the app talks to the agent over TLS pinned to the agent's key, so the server only forwards encrypted data. Works on every session type that has *Connect through*, and on database connections and Kubernetes clusters. Needs a Sync server with `reacher_link`; agents are added under *Organizations > Reacher Link agents* in its portal. Older app versions hide a session with this step until they are updated (nothing is lost). In all 10 languages.
+
 ### v26.12.1-dev.9 · 2026-12-13
 
 - **Sync vaults up front** — Once you sign in to Reacher CM Sync, joining or starting your vaults is no longer hidden under *Settings > Sync*. The setup wizard's *Account Sync* step (on every device, not only phones) and the start screen of a device without a vault now offer *Join your synced vaults* (request access, then approve it on a device that has them or scan its QR code with your phone) and *Start a new personal vault*, with a link to shared vaults. Creating is only offered when the account has no personal vault yet. Signed out, the start screen offers *Sign in to Sync* above *Initialize*, which stays for keeping sessions on this device only. In all 10 languages.

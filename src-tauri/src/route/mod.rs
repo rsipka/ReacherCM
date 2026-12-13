@@ -13,6 +13,7 @@
 //! Which steps a saved session takes, and the building of a chain from
 //! them, is in [`session`].
 
+pub mod link;
 pub mod session;
 pub mod socks;
 #[cfg(test)]
@@ -59,6 +60,8 @@ enum Leg {
     Proxy { before: Dialer, proxy: ProxyConfig },
     /// A logged in SSH server that opens the connections (direct-tcpip).
     Ssh { ssh: HeadlessConnection, name: String },
+    /// A Reacher Link agent that opens the connections in its network.
+    Link(crate::state::RouteLink),
 }
 
 impl std::fmt::Debug for Dialer {
@@ -86,6 +89,11 @@ impl Dialer {
         Self(Arc::new(Leg::Ssh { ssh, name: name.into() }))
     }
 
+    /// Through a Reacher Link agent; the first step of a route.
+    pub fn link(link: crate::state::RouteLink) -> Self {
+        Self(Arc::new(Leg::Link(link)))
+    }
+
     pub fn is_direct(&self) -> bool {
         matches!(*self.0, Leg::Direct)
     }
@@ -103,7 +111,7 @@ impl Dialer {
         match &*self.0 {
             Leg::Wireguard(id) => Some(id),
             Leg::Proxy { before, .. } => before.first_wireguard(),
-            Leg::Direct | Leg::Ssh { .. } => None,
+            Leg::Direct | Leg::Ssh { .. } | Leg::Link(_) => None,
         }
     }
 
@@ -125,6 +133,7 @@ impl Dialer {
                 if before.is_direct() { this } else { format!("{} → {this}", before.describe()) }
             }
             Leg::Ssh { name, .. } => format!("SSH {name}"),
+            Leg::Link(l) => format!("Reacher Link {}", if l.name.is_empty() { &l.agent } else { &l.name }),
         }
     }
 
@@ -158,6 +167,10 @@ impl Dialer {
                     })?;
                     // The stream keeps the login open: the channel ends with it.
                     Ok(Box::new(Kept { inner: Box::new(channel.into_stream()), _keep: self.clone() }) as Stream)
+                }
+                Leg::Link(l) => {
+                    let name = if l.name.is_empty() { l.agent.as_str() } else { l.name.as_str() };
+                    link::dial(&l.server, &l.agent, name, host, port).await
                 }
             }
         })
