@@ -7,6 +7,9 @@
 	import { agents as listAgents, hostPort, savedLogin, SshError, WebTelnet, type Agent, type Login, type WebSftp } from './lib/ssh';
 	import { Cancelled, Chain, open as openRoute, plan as planRoute, type Found, type Hop, type Lookup, type Plan } from './lib/route';
 	import FilesView from './FilesView.svelte';
+	import DesktopView from './DesktopView.svelte';
+	import { DesktopLoginError, startVnc, type Remote, type Screen } from './lib/remote';
+	import { keysymForEvent } from '#lib/vnc/keysym.js';
 
 	interface Props {
 		found: Found;
@@ -17,7 +20,7 @@
 	}
 	let { found, lookup, active, onclose }: Props = $props();
 
-	type Step = 'agents' | 'connecting' | 'hostkey' | 'login' | 'terminal' | 'closed' | 'error';
+	type Step = 'agents' | 'connecting' | 'hostkey' | 'login' | 'terminal' | 'closed' | 'desktop' | 'error';
 	let step = $state<Step>('connecting');
 	let message = $state('');
 	let progress = $state('');
@@ -33,6 +36,13 @@
 	let sftp = $state<WebSftp | null>(null);
 	let filesError = $state('');
 	let termEl: HTMLDivElement | undefined = $state();
+	/** A remote desktop's connection, handed to DesktopView. */
+	let desktopTcp: import('./lib/ssh').WebTcp | null = null;
+	let desktopKey = $state(0);
+	let desktopEnded = $state('');
+	/** The login a remote desktop asked for again (wrong or missing password). */
+	let desktopLogin: Login | null = null;
+	let lastAgent = '';
 
 	let answer: ((value: any) => void) | null = null;
 	let chain: Chain | null = null;
@@ -45,7 +55,9 @@
 
 	const session = $derived(found.raw);
 	const kind: string = $derived(session.kind ?? 'ssh');
-	const port: number = $derived(Number(session.port) || (kind === 'telnet' ? 23 : 22));
+	const DESKTOPS = new Set(['vnc']);
+	const desktop = $derived(DESKTOPS.has(kind));
+	const port: number = $derived(Number(session.port) || (kind === 'telnet' ? 23 : kind === 'vnc' ? 5900 : 22));
 	const target = $derived(hostPort(session.host ?? '', port));
 
 	function fail(e: unknown) {
@@ -58,7 +70,7 @@
 	}
 
 	onMount(async () => {
-		if (kind !== 'ssh' && kind !== 'telnet') {
+		if (kind !== 'ssh' && kind !== 'telnet' && !DESKTOPS.has(kind)) {
 			message = t('web.ssh_only_ssh');
 			step = 'error';
 			return;
@@ -96,7 +108,9 @@
 
 	async function connect(agent: string) {
 		if (!routePlan) return;
+		lastAgent = agent;
 		step = 'connecting';
+		desktopEnded = '';
 		const targetHop: Hop | null =
 			kind === 'ssh'
 				? { label: session.name || target, host: session.host, port, login: savedLogin(session, found.credentials), session }
@@ -131,6 +145,13 @@
 				return;
 			}
 			if (kind === 'ssh' && targetHop) login = { username: targetHop.login.username };
+			if (desktop) {
+				if (session.vnc?.encryption) throw new SshError('web.desktop_vnc_encryption');
+				desktopTcp = opened.tcp;
+				desktopKey++;
+				step = 'desktop';
+				return;
+			}
 			await startTerminal(opened.tcp);
 		} catch (e) {
 			fail(e);
@@ -196,6 +217,47 @@
 		if (active) term.focus();
 	}
 
+	/** Starts the remote desktop on DesktopView's screen. */
+	function startDesktop(screen: Screen): Promise<Remote> {
+		const tcp = desktopTcp;
+		desktopTcp = null;
+		if (!tcp) return Promise.reject(new Error('no connection'));
+		const saved = desktopLogin ?? savedLogin(session, found.credentials);
+		login = { username: saved.username };
+		return startVnc(
+			tcp,
+			{ username: saved.username ?? '', password: saved.password ?? '', privatePath: (routePlan?.hops.length ?? 0) > 0 },
+			screen,
+			keysymForEvent
+		);
+	}
+
+	async function desktopFailed(e: unknown) {
+		if (e instanceof DesktopLoginError) {
+			const saved = desktopLogin ?? savedLogin(session, found.credentials);
+			promptHop = { label: session.name || target, host: session.host, port, login: saved, session } as Hop;
+			login = { username: saved.username ?? '', password: '' };
+			loginError = e.reason === 'wrong_password' ? t('web.ssh_auth_failed') : '';
+			const next = await ask<Login | null>('login');
+			if (!next) {
+				onclose();
+				return;
+			}
+			desktopLogin = next;
+			await chain?.close();
+			chain = null;
+			// A fresh plan: logging in forgets each hop's saved secret.
+			routePlan = planRoute(found, lookup);
+			await connect(lastAgent);
+			return;
+		}
+		fail(e);
+	}
+
+	function desktopClosed(error: string | null) {
+		desktopEnded = error ? t('web.ssh_error_connect', { reason: error }) : t('web.ssh_closed');
+	}
+
 	async function toggleFiles() {
 		showFiles = !showFiles;
 		if (showFiles && !sftp && chain?.last) {
@@ -249,7 +311,7 @@
 		{#if kind === 'ssh' && (step === 'terminal' || step === 'closed')}
 			<button class:on={showFiles} onclick={toggleFiles} aria-pressed={showFiles}>{t('web.files')}</button>
 		{/if}
-		{#if step === 'terminal'}<button onclick={disconnect}>{t('web.disconnect')}</button>{/if}
+		{#if step === 'terminal' || (step === 'desktop' && !desktopEnded)}<button onclick={disconnect}>{t('web.disconnect')}</button>{/if}
 	</header>
 
 	{#if step === 'agents'}
@@ -298,7 +360,7 @@
 			{/if}
 			{#if loginError}<p class="error">{loginError}</p>{/if}
 			<div class="row">
-				<button class="primary" type="submit" disabled={!login.username}>{t('web.ssh_login')}</button>
+				<button class="primary" type="submit" disabled={!login.username && !desktop}>{t('web.ssh_login')}</button>
 				<button type="button" onclick={() => reply(null)}>{t('web.cancel')}</button>
 			</div>
 		</form>
@@ -307,6 +369,14 @@
 			<p class="error">{message}</p>
 			<button onclick={onclose}>{t('web.close_tab')}</button>
 		</div>
+	{/if}
+	{#if step === 'desktop'}
+		{#key desktopKey}
+			<DesktopView start={startDesktop} {active} onclosed={desktopClosed} onfailed={desktopFailed} />
+		{/key}
+		{#if desktopEnded}
+			<p class="muted closed">{desktopEnded} <button onclick={onclose}>{t('web.close_tab')}</button></p>
+		{/if}
 	{/if}
 	{#if step === 'terminal' || step === 'closed'}
 		<div class="panes">

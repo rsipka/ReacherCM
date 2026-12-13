@@ -1,0 +1,246 @@
+<!--
+	A remote desktop (VNC, RDP) on a canvas: the picture scaled to fit,
+	keyboard and mouse sent while it has focus, the clipboard both ways.
+-->
+<script lang="ts">
+	import { onDestroy, onMount } from 'svelte';
+	import { t } from '../../src/lib/i18n';
+	import type { Remote, Screen } from './lib/remote';
+
+	interface Props {
+		/** Starts the protocol, drawing on this view. */
+		start: (screen: Screen) => Promise<Remote>;
+		/** The tab is showing. */
+		active: boolean;
+		/** Login failed or the connection ended. */
+		onclosed: (error: string | null) => void;
+		/** Starting failed (a login error the page may ask about). */
+		onfailed: (error: unknown) => void;
+	}
+	let { start, active, onclosed, onfailed }: Props = $props();
+
+	let canvas: HTMLCanvasElement | undefined = $state();
+	let frame: HTMLDivElement | undefined = $state();
+	let ctx: CanvasRenderingContext2D | null = null;
+	let remote = $state.raw<Remote | null>(null);
+	let width = $state(0);
+	let height = $state(0);
+	let cursor = $state('default');
+	let buttons = 0;
+	let raf = 0;
+	let lastClip = '';
+	let ended = false;
+
+	const screen: Screen = {
+		resize(w, h) {
+			width = w;
+			height = h;
+			if (canvas) {
+				canvas.width = w;
+				canvas.height = h;
+				ctx = canvas.getContext('2d', { alpha: false });
+			}
+		},
+		draw(x, y, w, h, rgba) {
+			if (!ctx) return;
+			ctx.putImageData(new ImageData(rgba as Uint8ClampedArray<ArrayBuffer>, w, h), x, y);
+		},
+		cursor(w, h, hx, hy, rgba) {
+			if (w === 0 || h === 0) {
+				cursor = 'none';
+				return;
+			}
+			const c = document.createElement('canvas');
+			c.width = w;
+			c.height = h;
+			c.getContext('2d')!.putImageData(new ImageData(rgba as Uint8ClampedArray<ArrayBuffer>, w, h), 0, 0);
+			cursor = `url(${c.toDataURL()}) ${hx} ${hy}, default`;
+		},
+		clipboard(text) {
+			lastClip = text;
+			// Only works while the page has focus; otherwise the copy waits for
+			// the next paste the other way.
+			void navigator.clipboard?.writeText(text).catch(() => undefined);
+		},
+		closed(error) {
+			ended = true;
+			cancelAnimationFrame(raf);
+			onclosed(error);
+		}
+	};
+
+	onMount(async () => {
+		try {
+			remote = await start(screen);
+		} catch (e) {
+			onfailed(e);
+			return;
+		}
+		if (ended) return;
+		const tick = () => {
+			if (active && document.visibilityState === 'visible') remote?.refresh();
+			raf = requestAnimationFrame(tick);
+		};
+		raf = requestAnimationFrame(tick);
+		if (active) frame?.focus();
+	});
+
+	$effect(() => {
+		if (active && remote) frame?.focus();
+	});
+
+	/** Page coordinates to the remote screen's. */
+	function point(e: MouseEvent): { x: number; y: number } | null {
+		if (!canvas || !width) return null;
+		const r = canvas.getBoundingClientRect();
+		const x = Math.floor(((e.clientX - r.left) / r.width) * width);
+		const y = Math.floor(((e.clientY - r.top) / r.height) * height);
+		return { x: Math.max(0, Math.min(width - 1, x)), y: Math.max(0, Math.min(height - 1, y)) };
+	}
+
+	function bit(button: number): number {
+		// DOM: 0 left, 1 middle, 2 right. RFB and our buttons: bit 0, 1, 2 the same.
+		return 1 << Math.min(button, 2);
+	}
+
+	function onPointer(e: PointerEvent) {
+		const p = point(e);
+		if (!p || !remote) return;
+		if (e.type === 'pointerdown') {
+			frame?.focus();
+			buttons |= bit(e.button);
+			canvas?.setPointerCapture(e.pointerId);
+		} else if (e.type === 'pointerup') {
+			buttons &= ~bit(e.button);
+		}
+		remote.pointer(p.x, p.y, buttons);
+		e.preventDefault();
+	}
+
+	function onWheel(e: WheelEvent) {
+		const p = point(e);
+		if (!p || !remote || e.deltaY === 0) return;
+		e.preventDefault();
+		remote.wheel(p.x, p.y, buttons, e.deltaY < 0);
+	}
+
+	function onKey(e: KeyboardEvent) {
+		if (!remote) return;
+		// Let the browser's own paste happen; its text goes to the remote clipboard.
+		if (e.type === 'keydown' && (e.ctrlKey || e.metaKey) && e.code === 'KeyV') void syncClipboard();
+		e.preventDefault();
+		if (e.type === 'keydown') remote.keyDown(e);
+		else remote.keyUp(e);
+	}
+
+	async function syncClipboard() {
+		try {
+			const text = await navigator.clipboard?.readText();
+			if (text && text !== lastClip) {
+				lastClip = text;
+				remote?.clipboard(text);
+			}
+		} catch {
+			/* no permission: the remote keeps its own clipboard */
+		}
+	}
+
+	function onPaste(e: ClipboardEvent) {
+		const text = e.clipboardData?.getData('text/plain');
+		if (text && text !== lastClip) {
+			lastClip = text;
+			remote?.clipboard(text);
+		}
+	}
+
+	function onBlur() {
+		remote?.releaseAll();
+		if (buttons && remote) {
+			buttons = 0;
+		}
+	}
+
+	onDestroy(() => {
+		cancelAnimationFrame(raf);
+		remote?.close();
+		remote = null;
+	});
+</script>
+
+<div class="desktop">
+	<div class="bar">
+		<button onclick={() => remote?.ctrlAltDel()} disabled={!remote}>{t('web.desktop_ctrl_alt_del')}</button>
+		{#if width}<span class="muted">{width} × {height}</span>{/if}
+	</div>
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+	<div
+		class="frame"
+		tabindex="0"
+		role="application"
+		aria-label={t('web.desktop_label')}
+		bind:this={frame}
+		onkeydown={onKey}
+		onkeyup={onKey}
+		onfocus={syncClipboard}
+		onblur={onBlur}
+		onpaste={onPaste}
+	>
+		<canvas
+			bind:this={canvas}
+			style:cursor
+			onpointerdown={onPointer}
+			onpointermove={onPointer}
+			onpointerup={onPointer}
+			onwheel={onWheel}
+			oncontextmenu={(e) => e.preventDefault()}
+		></canvas>
+		{#if !width}<p class="muted waiting">{t('web.ssh_connecting')}</p>{/if}
+	</div>
+</div>
+
+<style>
+	.desktop {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		height: 100%;
+		min-height: 0;
+	}
+	.bar {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+	}
+	.bar button {
+		padding: 3px 10px;
+		font-size: 12px;
+	}
+	.frame {
+		flex: 1;
+		min-height: 0;
+		background: #000;
+		border-radius: 8px;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		overflow: hidden;
+		position: relative;
+	}
+	.frame:focus {
+		outline: 2px solid var(--accent);
+		outline-offset: -2px;
+	}
+	canvas {
+		max-width: 100%;
+		max-height: 100%;
+		touch-action: none;
+		image-rendering: auto;
+	}
+	.waiting {
+		position: absolute;
+	}
+	.muted {
+		color: var(--text-2);
+		font-size: 12px;
+	}
+</style>

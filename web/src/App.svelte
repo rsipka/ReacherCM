@@ -237,7 +237,7 @@
 		if (active === key) active = tabs[Math.min(at, tabs.length - 1)]?.key ?? null;
 	}
 
-	const CONNECTABLE = new Set(['ssh', 'telnet']);
+	const CONNECTABLE = new Set(['ssh', 'telnet', 'vnc']);
 
 	const query = $derived(search.trim().toLowerCase());
 	const shown = $derived(
