@@ -62,6 +62,8 @@ export interface Approval {
 
 /** One request, polled until the trusted device delivers. */
 export class Request {
+	private closed = false;
+
 	private constructor(
 		private readonly request: ApprovalRequest,
 		readonly id: string,
@@ -79,6 +81,8 @@ export class Request {
 
 	async poll(): Promise<Approval> {
 		const relay = await send('status', this.id, '');
+		// Canceled while the server answered: the key is already gone.
+		if (this.closed) return { done: false };
 		if (relay.commitment !== this.request.commitment()) throw new ApprovalError('sync_account.link_failed');
 		if (!relay.senderKey) return { done: false };
 		if (this.peer && this.peer !== relay.senderKey) throw new ApprovalError('sync_account.link_failed');
@@ -86,6 +90,7 @@ export class Request {
 		const code = this.request.code(this.id, server(), this.username, relay.senderKey);
 		if (!relay.recipientKey) {
 			await send('reveal', this.id, this.request.publicKey());
+			if (this.closed) return { done: false };
 			return { code, done: false };
 		}
 		if (relay.recipientKey !== this.request.publicKey()) throw new ApprovalError('sync_account.link_failed');
@@ -99,13 +104,15 @@ export class Request {
 			);
 		}
 		await store.put(TRANSFER, JSON.parse(transfer) as Transfer);
-		await send('cancel', this.id, '').catch(() => undefined);
-		this.request.free();
+		await this.cancel();
 		return { code, done: true };
 	}
 
+	/** End the request on the server and drop its one-time key. Safe to call twice. */
 	async cancel(): Promise<void> {
-		await send('cancel', this.id, '').catch(() => undefined);
+		if (this.closed) return;
+		this.closed = true;
 		this.request.free();
+		await send('cancel', this.id, '').catch(() => undefined);
 	}
 }

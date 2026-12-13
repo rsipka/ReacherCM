@@ -15,6 +15,9 @@ function language(): string {
 }
 
 const locale = language();
-await loadLocale(locale).catch(() => loadLocale('en'));
+// The i18n module starts loading English on import; let that finish first,
+// or it can land after the chosen language and replace it.
+await loadLocale('en');
+if (locale !== 'en') await loadLocale(locale).catch(() => loadLocale('en'));
 document.documentElement.lang = locale;
 mount(App, { target: document.getElementById('app')! });

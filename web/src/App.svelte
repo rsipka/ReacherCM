@@ -97,9 +97,11 @@
 
 	function step() {
 		poll = setTimeout(async () => {
-			if (!request) return;
+			const current = request;
+			if (!current) return;
 			try {
-				const state = await request.poll();
+				const state = await current.poll();
+				if (current !== request) return;
 				code = state.code ?? '';
 				if (state.done) {
 					request = null;
@@ -109,13 +111,14 @@
 				}
 				step();
 			} catch (e) {
-				fail(e);
+				if (current === request) fail(e);
 			}
 		}, 2000);
 	}
 
 	function fail(e: unknown) {
 		error = authMessage(e);
+		void request?.cancel();
 		request = null;
 		requested = false;
 		if (e instanceof AuthError && e.code === 'signed_out') stage = 'signed-out';
