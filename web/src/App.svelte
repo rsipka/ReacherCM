@@ -7,6 +7,8 @@
 	import { load, unlock, type VaultView } from './lib/vault';
 	import { readerError, type WebIdentity } from './lib/wasm';
 	import icon from '../../static/app-icon.png';
+	import SshView from './SshView.svelte';
+	import type { Session } from './lib/vault';
 
 	type Stage = 'loading' | 'signed-out' | 'approve' | 'locked' | 'open';
 
@@ -26,6 +28,7 @@
 	let identity: WebIdentity | null = null;
 	let vaults = $state<VaultView[]>([]);
 	let search = $state('');
+	let open = $state<{ session: Session; vault: VaultView } | null>(null);
 	let idle: ReturnType<typeof setTimeout> | undefined;
 
 	function authMessage(e: unknown): string {
@@ -170,6 +173,7 @@
 
 	function lock() {
 		clearTimeout(idle);
+		open = null;
 		identity?.free();
 		identity = null;
 		vaults = [];
@@ -202,13 +206,13 @@
 	);
 </script>
 
-<main class:wide={stage === 'open'}>
+<main class:wide={stage === 'open'} class:full={!!open}>
 	<header>
 		<img src={icon} alt="" width="28" height="28" />
 		<h1>Reacher CM</h1>
 		<span class="beta">{t('web.beta')}</span>
 		<span class="spacer"></span>
-		{#if stage === 'open'}
+		{#if stage === 'open' && !open}
 			<button onclick={reload} disabled={busy}>{t('web.refresh')}</button>
 			<button onclick={lock}>{t('web.lock')}</button>
 		{/if}
@@ -262,6 +266,10 @@
 				<button type="button" class="link" onclick={forgetVaults} disabled={busy}>{t('web.forget_vaults')}</button>
 			</div>
 		</form>
+	{:else if stage === 'open' && open}
+		{#key open.session.id}
+			<SshView session={open.session.raw} credentials={open.vault.credentials} onclose={() => (open = null)} />
+		{/key}
 	{:else if stage === 'open'}
 		<input class="search" type="search" placeholder={t('web.search')} aria-label={t('web.search')} bind:value={search} />
 		<p class="muted">{t('web.read_only_note')}</p>
@@ -287,6 +295,7 @@
 								<th>{t('web.col_address')}</th>
 								<th>{t('web.col_user')}</th>
 								<th>{t('web.col_folder')}</th>
+								<th></th>
 							</tr>
 						</thead>
 						<tbody>
@@ -297,6 +306,11 @@
 									<td class="mono">{s.host}{s.port ? `:${s.port}` : ''}</td>
 									<td class="mono">{s.username}</td>
 									<td class="muted">{s.folder}</td>
+									<td class="actions">
+										{#if s.kind === 'ssh'}
+											<button onclick={() => (open = { session: s, vault: vaults.find((v) => v.id === vault.id)! })}>{t('web.connect')}</button>
+										{/if}
+									</td>
 								</tr>
 							{/each}
 						</tbody>
@@ -317,6 +331,9 @@
 	}
 	main.wide {
 		max-width: 1100px;
+	}
+	main.full {
+		max-width: none;
 	}
 	header {
 		display: flex;
@@ -411,6 +428,13 @@
 	.mono {
 		font-family: ui-monospace, monospace;
 		font-size: 13px;
+	}
+	.actions {
+		text-align: right;
+		padding: 4px 8px;
+	}
+	.actions button {
+		padding: 3px 12px;
 	}
 	.kind {
 		font-size: 11px;
