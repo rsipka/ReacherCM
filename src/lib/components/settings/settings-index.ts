@@ -54,6 +54,7 @@ export const SETTINGS_INDEX: IndexedRow[] = [
 	{ page: 'terminal', label: 'settings.scrollback', desc: 'settings.scrollback_desc', words: 'history buffer lines scroll back' },
 	{ page: 'terminal', label: 'settings.line_numbers', desc: 'settings.line_numbers_desc', words: 'gutter row numbers' },
 	{ page: 'terminal', label: 'settings.timestamps', desc: 'settings.timestamps_desc', words: 'time clock gutter when' },
+	{ page: 'terminal', label: 'settings.gutter_phones', desc: 'settings.gutter_phones_desc', words: 'line numbers times gutter phone mobile tablet hide' },
 	{ page: 'terminal', label: 'highlight.setting', desc: 'highlight.setting_desc', words: 'highlight colour color error warning ip mac address syntax' },
 	{ page: 'terminal', label: 'highlight.kinds', desc: 'highlight.kinds_desc' },
 	{ page: 'terminal', label: 'highlight.custom', desc: 'highlight.custom_desc', words: 'regex regexp regular expression pattern custom' },

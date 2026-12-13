@@ -64,6 +64,7 @@
 	import { scrollbackLines } from '#lib/terminal/scrollback.js';
 	import { attachTouch } from '#lib/terminal/touch.js';
 	import { LineClock, gutterTime, numberWidth } from '#lib/terminal/gutter.js';
+	import { gutterEnabled, gutterShown, toggleGutter } from '#lib/state/terminal-gutter.svelte.js';
 	import { Highlighter } from '#lib/terminal/highlighter.js';
 	import { highlightColors, highlightKinds, parseCustomRules } from '#lib/terminal/highlight.js';
 
@@ -488,6 +489,14 @@
 				},
 				{ label: t('textmenu.select_all'), action: () => term.selectAll() },
 				{ label: t('terminal.menu_clear'), action: () => term.clear() },
+				...(gutterEnabled(getSettings())
+					? [
+							{
+								label: gutterOn ? t('terminal.gutter_hide') : t('terminal.gutter_show'),
+								action: () => toggleGutter(ptyId, getSettings(), onPhone)
+							}
+						]
+					: []),
 				...(termType === 'serial'
 					? [
 							{ label: '', separator: true },
@@ -1893,7 +1902,8 @@
 	let clock: LineClock | undefined;
 	let gutterNumbers = $derived(appSettings.terminalLineNumbers);
 	let gutterTimes = $derived(appSettings.terminalTimestamps);
-	let gutterOn = $derived(gutterNumbers || gutterTimes);
+	// Hidden on phones unless Settings say otherwise; each tab can toggle it.
+	let gutterOn = $derived(gutterShown(ptyId, appSettings, onPhone));
 	let gutterRows = $state<{ num: string; time: string }[]>([]);
 	let gutterRowHeight = $state(17);
 	let gutterTop = $state(8);

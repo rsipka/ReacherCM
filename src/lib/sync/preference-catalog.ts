@@ -26,7 +26,7 @@ export const DEFAULT_SYNC_KEYS: readonly PreferenceKey[] = [
 	'playSounds', 'muted', 'openLastSession', 'minimizeToTray',
 	'themeId', 'themeLight', 'themeDark', 'terminalThemeId', 'fontFamily', 'fontSize', 'uiZoom', 'compactLayout', 'tabStyle', 'tabColors',
 	'terminalCursorBlink', 'terminalCursorInactive', 'terminalCursorWidth',
-	'terminalScrollback', 'terminalLineNumbers', 'terminalTimestamps',
+	'terminalScrollback', 'terminalLineNumbers', 'terminalTimestamps', 'terminalGutterPhones',
 	'terminalHighlight', 'terminalHighlightKinds', 'terminalHighlightCustom',
 	'terminalBar', 'heldKeys', 'sshPqStatus', 'mobileBarShow', 'mobileBarKeys', 'terminalBellSound', 'terminalBellFlash', 'typeShellSetup',
 	'showLoginMessage', 'terminalWordSeparators', 'closeTabOnExit',
