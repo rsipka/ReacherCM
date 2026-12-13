@@ -5874,6 +5874,8 @@
   "web.files_empty": "Эта папка пуста.",
   "web.files_error": "Файлы: {{reason}}",
   "web.files_unavailable": "Этот сервер не поддерживает SFTP.",
+  "web.files_too_big": "{{name}} больше {{max}}, которые может передать веб-приложение. Используйте для него приложение Reacher CM.",
+  "web.files_replace_confirm": "Заменить {{name}} в этой папке?",
   "web.files_progress": "{{name}}: {{done}} из {{total}}",
   "web.files_drop": "Перетащите файлы сюда, чтобы загрузить их в эту папку.",
   "web.files_col_size": "Размер",

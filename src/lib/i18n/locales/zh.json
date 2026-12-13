@@ -5874,6 +5874,8 @@
   "web.files_empty": "此文件夹为空。",
   "web.files_error": "文件：{{reason}}",
   "web.files_unavailable": "此服务器不提供 SFTP。",
+  "web.files_too_big": "{{name}} 超过网页版可传输的 {{max}}。请使用 Reacher CM 应用。",
+  "web.files_replace_confirm": "替换此文件夹中的 {{name}}？",
   "web.files_progress": "{{name}}：{{done}} / {{total}}",
   "web.files_drop": "将文件拖放到此处，即可上传到此文件夹。",
   "web.files_col_size": "大小",

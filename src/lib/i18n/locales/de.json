@@ -5874,6 +5874,8 @@
   "web.files_empty": "Dieser Ordner ist leer.",
   "web.files_error": "Dateien: {{reason}}",
   "web.files_unavailable": "Dieser Server bietet kein SFTP an.",
+  "web.files_too_big": "{{name}} ist größer als {{max}}, die die Web-App übertragen kann. Verwenden Sie dafür die Reacher-CM-App.",
+  "web.files_replace_confirm": "{{name}} in diesem Ordner ersetzen?",
   "web.files_progress": "{{name}}: {{done}} von {{total}}",
   "web.files_drop": "Dateien hier ablegen, um sie in diesen Ordner hochzuladen.",
   "web.files_col_size": "Größe",

@@ -26,6 +26,9 @@
 	let dragging = $state(false);
 	let picker: HTMLInputElement | undefined = $state();
 
+	/** Files pass through the page's memory whole: keep them to a size a tab can hold. */
+	const MAX_TRANSFER = 512 * 1024 * 1024;
+
 	function join(dir: string, name: string): string {
 		return dir.endsWith('/') ? `${dir}${name}` : `${dir}/${name}`;
 	}
@@ -99,6 +102,10 @@
 	}
 
 	async function download(entry: Entry) {
+		if (entry.size > MAX_TRANSFER) {
+			error = t('web.files_too_big', { name: entry.name, max: size(MAX_TRANSFER) });
+			return;
+		}
 		const data = await run(() => sftp.download(join(path, entry.name), report(entry.name)));
 		status = '';
 		if (!data) return;
@@ -112,6 +119,12 @@
 
 	async function upload(files: FileList | File[]) {
 		for (const file of Array.from(files)) {
+			if (file.size > MAX_TRANSFER) {
+				error = t('web.files_too_big', { name: file.name, max: size(MAX_TRANSFER) });
+				break;
+			}
+			const there = entries.find((e) => e.name === file.name && !e.dir);
+			if (there && !confirm(t('web.files_replace_confirm', { name: file.name }))) continue;
 			const data = new Uint8Array(await file.arrayBuffer());
 			const ok = await run(async () => {
 				await sftp.upload(join(path, file.name), data, report(file.name));

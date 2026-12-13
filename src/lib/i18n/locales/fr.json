@@ -5874,6 +5874,8 @@
   "web.files_empty": "Ce dossier est vide.",
   "web.files_error": "Fichiers : {{reason}}",
   "web.files_unavailable": "Ce serveur ne propose pas SFTP.",
+  "web.files_too_big": "{{name}} dépasse les {{max}} que l’application web peut transférer. Utilisez l’application Reacher CM pour ce fichier.",
+  "web.files_replace_confirm": "Remplacer {{name}} dans ce dossier ?",
   "web.files_progress": "{{name}} : {{done}} sur {{total}}",
   "web.files_drop": "Déposez des fichiers ici pour les téléverser dans ce dossier.",
   "web.files_col_size": "Taille",

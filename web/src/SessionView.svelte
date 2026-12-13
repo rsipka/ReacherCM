@@ -125,6 +125,8 @@
 			);
 			chain = opened.chain;
 			if (gone) {
+				// The tab was closed while connecting.
+				opened.tcp?.free();
 				await chain.close();
 				return;
 			}

@@ -67,10 +67,21 @@
 			await route();
 			if (shown) error = shown;
 		})();
+		// Capture: the terminal stops keydown from bubbling, and typing in a
+		// session must keep the page from locking.
 		const activity = () => armIdle();
-		for (const name of ['pointerdown', 'keydown']) addEventListener(name, activity);
+		for (const name of ['pointerdown', 'keydown']) addEventListener(name, activity, true);
+		// A file dropped outside the file browser would make the browser
+		// open it in place of the page, ending every session.
+		const keepPage = (event: DragEvent) => {
+			if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
+		};
+		addEventListener('dragover', keepPage);
+		addEventListener('drop', keepPage);
 		return () => {
-			for (const name of ['pointerdown', 'keydown']) removeEventListener(name, activity);
+			for (const name of ['pointerdown', 'keydown']) removeEventListener(name, activity, true);
+			removeEventListener('dragover', keepPage);
+			removeEventListener('drop', keepPage);
 			clearTimeout(poll);
 			clearTimeout(idle);
 		};

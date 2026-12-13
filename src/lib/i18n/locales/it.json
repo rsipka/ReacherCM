@@ -5874,6 +5874,8 @@
   "web.files_empty": "Questa cartella è vuota.",
   "web.files_error": "File: {{reason}}",
   "web.files_unavailable": "Questo server non offre SFTP.",
+  "web.files_too_big": "{{name}} supera i {{max}} che l'app web può trasferire. Usa l'app Reacher CM.",
+  "web.files_replace_confirm": "Sostituire {{name}} in questa cartella?",
   "web.files_progress": "{{name}}: {{done}} di {{total}}",
   "web.files_drop": "Trascina qui i file per caricarli in questa cartella.",
   "web.files_col_size": "Dimensione",
