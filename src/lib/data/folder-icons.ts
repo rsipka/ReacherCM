@@ -120,7 +120,7 @@ export const folderSymbols: FolderSymbol[] = [
 
 const symbolsByKey = new Map(folderSymbols.map((s) => [s.key, s]));
 
-export { folderColors, folderColorCss, type FolderColor } from './palette.ts';
+export { folderColors, folderColorCss, type FolderColor } from './palette.js';
 
 export interface FolderLogo {
 	/** As stored: `os:<key>`. */
