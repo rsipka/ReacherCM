@@ -28,6 +28,8 @@ export interface Session {
 	username: string;
 	folder: string;
 	tags: string[];
+	/** The whole saved session, for connecting. Kept only while unlocked. */
+	raw: Record<string, any>;
 }
 
 export interface VaultView {
@@ -35,6 +37,8 @@ export interface VaultView {
 	name: string;
 	organization?: string;
 	sessions: Session[];
+	/** Saved credentials by id, for sessions that log in with one. */
+	credentials: Map<string, Record<string, any>>;
 	/** Translation key when the vault did not open. */
 	error?: string;
 }
@@ -76,13 +80,28 @@ function sessions(opened: Opened): Session[] {
 				port: s.port ?? 0,
 				username: s.username ?? '',
 				folder: (s.folder_id && folders.get(s.folder_id)) ?? '',
-				tags: Array.isArray(s.tags) ? s.tags : []
+				tags: Array.isArray(s.tags) ? s.tags : [],
+				raw: s
 			});
 		} catch {
 			/* skip a damaged record */
 		}
 	}
 	return out.sort((a, b) => a.folder.localeCompare(b.folder) || a.name.localeCompare(b.name));
+}
+
+function credentials(opened: Opened): Map<string, Record<string, any>> {
+	const out = new Map<string, Record<string, any>>();
+	for (const item of opened.items) {
+		if (item.category !== 'credential' || !item.data) continue;
+		try {
+			const c = JSON.parse(item.data);
+			if (c?.id) out.set(c.id, c);
+		} catch {
+			/* skip a damaged record */
+		}
+	}
+	return out;
 }
 
 function failure(error: unknown): string {
@@ -100,10 +119,10 @@ export async function load(identity: WebIdentity, transfer: Transfer): Promise<V
 			const data = await bundle(`/api/v1/vaults/${encodeURIComponent(personal)}/bundle`);
 			if (data) {
 				const opened = identity.openVault(data) as Opened;
-				views.push({ id: personal, name: opened.info.name, sessions: sessions(opened) });
+				views.push({ id: personal, name: opened.info.name, sessions: sessions(opened), credentials: credentials(opened) });
 			}
 		} catch (error) {
-			views.push({ id: personal, name: '', sessions: [], error: failure(error) });
+			views.push({ id: personal, name: '', sessions: [], credentials: new Map(), error: failure(error) });
 		}
 	}
 	const organizations = await api('/api/v1/organizations');
@@ -120,7 +139,7 @@ export async function load(identity: WebIdentity, transfer: Transfer): Promise<V
 			const trusted = transfer.organizations.find(
 				(o) => o.organization.toLowerCase() === org.id.toLowerCase() && o.vault.toLowerCase() === access.id.toLowerCase()
 			);
-			const view: VaultView = { id: access.id, name: '', organization: org.name, sessions: [] };
+			const view: VaultView = { id: access.id, name: '', organization: org.name, sessions: [], credentials: new Map() };
 			views.push(view);
 			if (!trusted) {
 				view.error = 'web.vault_not_approved';
@@ -140,6 +159,7 @@ export async function load(identity: WebIdentity, transfer: Transfer): Promise<V
 				) as Opened;
 				view.name = opened.info.name;
 				view.sessions = sessions(opened);
+				view.credentials = credentials(opened);
 			} catch (error) {
 				view.error = failure(error);
 			}

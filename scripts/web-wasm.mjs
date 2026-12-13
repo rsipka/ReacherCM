@@ -1,5 +1,6 @@
-// Builds the vault reader (src-tauri/crates/vault-reader) as WebAssembly for
-// the web app: web/src/wasm/. Needs the wasm32-unknown-unknown Rust target
+// Builds the web app's WebAssembly: the vault reader (src-tauri/crates/
+// vault-reader) and SSH through Reacher Link (src-tauri/crates/web-ssh),
+// into web/src/wasm/. Needs the wasm32-unknown-unknown Rust target
 // and wasm-bindgen-cli of the version in the crate's Cargo.lock:
 //   rustup target add wasm32-unknown-unknown
 //   cargo install wasm-bindgen-cli --version <version>
@@ -8,8 +9,11 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const crate = `${root}src-tauri/crates/vault-reader`;
-const lock = readFileSync(`${crate}/Cargo.lock`, 'utf-8');
+const crates = [
+	{ dir: `${root}src-tauri/crates/vault-reader`, wasm: 'reachercm_vault_reader', features: ['--features', 'wasm'] },
+	{ dir: `${root}src-tauri/crates/web-ssh`, wasm: 'reachercm_web_ssh', features: [] }
+];
+const lock = readFileSync(`${crates[0].dir}/Cargo.lock`, 'utf-8');
 const wanted = /name = "wasm-bindgen"\nversion = "([^"]+)"/.exec(lock)?.[1];
 
 let installed = '';
@@ -24,18 +28,19 @@ if (wanted && installed !== wanted) {
 	process.exit(1);
 }
 
-execFileSync(
-	'cargo',
-	['build', '--release', '--target', 'wasm32-unknown-unknown', '--features', 'wasm'],
-	{ cwd: crate, stdio: 'inherit' }
-);
-execFileSync(
-	'wasm-bindgen',
-	[
-		'--target', 'web',
-		'--out-dir', `${root}web/src/wasm`,
-		`${crate}/target/wasm32-unknown-unknown/release/reachercm_vault_reader.wasm`
-	],
-	{ stdio: 'inherit' }
-);
+for (const crate of crates) {
+	execFileSync('cargo', ['build', '--release', '--target', 'wasm32-unknown-unknown', ...crate.features], {
+		cwd: crate.dir,
+		stdio: 'inherit'
+	});
+	execFileSync(
+		'wasm-bindgen',
+		[
+			'--target', 'web',
+			'--out-dir', `${root}web/src/wasm`,
+			`${crate.dir}/target/wasm32-unknown-unknown/release/${crate.wasm}.wasm`
+		],
+		{ stdio: 'inherit' }
+	);
+}
 console.log('Built web/src/wasm');
