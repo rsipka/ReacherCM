@@ -18,6 +18,8 @@ mod agent;
 mod sftp;
 mod tcp;
 mod telnet;
+mod rdp;
+mod vnc;
 mod ws;
 
 /// The Telnet code shared with the app expects the Proxmox console framing

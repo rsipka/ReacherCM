@@ -48,7 +48,7 @@ export interface Plan {
 	port: number;
 }
 
-const DEFAULT_PORTS: Record<string, number> = { ssh: 22, telnet: 23 };
+const DEFAULT_PORTS: Record<string, number> = { ssh: 22, telnet: 23, vnc: 5900, rdp: 3389 };
 
 function unsupported(): never {
 	throw new SshError('web.ssh_route_unsupported');

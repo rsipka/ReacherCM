@@ -309,8 +309,8 @@ fn choice_prefers_the_safer_login() {
 
 #[test]
 fn loopback_counts_as_private() {
-    assert!(super::super::is_loopback("localhost"));
-    assert!(super::super::is_loopback("127.0.0.1"));
-    assert!(super::super::is_loopback("[::1]"));
-    assert!(!super::super::is_loopback("mac.local"));
+    assert!(super::is_loopback("localhost"));
+    assert!(super::is_loopback("127.0.0.1"));
+    assert!(super::is_loopback("[::1]"));
+    assert!(!super::is_loopback("mac.local"));
 }

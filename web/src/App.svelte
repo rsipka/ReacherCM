@@ -240,7 +240,7 @@
 		if (active === key) active = tabs[Math.min(at, tabs.length - 1)]?.key ?? null;
 	}
 
-	const CONNECTABLE = new Set(['ssh', 'telnet']);
+	const CONNECTABLE = new Set(['ssh', 'telnet', 'vnc', 'rdp']);
 
 	const openIds = $derived(new Set(tabs.map((tab) => tab.session)));
 	const currentId = $derived(tabs.find((tab) => tab.key === active)?.session ?? null);
