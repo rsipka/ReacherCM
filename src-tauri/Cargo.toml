@@ -466,6 +466,8 @@ russh = { path = "vendor/russh" }
 smb = { path = "vendor/smb" }
 
 [dev-dependencies]
+# The web app's vault reader: tests open bundles this app writes with it.
+reachercm-vault-reader = { path = "crates/vault-reader" }
 # Tests keep keychain entries in memory, never in the OS keychain.
 keyring-core = { version = "1", features = ["sample"] }
 # Tests write a small .kdbx to read back.

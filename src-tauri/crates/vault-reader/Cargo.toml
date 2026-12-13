@@ -1,0 +1,33 @@
+[package]
+name = "reachercm-vault-reader"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Opens Reacher CM vault bundles without the app: for the web app (WebAssembly) and tests."
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+# The browser binding (wasm-bindgen), built with `wasm-pack build --target web -- --features wasm`.
+wasm = ["dep:wasm-bindgen", "dep:serde-wasm-bindgen"]
+
+[dependencies]
+argon2 = { version = "0.6", features = ["zeroize"] }
+base64 = "0.23"
+getrandom = "0.4"
+chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
+hkdf = "0.13"
+sha2 = "0.11"
+x25519-dalek = { version = "3", features = ["static_secrets"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = "1"
+zeroize = "1"
+wasm-bindgen = { version = "0.2", optional = true }
+serde-wasm-bindgen = { version = "0.6", optional = true }
+
+# Random numbers (the device approval's one-time key) come from WebCrypto in the browser.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }

@@ -1,0 +1,47 @@
+// The web app (beta): Reacher CM in a browser, served by the Sync server's
+// `web` service under /web/. Build with `npm run web:build`; the output goes
+// to build/web. See docs/web-app.md.
+import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { defineConfig, type Plugin } from 'vite';
+import { readFileSync } from 'fs';
+import { fileURLToPath } from 'url';
+
+const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf-8'));
+// `npm run web:dev` sends the Sync API to this server (default: a local one).
+const sync = process.env.SYNC_URL ?? 'http://127.0.0.1:8080';
+
+// The app's locale files hold every string of the app; the web app ships
+// only its own and the device approval's.
+const KEEP = ['web.', 'sync_account.link_'];
+function webStrings(): Plugin {
+	return {
+		name: 'reachercm-web-strings',
+		enforce: 'pre',
+		transform(code, id) {
+			if (!/[\\/]i18n[\\/]locales[\\/][a-z]+\.json$/.test(id)) return null;
+			const all: Record<string, string> = JSON.parse(code);
+			const kept = Object.fromEntries(Object.entries(all).filter(([key]) => KEEP.some((p) => key.startsWith(p))));
+			return { code: JSON.stringify(kept), map: null };
+		}
+	};
+}
+
+export default defineConfig({
+	root: fileURLToPath(new URL('.', import.meta.url)),
+	base: '/web/',
+	publicDir: false,
+	plugins: [webStrings(), svelte()],
+	define: { APP_VERSION: JSON.stringify(pkg.version) },
+	build: {
+		outDir: fileURLToPath(new URL('../build/web', import.meta.url)),
+		emptyOutDir: true,
+		target: 'es2022'
+	},
+	server: {
+		port: 1430,
+		proxy: {
+			'/api': { target: sync, changeOrigin: true },
+			'/oauth': { target: sync, changeOrigin: true }
+		}
+	}
+});

@@ -497,4 +497,35 @@ mod tests {
         let low_order = PublicKey::from([0; 32]);
         assert!(pairing_keys(&receiver, &receiver_key, &low_order, &low_order).is_err());
     }
+
+    /// The web app receives an approval with its own code (crates/vault-reader):
+    /// it must show the code this approver shows and open what it delivers.
+    #[test]
+    fn the_web_apps_recipient_agrees_with_this_approver() {
+        let web = reachercm_vault_reader::enrollment::Recipient::from_secret([34; 32]);
+        let receiver_key = PublicKey::from(&StaticSecret::from([34; 32]));
+        assert_eq!(web.public_key(), BASE64.encode(receiver_key.as_bytes()));
+        assert_eq!(web.commitment(), commitment(&receiver_key));
+        let approver_secret = StaticSecret::from([58; 32]);
+        let approver_key = PublicKey::from(&approver_secret);
+        let approver = session(approver_secret, &receiver_key);
+        let (code, key) = pairing_keys(&approver, &receiver_key, &approver_key, &receiver_key).unwrap();
+        let sender = BASE64.encode(approver_key.as_bytes());
+        let server = "https://sync.example.com/";
+        assert_eq!(web.code("one request", server, "account", &sender).unwrap(), code);
+        assert_ne!(web.code("one request", server, "someone", &sender).unwrap(), code);
+
+        let nonce = [5u8; 24];
+        let mut sealed = nonce.to_vec();
+        sealed.extend(
+            XChaCha20Poly1305::new_from_slice(&*key)
+                .unwrap()
+                .encrypt(&XNonce::from(nonce), b"{\"identity\":{}}".as_slice())
+                .unwrap(),
+        );
+        let sealed = BASE64.encode(sealed);
+        let payload = web.open("one request", server, "account", &sender, &sealed).unwrap();
+        assert_eq!(payload.as_slice(), b"{\"identity\":{}}");
+        assert!(web.open("other request", server, "account", &sender, &sealed).is_err());
+    }
 }
