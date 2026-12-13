@@ -63,6 +63,7 @@ jobs:
       frontend: ${{ steps.pick.outputs.frontend }}
       rust: ${{ steps.pick.outputs.rust }}
       mobile: ${{ steps.pick.outputs.mobile }}
+      web: ${{ steps.pick.outputs.web }}
       full: ${{ steps.pick.outputs.full }}
       platforms: ${{ steps.pick.outputs.platforms }}
     steps:
@@ -97,6 +98,20 @@ jobs:
               - 'static/**'
               - 'registry/**'
               - '!**/*.md'
+            # The web app (beta): its Svelte code, its WebAssembly crates and
+            # the app code and strings it shares.
+            web:
+              - '.github/workflows/build-check.yml'
+              - 'web/**'
+              - 'src-tauri/crates/vault-reader/**'
+              - 'src-tauri/crates/web-ssh/**'
+              - 'src-tauri/vendor/russh/**'
+              - 'src-tauri/src/telnet/protocol.rs'
+              - 'src/lib/i18n/**'
+              - 'scripts/web-wasm.mjs'
+              - 'package.json'
+              - 'package-lock.json'
+              - '!**/*.md'
             # The APK also needs the Tauri CLI from package.json to match
             # the Rust crates.
             mobile:
@@ -116,6 +131,7 @@ jobs:
           FRONTEND: ${{ steps.filter.outputs.frontend }}
           RUST: ${{ steps.filter.outputs.rust }}
           MOBILE: ${{ steps.filter.outputs.mobile }}
+          WEB: ${{ steps.filter.outputs.web }}
           FULL_ON_PR: ${{ vars.CI_FULL_ON_PR == 'true' }}
           LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
           DEPENDABOT: ${{ github.event.pull_request.user.login == 'dependabot[bot]' }}
@@ -131,9 +147,9 @@ jobs:
           esac
           [ "$all" = true ] && full=true
           if [ "$EVENT" = schedule ] && [ "$all" = false ]; then
-            FRONTEND=false RUST=false MOBILE=false
+            FRONTEND=false RUST=false MOBILE=false WEB=false
           fi
-          for area in FRONTEND RUST MOBILE; do
+          for area in FRONTEND RUST MOBILE WEB; do
             value="${!area}"
             [ "$all" = true ] && value=true
             echo "${area,,}=${value:-false}" | tee -a "$GITHUB_OUTPUT"
@@ -168,6 +184,58 @@ jobs:
           npm run i18n:check
           npm run test:scripts
           npm run build
+
+  # The web app (beta): its WebAssembly crates' tests, the type check and
+  # the production build, as release.yml's build-web makes it.
+  web:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@263313d2989f864a2b8613f97277288638e7d8f8 # 1.99.1
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            src-tauri/crates/vault-reader -> target
+            src-tauri/crates/web-ssh -> target
+          cache-bin: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+
+      - name: Install wasm-bindgen
+        run: |
+          set -euo pipefail
+          version=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/[^0-9.]/, ""); print; exit }' src-tauri/crates/vault-reader/Cargo.lock)
+          if [ "$(wasm-bindgen --version 2>/dev/null | awk '{print $2}')" != "$version" ]; then
+            cargo install wasm-bindgen-cli --version "$version" --locked
+          fi
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Test the vault reader
+        working-directory: src-tauri/crates/vault-reader
+        run: cargo test --locked
+
+      - name: Test the browser SSH and Telnet crate
+        working-directory: src-tauri/crates/web-ssh
+        run: cargo test --locked
+
+      - name: Check and build the web app
+        run: |
+          npm run web:check
+          npm run web:build
 
   test:
     needs: changes
@@ -488,7 +556,7 @@ jobs:
     name: Build check result
     # Not for a label other than full-ci: that event checks nothing.
     if: always() && (github.event.action != 'labeled' || github.event.label.name == 'full-ci')
-    needs: [changes, frontend, test, android, android-apk]
+    needs: [changes, frontend, web, test, android, android-apk]
     runs-on: ubuntu-latest
     steps:
       - env:

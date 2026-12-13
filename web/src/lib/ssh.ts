@@ -2,17 +2,18 @@
 // Sync API; the connection itself (hub WebSocket, TLS pinned to the agent,
 // SSH) runs in WebAssembly: src-tauri/crates/web-ssh.
 
-import init, { WebSsh } from '../wasm/reachercm_web_ssh.js';
+import init, { WebSftp, WebSsh, WebTcp, WebTelnet } from '../wasm/reachercm_web_ssh.js';
 import { api, server } from './auth';
 import * as store from './store';
 
 let ready: Promise<unknown> | null = null;
-async function wasm() {
+export async function wasm() {
 	ready ??= init();
 	await ready;
 }
 
-export type { WebSsh };
+export { WebTcp, WebTelnet };
+export type { WebSftp, WebSsh };
 
 export interface Agent {
 	id: string;
@@ -29,23 +30,6 @@ export class SshError extends Error {
 	) {
 		super(key);
 	}
-}
-
-/** The Link agent a session's Connect through names, if it can be used here. */
-export function routeAgent(session: Record<string, any>): { agent: string; name: string } | null {
-	const route: any[] = Array.isArray(session.route) ? session.route : [];
-	if (route.length === 0) return null;
-	const first = route[0];
-	if (first?.type !== 'link') throw new SshError('web.ssh_route_unsupported');
-	if (route.length > 1) throw new SshError('web.ssh_route_unsupported');
-	let origin = '';
-	try {
-		origin = new URL(first.server).origin;
-	} catch {
-		/* compared below */
-	}
-	if (origin !== new URL(server()).origin) throw new SshError('web.ssh_other_server');
-	return { agent: first.agent, name: first.name || '' };
 }
 
 /** Agents this account may use. */
@@ -71,8 +55,14 @@ const AGENT_ERRORS: Record<string, string> = {
 	pass_rejected: 'web.ssh_error_access'
 };
 
-/** A pass for host:port through the agent, then the connection and SSH handshake. */
-export async function connect(agent: string, host: string, port: number): Promise<WebSsh> {
+interface Grant {
+	hub_url: string;
+	pass: string;
+	agent_public_key: string;
+}
+
+/** A pass for host:port through the agent. */
+async function grant(agent: string, host: string, port: number): Promise<Grant> {
 	const response = await api('/api/v1/link/passes', {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
@@ -83,14 +73,36 @@ export async function connect(agent: string, host: string, port: number): Promis
 		const body = await response.json().catch(() => ({}));
 		throw new SshError(PASS_ERRORS[body.error] ?? 'web.ssh_error_connect', { reason: body.error ?? `HTTP ${response.status}` });
 	}
-	const grant = await response.json();
+	const body = await response.json();
 	await wasm();
+	return body as Grant;
+}
+
+/** A failure from the WebAssembly side, as an SshError. */
+export function wasmError(error: unknown): SshError {
+	if (error instanceof SshError) return error;
+	const message = error instanceof Error ? error.message : String(error);
+	const code = message.startsWith('agent:') ? message.slice(6) : '';
+	return new SshError(AGENT_ERRORS[code] ?? 'web.ssh_error_connect', { reason: message });
+}
+
+/** SSH to host:port through the agent: the connection and SSH handshake. */
+export async function connect(agent: string, host: string, port: number): Promise<WebSsh> {
+	const g = await grant(agent, host, port);
 	try {
-		return await WebSsh.connect(grant.hub_url, grant.pass, grant.agent_public_key);
+		return await WebSsh.connect(g.hub_url, g.pass, g.agent_public_key);
 	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
-		const code = message.startsWith('agent:') ? message.slice(6) : '';
-		throw new SshError(AGENT_ERRORS[code] ?? 'web.ssh_error_connect', { reason: message });
+		throw wasmError(error);
+	}
+}
+
+/** A plain byte connection to host:port through the agent (for Telnet). */
+export async function connectTcp(agent: string, host: string, port: number): Promise<WebTcp> {
+	const g = await grant(agent, host, port);
+	try {
+		return await WebTcp.connect(g.hub_url, g.pass, g.agent_public_key);
+	} catch (error) {
+		throw wasmError(error);
 	}
 }
 
@@ -103,11 +115,11 @@ export type HostCheck = 'known' | 'new' | 'changed';
  * keys this browser trusted before.
  */
 export async function checkHostKey(
-	session: Record<string, any>,
+	session: Record<string, any> | null,
 	target: string,
 	key: { algorithm: string; fingerprint: string }
 ): Promise<HostCheck> {
-	const saved: { host: string; fingerprint: string }[] = Array.isArray(session.host_keys) ? session.host_keys : [];
+	const saved: { host: string; fingerprint: string }[] = Array.isArray(session?.host_keys) ? session.host_keys : [];
 	const known = (await store.get<Record<string, string[]>>(KNOWN)) ?? {};
 	const fingerprints = [...saved.filter((k) => k.host === target).map((k) => k.fingerprint), ...(known[target] ?? [])];
 	if (fingerprints.length === 0) return 'new';
@@ -132,11 +144,14 @@ export interface Login {
 	passphrase?: string;
 }
 
-/** What the session (or its saved credential) logs in with. */
+/**
+ * What the session (or its saved credential) logs in with. Also takes a
+ * jump host of a session or of a route ({ username, auth_method, credential_id }).
+ */
 export function savedLogin(session: Record<string, any>, credentials: Map<string, Record<string, any>>): Login {
 	const credential = session.credential_id ? credentials.get(session.credential_id) : undefined;
 	const auth = credential?.auth_method ?? session.auth_method ?? {};
-	const login: Login = { username: session.username || credential?.username || '' };
+	const login: Login = { username: credential?.username || session.username || '' };
 	if (auth.type === 'Password' && auth.password) login.password = auth.password;
 	if (auth.type === 'Key' && auth.key_content) {
 		login.key = auth.key_content;
