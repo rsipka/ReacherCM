@@ -10,13 +10,16 @@
 	import { isMobile } from '#lib/platform.js';
 	import { getSyncAccount } from '#lib/state/preference-sync.svelte.js';
 	import { approvalQr, parseApprovalQr, sameSyncAccount } from '#lib/sync/vault-approval-qr.js';
+	import { vaultReview } from '#lib/state/vault-approvals.svelte.js';
 
 	interface Request { id: string; label: string; platform: string }
 	interface Progress { code: string | null; ready: boolean }
 
-	let { autoStart = false, approvals = false, onLinked, busy = $bindable(false) }: {
+	let { autoStart = false, approvals = false, join = true, onLinked, busy = $bindable(false) }: {
 		autoStart?: boolean;
 		approvals?: boolean;
+		/** Offer "Request access" for this device (off where another card does). */
+		join?: boolean;
 		onLinked?: () => void;
 		busy?: boolean;
 	} = $props();
@@ -35,12 +38,28 @@
 	let message = $state('');
 	/** Checking for other devices' requests failed: said, not hidden. */
 	let discoverFailed = $state(false);
+	/** When the open request is renewed, for the countdown under the QR. */
+	let renewAt = $state(0);
+	let now = $state(Date.now());
+	let remaining = $derived(Math.max(0, Math.ceil((renewAt - now) / 1000)));
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let interval: ReturnType<typeof setInterval> | undefined;
 	let destroyed = false;
 	let starting = false;
 
 	$effect(() => { busy = working; });
+	$effect(() => {
+		if (!recipient || code) return;
+		const tick = setInterval(() => (now = Date.now()), 1000);
+		return () => clearInterval(tick);
+	});
+	// A notice about a request was opened on this device: go straight to its code.
+	$effect(() => {
+		const id = vaultReview.id;
+		if (!approvals || !id || request || recipient || working) return;
+		vaultReview.id = null;
+		void claim(pending.find((item) => item.id === id) ?? { id, label: vaultReview.label, platform: '' });
+	});
 	$effect(() => {
 		if (autoStart && !starting) {
 			starting = true;
@@ -100,7 +119,11 @@
 				return;
 			}
 			recipient = id;
+			renewAt = Date.now() + 5 * 60_000;
+			now = Date.now();
 			void poll(id, false);
+			// The QR is the quickest way for a phone to find the request.
+			void showQr();
 		} catch (cause) {
 			error = describe(cause);
 		} finally {
@@ -188,10 +211,8 @@
 			// the server. Open a new one, with a new QR, rather than leave a
 			// QR on screen that every scan reports as expired.
 			if (!approve && reason === 'sync_account.link_expired' && !code) {
-				const showing = qr !== '';
 				clear();
 				await start();
-				if (showing) await showQr();
 				return;
 			}
 			if (reason !== 'sync_account.busy' && reason !== 'sync_account.error_server') {
@@ -270,31 +291,60 @@
 </script>
 
 <div class="link-section">
-	{#if recipient || request}
-		{#if !received || working}
-		<p class="setting-description" role="status">
-			{t(received ? 'sync_account.link_downloading' : code
-				? 'sync_account.link_compare'
-				: request ? 'sync_account.link_waiting_phone' : 'sync_account.link_waiting_approver')}
-		</p>
-		{/if}
-		{#if code && !received}<strong class="verification">{code}</strong>{/if}
-		{#if qr}
-			<div class="qr">{@html qr}</div>
+	{#if recipient}
+		<!-- This device waits for another one to approve it. -->
+		{#if received}
+			<p class="desc" role="status">{t(working ? 'sync_account.link_downloading' : 'sync_account.link_personal_retry')}</p>
+		{:else}
+			<div class="waiting" class:matched={!!code}>
+				{#if qr && !code}
+					<div class="qr" aria-label={t('vault_join.qr_label')}>{@html qr}</div>
+				{/if}
+				<div class="steps">
+					{#if code}
+						<span class="label">{t('vault_join.code_title')}</span>
+						<strong class="verification" role="status">{code}</strong>
+						<span class="desc">{t('vault_join.code_desc')}</span>
+					{:else}
+						<span class="label">{t('vault_join.waiting_title')}</span>
+						<ol class="desc">
+							<li>{t('vault_join.step_open')}</li>
+							<li>{t('vault_join.step_scan', { where: `${t('settings.title')} > ${t('settings.page_sync')} > ${t('sync_account.link_scan_approval')}` })}</li>
+							<li>{t('vault_join.step_compare')}</li>
+						</ol>
+						{#if remaining > 0}
+							<span class="desc renew">{t('vault_join.renews', { time: `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}` })}</span>
+						{/if}
+					{/if}
+				</div>
+			</div>
 		{/if}
 		<div class="actions">
-			{#if recipient && !code && !qr}
-				<Button variant="ghost" size="sm" onclick={showQr}>{t('sync_account.link_show_qr')}</Button>
-			{/if}
 			<Button variant="ghost" size="sm" disabled={working} onclick={cancel}>{t('common.cancel')}</Button>
-			{#if request && code}
-				<Button size="sm" disabled={working} onclick={approve}>{t('sync_account.link_confirm_match')}</Button>
-			{:else if recipient && received && !working}
+			{#if received && !working}
 				<Button size="sm" onclick={() => recipient && finish(recipient)}>{t('sync_account.link_retry')}</Button>
 			{/if}
 		</div>
+	{:else if request}
+		<!-- This device approves another one. -->
+		{@const device = request.label || t('vault_join.unknown_device')}
+		<div class="review">
+			<span class="label">{t('vault_join.review_title', { device })}</span>
+			{#if code}
+				<strong class="verification" role="status">{code}</strong>
+				<span class="desc">{t('vault_join.review_match', { device })}</span>
+			{:else}
+				<span class="desc" role="status">{t('sync_account.link_waiting_phone')}</span>
+			{/if}
+		</div>
+		<div class="actions">
+			<Button variant="ghost" size="sm" disabled={working} onclick={cancel}>{t('vault_join.deny')}</Button>
+			{#if code}
+				<Button size="sm" disabled={working} onclick={approve}>{t('sync_account.link_confirm_match')}</Button>
+			{/if}
+		</div>
 	{:else}
-		{#if !finished}
+		{#if join && !finished}
 			<div class="setting-row">
 				<div class="setting-info">
 					<span class="setting-label">{t('sync_account.link_title')}</span>
@@ -310,8 +360,10 @@
 						<span class="setting-label">{t('sync_account.link_request', { device: item.label })}</span>
 						<span class="setting-description">{item.platform}</span>
 					</div>
-					<Button size="sm" disabled={working} onclick={() => claim(item)}>{t('sync_account.link_view_code')}</Button>
+					<Button size="sm" disabled={working} onclick={() => claim(item)}>{t('vault_join.review')}</Button>
 				</div>
+			{:else}
+				{#if !join}<p class="setting-description">{t('vault_join.none_pending')}</p>{/if}
 			{/each}
 			{#if discoverFailed}
 				<p class="setting-description" role="status">{t('sync_account.link_check_failed')}</p>
@@ -329,8 +381,14 @@
 	.link-section { padding: 8px 0; min-width: 0; }
 	.link-section p { margin: 6px 0; }
 	.actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 8px; }
-	.verification { display: block; margin: 10px 0; font-size: 1.5rem; font-variant-numeric: tabular-nums; letter-spacing: 0.2em; }
+	.verification { display: block; margin: 4px 0; font-size: 1.5rem; font-variant-numeric: tabular-nums; letter-spacing: 0.2em; }
 	.error { color: var(--color-danger); }
-	.qr { max-width: 256px; margin-block: 8px; }
+	.waiting { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; margin-top: 4px; }
+	.qr { flex: 0 0 auto; width: min(176px, 100%); box-sizing: border-box; padding: 8px; border-radius: 8px; background: #fff; }
 	.qr :global(svg) { display: block; width: 100%; height: auto; }
+	.steps, .review { display: grid; gap: 6px; flex: 1 1 200px; min-width: 0; }
+	.steps ol { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; }
+	.label { font-size: 0.8125rem; font-weight: 600; color: var(--color-text-primary); }
+	.desc { font-size: 0.75rem; line-height: 1.4; color: var(--color-text-secondary); overflow-wrap: anywhere; }
+	.renew { font-variant-numeric: tabular-nums; }
 </style>

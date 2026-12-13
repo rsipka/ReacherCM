@@ -8,6 +8,7 @@
 	import { t } from '#lib/state/i18n.svelte.js';
 	import { getSyncAccount, preferenceSync } from '#lib/state/preference-sync.svelte.js';
 	import { openSettings } from '#lib/state/shortcuts.svelte.js';
+	import { reviewVaultRequest } from '#lib/state/vault-approvals.svelte.js';
 	import { syncServer } from '#lib/state/sync-server.svelte.js';
 	import { vaultState } from '#lib/state/vault.svelte.js';
 
@@ -89,9 +90,9 @@
 				for (const item of pending) {
 					if (seen.has(item.id)) continue;
 					seen.add(item.id);
-					addToast(t('sync_account.link_request', { device: item.label }), 'info', 15_000, {
-						label: t('sync_account.link_view_code'),
-						run: () => openSettings('sync_account.device_approvals')
+					addToast(t('sync_account.link_request', { device: item.label }), 'info', 60_000, {
+						label: t('vault_join.review'),
+						run: () => reviewVaultRequest(item.id, item.label)
 					});
 				}
 			} catch {
