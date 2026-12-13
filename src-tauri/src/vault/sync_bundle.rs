@@ -589,7 +589,8 @@ mod tests {
         // A member's copy, as an invite writes it.
         let member_public = PublicKey::from(&StaticSecret::from(member_secret));
         let shared = StaticSecret::from(owner_secret).diffie_hellman(&member_public);
-        let mut wrapping = [0u8; 32];
+        // Overwritten by HKDF; random start so no fixed value looks like a key.
+        let mut wrapping: [u8; 32] = random();
         hkdf::Hkdf::<Sha256>::new(None, shared.as_bytes()).expand(b"vault-member-dek", &mut wrapping).unwrap();
         let member_wrapped = serde_json::to_string(&wrap_dek_with_key(&wrapping, &master).unwrap()).unwrap();
         let owner_public = BASE64.encode(PublicKey::from(&StaticSecret::from(owner_secret)).as_bytes());
