@@ -29,4 +29,6 @@ For Android, install the Android SDK and NDK and a JDK using the Tauri prerequis
 
 The default PR tier runs affected frontend and Linux checks. A `full-ci` label or the repository's `CI_FULL_ON_PR` setting can enable the full tier. Dependabot PRs also use it. Individual jobs still filter by changed paths. PR jobs use hosted runners. See [CI runners](.github/ci-runners.md), [Build check](.github/workflows/build-check.yml), and the [release runbook](.github/dev-release.md).
 
-For recipes, see the separate [registry contributor guide](registry/CONTRIBUTING.md).
+Recipes, plugins and themes are contributed to [rsipka/ReacherCM-Registry](https://github.com/rsipka/ReacherCM-Registry); `registry/` here is only a copy of its recipes for the app's tests.
+
+The Sync server, the Reacher Link hub and agent, and the web app's server side live in [rsipka/ReacherCM-Sync](https://github.com/rsipka/ReacherCM-Sync); its [API](https://github.com/rsipka/ReacherCM-Sync/blob/main/docs/api.md) page describes the endpoints the app uses. When the app starts relying on a new server feature or synced setting, change both repositories (feature name list, preference catalog).
