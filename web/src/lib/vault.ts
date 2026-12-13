@@ -4,6 +4,7 @@
 import { api } from './auth';
 import type { Transfer } from './approval';
 import { reader, readerError, type WebIdentity } from './wasm';
+import type { TagStyle } from '#lib/sessions/tags.js';
 
 export interface Item {
 	id: string;
@@ -26,17 +27,39 @@ export interface Session {
 	host: string;
 	port: number;
 	username: string;
+	/** The folder's path, for search ("Servers / Lab"). */
 	folder: string;
+	folderId: string | null;
 	tags: string[];
+	/** The detected or picked OS, for its logo. */
+	os: string | null;
+	favorite: boolean;
+	/** Its place in its folder (the desktop app's manual order). */
+	order: number | null;
 	/** The whole saved session, for connecting. Kept only while unlocked. */
 	raw: Record<string, any>;
+}
+
+/** A session folder, as the desktop app saves it. */
+export interface Folder {
+	id: string;
+	name: string;
+	parent_id: string | null;
+	icon?: string | null;
+	color?: string | null;
+	session_sort?: 'manual' | 'name' | 'host' | null;
 }
 
 export interface VaultView {
 	id: string;
 	name: string;
 	organization?: string;
+	/** The account's own vault: its tag looks apply everywhere. */
+	personal?: boolean;
 	sessions: Session[];
+	folders: Folder[];
+	/** How its tags look (the desktop app's Tag looks). */
+	tagStyles: TagStyle[];
 	/** Saved credentials by id, for sessions that log in with one. */
 	credentials: Map<string, Record<string, any>>;
 	/** Translation key when the vault did not open. */
@@ -56,17 +79,56 @@ async function bundle(path: string): Promise<Uint8Array | null> {
 	return new Uint8Array(await response.arrayBuffer());
 }
 
-function sessions(opened: Opened): Session[] {
-	const folders = new Map<string, string>();
+function folders(opened: Opened): Folder[] {
+	const out: Folder[] = [];
 	for (const item of opened.items) {
 		if (item.category !== 'folder' || !item.data) continue;
 		try {
-			const folder = JSON.parse(item.data);
-			if (folder?.id && folder?.name) folders.set(folder.id, folder.name);
+			const f = JSON.parse(item.data);
+			if (typeof f?.id !== 'string' || typeof f?.name !== 'string') continue;
+			out.push({
+				id: f.id,
+				name: f.name,
+				parent_id: typeof f.parent_id === 'string' ? f.parent_id : null,
+				icon: typeof f.icon === 'string' ? f.icon : null,
+				color: typeof f.color === 'string' ? f.color : null,
+				session_sort: ['manual', 'name', 'host'].includes(f.session_sort) ? f.session_sort : null
+			});
 		} catch {
 			/* not a folder record */
 		}
 	}
+	return out.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+}
+
+function tagStyles(opened: Opened): TagStyle[] {
+	const item = opened.items.find((i) => i.category === 'custom:tag_styles' && i.data);
+	if (!item?.data) return [];
+	try {
+		const styles = JSON.parse(item.data)?.styles;
+		return Array.isArray(styles) ? styles.filter((s) => typeof s?.name === 'string' && typeof s?.shape === 'string') : [];
+	} catch {
+		return [];
+	}
+}
+
+/** A folder's path from the top, "Servers / Lab". */
+function folderPath(id: string, byId: Map<string, Folder>): string {
+	const names: string[] = [];
+	const seen = new Set<string>();
+	let current: string | null = id;
+	while (current && !seen.has(current)) {
+		seen.add(current);
+		const folder = byId.get(current);
+		if (!folder) break;
+		names.push(folder.name);
+		current = folder.parent_id;
+	}
+	return names.reverse().join(' / ');
+}
+
+function sessions(opened: Opened, list: Folder[]): Session[] {
+	const byId = new Map(list.map((f) => [f.id, f]));
 	const out: Session[] = [];
 	for (const item of opened.items) {
 		if (item.category !== 'session' || !item.data) continue;
@@ -79,15 +141,19 @@ function sessions(opened: Opened): Session[] {
 				host: s.host ?? '',
 				port: s.port ?? 0,
 				username: s.username ?? '',
-				folder: (s.folder_id && folders.get(s.folder_id)) ?? '',
+				folder: s.folder_id && byId.has(s.folder_id) ? folderPath(s.folder_id, byId) : '',
+				folderId: s.folder_id && byId.has(s.folder_id) ? s.folder_id : null,
 				tags: Array.isArray(s.tags) ? s.tags : [],
+				os: typeof s.detected_os === 'string' ? s.detected_os : null,
+				favorite: s.favorite === true,
+				order: typeof s.order === 'number' ? s.order : null,
 				raw: s
 			});
 		} catch {
 			/* skip a damaged record */
 		}
 	}
-	return out.sort((a, b) => a.folder.localeCompare(b.folder) || a.name.localeCompare(b.name));
+	return out;
 }
 
 function credentials(opened: Opened): Map<string, Record<string, any>> {
@@ -110,6 +176,23 @@ function failure(error: unknown): string {
 	return code === 'untrusted_key' ? 'web.vault_untrusted' : code === 'newer_format' ? 'web.vault_newer' : 'web.vault_failed';
 }
 
+function view(id: string, opened: Opened, extra: Partial<VaultView> = {}): VaultView {
+	const list = folders(opened);
+	return {
+		id,
+		name: opened.info.name,
+		sessions: sessions(opened, list),
+		folders: list,
+		tagStyles: tagStyles(opened),
+		credentials: credentials(opened),
+		...extra
+	};
+}
+
+function empty(id: string, extra: Partial<VaultView> = {}): VaultView {
+	return { id, name: '', sessions: [], folders: [], tagStyles: [], credentials: new Map(), ...extra };
+}
+
 /** Every vault this identity can open: the personal one and organization vaults. */
 export async function load(identity: WebIdentity, transfer: Transfer): Promise<VaultView[]> {
 	const views: VaultView[] = [];
@@ -119,10 +202,10 @@ export async function load(identity: WebIdentity, transfer: Transfer): Promise<V
 			const data = await bundle(`/api/v1/vaults/${encodeURIComponent(personal)}/bundle`);
 			if (data) {
 				const opened = identity.openVault(data) as Opened;
-				views.push({ id: personal, name: opened.info.name, sessions: sessions(opened), credentials: credentials(opened) });
+				views.push(view(personal, opened, { personal: true }));
 			}
 		} catch (error) {
-			views.push({ id: personal, name: '', sessions: [], credentials: new Map(), error: failure(error) });
+			views.push(empty(personal, { personal: true, error: failure(error) }));
 		}
 	}
 	const organizations = await api('/api/v1/organizations');
@@ -139,15 +222,16 @@ export async function load(identity: WebIdentity, transfer: Transfer): Promise<V
 			const trusted = transfer.organizations.find(
 				(o) => o.organization.toLowerCase() === org.id.toLowerCase() && o.vault.toLowerCase() === access.id.toLowerCase()
 			);
-			const view: VaultView = { id: access.id, name: '', organization: org.name, sessions: [], credentials: new Map() };
-			views.push(view);
 			if (!trusted) {
-				view.error = 'web.vault_not_approved';
+				views.push(empty(access.id, { organization: org.name, error: 'web.vault_not_approved' }));
 				continue;
 			}
 			try {
 				const data = await bundle(`/api/v1/organizations/${org.id}/vaults/${access.id}/bundle`);
-				if (!data) continue;
+				if (!data) {
+					views.push(empty(access.id, { organization: org.name }));
+					continue;
+				}
 				const opened = identity.openOrganizationVault(
 					data,
 					org.id,
@@ -157,11 +241,9 @@ export async function load(identity: WebIdentity, transfer: Transfer): Promise<V
 					access.wrapped_key,
 					trusted.owner
 				) as Opened;
-				view.name = opened.info.name;
-				view.sessions = sessions(opened);
-				view.credentials = credentials(opened);
+				views.push(view(access.id, opened, { organization: org.name }));
 			} catch (error) {
-				view.error = failure(error);
+				views.push(empty(access.id, { organization: org.name, error: failure(error) }));
 			}
 		}
 	}
