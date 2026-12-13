@@ -151,7 +151,7 @@ async fn hub_connection(hub_url: &str, pass: &str) -> io::Result<WsIo<Box<dyn Io
     let _ = tcp.set_nodelay(true);
     let stream: Box<dyn Io> = if secure {
         let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
-        let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(crate::tls::ring_provider()))
             .with_safe_default_protocol_versions()
             .map_err(|e| other(e.to_string()))?
             .with_root_certificates(roots)
@@ -190,7 +190,7 @@ async fn hub_connection(hub_url: &str, pass: &str) -> io::Result<WsIo<Box<dyn Io
 
 /// TLS 1.3 to the agent, which must hold `key`.
 async fn agent_tls(hub: WsIo<Box<dyn Io>>, key: &[u8]) -> io::Result<tokio_rustls::client::TlsStream<WsIo<Box<dyn Io>>>> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(crate::tls::ring_provider());
     let mut config = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|e| other(e.to_string()))?
@@ -313,7 +313,7 @@ mod tests {
         cert.extend_from_slice(&ED25519_SPKI_PREFIX);
         cert.extend_from_slice(&key);
         cert.extend_from_slice(&[0xa3, 0x00]);
-        let verifier = PinnedAgent { key: key.to_vec(), provider: Arc::new(rustls::crypto::ring::default_provider()) };
+        let verifier = PinnedAgent { key: key.to_vec(), provider: Arc::new(crate::tls::ring_provider()) };
         assert!(holds_key(&cert, &verifier.spki()));
         let other = PinnedAgent { key: vec![8u8; 32], provider: verifier.provider.clone() };
         assert!(!holds_key(&cert, &other.spki()));

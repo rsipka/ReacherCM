@@ -243,7 +243,7 @@ fn handle(store: &mut Store, r: Req) -> Vec<u8> {
 
 async fn serve() -> (u16, Arc<tokio::sync::Mutex<Store>>) {
     // As run() does for the app.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = crate::tls::ring_provider().install_default();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let store = Arc::new(tokio::sync::Mutex::new(Store::default()));

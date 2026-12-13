@@ -27,7 +27,7 @@ fn params() -> Option<Params> {
 #[tokio::test]
 #[ignore]
 async fn live_redfish() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = crate::tls::ring_provider().install_default();
     let mut p = params().expect("REACH_BMC_PORT not set");
     let conn = match BmcConn::open(Params { trusted: vec![], ..clone(&p) }).await {
         Ok(c) => c,

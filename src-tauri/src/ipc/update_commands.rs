@@ -300,7 +300,7 @@ mod tests {
     async fn missing_desktop_feeds_are_distinct_from_outages() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = crate::tls::ring_provider().install_default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint: url::Url = format!("http://{}/feed", listener.local_addr().unwrap())
             .parse()
@@ -411,7 +411,7 @@ mod tests {
     async fn flatpak_checks_for_an_asset_without_downloading_it() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = crate::tls::ring_provider().install_default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("http://{}/bundle.flatpak", listener.local_addr().unwrap());
         let server = tokio::spawn(async move {
