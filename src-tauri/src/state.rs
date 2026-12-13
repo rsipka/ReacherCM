@@ -605,6 +605,21 @@ pub enum RouteStep {
     /// An SSH server typed into the route itself, used as a jump host the
     /// same way, without saving a session for it.
     Jump(RouteJump),
+    /// A Reacher Link agent inside the target's network, reached through
+    /// the Sync server's hub; only ever the first step.
+    Link(RouteLink),
+}
+
+/// A Reacher Link agent kept in a route step ([`RouteStep::Link`]).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RouteLink {
+    /// The Sync server whose signed-in account asks for passes.
+    pub server: String,
+    /// The agent's ID on that server.
+    pub agent: String,
+    /// The agent's name when chosen, for messages.
+    #[serde(default)]
+    pub name: String,
 }
 
 /// An SSH jump host kept in a route step ([`RouteStep::Jump`]). Its secrets

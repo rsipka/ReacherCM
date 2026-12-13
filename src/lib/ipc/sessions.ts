@@ -447,7 +447,9 @@ export type RouteStep =
   | ({ type: 'proxy' } & ProxySessionConfig)
   | { type: 'ssh'; session_id: string }
   /** An SSH server typed into the route itself, not a saved session. */
-  | { type: 'jump'; host: string; port: number; username: string; auth_method: AuthMethod };
+  | { type: 'jump'; host: string; port: number; username: string; auth_method: AuthMethod }
+  /** A Reacher Link agent inside the target's network; only first. */
+  | { type: 'link'; server: string; agent: string; name?: string };
 
 export type FolderSessionSort = 'manual' | 'name' | 'host';
 

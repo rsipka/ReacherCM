@@ -1492,3 +1492,111 @@ mod tests {
 
 #[path = "sync_vault_enrollment.rs"]
 pub mod vault_enrollment;
+
+// Reacher Link: agents in an organization's networks, reached through the
+// Sync server's hub (see `crate::route::link`).
+
+/// An agent the signed-in account may use.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkAgentView {
+    pub id: String,
+    pub name: String,
+    #[serde(default, alias = "organization_name")]
+    pub organization_name: String,
+    #[serde(default)]
+    pub mode: String,
+    #[serde(default)]
+    pub allow: String,
+    #[serde(default)]
+    pub online: bool,
+}
+
+/// The agents of the signed-in account, with the account's server.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkAgentsView {
+    pub server: String,
+    pub agents: Vec<LinkAgentView>,
+}
+
+/// A connect pass from the Sync server.
+#[derive(Deserialize, Clone)]
+pub(crate) struct LinkPass {
+    pub pass: String,
+    pub hub_url: String,
+    pub agent_public_key: String,
+}
+
+#[derive(Deserialize)]
+struct LinkAgentsAnswer {
+    agents: Vec<LinkAgentView>,
+}
+
+/// A Reacher Link refusal as a translation key; the server's codes are
+/// listed in its OpenAPI contract.
+fn link_refusal(code: &str) -> &'static str {
+    match code {
+        "two_factor_required" => "reacher_link.error_two_factor",
+        "agent_access_denied" | "agent_not_found" => "reacher_link.error_access",
+        "target_not_allowed" => "reacher_link.error_target",
+        "agent_not_linked" => "reacher_link.error_not_linked",
+        "link_unavailable" => "reacher_link.error_unavailable",
+        _ => SERVER_ERROR,
+    }
+}
+
+async fn link_error(response: Response) -> &'static str {
+    #[derive(Deserialize)]
+    struct Refusal {
+        #[serde(default)]
+        error: String,
+    }
+    match response.status() {
+        StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => "reacher_link.error_unavailable",
+        _ => match response.sync_json::<Refusal>().await {
+            Ok(refusal) => link_refusal(&refusal.error),
+            Err(_) => SERVER_ERROR,
+        },
+    }
+}
+
+/// The Reacher Link agents the signed-in account may use; `None` when no
+/// account is signed in.
+#[tauri::command]
+pub async fn link_agents() -> Result<Option<LinkAgentsView>> {
+    let Some(stored) = saved()?.filter(|stored| !stored.needs_sign_in) else { return Ok(None) };
+    let server = stored.account.server.clone();
+    let response = account_request(
+        |account| account.server == server,
+        |http, origin| http.get(endpoint(origin, "/api/v1/link/agents")),
+    )
+    .await?;
+    if response.status() != StatusCode::OK {
+        return Err(link_error(response).await);
+    }
+    let mut answer = response.sync_json::<LinkAgentsAnswer>().await.map_err(|_| SERVER_ERROR)?;
+    answer.agents.truncate(1024);
+    for agent in &mut answer.agents {
+        for text in [&mut agent.name, &mut agent.organization_name] {
+            text.retain(|c| !c.is_control());
+            text.truncate(text.char_indices().nth(128).map_or(text.len(), |(i, _)| i));
+        }
+    }
+    Ok(Some(LinkAgentsView { server, agents: answer.agents }))
+}
+
+/// A single-use pass to `host:port` through `agent`, from the account
+/// signed in to `server`.
+pub(crate) async fn link_pass(server: &str, agent: &str, host: &str, port: u16) -> Result<LinkPass> {
+    let body = serde_json::json!({ "agent_id": agent, "host": host, "port": port });
+    let response = account_request(
+        |account| account.server == server,
+        |http, origin| http.post(endpoint(origin, "/api/v1/link/passes")).json(&body),
+    )
+    .await?;
+    if response.status() != StatusCode::OK {
+        return Err(link_error(response).await);
+    }
+    response.sync_json::<LinkPass>().await.map_err(|_| SERVER_ERROR)
+}

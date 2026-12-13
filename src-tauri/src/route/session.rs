@@ -77,6 +77,7 @@ pub fn tidy(steps: &mut Vec<RouteStep>, own: Option<&str>) {
     steps.retain(|step| {
         let keep = match step {
             RouteStep::Wireguard { id } => i == 0 && !id.trim().is_empty(),
+            RouteStep::Link(l) => i == 0 && !l.server.trim().is_empty() && !l.agent.trim().is_empty(),
             RouteStep::Proxy(p) => !p.host.trim().is_empty() && p.port != 0,
             RouteStep::Ssh { session_id } => !session_id.trim().is_empty() && Some(session_id.as_str()) != own,
             RouteStep::Jump(j) => !j.host.trim().is_empty() && j.port != 0 && !j.username.trim().is_empty(),
@@ -241,6 +242,7 @@ pub fn describe(steps: &[RouteStep], names: &dyn Fn(&str) -> Option<String>) -> 
             }
             RouteStep::Ssh { session_id } => format!("SSH {}", names(session_id).unwrap_or_else(|| session_id.clone())),
             RouteStep::Jump(j) => format!("SSH {}@{}", j.username, super::host_port(&j.host, j.port)),
+            RouteStep::Link(l) => format!("Reacher Link {}", if l.name.is_empty() { &l.agent } else { &l.name }),
         })
         .map(|line| crate::pwmanager::sanitize_display(&line, 200))
         .collect()
@@ -287,6 +289,9 @@ pub(crate) async fn build(
                 let ssh = crate::ipc::ssh_commands::open_saved_through(app, state, session_id, pin.as_deref(), lead, depth + 1).await?;
                 let name = crate::ipc::session_commands::stored_session(state, session_id).await.map(|s| s.name).unwrap_or_else(|_| session_id.clone());
                 route = Some(Dialer::ssh(ssh, name));
+            }
+            RouteStep::Link(l) => {
+                route = Some(Dialer::link(l.clone()));
             }
             RouteStep::Jump(j) => {
                 let lead = route.take();

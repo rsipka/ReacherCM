@@ -4,9 +4,13 @@
 
 	/** One step of the route as the editor holds it: ports as typed. */
 	export interface RouteRow {
-		type: 'wireguard' | 'proxy' | 'ssh' | 'jump';
+		type: 'wireguard' | 'proxy' | 'ssh' | 'jump' | 'link';
 		/** WireGuard: the profile. */
 		wireguard: string;
+		/** Reacher Link: the Sync server, the agent and its name when chosen. */
+		linkServer: string;
+		linkAgent: string;
+		linkName: string;
 		/** SSH: the saved session. */
 		sessionId: string;
 		proxyType: 'socks5' | 'socks4' | 'http';
@@ -28,6 +32,9 @@
 		return {
 			type,
 			wireguard: '',
+			linkServer: '',
+			linkAgent: '',
+			linkName: '',
 			sessionId: '',
 			proxyType: 'socks5',
 			host: '',
@@ -47,6 +54,7 @@
 	export function routeRows(steps: RouteStep[]): RouteRow[] {
 		return steps.map((s) => {
 			if (s.type === 'wireguard') return { ...blank('wireguard'), wireguard: s.id };
+			if (s.type === 'link') return { ...blank('link'), linkServer: s.server, linkAgent: s.agent, linkName: s.name ?? '' };
 			if (s.type === 'ssh') return { ...blank('ssh'), sessionId: s.session_id };
 			if (s.type === 'jump') {
 				const a = s.auth_method;
@@ -81,6 +89,7 @@
 	export function rowsToRoute(rows: RouteRow[]): RouteStep[] {
 		return rows.map((r): RouteStep => {
 			if (r.type === 'wireguard') return { type: 'wireguard', id: r.wireguard };
+			if (r.type === 'link') return { type: 'link', server: r.linkServer, agent: r.linkAgent, name: r.linkName };
 			if (r.type === 'ssh') return { type: 'ssh', session_id: r.sessionId };
 			if (r.type === 'jump') {
 				let auth: AuthMethod;
@@ -121,6 +130,7 @@
 	import SecretRefField from '#lib/components/pwmanager/SecretRefField.svelte';
 	import { t } from '#lib/state/i18n.svelte.js';
 	import type { SessionConfig } from '#lib/ipc/sessions.js';
+	import { linkAgents, type LinkAgents } from '#lib/ipc/link.js';
 
 	interface Props {
 		rows: RouteRow[];
@@ -145,12 +155,57 @@
 		}
 	});
 
-	const startsWithTunnel = $derived(rows[0]?.type === 'wireguard');
+	/** WireGuard and a Reacher Link agent can only be the first step. */
+	const firstOnly = (type: RouteRow['type']) => type === 'wireguard' || type === 'link';
+	const startsFixed = $derived(rows.length > 0 && firstOnly(rows[0].type));
+
+	// The Sync account's Reacher Link agents, read once a route needs them.
+	let agents = $state<LinkAgents | null>(null);
+	let agentsError = $state('');
+	let agentsLoading = $state(false);
+	let agentsAsked = false;
+	async function loadAgents(): Promise<void> {
+		agentsAsked = true;
+		agentsLoading = true;
+		agentsError = '';
+		try {
+			agents = await linkAgents();
+			if (!agents) agentsError = t('route.link_signed_out');
+		} catch (e) {
+			const key = String(e);
+			agentsError = key.includes('.') ? t(key) : key;
+		} finally {
+			agentsLoading = false;
+		}
+	}
+	$effect(() => {
+		if (!agentsAsked && rows.some((r) => r.type === 'link')) void loadAgents();
+	});
+
+	function pickAgent(row: RouteRow, id: string): void {
+		const agent = agents?.agents.find((a) => a.id === id);
+		row.linkAgent = id;
+		if (agent && agents) {
+			row.linkServer = agents.server;
+			row.linkName = agent.name;
+		}
+	}
+
+	function chosenAgent(row: RouteRow) {
+		return agents?.agents.find((a) => a.id === row.linkAgent);
+	}
+
+	function agentRules(row: RouteRow): string {
+		const agent = chosenAgent(row);
+		if (!agent) return '';
+		const rules = agent.allow.split('\n').map((l) => l.trim()).filter(Boolean).join(', ') || '—';
+		return `${agent.mode === 'host' ? t('route.link_host_mode') : t('route.link_gateway_mode')} ${t('route.link_rules', { rules })}`;
+	}
 
 	function add(type: RouteRow['type']): void {
 		const row = blank(type);
-		if (type === 'wireguard') {
-			row.wireguard = wireguardProfiles[0]?.id ?? '';
+		if (firstOnly(type)) {
+			if (type === 'wireguard') row.wireguard = wireguardProfiles[0]?.id ?? '';
 			rows = [row, ...rows];
 		} else {
 			if (type === 'ssh') row.sessionId = '';
@@ -167,11 +222,12 @@
 		rows = rows.filter((_, j) => j !== i);
 	}
 
-	/** A WireGuard tunnel stays first: nothing moves above it, it moves nowhere. */
+	/** A WireGuard tunnel or Reacher Link agent stays first: nothing moves
+	 *  above it, it moves nowhere. */
 	function canMove(i: number, by: number): boolean {
 		const j = i + by;
 		if (j < 0 || j >= rows.length) return false;
-		return rows[i].type !== 'wireguard' && rows[j].type !== 'wireguard';
+		return !firstOnly(rows[i].type) && !firstOnly(rows[j].type);
 	}
 
 	function move(i: number, by: number): void {
@@ -187,6 +243,7 @@
 
 	function stepText(r: RouteRow): string {
 		if (r.type === 'wireguard') return wireguardProfiles.find((w) => w.id === r.wireguard)?.name ?? 'WireGuard';
+		if (r.type === 'link') return r.linkName || t('route.step_link');
 		if (r.type === 'ssh') return r.sessionId ? sessionName(r.sessionId) : t('route.step_ssh');
 		if (r.type === 'jump') return r.host ? `${r.username ? `${r.username}@` : ''}${r.host}` : t('route.step_jump');
 		return `${r.proxyType.toUpperCase()} ${r.host || '?'}`;
@@ -201,7 +258,7 @@
 			<div class="step">
 				<div class="head">
 					<span class="n">{i + 1}</span>
-					<span class="kind">{row.type === 'wireguard' ? t('route.step_wireguard') : row.type === 'proxy' ? t('route.step_proxy') : row.type === 'jump' ? t('route.step_jump') : t('route.step_ssh')}</span>
+					<span class="kind">{row.type === 'wireguard' ? t('route.step_wireguard') : row.type === 'link' ? t('route.step_link') : row.type === 'proxy' ? t('route.step_proxy') : row.type === 'jump' ? t('route.step_jump') : t('route.step_ssh')}</span>
 					<span class="tools">
 						<button type="button" class="icon" onclick={() => move(i, -1)} disabled={disabled || !canMove(i, -1)} title={t('session.move_up')} aria-label={t('session.move_up')}>↑</button>
 						<button type="button" class="icon" onclick={() => move(i, 1)} disabled={disabled || !canMove(i, 1)} title={t('session.move_down')} aria-label={t('session.move_down')}>↓</button>
@@ -223,6 +280,35 @@
 					{#if !wireguardProfiles.length}
 						<p class="hint">{t('route.no_wireguard_hint')}</p>
 					{/if}
+				{:else if row.type === 'link'}
+					<select
+						class="wide"
+						value={row.linkAgent}
+						onchange={(e) => pickAgent(row, e.currentTarget.value)}
+						aria-label={t('route.step_link')}
+						disabled={disabled || agentsLoading}
+					>
+						{#if !row.linkAgent}
+							<option value="" disabled>{agentsLoading ? t('route.link_loading') : agents?.agents.length ? t('route.pick_link') : t('route.no_link')}</option>
+						{/if}
+						{#each agents?.agents ?? [] as agent (agent.id)}
+							<option value={agent.id}>
+								{agent.name} · {agent.organizationName}{agent.online ? '' : ` (${t('route.link_offline')})`}
+							</option>
+						{/each}
+						{#if row.linkAgent && !agents?.agents.some((a) => a.id === row.linkAgent)}
+							<option value={row.linkAgent}>{row.linkName || row.linkAgent}{agents ? ` (${t('route.link_missing')})` : ''}</option>
+						{/if}
+					</select>
+					{#if agentsError}
+						<p class="hint">{agentsError} <button type="button" class="link-btn" onclick={() => void loadAgents()} {disabled}>{t('route.link_retry')}</button></p>
+					{:else if agents && agents.server !== row.linkServer && row.linkServer}
+						<p class="hint">{t('route.link_other_server')}</p>
+					{/if}
+					{#if chosenAgent(row)}
+						<p class="hint">{agentRules(row)}</p>
+					{/if}
+					<p class="hint">{t('route.link_hint')}</p>
 				{:else if row.type === 'ssh'}
 					<select class="wide" bind:value={row.sessionId} aria-label={t('route.step_ssh')} {disabled}>
 						<option value="" disabled>{t('route.pick_session')}</option>
@@ -280,8 +366,9 @@
 		{/each}
 		<div class="add">
 			<span class="add-label">{t('route.add')}</span>
-			{#if !startsWithTunnel}
+			{#if !startsFixed}
 				<button type="button" class="link-btn" onclick={() => add('wireguard')} {disabled}>+ {t('route.step_wireguard')}</button>
+				<button type="button" class="link-btn" onclick={() => add('link')} {disabled}>+ {t('route.step_link')}</button>
 			{/if}
 			<button type="button" class="link-btn" onclick={() => add('proxy')} {disabled}>+ {t('route.step_proxy')}</button>
 			{#if sshSessions.length}

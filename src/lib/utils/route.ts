@@ -44,7 +44,8 @@ export type RouteStepLike =
 	| { type: 'wireguard'; id: string }
 	| ({ type: 'proxy' } & ProxyLike & { username?: string | null; password?: string | null; password_ref?: unknown })
 	| { type: 'ssh'; session_id: string }
-	| { type: 'jump'; host: string; port: number; username: string; auth_method: unknown };
+	| { type: 'jump'; host: string; port: number; username: string; auth_method: unknown }
+	| { type: 'link'; server: string; agent: string; name?: string };
 
 interface RouteSource {
 	kind?: string | null;
@@ -95,13 +96,15 @@ export function routeToSave(kind: string, steps: RouteStepLike[]): {
 	return { ...none, route: usable };
 }
 
-/** The steps that can be used, as the backend keeps them: WireGuard only
- *  first, a proxy with a host and port, an SSH step with a session. */
+/** The steps that can be used, as the backend keeps them: WireGuard or a
+ *  Reacher Link agent only first, a proxy with a host and port, an SSH step
+ *  with a session. */
 export function tidyRoute(steps: RouteStepLike[]): RouteStepLike[] {
 	return steps.filter((step, i) => {
 		if (step.type === 'wireguard') return i === 0 && !!step.id;
 		if (step.type === 'proxy') return !!step.host.trim() && step.port > 0;
 		if (step.type === 'jump') return !!step.host.trim() && step.port > 0 && !!step.username.trim();
+		if (step.type === 'link') return i === 0 && !!step.server && !!step.agent;
 		return !!step.session_id;
 	});
 }
