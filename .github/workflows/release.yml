@@ -422,6 +422,50 @@ jobs:
           bash scripts/sign-rpm.sh src-tauri/target/release/bundle/rpm/*.rpm
           gh release upload "$GITHUB_REF_NAME" src-tauri/target/release/bundle/rpm/*.rpm --clobber
 
+  # The web app (beta): the Sync server's web service downloads this
+  # signed build from the release (see docs/web-app.md).
+  build-web:
+    needs: create-release
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@263313d2989f864a2b8613f97277288638e7d8f8 # 1.99.1
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install wasm-bindgen
+        run: |
+          set -euo pipefail
+          version=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/[^0-9.]/, ""); print; exit }' src-tauri/crates/vault-reader/Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$version" --locked
+
+      - run: npm ci
+
+      - name: Build, sign and upload the web app
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          npm run web:build
+          jq -e --arg v "${GITHUB_REF_NAME#v}" '.version == $v' build/web/version.json >/dev/null \
+            || { echo "::error::build/web/version.json does not name ${GITHUB_REF_NAME#v}."; exit 1; }
+          tar --sort=name --owner=0 --group=0 --numeric-owner -czf reachercm-web.tar.gz -C build/web .
+          sha256sum reachercm-web.tar.gz > reachercm-web.tar.gz.sha256
+          # Signed with the app's update key: the Sync server checks it before serving the build.
+          npx tauri signer sign reachercm-web.tar.gz
+          test -s reachercm-web.tar.gz.sig
+          gh release upload "$GITHUB_REF_NAME" reachercm-web.tar.gz reachercm-web.tar.gz.sig reachercm-web.tar.gz.sha256 --clobber
+
   build-flatpak:
     needs: [create-release, build-desktop]
     runs-on: ubuntu-24.04
@@ -463,7 +507,7 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" "$bundle" "$bundle.sha256" --clobber
 
   publish-release:
-    needs: [create-release, build-desktop, build-flatpak, build-android, build-ios]
+    needs: [create-release, build-desktop, build-flatpak, build-android, build-ios, build-web]
     runs-on: ubuntu-24.04
     steps:
       # First: checking out later would clean away the files below.
