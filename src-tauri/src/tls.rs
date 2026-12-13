@@ -7,5 +7,5 @@
 /// (native build tools on every platform), so the one allowance lives here.
 #[allow(deprecated)]
 pub fn ring_provider() -> rustls::crypto::CryptoProvider {
-    crate::tls::ring_provider()
+    rustls::crypto::ring::default_provider()
 }
