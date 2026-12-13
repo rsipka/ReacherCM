@@ -32,9 +32,10 @@ Every release (stable, dev and nightly; `build-web` in `.github/workflows/releas
 
 ## Build
 
-Needs the `wasm32-unknown-unknown` Rust target and `wasm-bindgen-cli` of the version in `src-tauri/crates/vault-reader/Cargo.lock` (`web-ssh` uses the same):
+Needs the `wasm32-unknown-unknown` Rust target, `wasm-bindgen-cli` of the version in `src-tauri/crates/vault-reader/Cargo.lock` (`web-ssh` uses the same) and clang (`ring` compiles C for WebAssembly, which gcc can't; GitHub's runners already have it):
 
 ```sh
+sudo apt install clang   # Fedora: sudo dnf install clang; macOS: xcode-select --install
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version <version>
 npm run web:build   # output in build/web
