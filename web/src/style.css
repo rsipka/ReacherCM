@@ -1,0 +1,82 @@
+/* The app's dark and light tokens (src/app.css), without Tailwind. */
+:root {
+	--bg: #0e0f12;
+	--bg-2: #1a1b20;
+	--bg-3: #24252b;
+	--border: #2e3037;
+	--text: #ececef;
+	--text-2: #a3a6ad;
+	--accent: #4c9dff;
+	--accent-hover: #74b3ff;
+	--danger: #ff6b61;
+	--success: #3fcf6a;
+	color-scheme: dark;
+	font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+	font-size: 14px;
+}
+
+@media (prefers-color-scheme: light) {
+	:root {
+		--bg: #f7f7f8;
+		--bg-2: #ffffff;
+		--bg-3: #eeeef1;
+		--border: #d9dae0;
+		--text: #17181c;
+		--text-2: #5b5e66;
+		--accent: #0a6cff;
+		--accent-hover: #3d8bff;
+		--danger: #d93025;
+		--success: #188038;
+		color-scheme: light;
+	}
+}
+
+* {
+	box-sizing: border-box;
+}
+
+body {
+	margin: 0;
+	background: var(--bg);
+	color: var(--text);
+}
+
+button {
+	font: inherit;
+	border-radius: 6px;
+	border: 1px solid var(--border);
+	background: var(--bg-3);
+	color: var(--text);
+	padding: 6px 14px;
+	cursor: pointer;
+}
+
+button.primary {
+	background: var(--accent);
+	border-color: var(--accent);
+	color: #fff;
+}
+
+button.primary:hover {
+	background: var(--accent-hover);
+}
+
+button:disabled {
+	opacity: 0.6;
+	cursor: default;
+}
+
+input {
+	font: inherit;
+	color: var(--text);
+	background: var(--bg);
+	border: 1px solid var(--border);
+	border-radius: 6px;
+	padding: 7px 10px;
+	width: 100%;
+}
+
+input:focus {
+	outline: 2px solid var(--accent);
+	outline-offset: -1px;
+}

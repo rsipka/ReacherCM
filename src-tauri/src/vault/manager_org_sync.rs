@@ -1159,6 +1159,49 @@ mod tests {
         assert!(verified_recipient(&master, &target, &grant).is_err());
     }
 
+    /// The web app opens organization vaults with its own reader
+    /// (crates/vault-reader): it must unwrap what this app wraps, and refuse
+    /// a key from anyone but the verified owner or for another epoch or role.
+    #[test]
+    fn the_web_apps_reader_opens_organization_envelopes() {
+        use reachercm_vault_reader as reader;
+        let owner = identity();
+        let recipient = identity();
+        let (org, id) = (Uuid::new_v4(), Uuid::new_v4());
+        let target = AccountTarget::parse(
+            &format!("{ORG_PREFIX}https://sync.example.com/{org}/{id}"),
+            "recipient",
+        )
+        .unwrap();
+        let master = generate_dek();
+        let peer = BASE64.encode(recipient.public_key.as_bytes());
+        let scope = EnvelopeScope { epoch: 3, role: "member".into() };
+        let encoded = wrap_for_member(&owner, &master, &peer, &target, scope).unwrap();
+        let web = reader::Identity::new(
+            "recipient",
+            rand::random(),
+            recipient.with_secret(|secret| secret.to_bytes()),
+        );
+        let (org, id) = (org.to_string(), id.to_string());
+        let access = |role, key_epoch| reader::OrganizationAccess {
+            organization: &org,
+            vault: &id,
+            role,
+            key_epoch,
+            wrapped_key: Some(&encoded),
+        };
+        let owner_key = owner.public_key.to_bytes();
+        let key = reader::organization_key(&web, &access("editor", 3), &encoded, &owner_key).unwrap();
+        master.with_key(|expected| assert_eq!(&*key, expected));
+        assert!(reader::organization_key(&web, &access("editor", 2), &encoded, &owner_key).is_err());
+        assert!(reader::organization_key(&web, &access("owner", 3), &encoded, &owner_key).is_err());
+        assert_eq!(
+            reader::organization_key(&web, &access("viewer", 3), &encoded, &recipient.public_key.to_bytes())
+                .unwrap_err(),
+            reader::Error::UntrustedKey
+        );
+    }
+
     #[test]
     fn envelope_opens_only_for_the_recipient_and_vault() {
         let owner = identity();

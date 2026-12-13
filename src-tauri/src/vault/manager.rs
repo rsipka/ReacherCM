@@ -3888,13 +3888,13 @@ fn now_timestamp() -> i64 {
 }
 
 /// Derive KEK from X25519 secret key using HKDF (TLS-style).
-fn derive_kek_from_secret_key(secret_key: &[u8], salt: &[u8; 32]) -> Result<Kek, VaultError> {
+pub(crate) fn derive_kek_from_secret_key(secret_key: &[u8], salt: &[u8; 32]) -> Result<Kek, VaultError> {
     let hk = Hkdf::<Sha256>::new(Some(salt), secret_key);
     Kek::try_from_fn(|kek| hk.expand(b"reach-vault-kek", kek).map_err(|_| VaultError::KeyDerivationFailed))
 }
 
 /// Derive KEK from password using Argon2id.
-fn derive_kek_from_password(password: &[u8], salt: &[u8; 32]) -> Result<Kek, VaultError> {
+pub(crate) fn derive_kek_from_password(password: &[u8], salt: &[u8; 32]) -> Result<Kek, VaultError> {
     use argon2::{Algorithm, Argon2, Params, Version};
 
     let params = Params::new(65536, 3, 4, Some(32)).map_err(|e| VaultError::KdfError(e.to_string()))?;
@@ -3908,7 +3908,7 @@ fn derive_kek_from_password(password: &[u8], salt: &[u8; 32]) -> Result<Kek, Vau
 }
 
 /// Encrypt data with password-derived KEK.
-fn encrypt_with_password(kek: &Kek, plaintext: &[u8]) -> Result<(String, String), VaultError> {
+pub(crate) fn encrypt_with_password(kek: &Kek, plaintext: &[u8]) -> Result<(String, String), VaultError> {
     use chacha20poly1305::{aead::Aead, KeyInit, XChaCha20Poly1305, XNonce};
 
     let cipher = kek.with_key(|k| XChaCha20Poly1305::new(k.into()));

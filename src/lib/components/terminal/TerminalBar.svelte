@@ -32,6 +32,7 @@
 	import { openX11 } from '#lib/state/x11.svelte.js';
 	import { minutesLeft, x11Tone } from '#lib/terminal/x11.js';
 	import { listen } from '@tauri-apps/api/event';
+	import { gutterEnabled, gutterShown, toggleGutter } from '#lib/state/terminal-gutter.svelte.js';
 
 	interface Props {
 		tab: Tab;
@@ -52,6 +53,7 @@
 		history: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2',
 		broadcast: 'M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM8 8a5.6 5.6 0 0 0 0 8M16 8a5.6 5.6 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14',
 		split: 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM12 4v16',
+		gutter: 'M4 5h2M4 9h2M4 13h2M4 17h2M9 3v18M12 5h8M12 9h8M12 13h8M12 17h5',
 		highlight: 'M9 11l-6 6v3h9l3-3M22 12l-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4',
 		more: 'M5 12h.01M12 12h.01M19 12h.01',
 		shield: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z',
@@ -172,6 +174,10 @@
 	// A phone or tablet has no local shell to open beside a lone tab, and a
 	// phone's screen is too narrow to show a split at all.
 	const mobile = isMobile();
+	/** Line numbers and times: shown or hidden in this tab only. */
+	let gutterAvailable = $derived(gutterEnabled(settings));
+	let gutterOn = $derived(gutterShown(tab.id, settings, mobile));
+	let gutterTip = $derived(gutterOn ? t('terminal.gutter_hide') : t('terminal.gutter_show'));
 	let innerWidth = $state(typeof window === 'undefined' ? 1200 : window.innerWidth);
 	let splitShown = $derived(!mobile || innerWidth >= SPLIT_MIN_WIDTH);
 	let splitBlocked = $derived(mobile && !inSplit && getTabs().length < 2);
@@ -340,6 +346,9 @@
 	{/if}
 	{#if !mobile}
 		<button class="ib" class:on={!!captureMenu} type="button" onclick={openCapture} title={t('capture.button')} aria-label={t('capture.button')} aria-haspopup="menu" aria-expanded={!!captureMenu}>{@render icon(CAMERA_ICON)}</button>
+	{/if}
+	{#if gutterAvailable}
+		<button class="ib" class:on={gutterOn} type="button" onclick={() => toggleGutter(tab.id, settings, mobile)} title={gutterTip} aria-label={gutterTip} aria-pressed={gutterOn}>{@render icon(ICONS.gutter)}</button>
 	{/if}
 	<button class="ib" class:on={highlighting} type="button" onclick={() => updateSetting('terminalHighlight', !highlighting)} title={highlightTip} aria-label={t('highlight.setting')} aria-pressed={highlighting}>{@render icon(ICONS.highlight)}</button>
 	<span class="sep"></span>
