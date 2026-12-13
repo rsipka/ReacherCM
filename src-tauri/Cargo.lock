@@ -1242,9 +1242,9 @@ dependencies = [
 
 [[package]]
 name = "chrono"
-version = "0.4.45"
+version = "0.4.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
+checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
 dependencies = [
  "iana-time-zone",
  "js-sys",
@@ -7605,6 +7605,7 @@ dependencies = [
  "portable-pty",
  "qrcode",
  "rand 0.10.5",
+ "reachercm-vault-reader",
  "redis",
  "regex",
  "reqwest 0.13.5",
@@ -7679,6 +7680,23 @@ dependencies = [
  "zip",
  "zmodem2",
  "zune-jpeg",
+]
+
+[[package]]
+name = "reachercm-vault-reader"
+version = "0.1.0"
+dependencies = [
+ "argon2",
+ "base64 0.23.1",
+ "chacha20poly1305 0.11.0",
+ "getrandom 0.4.3",
+ "hkdf",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "uuid",
+ "x25519-dalek 3.0.0",
+ "zeroize",
 ]
 
 [[package]]

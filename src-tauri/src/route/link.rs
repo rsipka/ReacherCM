@@ -189,7 +189,7 @@ async fn hub_connection(hub_url: &str, pass: &str) -> io::Result<WsIo<Box<dyn Io
 }
 
 /// TLS 1.3 to the agent, which must hold `key`.
-async fn agent_tls(hub: WsIo<Box<dyn Io>>, key: &[u8]) -> io::Result<tokio_rustls::client::TlsStream<WsIo<Box<dyn Io>>>> {
+async fn agent_tls<S: AsyncRead + AsyncWrite + Unpin>(hub: S, key: &[u8]) -> io::Result<tokio_rustls::client::TlsStream<S>> {
     let provider = Arc::new(crate::tls::ring_provider());
     let mut config = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])
@@ -205,8 +205,8 @@ async fn agent_tls(hub: WsIo<Box<dyn Io>>, key: &[u8]) -> io::Result<tokio_rustl
         .map_err(|e| other(format!("the agent's identity could not be verified ({e})")))
 }
 
-/// Accepts only a certificate for the agent's registered Ed25519 key, and
-/// checks the handshake signature with it. Names and dates do not matter:
+/// Accepts only a handshake signed by the agent's registered Ed25519 key
+/// (the certificate must also name it). Names and dates do not matter:
 /// the key is the agent's identity.
 #[derive(Debug)]
 struct PinnedAgent {
@@ -250,7 +250,17 @@ impl ServerCertVerifier for PinnedAgent {
         if dss.scheme != SignatureScheme::ED25519 {
             return Err(rustls::Error::General("the agent must sign with Ed25519".into()));
         }
-        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
+        // Checked against the pinned key itself, not the certificate's: a
+        // certificate can carry the key's bytes anywhere (an extension, a
+        // name), so finding them there proves nothing on its own.
+        let _ = cert;
+        let spki = self.spki();
+        rustls::crypto::verify_tls13_signature_with_raw_key(
+            message,
+            &rustls::pki_types::SubjectPublicKeyInfoDer::from(spki.as_slice()),
+            dss,
+            &self.provider.signature_verification_algorithms,
+        )
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
@@ -317,6 +327,50 @@ mod tests {
         assert!(holds_key(&cert, &verifier.spki()));
         let other = PinnedAgent { key: vec![8u8; 32], provider: verifier.provider.clone() };
         assert!(!holds_key(&cert, &other.spki()));
+    }
+
+    /// A relay that holds the agent's key only as bytes in its certificate
+    /// (here in an extension) must not pass for the agent: the handshake has
+    /// to be signed by the pinned key itself. Certificates made with Go's
+    /// crypto/x509, as the agent makes its own.
+    #[tokio::test]
+    async fn only_the_pinned_key_completes_the_handshake() {
+        use base64::engine::general_purpose::STANDARD as B64;
+        use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+        const AGENT_PUB: &str = "O2onvM62pC1io6jQKm8Nc2UyFXcd4kOmOsBIoYtZ2ik=";
+        const AGENT_CERT: &str = "MIIBCzCBvqADAgECAgEBMAUGAytlcDAdMRswGQYDVQQDExJyZWFjaGVyLWxpbmstYWdlbnQwIBcNNzAwMTAxMDAwMDAwWhgPMjEwMDAxMDEwMDAwMDBaMB0xGzAZBgNVBAMTEnJlYWNoZXItbGluay1hZ2VudDAqMAUGAytlcAMhADtqJ7zOtqQtYqOo0CpvDXNlMhV3HeJDpjrASKGLWdopoyEwHzAdBgNVHREEFjAUghJyZWFjaGVyLWxpbmstYWdlbnQwBQYDK2VwA0EAhzRwp4gSi7od2KiabnjJElkhTDIuuba7pN0Isr5HWqUVOg2eko6042UO/5pFTBFp9BUIHfetnggBIjHUprZAAw==";
+        const AGENT_KEY: &str = "MC4CAQAwBQYDK2VwBCIEIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        const FAKE_CERT: &str = "MIIBRjCB+aADAgECAgEBMAUGAytlcDAdMRswGQYDVQQDExJyZWFjaGVyLWxpbmstYWdlbnQwIBcNNzAwMTAxMDAwMDAwWhgPMjEwMDAxMDEwMDAwMDBaMB0xGzAZBgNVBAMTEnJlYWNoZXItbGluay1hZ2VudDAqMAUGAytlcAMhAM7MFQfcHd1ylZUcKQiI8JWtuQRNG3PWlubfBl1oO9T8o1wwWjAdBgNVHREEFjAUghJyZWFjaGVyLWxpbmstYWdlbnQwOQYJKwYBBAGGjR8BBCwwKjAFBgMrZXADIQA7aie8zrakLWKjqNAqbw1zZTIVdx3iQ6Y6wEihi1naKTAFBgMrZXADQQDWjOjtyxAuKOUGSubeMn04UgI9F330xnWLvcCGjJQwXu0Vtl6k5aWGlJ43gCuVi6IKJgIQB65p88nirU2h7pMF";
+        const FAKE_KEY: &str = "MC4CAQAwBQYDK2VwBCIEIAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        async fn handshake(cert: &str, key: &str) -> io::Result<()> {
+            let provider = Arc::new(crate::tls::ring_provider());
+            let mut server = rustls::ServerConfig::builder_with_provider(provider)
+                .with_protocol_versions(&[&rustls::version::TLS13])
+                .unwrap()
+                .with_no_client_auth()
+                .with_single_cert(
+                    vec![CertificateDer::from(B64.decode(cert).unwrap())],
+                    PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(B64.decode(key).unwrap())),
+                )
+                .unwrap();
+            server.alpn_protocols = vec![ALPN.to_vec()];
+            let (client_io, server_io) = tokio::io::duplex(64 << 10);
+            let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server));
+            let serving = tokio::spawn(async move {
+                if let Ok(mut tls) = acceptor.accept(server_io).await {
+                    let _ = tls.write_all(b"x").await;
+                }
+            });
+            let result = agent_tls(client_io, &B64.decode(AGENT_PUB).unwrap()).await.map(|_| ());
+            serving.abort();
+            result
+        }
+        handshake(AGENT_CERT, AGENT_KEY).await.expect("the real agent was refused");
+        assert!(holds_key(&B64.decode(FAKE_CERT).unwrap(), &PinnedAgent {
+            key: B64.decode(AGENT_PUB).unwrap(),
+            provider: Arc::new(crate::tls::ring_provider()),
+        }.spki()));
+        assert!(handshake(FAKE_CERT, FAKE_KEY).await.is_err(), "a certificate that only embeds the agent's key was accepted");
     }
 
     /// Against a real hub and agent from the Sync server's code: set
