@@ -30,6 +30,7 @@
 	let raf = 0;
 	let lastClip = '';
 	let ended = false;
+	let observer: ResizeObserver | null = null;
 
 	const screen: Screen = {
 		resize(w, h) {
@@ -46,6 +47,10 @@
 			ctx.putImageData(new ImageData(rgba as Uint8ClampedArray<ArrayBuffer>, w, h), x, y);
 		},
 		cursor(w, h, hx, hy, rgba) {
+			if (w < 0) {
+				cursor = 'default';
+				return;
+			}
 			if (w === 0 || h === 0) {
 				cursor = 'none';
 				return;
@@ -83,6 +88,16 @@
 		};
 		raf = requestAnimationFrame(tick);
 		if (active) frame?.focus();
+		// A desktop that can change size (RDP) follows the view.
+		if (remote.fit && frame) {
+			observer = new ResizeObserver(() => {
+				if (!frame || !remote?.fit || !active) return;
+				const w = Math.round(frame.clientWidth) & ~1;
+				const h = Math.round(frame.clientHeight);
+				if (w > 0 && h > 0 && (w !== width || h !== height)) remote.fit(w, h);
+			});
+			observer.observe(frame);
+		}
 	});
 
 	$effect(() => {
@@ -161,6 +176,7 @@
 	}
 
 	onDestroy(() => {
+		observer?.disconnect();
 		cancelAnimationFrame(raf);
 		remote?.close();
 		remote = null;

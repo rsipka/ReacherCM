@@ -5843,7 +5843,7 @@
   "web.ssh_key_unreadable": "Klíč se nepodařilo přečíst. Zkontrolujte heslo ke klíči.",
   "web.ssh_closed": "Spojení bylo ukončeno.",
   "web.ssh_closed_status": "Spojení bylo ukončeno (návratový kód {{status}}).",
-  "web.ssh_only_ssh": "Webová aplikace zatím připojuje jen relace SSH a Telnet.",
+  "web.ssh_only_ssh": "Webová aplikace zatím připojuje jen relace SSH, Telnet, VNC a RDP.",
   "web.ssh_route_unsupported": "Připojit přes v této relaci obsahuje kroky, které webová aplikace neumí: připojuje se přes agenta Reacher Link a skokové servery SSH, ne přes proxy ani WireGuard.",
   "web.ssh_other_server": "Agent Reacher Link této relace patří k jinému serveru Sync.",
   "web.ssh_error_unavailable": "Tento server Sync nenabízí Reacher Link.",

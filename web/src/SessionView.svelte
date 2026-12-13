@@ -4,11 +4,11 @@
 	import { FitAddon } from '@xterm/addon-fit';
 	import '@xterm/xterm/css/xterm.css';
 	import { t } from '../../src/lib/i18n';
-	import { agents as listAgents, hostPort, savedLogin, SshError, WebTelnet, type Agent, type Login, type WebSftp } from './lib/ssh';
+	import { agents as listAgents, checkHostKey, hostPort, savedLogin, SshError, trustHostKey, WebTelnet, type Agent, type Login, type RdpStart, type WebSftp } from './lib/ssh';
 	import { Cancelled, Chain, open as openRoute, plan as planRoute, type Found, type Hop, type Lookup, type Plan } from './lib/route';
 	import FilesView from './FilesView.svelte';
 	import DesktopView from './DesktopView.svelte';
-	import { DesktopLoginError, startVnc, type Remote, type Screen } from './lib/remote';
+	import { beginRdp, DesktopLoginError, startRdp, startVnc, type Remote, type Screen } from './lib/remote';
 	import { keysymForEvent } from '#lib/vnc/keysym.js';
 
 	interface Props {
@@ -38,6 +38,10 @@
 	let termEl: HTMLDivElement | undefined = $state();
 	/** A remote desktop's connection, handed to DesktopView. */
 	let desktopTcp: import('./lib/ssh').WebTcp | null = null;
+	/** RDP: negotiated and encrypted, its certificate accepted; not logged in yet. */
+	let rdpStart: RdpStart | null = null;
+	let rdpPassword = '';
+	let root: HTMLElement | undefined = $state();
 	let desktopKey = $state(0);
 	let desktopEnded = $state('');
 	/** The login a remote desktop asked for again (wrong or missing password). */
@@ -55,9 +59,10 @@
 
 	const session = $derived(found.raw);
 	const kind: string = $derived(session.kind ?? 'ssh');
-	const DESKTOPS = new Set(['vnc']);
+	const DESKTOPS = new Set(['vnc', 'rdp']);
 	const desktop = $derived(DESKTOPS.has(kind));
-	const port: number = $derived(Number(session.port) || (kind === 'telnet' ? 23 : kind === 'vnc' ? 5900 : 22));
+	const DEFAULT_PORT: Record<string, number> = { telnet: 23, vnc: 5900, rdp: 3389 };
+	const port: number = $derived(Number(session.port) || DEFAULT_PORT[kind] || 22);
 	const target = $derived(hostPort(session.host ?? '', port));
 
 	function fail(e: unknown) {
@@ -146,8 +151,9 @@
 			}
 			if (kind === 'ssh' && targetHop) login = { username: targetHop.login.username };
 			if (desktop) {
-				if (session.vnc?.encryption) throw new SshError('web.desktop_vnc_encryption');
+				if (kind === 'vnc' && session.vnc?.encryption) throw new SshError('web.desktop_vnc_encryption');
 				desktopTcp = opened.tcp;
+				if (kind === 'rdp') await beginDesktopRdp();
 				desktopKey++;
 				step = 'desktop';
 				return;
@@ -217,8 +223,49 @@
 		if (active) term.focus();
 	}
 
+	/** RDP: TLS to the server, then its certificate checked like an SSH host key. */
+	async function beginDesktopRdp() {
+		const tcp = desktopTcp;
+		desktopTcp = null;
+		if (!tcp) throw new Error('no connection');
+		const saved = desktopLogin ?? savedLogin(session, found.credentials);
+		login = { username: saved.username };
+		rdpPassword = saved.password ?? '';
+		// The desktop as big as the tab (the bar above it taken off).
+		const width = Math.max(640, Math.round(root?.clientWidth ?? 1024));
+		const height = Math.max(480, Math.round((root?.clientHeight ?? 800) - 90));
+		const start = await beginRdp(
+			tcp,
+			session.host ?? '',
+			{ username: saved.username ?? '', password: rdpPassword, domain: session.domain ?? '' },
+			width,
+			height
+		);
+		const cert = start.certificate() as { algorithm: string; fingerprint: string };
+		// Kept apart from SSH keys of the same host, as the app does.
+		const certTarget = `rdp:${session.host}:${port}`;
+		const check = await checkHostKey(session, certTarget, cert);
+		if (check !== 'known') {
+			promptHop = { label: session.name || target, host: session.host, port, login: saved, session } as Hop;
+			hostKey = cert;
+			hostCheck = check;
+			if (!(await ask<boolean>('hostkey'))) {
+				start.free();
+				throw new Cancelled();
+			}
+			if (check === 'new') await trustHostKey(certTarget, cert.fingerprint);
+		}
+		rdpStart = start;
+	}
+
 	/** Starts the remote desktop on DesktopView's screen. */
 	function startDesktop(screen: Screen): Promise<Remote> {
+		if (kind === 'rdp') {
+			const start = rdpStart;
+			rdpStart = null;
+			if (!start) return Promise.reject(new Error('no connection'));
+			return startRdp(start, rdpPassword, screen);
+		}
 		const tcp = desktopTcp;
 		desktopTcp = null;
 		if (!tcp) return Promise.reject(new Error('no connection'));
@@ -278,6 +325,8 @@
 			answer = null;
 			done(step === 'hostkey' ? false : null);
 		}
+		rdpStart?.free();
+		rdpStart = null;
 		await sftp?.close().catch(() => undefined);
 		sftp?.free();
 		sftp = null;
@@ -300,7 +349,7 @@
 	});
 </script>
 
-<section class="session">
+<section class="session" bind:this={root}>
 	<header>
 		<strong>{session.name}</strong>
 		<span class="muted mono">{login.username ? `${login.username}@` : ''}{target}</span>

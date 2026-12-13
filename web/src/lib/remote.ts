@@ -2,13 +2,14 @@
 // the same Link (and SSH) connection as a terminal. The picture is drawn on
 // a canvas by DesktopView.svelte; this is what it talks to.
 
-import { WebVnc, type WebTcp } from './ssh';
+import { SCANCODES } from '#lib/data/rdp-scancodes.js';
+import { RdpStart, WebRdp, WebVnc, type WebTcp } from './ssh';
 
 /** What a protocol tells the page. */
 export interface Screen {
 	resize(width: number, height: number): void;
 	draw(x: number, y: number, w: number, h: number, rgba: Uint8ClampedArray): void;
-	/** w 0: no cursor of its own. */
+	/** w 0: no cursor; w -1: the system's arrow. */
 	cursor(w: number, h: number, hotX: number, hotY: number, rgba: Uint8ClampedArray): void;
 	clipboard(text: string): void;
 	/** The connection ended: an error, or null when it simply closed. */
@@ -29,6 +30,8 @@ export interface Remote {
 	wheel(x: number, y: number, buttons: number, up: boolean): void;
 	clipboard(text: string): void;
 	ctrlAltDel(): void;
+	/** The view is now this size (CSS pixels): the desktop may follow. */
+	fit?(width: number, height: number): void;
 	close(): void;
 }
 
@@ -67,12 +70,7 @@ export async function startVnc(
 			(error: string | null) => screen.closed(error)
 		)) as WebVnc;
 	} catch (e) {
-		const message = e instanceof Error ? e.message : String(e);
-		if (message === 'vnc_wrong_password') {
-			throw new DesktopLoginError(login.password ? 'wrong_password' : 'needs_password', message);
-		}
-		if (message === 'vnc_needs_password') throw new DesktopLoginError('needs_password', message);
-		throw e;
+		throw loginError(e, login.password, 'vnc');
 	}
 	// The keysym each held key went down as, so it comes up as the same one
 	// even if Shift was let go in between.
@@ -108,6 +106,112 @@ export async function startVnc(
 		close() {
 			vnc.close();
 			vnc.free();
+		}
+	};
+}
+
+/** A connect or login error from the protocol, as the page tells it. */
+function loginError(e: unknown, password: string, prefix: 'vnc' | 'rdp'): unknown {
+	const message = e instanceof Error ? e.message : String(e);
+	if (message === `${prefix}_wrong_password`) {
+		return new DesktopLoginError(password ? 'wrong_password' : 'needs_password', message);
+	}
+	if (message === `${prefix}_needs_password`) return new DesktopLoginError('needs_password', message);
+	return e;
+}
+
+/**
+ * RDP, first step over `tcp` (used up): negotiate and run TLS. The result's
+ * `certificate()` is for the page to check before `startRdp` logs in.
+ */
+export async function beginRdp(
+	tcp: WebTcp,
+	host: string,
+	login: { username: string; password: string; domain: string },
+	width: number,
+	height: number
+): Promise<RdpStart> {
+	try {
+		return (await WebRdp.begin(tcp, host, login.username, login.password, login.domain, width, height)) as RdpStart;
+	} catch (e) {
+		throw loginError(e, login.password, 'rdp');
+	}
+}
+
+/** RDP, second step: log in and show the desktop. */
+export async function startRdp(start: RdpStart, password: string, screen: Screen): Promise<Remote> {
+	let rdp: WebRdp;
+	try {
+		rdp = (await start.finish(
+			(w: number, h: number) => screen.resize(w, h),
+			(x: number, y: number, w: number, h: number, rgba: Uint8ClampedArray) => screen.draw(x, y, w, h, rgba),
+			(w: number, h: number, hx: number, hy: number, rgba: Uint8ClampedArray) => screen.cursor(w, h, hx, hy, rgba),
+			(text: string) => screen.clipboard(text),
+			(error: string | null) => screen.closed(error)
+		)) as WebRdp;
+	} catch (e) {
+		throw loginError(e, password, 'rdp');
+	} finally {
+		start.free();
+	}
+	let buttons = 0;
+	let locks = '';
+	let fitTimer: ReturnType<typeof setTimeout> | undefined;
+	const key = (e: KeyboardEvent, down: boolean) => {
+		const entry = SCANCODES[e.code];
+		if (entry) {
+			rdp.key(entry[0], entry[1], down);
+		} else if (down && e.key.length === 1) {
+			// A key the table does not know (or a phone keyboard): its text.
+			rdp.unicode(e.key);
+		}
+	};
+	return {
+		refresh() {},
+		keyDown(e) {
+			// The remote's Caps, Num and Scroll Lock follow the local ones.
+			const now = ['CapsLock', 'NumLock', 'ScrollLock'].map((k) => (e.getModifierState(k) ? '1' : '0')).join('');
+			if (now !== locks && !['CapsLock', 'NumLock', 'ScrollLock'].includes(e.code)) {
+				locks = now;
+				rdp.syncLocks(now[0] === '1', now[1] === '1', now[2] === '1');
+			}
+			key(e, true);
+		},
+		keyUp: (e) => key(e, false),
+		releaseAll() {
+			rdp.releaseAll();
+			buttons = 0;
+		},
+		pointer(x, y, next) {
+			const changed = buttons ^ next;
+			if (!changed) {
+				rdp.pointerMove(x, y);
+				return;
+			}
+			for (const b of [0, 1, 2]) {
+				if (changed & (1 << b)) rdp.pointerButton(x, y, b, (next & (1 << b)) !== 0);
+			}
+			buttons = next;
+		},
+		wheel(x, y, _buttons, up) {
+			rdp.pointerMove(x, y);
+			rdp.wheel(true, up ? 120 : -120);
+		},
+		clipboard: (text) => rdp.clipboard(text),
+		ctrlAltDel() {
+			const keys: [number, boolean][] = [SCANCODES.ControlLeft, SCANCODES.AltLeft, SCANCODES.Delete];
+			for (const [code, ext] of keys) rdp.key(code, ext, true);
+			for (const [code, ext] of [...keys].reverse()) rdp.key(code, ext, false);
+		},
+		fit(width, height) {
+			clearTimeout(fitTimer);
+			// Only once the person stops dragging the window.
+			fitTimer = setTimeout(() => rdp.resize(Math.round(width), Math.round(height)), 500);
+		},
+		close() {
+			clearTimeout(fitTimer);
+			rdp.close();
+			rdp.free();
 		}
 	};
 }

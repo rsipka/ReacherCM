@@ -18,6 +18,7 @@ mod agent;
 mod sftp;
 mod tcp;
 mod telnet;
+mod rdp;
 mod vnc;
 mod ws;
 

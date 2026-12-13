@@ -5843,7 +5843,7 @@
   "web.ssh_key_unreadable": "Не удалось прочитать ключ. Проверьте парольную фразу.",
   "web.ssh_closed": "Соединение закрыто.",
   "web.ssh_closed_status": "Соединение закрыто (код выхода {{status}}).",
-  "web.ssh_only_ssh": "Пока веб-приложение подключает только сеансы SSH и Telnet.",
+  "web.ssh_only_ssh": "Пока веб-приложение подключает только сеансы SSH, Telnet, VNC и RDP.",
   "web.ssh_route_unsupported": "В «Подключаться через» этого сеанса есть шаги, которые веб-приложение не поддерживает: оно подключается через агент Reacher Link и промежуточные узлы SSH, но не через прокси или WireGuard.",
   "web.ssh_other_server": "Агент Reacher Link этого сеанса относится к другому серверу Sync.",
   "web.ssh_error_unavailable": "Этот сервер Sync не предлагает Reacher Link.",

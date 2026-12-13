@@ -5843,7 +5843,7 @@
   "web.ssh_key_unreadable": "Impossibile leggere la chiave. Controlla la passphrase.",
   "web.ssh_closed": "Connessione chiusa.",
   "web.ssh_closed_status": "Connessione chiusa (codice di uscita {{status}}).",
-  "web.ssh_only_ssh": "Per ora l'app web connette solo sessioni SSH e Telnet.",
+  "web.ssh_only_ssh": "Per ora l'app web connette solo sessioni SSH, Telnet, VNC e RDP.",
   "web.ssh_route_unsupported": "«Connetti tramite» di questa sessione ha passaggi che l'app web non può usare: si connette tramite un agente Reacher Link e jump host SSH, non tramite proxy o WireGuard.",
   "web.ssh_other_server": "L’agente Reacher Link di questa sessione appartiene a un altro server Sync.",
   "web.ssh_error_unavailable": "Questo server Sync non offre Reacher Link.",
