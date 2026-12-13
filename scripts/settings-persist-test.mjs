@@ -34,6 +34,7 @@ const CHANGED = {
 	terminalScrollback: 50000,
 	terminalLineNumbers: true,
 	terminalTimestamps: true,
+	terminalGutterPhones: true,
 	fontSize: 17,
 	uiZoom: 1.25,
 	compactLayout: true,
