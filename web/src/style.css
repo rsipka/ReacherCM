@@ -11,6 +11,10 @@
 	--danger: #ff6b61;
 	--success: #3fcf6a;
 	color-scheme: dark;
+	/* The names the app's shared components (folder and OS icons) use. */
+	--color-text-primary: var(--text);
+	--color-text-secondary: var(--text-2);
+	--color-warning: #e8b730;
 	font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 	font-size: 14px;
 }
@@ -27,6 +31,7 @@
 		--accent-hover: #3d8bff;
 		--danger: #d93025;
 		--success: #188038;
+		--color-warning: #9a6700;
 		color-scheme: light;
 	}
 }

@@ -8,6 +8,7 @@
 	import { readerError, type WebIdentity } from './lib/wasm';
 	import icon from '../../static/app-icon.png';
 	import SessionView from './SessionView.svelte';
+	import SessionTree from './SessionTree.svelte';
 	import type { Found } from './lib/route';
 	import type { Session } from './lib/vault';
 
@@ -31,6 +32,8 @@
 	let search = $state('');
 	interface Tab {
 		key: number;
+		/** The saved session's id, for the list's marks. */
+		session: string;
 		title: string;
 		found: Found;
 	}
@@ -96,6 +99,11 @@
 	}
 
 	async function onSignOut() {
+		// Signing out forgets this browser, so the next sign-in needs a new
+		// approval; Lock is the everyday way to close the vaults.
+		if (stage === 'locked' || stage === 'open') {
+			if (!confirm(t('web.sign_out_confirm'))) return;
+		}
 		lock();
 		await request?.cancel();
 		request = null;
@@ -224,9 +232,10 @@
 	}
 
 	function openTab(session: Session, vault: VaultView) {
-		const same = tabs.filter((tab) => tab.found.raw === session.raw).length;
+		// By id: the tab keeps a proxied copy, never the same object.
+		const same = tabs.filter((tab) => tab.session === session.id).length;
 		const key = nextKey++;
-		tabs.push({ key, title: same ? `${session.name} (${same + 1})` : session.name, found: { raw: session.raw, credentials: vault.credentials } });
+		tabs.push({ key, session: session.id, title: same ? `${session.name} (${same + 1})` : session.name, found: { raw: session.raw, credentials: vault.credentials } });
 		active = key;
 	}
 
@@ -239,31 +248,22 @@
 
 	const CONNECTABLE = new Set(['ssh', 'telnet']);
 
-	const query = $derived(search.trim().toLowerCase());
-	const shown = $derived(
-		vaults.map((vault) => ({
-			...vault,
-			sessions: query
-				? vault.sessions.filter((s) =>
-						[s.name, s.host, s.username, s.folder, s.kind, ...s.tags].some((v) => v.toLowerCase().includes(query))
-					)
-				: vault.sessions
-		}))
-	);
+	const openIds = $derived(new Set(tabs.map((tab) => tab.session)));
+	const currentId = $derived(tabs.find((tab) => tab.key === active)?.session ?? null);
 </script>
 
-<main class:wide={stage === 'open'} class:full={active !== null}>
+<main class:full={stage === 'open'}>
 	<header>
 		<img src={icon} alt="" width="28" height="28" />
 		<h1>Reacher CM</h1>
 		<span class="beta">{t('web.beta')}</span>
 		<span class="spacer"></span>
-		{#if stage === 'open' && active === null}
+		{#if stage === 'open'}
 			<button onclick={reload} disabled={busy}>{t('web.refresh')}</button>
-			<button onclick={lock}>{t('web.lock')}</button>
+			<button onclick={lock} title={t('web.lock_title')}>{t('web.lock')}</button>
 		{/if}
 		{#if stage !== 'signed-out' && stage !== 'loading'}
-			<button onclick={onSignOut}>{t('web.sign_out')}</button>
+			<button onclick={onSignOut} title={t('web.sign_out_title')}>{t('web.sign_out')}</button>
 		{/if}
 	</header>
 
@@ -314,71 +314,41 @@
 		</form>
 	{/if}
 
-	{#if stage === 'open' && tabs.length > 0}
-		<nav class="tabs" aria-label={t('web.tabs')}>
-			<button class="tab" class:active={active === null} onclick={() => (active = null)}>{t('web.tab_sessions')}</button>
-			{#each tabs as tab (tab.key)}
-				<span class="tab" class:active={active === tab.key}>
-					<button class="tab-name" onclick={() => (active = tab.key)}>{tab.title}</button>
-					<button class="tab-close" onclick={() => closeTab(tab.key)} title={t('web.close_tab')} aria-label={t('web.close_tab')}>×</button>
-				</span>
-			{/each}
-		</nav>
-		{#each tabs as tab (tab.key)}
-			<div class="pane" hidden={active !== tab.key}>
-				<SessionView found={tab.found} {lookup} active={active === tab.key} onclose={() => closeTab(tab.key)} />
-			</div>
-		{/each}
-	{/if}
-
-	{#if stage === 'open' && active === null}
-		<input class="search" type="search" placeholder={t('web.search')} aria-label={t('web.search')} bind:value={search} />
-		<p class="muted">{t('web.read_only_note')}</p>
-		{#if vaults.length === 0}
-			<p class="muted">{t('web.no_vaults')}</p>
-		{/if}
-		{#each shown as vault (vault.id)}
-			<section class="vault">
-				<h2>
-					{vault.name || t('web.vault_unnamed')}
-					{#if vault.organization}<span class="org">{vault.organization}</span>{/if}
-				</h2>
-				{#if vault.error}
-					<p class="error">{t(vault.error)}</p>
-				{:else if vault.sessions.length === 0}
-					<p class="muted">{query ? t('web.no_matches') : t('web.no_sessions')}</p>
-				{:else}
-					<table>
-						<thead>
-							<tr>
-								<th>{t('web.col_name')}</th>
-								<th>{t('web.col_type')}</th>
-								<th>{t('web.col_address')}</th>
-								<th>{t('web.col_user')}</th>
-								<th>{t('web.col_folder')}</th>
-								<th></th>
-							</tr>
-						</thead>
-						<tbody>
-							{#each vault.sessions as s (s.id)}
-								<tr>
-									<td>{s.name}</td>
-									<td class="kind">{s.kind.toUpperCase()}</td>
-									<td class="mono">{s.host}{s.port ? `:${s.port}` : ''}</td>
-									<td class="mono">{s.username}</td>
-									<td class="muted">{s.folder}</td>
-									<td class="actions">
-										{#if CONNECTABLE.has(s.kind)}
-											<button onclick={() => openTab(s, vaults.find((v) => v.id === vault.id)!)}>{t('web.connect')}</button>
-										{/if}
-									</td>
-								</tr>
-							{/each}
-						</tbody>
-					</table>
+	{#if stage === 'open'}
+		<div class="workspace" class:on-tab={active !== null} class:has-tabs={tabs.length > 0}>
+			{#if tabs.length > 0}
+				<nav class="tabs" aria-label={t('web.tabs')}>
+					<button class="tab list-tab" class:active={active === null} onclick={() => (active = null)}>{t('web.tab_sessions')}</button>
+					{#each tabs as tab (tab.key)}
+						<span class="tab" class:active={active === tab.key}>
+							<button class="tab-name" onclick={() => (active = tab.key)}>{tab.title}</button>
+							<button class="tab-close" onclick={() => closeTab(tab.key)} title={t('web.close_tab')} aria-label={t('web.close_tab')}>×</button>
+						</span>
+					{/each}
+				</nav>
+			{/if}
+			<aside class="sidebar">
+				<SessionTree
+					{vaults}
+					bind:search
+					connectable={CONNECTABLE}
+					open={openIds}
+					current={currentId}
+					onopen={openTab}
+				/>
+				<p class="muted note">{t('web.read_only_note')}</p>
+			</aside>
+			<section class="work">
+				{#each tabs as tab (tab.key)}
+					<div class="pane" hidden={active !== tab.key}>
+						<SessionView found={tab.found} {lookup} active={active === tab.key} onclose={() => closeTab(tab.key)} />
+					</div>
+				{/each}
+				{#if active === null}
+					<p class="muted empty">{t('web.list_pick')}</p>
 				{/if}
 			</section>
-		{/each}
+		</div>
 	{:else if stage === 'loading'}
 		<p class="muted">{t('web.loading')}</p>
 	{/if}
@@ -390,17 +360,21 @@
 		margin: 0 auto;
 		padding: 16px;
 	}
-	main.wide {
-		max-width: 1100px;
-	}
 	main.full {
 		max-width: none;
+		height: 100dvh;
+		display: flex;
+		flex-direction: column;
+		padding: 10px 12px 12px;
 	}
 	header {
 		display: flex;
 		align-items: center;
 		gap: 10px;
 		margin-bottom: 20px;
+	}
+	main.full header {
+		margin-bottom: 10px;
 	}
 	h1 {
 		font-size: 18px;
@@ -456,52 +430,75 @@
 	.error {
 		color: var(--danger);
 	}
-	.search {
-		margin-bottom: 8px;
+	/* Desktop-like: the session list on the left, tabs and the session on
+	   the right. On a phone one at a time, the tab bar switching. */
+	.workspace {
+		flex: 1;
+		min-height: 0;
+		display: grid;
+		grid-template-columns: 300px minmax(0, 1fr);
+		grid-template-rows: auto minmax(0, 1fr);
+		grid-template-areas: 'side tabs' 'side work';
+		column-gap: 12px;
 	}
-	.vault {
-		margin-top: 20px;
+	.sidebar {
+		grid-area: side;
+		display: flex;
+		flex-direction: column;
+		min-height: 0;
+		border-right: 1px solid var(--border);
+		padding-right: 10px;
 	}
-	.org {
+	.note {
 		font-size: 12px;
-		font-weight: normal;
-		color: var(--text-2);
-		margin-left: 8px;
+		margin: 8px 4px 0;
+		line-height: 1.4;
 	}
-	table {
-		width: 100%;
-		border-collapse: collapse;
-		background: var(--bg-2);
-		border: 1px solid var(--border);
-		border-radius: 8px;
+	.work {
+		grid-area: work;
+		min-height: 0;
+		min-width: 0;
 	}
-	th,
-	td {
-		text-align: left;
-		padding: 7px 10px;
-		border-bottom: 1px solid var(--border);
+	.pane {
+		height: 100%;
 	}
-	th {
-		font-weight: 600;
-		color: var(--text-2);
-		font-size: 12px;
+	.empty {
+		margin-top: 40px;
+		text-align: center;
 	}
-	.mono {
-		font-family: ui-monospace, monospace;
-		font-size: 13px;
+	.tabs .list-tab {
+		display: none;
 	}
-	.actions {
-		text-align: right;
-		padding: 4px 8px;
-	}
-	.actions button {
-		padding: 3px 12px;
-	}
-	.kind {
-		font-size: 11px;
-		color: var(--text-2);
+	@media (max-width: 760px) {
+		.workspace {
+			grid-template-columns: minmax(0, 1fr);
+			grid-template-areas: 'tabs' 'side';
+		}
+		.workspace.on-tab {
+			grid-template-areas: 'tabs' 'work';
+		}
+		.workspace.on-tab .sidebar,
+		.workspace:not(.on-tab) .work {
+			display: none;
+		}
+		.sidebar {
+			border-right: none;
+			padding-right: 0;
+		}
+		.tabs .list-tab {
+			display: inline-flex;
+		}
+		main.full header h1,
+		main.full .beta {
+			display: none;
+		}
+		main.full header button {
+			padding: 5px 10px;
+			white-space: nowrap;
+		}
 	}
 	.tabs {
+		grid-area: tabs;
 		display: flex;
 		gap: 4px;
 		overflow-x: auto;
@@ -543,13 +540,5 @@
 	}
 	.pane[hidden] {
 		display: none;
-	}
-	@media (max-width: 640px) {
-		th:nth-child(4),
-		td:nth-child(4),
-		th:nth-child(5),
-		td:nth-child(5) {
-			display: none;
-		}
 	}
 </style>
