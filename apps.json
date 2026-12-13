@@ -23,9 +23,19 @@
       "versions": [
         {
           "version": "26.12.1",
+          "buildVersion": "9",
+          "marketingVersion": "26.12.1-dev.9",
+          "date": "2026-12-13T10:58:08.444Z",
+          "localizedDescription": "Reacher CM Dev 26.12.1-dev.9, a pre-release built from the fork's main.\n\nNew since v26.12.1-dev.8:\n\n- Sync vaults up front\n- Approving vault access by QR code\n- SSH steps you don't have to save first\n- Reacher CM's own developer in Linux software centres\n- Reach's Discord tooling removed\n- Own registry for recipes, plugins and themes\n- Connect through on databases and Kubernetes clusters\n- Connect through on Proxmox sessions\n- FreeRDP follows Connect through\n- Server monitoring for MikroTik\n- Tab colours\n- Proxmox Backup Server: prune and jobs\n- Multi-monitor layouts\n- Atuin history from this computer\n- More settings sync with your account\n- Signed RPMs and working apt and dnf repositories\n- Account sync no longer waits behind a slow vault transfer\n- Undoing a key removal on MikroTik puts the key back\n- Removing the last key on Windows\n- Renaming a tag updates DevOps items\n- Quieter app log\n- Session Compare shows real differences in saved secrets\n- RDP file manager follows the session's route\n- FreeRDP and older WireGuard tunnels\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
+          "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.12.1-dev.9/ReacherCM_26.12.1-dev.9_ios_arm64_unsigned.ipa",
+          "size": 38354811,
+          "minOSVersion": "15.0"
+        },
+        {
+          "version": "26.12.1",
           "buildVersion": "8",
           "marketingVersion": "26.12.1-dev.8",
-          "date": "2026-12-11T00:38:39.793Z",
+          "date": "2026-12-11T00:38:42.000Z",
           "localizedDescription": "Reacher CM Dev 26.12.1-dev.8, a pre-release built from the fork's main.\n\nNew since v26.12.1-dev.6:\n\n- Session log viewer\n- Run X application\n- X11 forwarding you can see and fix\n- Deleting a session folder works again\n- Start screen follows the session list\n- No request loop for tag looks\n- Tab style\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
           "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.12.1-dev.8/ReacherCM_26.12.1-dev.8_ios_arm64_unsigned.ipa",
           "size": 37943826,
@@ -110,23 +120,13 @@
           "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.11.1-dev.13/ReacherCM_26.11.1-dev.13_ios_arm64_unsigned.ipa",
           "size": 35727815,
           "minOSVersion": "15.0"
-        },
-        {
-          "version": "26.11.1",
-          "buildVersion": "12",
-          "marketingVersion": "26.11.1-dev.12",
-          "date": "2026-11-28T19:08:59.000Z",
-          "localizedDescription": "Reacher CM Dev 26.11.1-dev.12, a pre-release built from the fork's main.\n\nNew since v26.11.1-dev.11:\n\n- Preferences in the Sync portal\n- Set up sync from iOS and Android\n- Vault locations and Turso migration on phones and tablets\n- S3 storage sessions\n- Cloud mark on synced settings\n- Open file manager in the session menu on phones and tablets\n- MQTT broker sessions\n- Databases, Containers and Kubernetes always on; New session adds them in place\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
-          "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.11.1-dev.12/ReacherCM_26.11.1-dev.12_ios_arm64_unsigned.ipa",
-          "size": 35616548,
-          "minOSVersion": "15.0"
         }
       ],
       "version": "26.12.1",
-      "versionDate": "2026-12-11T00:38:39.793Z",
-      "versionDescription": "Reacher CM Dev 26.12.1-dev.8, a pre-release built from the fork's main.\n\nNew since v26.12.1-dev.6:\n\n- Session log viewer\n- Run X application\n- X11 forwarding you can see and fix\n- Deleting a session folder works again\n- Start screen follows the session list\n- No request loop for tag looks\n- Tab style\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
-      "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.12.1-dev.8/ReacherCM_26.12.1-dev.8_ios_arm64_unsigned.ipa",
-      "size": 37943826,
+      "versionDate": "2026-12-13T10:58:08.444Z",
+      "versionDescription": "Reacher CM Dev 26.12.1-dev.9, a pre-release built from the fork's main.\n\nNew since v26.12.1-dev.8:\n\n- Sync vaults up front\n- Approving vault access by QR code\n- SSH steps you don't have to save first\n- Reacher CM's own developer in Linux software centres\n- Reach's Discord tooling removed\n- Own registry for recipes, plugins and themes\n- Connect through on databases and Kubernetes clusters\n- Connect through on Proxmox sessions\n- FreeRDP follows Connect through\n- Server monitoring for MikroTik\n- Tab colours\n- Proxmox Backup Server: prune and jobs\n- Multi-monitor layouts\n- Atuin history from this computer\n- More settings sync with your account\n- Signed RPMs and working apt and dnf repositories\n- Account sync no longer waits behind a slow vault transfer\n- Undoing a key removal on MikroTik puts the key back\n- Removing the last key on Windows\n- Renaming a tag updates DevOps items\n- Quieter app log\n- Session Compare shows real differences in saved secrets\n- RDP file manager follows the session's route\n- FreeRDP and older WireGuard tunnels\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
+      "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.12.1-dev.9/ReacherCM_26.12.1-dev.9_ios_arm64_unsigned.ipa",
+      "size": 38354811,
       "appPermissions": {
         "entitlements": [],
         "privacy": {
