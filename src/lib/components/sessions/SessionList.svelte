@@ -3058,16 +3058,15 @@
 			<!-- Sync first: joining the vaults another device has, or starting
 			     the account's vault, is what most people want here. -->
 			<SyncVaultSetup signIn bind:busy={syncSetupBusy} />
-			{#if getSyncAccount()}
-				<p class="init-desc">{t('vault_setup.local_only')}</p>
-			{:else}
-				<p class="init-title">{t('session.secure_sessions')}</p>
-				<p class="init-desc">{t('session.secure_sessions_desc')}</p>
-			{/if}
+			<!-- Signed in to Sync, a vault kept only here could never be moved
+			     back off Sync later, so local-only setup waits for sign-out. -->
+			{#if !getSyncAccount()}
+			<p class="init-title">{t('session.secure_sessions')}</p>
+			<p class="init-desc">{t('session.secure_sessions_desc')}</p>
 			{#if initError}
 				<p class="init-error">{initError}</p>
 			{/if}
-			<button class="init-btn" class:secondary={!!getSyncAccount()} onclick={handleInitialize} disabled={initializing || importing || syncSetupBusy}>
+			<button class="init-btn" onclick={handleInitialize} disabled={initializing || importing || syncSetupBusy}>
 				{#if initializing}{t('session.initializing')}{:else}{t('session.initialize')}{/if}
 			</button>
 			<!-- Or join the vaults another device already syncs -->
@@ -3091,6 +3090,9 @@
 					{#if importing}{t('sync.joining')}{:else}{t('sync.join')}{/if}
 				</button>
 			</div>
+			{:else if initError}
+				<p class="init-error">{initError}</p>
+			{/if}
 		</div>
 	{:else if keychainError}
 		<!-- Keychain error: data exists but can't access key -->
@@ -5260,17 +5262,6 @@
 
 	.init-btn:hover:not(:disabled) {
 		background-color: color-mix(in srgb, var(--color-accent-fill) 88%, black);
-	}
-
-	/* Signed in to Sync: the vault choices above come first. */
-	.init-btn.secondary {
-		color: var(--color-text-primary);
-		background-color: transparent;
-		border: 1px solid var(--color-border);
-	}
-
-	.init-btn.secondary:hover:not(:disabled) {
-		background-color: var(--color-bg-hover, var(--color-bg-elevated));
 	}
 
 	.init-btn:disabled {
