@@ -14,6 +14,7 @@ import type { FilesProtocol } from '#lib/ipc/sessions.js';
 import type { HistoryMode } from '#lib/ipc/history.js';
 import * as splits from '#lib/terminal/split.js';
 import { isMobile } from '#lib/platform.js';
+import { forgetGutter } from '#lib/state/terminal-gutter.svelte.js';
 import type { Direction, Layout, Side } from '#lib/terminal/split.js';
 
 export type TabType = 'local' | 'ssh' | 'rdp' | 'vnc' | 'spice' | 'telnet' | 'serial' | 'ftp' | 'bmc' | 'proxmox' | 'mqtt' | 's3' | 'devops';
@@ -357,6 +358,7 @@ export function clearHandoff(id: string): void {
 export function closeTab(id: string): void {
 	const index = tabs.findIndex((t) => t.id === id);
 	if (index === -1) return;
+	forgetGutter(id);
 
 	// A desktop's session lives in the backend and outlives its panel; the
 	// tab going is what ends it.

@@ -2,6 +2,8 @@
 	import type { Snippet } from 'svelte';
 	import { faCircleCheck, faCircleXmark } from '@fortawesome/free-solid-svg-icons';
 	import VaultEnrollment from '#lib/components/account/VaultEnrollment.svelte';
+	import SyncVaultSetup from '#lib/components/account/SyncVaultSetup.svelte';
+	import { vaultState } from '#lib/state/vault.svelte.js';
 	import { onMount } from 'svelte';
 	import OrganizationVaults from './OrganizationVaults.svelte';
 	import SettingsCard from './SettingsCard.svelte';
@@ -243,9 +245,16 @@
 	</SettingsCard>
 
 	{#key account.deviceId}
-		<SettingsCard title={t('sync_account.device_approvals')}>
-			<VaultEnrollment autoStart={setupVaults} approvals onLinked={() => (linkedRevision += 1)} />
+		<!-- This device's own vaults first: join or start them right here. -->
+		<SettingsCard title={t('vault_setup.title')}>
+			<SyncVaultSetup heading={false} autoJoin={setupVaults} onLinked={() => (linkedRevision += 1)} />
 		</SettingsCard>
+		{#if vaultState.hasIdentity}
+			<!-- Requests from other devices; joining is offered above. -->
+			<SettingsCard title={t('sync_account.device_approvals')}>
+				<VaultEnrollment join={false} approvals onLinked={() => (linkedRevision += 1)} />
+			</SettingsCard>
+		{/if}
 	{/key}
 	{@render vaults()}
 	{#key account.deviceId + '/' + linkedRevision}

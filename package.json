@@ -40,6 +40,7 @@
     "mqtt:test": "node --import ./scripts/resolve-lib.mjs scripts/mqtt-test.mjs",
     "notify:test": "node --import ./scripts/resolve-lib.mjs scripts/notify-test.mjs",
     "gutter:test": "node scripts/gutter-test.mjs",
+    "gutter-toggle:live": "node scripts/gutter-toggle-live-test.mjs",
     "highlight:test": "node scripts/highlight-test.mjs",
     "tmux:test": "node scripts/tmux-test.mjs",
     "snippet:test": "node scripts/snippet-test.mjs",

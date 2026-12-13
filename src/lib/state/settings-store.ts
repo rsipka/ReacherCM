@@ -60,6 +60,9 @@ export interface Settings {
 	terminalLineNumbers: boolean;
 	/** When each line was written, in the same gutter. */
 	terminalTimestamps: boolean;
+	/** Phones and tablets show that gutter too; off, they hide it to leave
+	 *  the narrow screen to the terminal. Each tab can still toggle it. */
+	terminalGutterPhones: boolean;
 	fontSize: number;
 	/** The whole interface's size on a desktop, as a browser's zoom: 1 is 100%.
 	 *  See #lib/state/ui-zoom. */
@@ -333,6 +336,7 @@ export const defaults: Settings = {
 	terminalScrollback: DEFAULT_SCROLLBACK,
 	terminalLineNumbers: false,
 	terminalTimestamps: false,
+	terminalGutterPhones: false,
 	fontSize: 14,
 	uiZoom: 1,
 	compactLayout: false,
@@ -458,6 +462,7 @@ export function readStoredSettings(parsed: Partial<Settings>): Settings {
 	settings.terminalScrollback = scrollbackSetting(parsed.terminalScrollback);
 	settings.terminalLineNumbers = parsed.terminalLineNumbers === true;
 	settings.terminalTimestamps = parsed.terminalTimestamps === true;
+	settings.terminalGutterPhones = parsed.terminalGutterPhones === true;
 	settings.fontSize = parsed.fontSize ?? defaults.fontSize;
 	settings.uiZoom = parsed.uiZoom ?? defaults.uiZoom;
 	settings.compactLayout = parsed.compactLayout ?? defaults.compactLayout;
