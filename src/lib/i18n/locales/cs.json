@@ -5874,6 +5874,8 @@
   "web.files_empty": "Tato složka je prázdná.",
   "web.files_error": "Soubory: {{reason}}",
   "web.files_unavailable": "Tento server nenabízí SFTP.",
+  "web.files_too_big": "{{name}} je větší než {{max}}, což webová aplikace dokáže přenést. Použijte pro něj aplikaci Reacher CM.",
+  "web.files_replace_confirm": "Nahradit {{name}} v této složce?",
   "web.files_progress": "{{name}}: {{done}} z {{total}}",
   "web.files_drop": "Přetáhněte sem soubory a nahrají se do této složky.",
   "web.files_col_size": "Velikost",

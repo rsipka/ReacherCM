@@ -5874,6 +5874,8 @@
   "web.files_empty": "Тази папка е празна.",
   "web.files_error": "Файлове: {{reason}}",
   "web.files_unavailable": "Този сървър не предлага SFTP.",
+  "web.files_too_big": "{{name}} е по-голям от {{max}}, които уеб приложението може да прехвърли. Използвайте приложението Reacher CM.",
+  "web.files_replace_confirm": "Да се замени ли {{name}} в тази папка?",
   "web.files_progress": "{{name}}: {{done}} от {{total}}",
   "web.files_drop": "Пуснете файлове тук, за да ги качите в тази папка.",
   "web.files_col_size": "Размер",

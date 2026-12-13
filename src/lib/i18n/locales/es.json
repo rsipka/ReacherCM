@@ -5874,6 +5874,8 @@
   "web.files_empty": "Esta carpeta está vacía.",
   "web.files_error": "Archivos: {{reason}}",
   "web.files_unavailable": "Este servidor no ofrece SFTP.",
+  "web.files_too_big": "{{name}} supera los {{max}} que puede transferir la aplicación web. Usa la aplicación Reacher CM para ello.",
+  "web.files_replace_confirm": "¿Reemplazar {{name}} en esta carpeta?",
   "web.files_progress": "{{name}}: {{done}} de {{total}}",
   "web.files_drop": "Suelta archivos aquí para subirlos a esta carpeta.",
   "web.files_col_size": "Tamaño",
