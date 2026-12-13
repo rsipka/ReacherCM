@@ -132,7 +132,7 @@ async fn x509_plain_wrong_password_with_reason() {
 async fn tls_server() -> (u16, tokio::task::JoinHandle<Option<Vec<u8>>>) {
     let certs = vec![CertificateDer::from(CERT.to_vec())];
     let key = PrivatePkcs8KeyDer::from(KEY.to_vec()).into();
-    let config = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(crate::tls::ring_provider()))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_no_client_auth()

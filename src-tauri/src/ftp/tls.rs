@@ -99,7 +99,7 @@ pub type ClientAuth = (Vec<CertificateDer<'static>>, rustls::pki_types::PrivateK
 /// [`pinning_config`], logging in with a client certificate when given
 /// one (MQTT brokers may ask for it; see `crate::mqtt`).
 pub fn pinning_config_with(trusted: &[String], client: Option<ClientAuth>) -> Result<(ClientConfig, RefusedSlot), String> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(crate::tls::ring_provider());
     let roots = RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
     let webpki = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider.clone())
         .build()

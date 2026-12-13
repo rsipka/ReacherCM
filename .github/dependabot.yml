@@ -33,6 +33,14 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "@sveltejs/adapter-static"
         update-types: ["version-update:semver-major"]
+      # Tauri's JS packages must share major.minor with the Rust crates.
+      # tauri 2.13 moves to gtk-rs 0.19, but tauri-plugin-drag 2.1.1 still
+      # needs gtk 0.18, so the crates can't follow yet. Lift both once a
+      # tauri-plugin-drag release on gtk 0.19 is out.
+      - dependency-name: "@tauri-apps/api"
+        versions: [">=2.13"]
+      - dependency-name: "@tauri-apps/plugin-dialog"
+        versions: [">=2.9"]
     groups:
       npm-minor:
         update-types: ["minor", "patch"]

@@ -1123,7 +1123,7 @@ pub(crate) async fn seed_vault_test_tokens(
     refresh_token: String,
     device_id: String,
 ) -> AccountView {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = crate::tls::ring_provider().install_default();
     let server = origin(server).unwrap();
     let account = AccountView {
         server: server.to_string(),
@@ -1407,7 +1407,7 @@ mod tests {
         use axum::{body::Bytes, routing::post, Json};
         use std::sync::atomic::{AtomicUsize, Ordering};
 
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = crate::tls::ring_provider().install_default();
         let proof = Arc::new(Mutex::new(String::new()));
         let polls = Arc::new(AtomicUsize::new(0));
         let device_id = random_token();

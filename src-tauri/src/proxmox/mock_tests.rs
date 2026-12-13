@@ -266,7 +266,7 @@ async fn serve_one<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(mut s: S)
 async fn mock() -> u16 {
     let certs = vec![CertificateDer::from(CERT.to_vec())];
     let key = PrivatePkcs8KeyDer::from(KEY.to_vec()).into();
-    let config = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(crate::tls::ring_provider()))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_no_client_auth()

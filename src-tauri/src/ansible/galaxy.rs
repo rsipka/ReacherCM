@@ -202,7 +202,7 @@ mod tests {
     #[test]
     #[ignore = "needs the network"]
     fn live_search() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = crate::tls::ring_provider().install_default();
         let rt = tokio::runtime::Runtime::new().unwrap();
         let client = crate::http::client();
         let roles = rt.block_on(search_roles(&client, "docker")).unwrap();

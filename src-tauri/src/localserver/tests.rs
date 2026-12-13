@@ -394,7 +394,7 @@ impl russh::client::Handler for AnyHost {
 
 #[tokio::test]
 async fn sftp_login_list_download_upload() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = crate::tls::ring_provider().install_default();
     let dir = folder();
     let listener = net::bind_tcp("127.0.0.1:0".parse().unwrap()).unwrap();
     let addr = listener.local_addr().unwrap();

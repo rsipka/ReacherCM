@@ -605,7 +605,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn downloads_and_verifies_the_latest_release() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = crate::tls::ring_provider().install_default();
         let log = std::sync::Mutex::new(Vec::new());
         let v = install(None, |m| log.lock().unwrap().push(m.to_string())).await.expect("install");
         assert!(managed_binary(&v).is_file(), "binary at {}", managed_binary(&v).display());
