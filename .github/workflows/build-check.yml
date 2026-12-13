@@ -106,6 +106,7 @@ jobs:
               - 'src-tauri/crates/vault-reader/**'
               - 'src-tauri/crates/web-ssh/**'
               - 'src-tauri/vendor/russh/**'
+              - 'src-tauri/src/telnet/protocol.rs'
               - 'src/lib/i18n/**'
               - 'scripts/web-wasm.mjs'
               - 'package.json'
@@ -225,6 +226,10 @@ jobs:
 
       - name: Test the vault reader
         working-directory: src-tauri/crates/vault-reader
+        run: cargo test --locked
+
+      - name: Test the browser SSH and Telnet crate
+        working-directory: src-tauri/crates/web-ssh
         run: cargo test --locked
 
       - name: Check and build the web app

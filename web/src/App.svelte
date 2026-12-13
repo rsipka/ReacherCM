@@ -7,7 +7,8 @@
 	import { load, unlock, type VaultView } from './lib/vault';
 	import { readerError, type WebIdentity } from './lib/wasm';
 	import icon from '../../static/app-icon.png';
-	import SshView from './SshView.svelte';
+	import SessionView from './SessionView.svelte';
+	import type { Found } from './lib/route';
 	import type { Session } from './lib/vault';
 
 	type Stage = 'loading' | 'signed-out' | 'approve' | 'locked' | 'open';
@@ -28,7 +29,15 @@
 	let identity: WebIdentity | null = null;
 	let vaults = $state<VaultView[]>([]);
 	let search = $state('');
-	let open = $state<{ session: Session; vault: VaultView } | null>(null);
+	interface Tab {
+		key: number;
+		title: string;
+		found: Found;
+	}
+	let tabs = $state<Tab[]>([]);
+	/** The tab showing; null: the session list. */
+	let active = $state<number | null>(null);
+	let nextKey = 1;
 	let idle: ReturnType<typeof setTimeout> | undefined;
 
 	function authMessage(e: unknown): string {
@@ -173,7 +182,8 @@
 
 	function lock() {
 		clearTimeout(idle);
-		open = null;
+		tabs = [];
+		active = null;
 		identity?.free();
 		identity = null;
 		vaults = [];
@@ -193,6 +203,31 @@
 		stage = 'approve';
 	}
 
+	/** A saved session by id in any open vault, with its vault's credentials. */
+	function lookup(id: string): Found | undefined {
+		for (const vault of vaults) {
+			const s = vault.sessions.find((x) => x.id === id);
+			if (s) return { raw: s.raw, credentials: vault.credentials };
+		}
+		return undefined;
+	}
+
+	function openTab(session: Session, vault: VaultView) {
+		const same = tabs.filter((tab) => tab.found.raw === session.raw).length;
+		const key = nextKey++;
+		tabs.push({ key, title: same ? `${session.name} (${same + 1})` : session.name, found: { raw: session.raw, credentials: vault.credentials } });
+		active = key;
+	}
+
+	function closeTab(key: number) {
+		const at = tabs.findIndex((tab) => tab.key === key);
+		if (at < 0) return;
+		tabs.splice(at, 1);
+		if (active === key) active = tabs[Math.min(at, tabs.length - 1)]?.key ?? null;
+	}
+
+	const CONNECTABLE = new Set(['ssh', 'telnet']);
+
 	const query = $derived(search.trim().toLowerCase());
 	const shown = $derived(
 		vaults.map((vault) => ({
@@ -206,13 +241,13 @@
 	);
 </script>
 
-<main class:wide={stage === 'open'} class:full={!!open}>
+<main class:wide={stage === 'open'} class:full={active !== null}>
 	<header>
 		<img src={icon} alt="" width="28" height="28" />
 		<h1>Reacher CM</h1>
 		<span class="beta">{t('web.beta')}</span>
 		<span class="spacer"></span>
-		{#if stage === 'open' && !open}
+		{#if stage === 'open' && active === null}
 			<button onclick={reload} disabled={busy}>{t('web.refresh')}</button>
 			<button onclick={lock}>{t('web.lock')}</button>
 		{/if}
@@ -266,11 +301,26 @@
 				<button type="button" class="link" onclick={forgetVaults} disabled={busy}>{t('web.forget_vaults')}</button>
 			</div>
 		</form>
-	{:else if stage === 'open' && open}
-		{#key open.session.id}
-			<SshView session={open.session.raw} credentials={open.vault.credentials} onclose={() => (open = null)} />
-		{/key}
-	{:else if stage === 'open'}
+	{/if}
+
+	{#if stage === 'open' && tabs.length > 0}
+		<nav class="tabs" aria-label={t('web.tabs')}>
+			<button class="tab" class:active={active === null} onclick={() => (active = null)}>{t('web.tab_sessions')}</button>
+			{#each tabs as tab (tab.key)}
+				<span class="tab" class:active={active === tab.key}>
+					<button class="tab-name" onclick={() => (active = tab.key)}>{tab.title}</button>
+					<button class="tab-close" onclick={() => closeTab(tab.key)} title={t('web.close_tab')} aria-label={t('web.close_tab')}>×</button>
+				</span>
+			{/each}
+		</nav>
+		{#each tabs as tab (tab.key)}
+			<div class="pane" hidden={active !== tab.key}>
+				<SessionView found={tab.found} {lookup} active={active === tab.key} onclose={() => closeTab(tab.key)} />
+			</div>
+		{/each}
+	{/if}
+
+	{#if stage === 'open' && active === null}
 		<input class="search" type="search" placeholder={t('web.search')} aria-label={t('web.search')} bind:value={search} />
 		<p class="muted">{t('web.read_only_note')}</p>
 		{#if vaults.length === 0}
@@ -307,8 +357,8 @@
 									<td class="mono">{s.username}</td>
 									<td class="muted">{s.folder}</td>
 									<td class="actions">
-										{#if s.kind === 'ssh'}
-											<button onclick={() => (open = { session: s, vault: vaults.find((v) => v.id === vault.id)! })}>{t('web.connect')}</button>
+										{#if CONNECTABLE.has(s.kind)}
+											<button onclick={() => openTab(s, vaults.find((v) => v.id === vault.id)!)}>{t('web.connect')}</button>
 										{/if}
 									</td>
 								</tr>
@@ -318,7 +368,7 @@
 				{/if}
 			</section>
 		{/each}
-	{:else}
+	{:else if stage === 'loading'}
 		<p class="muted">{t('web.loading')}</p>
 	{/if}
 </main>
@@ -439,6 +489,49 @@
 	.kind {
 		font-size: 11px;
 		color: var(--text-2);
+	}
+	.tabs {
+		display: flex;
+		gap: 4px;
+		overflow-x: auto;
+		border-bottom: 1px solid var(--border);
+		margin-bottom: 12px;
+	}
+	.tab {
+		display: inline-flex;
+		align-items: center;
+		border: 1px solid var(--border);
+		border-bottom: none;
+		border-radius: 8px 8px 0 0;
+		background: var(--bg-2);
+		white-space: nowrap;
+	}
+	button.tab,
+	.tab button {
+		border: none;
+		background: none;
+		border-radius: 8px 8px 0 0;
+	}
+	button.tab {
+		border: 1px solid var(--border);
+		border-bottom: none;
+		background: var(--bg-2);
+	}
+	.tab.active {
+		background: var(--bg-3);
+		border-color: var(--accent);
+	}
+	.tab-name {
+		max-width: 220px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.tab-close {
+		padding: 6px 10px 6px 2px;
+		color: var(--text-2);
+	}
+	.pane[hidden] {
+		display: none;
 	}
 	@media (max-width: 640px) {
 		th:nth-child(4),
