@@ -549,6 +549,111 @@ mod tests {
         assert!(rebuild_restore(&k, "restoring", &active, &foreign, 5).is_err());
     }
 
+    /// The web app keeps only the master password's copy of the identity
+    /// key, as this app stores it, and opens it with its own reader.
+    #[test]
+    fn the_web_apps_reader_unlocks_with_the_master_password() {
+        use crate::vault::manager::{derive_kek_from_password, encrypt_with_password};
+        use base64::{engine::general_purpose::STANDARD as B64, Engine};
+        let salt = [9u8; 32];
+        let secret = [21u8; 32];
+        let kek = derive_kek_from_password(b"correct horse battery", &salt).unwrap();
+        let (encrypted_key, nonce) = encrypt_with_password(&kek, &secret).unwrap();
+        let public = B64.encode(x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from(secret)).as_bytes());
+        let salt = B64.encode(salt);
+        let unlock = |password| {
+            reachercm_vault_reader::Identity::unlock("me", &salt, &encrypted_key, &nonce, &public, password)
+        };
+        assert_eq!(unlock("correct horse battery").unwrap().public_key(), *x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from(secret)).as_bytes());
+        assert_eq!(unlock("wrong").err(), Some(reachercm_vault_reader::Error::WrongPassword));
+    }
+
+    /// The web app opens bundles with its own reader (crates/vault-reader):
+    /// a bundle this app writes must open there, as its owner and as a
+    /// member, with every live item decrypted and deleted ones left out.
+    #[test]
+    fn the_web_apps_reader_opens_what_this_app_writes() {
+        use crate::vault::crypto::{encrypt_secret, generate_dek, wrap_dek, wrap_dek_with_key};
+        use reachercm_vault_reader as reader;
+        use x25519_dalek::{PublicKey, StaticSecret};
+
+        let (owner_secret, owner_salt) = ([7u8; 32], [8u8; 32]);
+        let (member_secret, member_salt) = ([9u8; 32], [10u8; 32]);
+        let master = generate_dek();
+        let kek = crate::vault::manager::derive_kek_from_secret_key(&owner_secret, &owner_salt).unwrap();
+        let owner_wrapped = serde_json::to_string(&wrap_dek(&kek, &master).unwrap()).unwrap();
+        // A member's copy, as an invite writes it.
+        let member_public = PublicKey::from(&StaticSecret::from(member_secret));
+        let shared = StaticSecret::from(owner_secret).diffie_hellman(&member_public);
+        let mut wrapping = [0u8; 32];
+        hkdf::Hkdf::<Sha256>::new(None, shared.as_bytes()).expand(b"vault-member-dek", &mut wrapping).unwrap();
+        let member_wrapped = serde_json::to_string(&wrap_dek_with_key(&wrapping, &master).unwrap()).unwrap();
+        let owner_public = BASE64.encode(PublicKey::from(&StaticSecret::from(owner_secret)).as_bytes());
+
+        let vault = "11111111-2222-3333-4444-555555555555";
+        let rows: HeaderRows = (
+            vec![
+                Value::Text(vault.into()),
+                Value::Text("Team".into()),
+                Value::Blob(vec![1; 32]),
+                Value::Text("owner-uuid".into()),
+                Value::Integer(5),
+                Value::Text("\"Shared\"".into()),
+                Value::Text(owner_wrapped),
+            ],
+            vec![vec![
+                Value::Text("member-uuid".into()),
+                Value::Blob(member_public.as_bytes().to_vec()),
+                Value::Text(member_wrapped),
+                Value::Text("member".into()),
+                Value::Integer(6),
+                Value::Text(owner_public),
+            ]],
+        );
+        let key = RecordKey::derive(&master, vault).unwrap();
+        let session = br#"{"name":"web","host":"10.0.0.5","port":22}"#;
+        let payload = encrypt_secret(&master, session).unwrap();
+        let live = Record {
+            id: "s1".into(), version: 10, device: "laptop".into(),
+            row: Some(sync_local::Row {
+                id: "s1".into(), name: "web".into(), category: "session".into(),
+                nonce: payload.nonce.to_vec(), ciphertext: payload.ciphertext.clone(),
+                wrapped_dek: serde_json::to_string(&payload.wrapped_dek).unwrap(), created_at: 1, updated_at: 2,
+            }),
+        };
+        let gone = Record { id: "s2".into(), version: 11, device: "laptop".into(), row: None };
+        let records = [live, gone].iter().map(|r| (key.remote_id(&r.id), BASE64.encode(key.seal(r).unwrap()))).collect();
+        let data = seal(&key, &rows, &Body { counter: 4, restore_counter: None, records }).unwrap();
+        // REACHERCM_WRITE_READER_FIXTURE=1 refreshes the reader's own fixture
+        // (its tests and the web app's check open it without this app).
+        if std::env::var_os("REACHERCM_WRITE_READER_FIXTURE").is_some() {
+            let fixture = serde_json::json!({
+                "bundle": BASE64.encode(&data),
+                "owner": { "user_uuid": "owner-uuid", "salt": BASE64.encode(owner_salt), "secret": BASE64.encode(owner_secret) },
+                "member": { "user_uuid": "member-uuid", "salt": BASE64.encode(member_salt), "secret": BASE64.encode(member_secret) },
+                "session": std::str::from_utf8(session).unwrap(),
+            });
+            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/crates/vault-reader/tests/fixture.json");
+            std::fs::write(path, serde_json::to_vec_pretty(&fixture).unwrap()).unwrap();
+        }
+
+        for (uuid, secret, salt) in [("owner-uuid", owner_secret, owner_salt), ("member-uuid", member_secret, member_salt)] {
+            let opened = reader::open(&data, &reader::Identity::new(uuid, salt, secret)).unwrap();
+            assert_eq!(opened.info.id, vault);
+            assert_eq!(opened.info.name, "Team");
+            assert_eq!(opened.counter, 4);
+            assert_eq!(opened.items.len(), 1, "the deleted record is left out");
+            let item = &opened.items[0];
+            assert_eq!((item.id.as_str(), item.name.as_str(), item.category.as_str()), ("s1", "web", "session"));
+            assert_eq!(item.data.as_slice(), session);
+        }
+        assert_eq!(reader::open(&data, &reader::Identity::new("stranger", [1; 32], [2; 32])).unwrap_err(), reader::Error::NotMember);
+        assert!(reader::open(&data, &reader::Identity::new("owner-uuid", owner_salt, [3; 32])).is_err(), "another identity's key");
+        let mut file: serde_json::Value = serde_json::from_slice(&data).unwrap();
+        file["header"][1] = serde_json::json!({ "t": "renamed" });
+        assert!(reader::open(&serde_json::to_vec(&file).unwrap(), &reader::Identity::new("owner-uuid", owner_salt, owner_secret)).is_err());
+    }
+
     #[test]
     fn a_file_opens_with_its_key_and_header_only() {
         let k = key("v1");

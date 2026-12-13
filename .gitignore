@@ -39,3 +39,5 @@ npm-debug.log*
 *.pem
 
 src-tauri/vendor/*/Cargo.lock
+src-tauri/crates/*/target/
+web/src/wasm/
