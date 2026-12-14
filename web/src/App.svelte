@@ -13,7 +13,7 @@
 	import type { Found } from './lib/route';
 	import type { CredentialFolder, Folder, Session } from './lib/vault';
 	import { vaultLabel, type Action, type BulkAction, type Picked, type Target, type VaultTab } from './lib/tree';
-	import { applyPatch, credentialFolderChange, newCredentialFolder, folderMoveChange, moveToFolder, orderChanges, planVaultMove, undoVaultMove, sessionChange as sessionRecord, type BulkPatch } from './lib/bulk';
+	import { applyPatch, credentialFolderChange, newCredentialFolder, folderMoveChange, moveToFolder, orderChanges, planVaultMove, undoVaultMove, vaultMoveWrites, vaultMoveWritten, sessionChange as sessionRecord, type BulkPatch } from './lib/bulk';
 	import BulkEditor from './BulkEditor.svelte';
 	import CredentialFolderEditor from './CredentialFolderEditor.svelte';
 	import MoveToVault from './MoveToVault.svelte';
@@ -551,6 +551,12 @@
 		if (changed) tell(t('bulk.done_toast', { count: String(changed) }));
 	}
 
+	/** A failed write that may still have reached the server: no reply, or
+	 *  one that does not say it was refused. */
+	function unclear(e: unknown): boolean {
+		return !(e instanceof EditError) || e.key === 'web.edit_failed';
+	}
+
 	/**
 	 * Sessions moved to another vault, as the app moves them: written into
 	 * the target first, then taken out of each vault they were in. When a
@@ -582,12 +588,21 @@
 				return null;
 			}
 		};
-		const allSessions = [...plan.groups.values()].flatMap((g) => g.sessions);
 		try {
 			await change(target, plan.target);
 		} catch (e) {
-			// The write may have gone through with its reply lost.
-			const written = await holds(target, allSessions);
+			// Refused (another device wrote the same record, no rights, a
+			// new key, too big...): nothing was written, nothing moves.
+			if (!unclear(e)) throw e;
+			// No clear answer: the write may have gone through with its
+			// reply lost. Go on only if the target holds exactly what this
+			// move wrote.
+			let written: boolean | null = null;
+			try {
+				written = vaultMoveWritten(plan, await readRecords(me, target));
+			} catch {
+				written = null;
+			}
 			if (written === false) throw e;
 			if (written === null) {
 				await reload();
@@ -612,7 +627,7 @@
 				await change(source, removals);
 				moved += group.sessions.length;
 			} catch (e) {
-				const left = source ? await holds(source, removals.map((r) => r.id)) : true;
+				const left = !source ? true : unclear(e) ? await holds(source, removals.map((r) => r.id)) : true;
 				if (left === false) moved += group.sessions.length; // gone: the reply was lost
 				else if (left === true) {
 					failure = e;
@@ -622,8 +637,12 @@
 		}
 		if (undo.size) {
 			try {
+				// Only what is still as this move wrote it goes; a record
+				// another device changed or links to stays (and is reported).
 				const now = await readRecords(me, target);
-				await change({ ...target, records: now }, undoVaultMove(plan, undo));
+				const { changes, kept } = undoVaultMove(plan, undo, now);
+				if (changes.length) await change({ ...target, records: vaultMoveWrites(plan) }, changes);
+				if (kept) unsure = true;
 			} catch {
 				unsure = true;
 			}

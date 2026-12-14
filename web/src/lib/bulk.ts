@@ -453,22 +453,79 @@ export interface VaultMoveGroup {
 	uses: Set<string>;
 }
 
-/**
- * What goes out of the target again when the sources in `undo` kept their
- * sessions: those sessions, and the credential copies they made that no
- * other source's sessions (moved, or left in place unverified) link to.
- */
-export function undoVaultMove(plan: VaultMovePlan, undo: Set<string>): Change[] {
-	const keep = new Set<string>();
-	for (const [id, g] of plan.groups) if (!undo.has(id)) for (const c of g.uses) keep.add(c);
-	const out: Change[] = [];
-	for (const id of undo) {
-		const g = plan.groups.get(id);
-		if (!g) continue;
-		for (const s of g.sessions) out.push(deleted(s));
-		for (const c of g.created) if (!keep.has(c)) out.push(deleted(c));
+type Records = Map<string, { category: string; data: string | null }>;
+
+/** JSON text compared by content, whatever the order of its keys. */
+function sameJson(a: string | null | undefined, b: string | null | undefined): boolean {
+	if (a == null || b == null) return a == b;
+	const canon = (v: any): any =>
+		Array.isArray(v) ? v.map(canon) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canon(v[k])])) : v;
+	try {
+		return JSON.stringify(canon(JSON.parse(a))) === JSON.stringify(canon(JSON.parse(b)));
+	} catch {
+		return a === b;
 	}
+}
+
+/** The sessions and credential copies the move writes into the target, by record id. */
+export function vaultMoveWrites(plan: VaultMovePlan): Records {
+	const ours = new Set<string>();
+	for (const g of plan.groups.values()) for (const id of [...g.sessions, ...g.created]) ours.add(id);
+	const out: Records = new Map();
+	for (const c of plan.target) if (ours.has(c.id)) out.set(c.id, { category: c.category, data: c.data });
 	return out;
+}
+
+/**
+ * Whether the target holds (`now`) every record the move writes, exactly as
+ * written (true), none of them (false), or something else: some, or
+ * changed, so another device wrote there too (null).
+ */
+export function vaultMoveWritten(plan: VaultMovePlan, now: Records): boolean | null {
+	const writes = [...vaultMoveWrites(plan)];
+	const there = writes.filter(([id]) => now.get(id)?.data != null);
+	if (!there.length) return false;
+	if (there.length < writes.length) return null;
+	return writes.every(([id, w]) => now.get(id)?.category === w.category && sameJson(now.get(id)?.data, w.data)) ? true : null;
+}
+
+/**
+ * What goes out of the target (`now`, as it is there now) again when the
+ * sources in `undo` kept their sessions: those sessions, and the
+ * credential copies they made, but only where the record is still as the
+ * move wrote it and, for a credential, nothing else links to it now (a
+ * moved session, or a record another device changed or added). The rest
+ * is `kept`, for the person to sort out. Write the changes with
+ * vaultMoveWrites() as the merge's base, so a record changed meanwhile is
+ * refused rather than deleted.
+ */
+export function undoVaultMove(plan: VaultMovePlan, undo: Set<string>, now: Records): { changes: Change[]; kept: number } {
+	const writes = vaultMoveWrites(plan);
+	const unchanged = (id: string) => {
+		const w = writes.get(id);
+		const n = now.get(id);
+		return !!w && !!n && n.data != null && n.category === w.category && sameJson(n.data, w.data);
+	};
+	const out: Change[] = [];
+	let kept = 0;
+	const going = new Set<string>();
+	for (const id of undo) {
+		for (const s of plan.groups.get(id)?.sessions ?? []) {
+			if (now.get(s)?.data == null) continue; // not there (anymore)
+			if (unchanged(s)) going.add(s);
+			else kept++;
+		}
+	}
+	for (const s of going) out.push(deleted(s));
+	for (const id of undo) {
+		for (const c of plan.groups.get(id)?.created ?? []) {
+			if (now.get(c)?.data == null) continue;
+			const linked = [...now].some(([rid, r]) => rid !== c && !going.has(rid) && r.data != null && r.data.includes(c));
+			if (!linked && unchanged(c)) out.push(deleted(c));
+			else kept++;
+		}
+	}
+	return { changes: out, kept };
 }
 
 // ---- The Credentials list's folders ----

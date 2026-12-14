@@ -16,7 +16,9 @@ import {
 	orderChanges,
 	placeAt,
 	planVaultMove,
-	undoVaultMove
+	undoVaultMove,
+	vaultMoveWrites,
+	vaultMoveWritten
 } from '../web/src/lib/bulk.ts';
 
 let failures = 0;
@@ -140,12 +142,32 @@ console.log('move to another vault');
 	const c1copy = batch.groups.get('v1').created[0];
 	const c9copy = batch.groups.get('v3').created[0];
 	check('copies tracked per source', batch.groups.get('v1').created.length === 1 && batch.groups.get('v3').created.length === 1 && batch.groups.get('v3').uses.has(c1copy));
-	const undoB = undoVaultMove(batch, new Set(['v3']));
+	// The target as the move left it.
+	const after = new Map(batch.target.map((c) => [c.id, { category: c.category, data: c.data }]));
+	const undoB = undoVaultMove(batch, new Set(['v3']), after).changes;
 	check('undo of one source keeps a copy another moved session uses', ids(undoB) === [c9copy, 'b1', 'b2'].sort().join() && undoB.every((c) => c.data === null), ids(undoB));
-	const undoA = undoVaultMove(batch, new Set(['v1']));
+	const undoA = undoVaultMove(batch, new Set(['v1']), after).changes;
 	check('undo keeps a copy a later source still uses', ids(undoA) === 'a1', ids(undoA));
-	const undoAll = undoVaultMove(batch, new Set(['v1', 'v3']));
+	const undoAll = undoVaultMove(batch, new Set(['v1', 'v3']), after).changes;
 	check('undo of all takes every copy out', ids(undoAll) === [c1copy, c9copy, 'a1', 'b1', 'b2'].sort().join());
+
+	// Another device changed a copy, or linked a credential copy, meanwhile: kept.
+	const edited = new Map(after);
+	const b1 = JSON.parse(after.get('b1').data);
+	edited.set('b1', { category: 'session', data: JSON.stringify({ ...b1, notes: 'theirs' }) });
+	edited.set('x9', { category: 'session', data: JSON.stringify({ id: 'x9', credential_id: c9copy }) });
+	const partial = undoVaultMove(batch, new Set(['v3']), edited);
+	check('changed copy and newly linked credential kept', ids(partial.changes) === 'b2' && partial.kept === 2, ids(partial.changes) + ' kept=' + partial.kept);
+	check('base for the undo is what the move wrote', vaultMoveWrites(batch).get('b1').data === after.get('b1').data && !vaultMoveWrites(batch).has('tag-styles'));
+
+	// Was the target written by this move?
+	const reordered = new Map([...after].map(([id, r]) => [id, { ...r, data: JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(r.data)).reverse())) }]));
+	check('written: all there as written (key order aside)', vaultMoveWritten(batch, reordered) === true);
+	check('written: nothing there', vaultMoveWritten(batch, new Map()) === false);
+	check('written: someone else wrote that id', vaultMoveWritten(batch, edited) === null);
+	const some = new Map(after);
+	some.delete('a1');
+	check('written: only some there', vaultMoveWritten(batch, some) === null);
 }
 
 console.log('credential folders');
