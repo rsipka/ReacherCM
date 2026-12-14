@@ -54,7 +54,7 @@ export async function write(
 	vault: VaultView,
 	changes: Change[],
 	prepare?: (now: Map<string, RecordState>) => Change[]
-): Promise<void> {
+): Promise<Uint8Array> {
 	const source = vault.source;
 	if (!source) throw new EditError('web.edit_unavailable');
 	if (vault.readOnly) throw new EditError('web.edit_read_only');
@@ -75,7 +75,7 @@ export async function write(
 			const now = new Map<string, RecordState>(opened.items.map((i) => [i.id, { category: i.category, data: i.data }]));
 			if (prepare) {
 				changes = prepare(now);
-				if (!changes.length) return;
+				if (!changes.length) return bundle;
 			}
 			const rebased = vault.records ? rebase(changes, vault.records, now) : changes;
 			next = org
@@ -100,7 +100,7 @@ export async function write(
 		}
 		switch (put.status) {
 			case 204:
-				return;
+				return next;
 			case 412:
 				continue; // written meanwhile: once more on the newer copy
 			case 403:

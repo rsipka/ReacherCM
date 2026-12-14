@@ -298,6 +298,7 @@ async fn an_account_vault_migrates_and_links_without_exposing_records() {
 
 #[derive(Default)]
 struct OrganizationAccessFixture {
+    listings: usize,
     signed_in: &'static str,
     grants: std::collections::BTreeMap<String, Value>,
     owner_key: Option<String>,
@@ -331,7 +332,8 @@ async fn an_organization_vault_rotates_without_losing_retained_offline_edits() {
             let acl = acl.clone();
             let remote = remote.clone();
             move || async move {
-                let acl = acl.lock().await;
+                let mut acl = acl.lock().await;
+                acl.listings += 1;
                 let remote = remote.lock().await;
                 let entries: Vec<_> = remote.id.iter().filter_map(|id| {
                     if acl.signed_in == "owner" {
@@ -404,6 +406,20 @@ async fn an_organization_vault_rotates_without_losing_retained_offline_edits() {
         .create_organization_vault(&account, org, "Team vault")
         .await
         .unwrap();
+    // A second target in this organization uses the same listing, including
+    // when it is absent. A new pass must check access afresh.
+    let target = crate::vault::sync_account_store::AccountTarget::shared(
+        &account, org, Uuid::parse_str(&info.id).unwrap(),
+    ).unwrap();
+    let mut missing = target.clone();
+    missing.vault_id = Uuid::new_v4();
+    let before = acl.lock().await.listings;
+    let mut pass = organization_sync::AccessLists::default();
+    pass.get(&target).await.unwrap();
+    assert!(pass.get(&missing).await.is_err());
+    assert_eq!(acl.lock().await.listings, before + 1);
+    organization_sync::AccessLists::default().get(&target).await.unwrap();
+    assert_eq!(acl.lock().await.listings, before + 2);
     let secret = "private-session-record-in-team-vault";
     let record = owner
         .create_secret(

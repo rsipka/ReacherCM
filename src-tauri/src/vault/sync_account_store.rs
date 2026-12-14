@@ -115,6 +115,10 @@ impl AccountTarget {
         }
     }
 
+    pub(super) fn account_scope(&self) -> (Url, String) {
+        (self.server.clone(), self.username.clone())
+    }
+
     pub(crate) fn matches_account(&self, server: &str, username: &str) -> bool {
         self.server.as_str() == server && self.username == username
     }

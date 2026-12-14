@@ -81,7 +81,7 @@ export function buildTree(folders: Folder[], sessions: Session[], keep?: (s: Ses
 	for (const folder of folders) {
 		const node = nodes.get(folder.id)!;
 		const parent = folder.parent_id ? nodes.get(folder.parent_id) : undefined;
-		if (parent && !cycle(folder.id, folders)) parent.children.push(node);
+		if (parent && !cycle(folder.id, nodes)) parent.children.push(node);
 		else roots.push(node);
 	}
 	function finish(node: Node): Node | null {
@@ -97,14 +97,13 @@ export function buildTree(folders: Folder[], sessions: Session[], keep?: (s: Ses
 	};
 }
 
-function cycle(id: string, folders: Folder[]): boolean {
-	const byId = new Map(folders.map((f) => [f.id, f]));
+function cycle(id: string, nodes: Map<string, Node>): boolean {
 	const seen = new Set<string>();
-	let current = byId.get(id)?.parent_id ?? null;
+	let current = nodes.get(id)?.folder.parent_id ?? null;
 	while (current) {
 		if (current === id || seen.has(current)) return true;
 		seen.add(current);
-		current = byId.get(current)?.parent_id ?? null;
+		current = nodes.get(current)?.folder.parent_id ?? null;
 	}
 	return false;
 }
