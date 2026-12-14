@@ -20,15 +20,23 @@
 		type Change
 	} from './lib/edit';
 	import type { Trashed, VaultView } from './lib/vault';
-	import type { VaultTab as Tab } from './lib/tree';
+	import { vaultLabel, type VaultTab as Tab } from './lib/tree';
 
 	interface Props {
 		vault: VaultView;
 		tab: Tab;
+		/** Every opened vault, to switch to another from the heading. */
+		vaults?: VaultView[];
+		onvault?: (id: string) => void;
+		/** Open straight on a credential's form: its id, or null for a new one. */
+		edit?: string | null;
 		onwrite: (changes: Change[]) => Promise<void>;
 		onclose: () => void;
 	}
-	let { vault, tab = $bindable(), onwrite, onclose }: Props = $props();
+	let { vault, tab = $bindable(), vaults = [], onvault, edit, onwrite, onclose }: Props = $props();
+
+	/** The vaults the heading can switch to (SSH keys: the personal one only). */
+	const choices = $derived(vaults.filter((v) => !v.error && (tab !== 'keys' || v.personal)));
 
 	const writable = $derived(!!vault.source && !vault.readOnly && !vault.error);
 	let busy = $state(false);
@@ -70,6 +78,19 @@
 		cPassword = '';
 		cKey = c?.auth_method?.type === 'Key' ? (c.auth_method.key_id ?? '@kept') : '';
 	}
+
+	// Opened from the Credentials list: straight to that credential's form.
+	let started = false;
+	$effect(() => {
+		if (started || edit === undefined) return;
+		started = true;
+		if (edit === null) {
+			if (writable) editCredential(null);
+			return;
+		}
+		const c = vault.credentials.get(edit);
+		if (c && writable) editCredential(c);
+	});
 
 	async function saveCredential(event: SubmitEvent) {
 		event.preventDefault();
@@ -211,7 +232,15 @@
 
 <div class="panel card">
 	<div class="head">
-		<h2>{vault.name || t('web.vault_unnamed')}{vault.organization ? ` · ${vault.organization}` : ''}</h2>
+		{#if choices.length > 1 && onvault}
+			<select class="pick" aria-label={t('web.vault_unnamed')} value={vault.id} onchange={(e) => { editing = null; onvault((e.currentTarget as HTMLSelectElement).value); }}>
+				{#each choices as v (v.id)}
+					<option value={v.id}>{vaultLabel(v)}{v.organization ? ` · ${v.organization}` : ''}</option>
+				{/each}
+			</select>
+		{:else}
+			<h2>{vaultLabel(vault)}{vault.organization ? ` · ${vault.organization}` : ''}</h2>
+		{/if}
 		<button onclick={onclose} aria-label={t('web.close_tab')} title={t('web.close_tab')}>×</button>
 	</div>
 	<nav class="tabs">
@@ -360,6 +389,11 @@
 		display: flex;
 		align-items: center;
 		gap: 8px;
+	}
+	.head .pick {
+		flex: 1;
+		font-size: 15px;
+		font-weight: 600;
 	}
 	.head h2 {
 		flex: 1;

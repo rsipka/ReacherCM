@@ -1,8 +1,15 @@
 // The session list as the desktop app shows it: each vault's folders,
 // nested, with the sessions inside in the folder's order.
 
+import { t } from '../../../src/lib/i18n';
 import { byHost, byName, bySavedOrder } from '#lib/sessions/folder-tree.js';
 import type { Folder, Session, VaultView } from './vault';
+
+/** A vault's name as people see it: the personal one is "Private", as in the app. */
+export function vaultLabel(vault: VaultView): string {
+	if (vault.personal) return t('web.vault_private');
+	return vault.name || t('web.vault_unnamed');
+}
 
 /** What the session list's menu can ask for. */
 export type Action =
