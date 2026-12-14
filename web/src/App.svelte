@@ -259,7 +259,14 @@
 	/** Write changes to a vault, then show the vaults as they now are. */
 	async function change(vault: VaultView, changes: Parameters<typeof write>[2]) {
 		if (!identity) throw new EditError('web.edit_unavailable');
-		await write(identity, vault, changes);
+		try {
+			await write(identity, vault, changes);
+		} catch (e) {
+			// The vault's key may have changed since the page read it: read the
+			// vaults again so the next try uses the new one.
+			if (e instanceof EditError && e.key === 'web.edit_rotation') await reload();
+			throw e;
+		}
 		await reload();
 	}
 

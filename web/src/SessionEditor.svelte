@@ -69,6 +69,14 @@
 		return vault.folders.map((f) => ({ id: f.id, path: path(f) })).sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }));
 	});
 
+	// svelte-ignore state_referenced_locally
+	let lastKind = kind;
+	/** A port that was the old type's default follows the new type. */
+	function kindChanged() {
+		if (Number(port) === PORTS[lastKind]) port = '';
+		lastKind = kind;
+	}
+
 	async function save(event: SubmitEvent) {
 		event.preventDefault();
 		error = '';
@@ -153,7 +161,7 @@
 			{#if otherKind}
 				<input value={t('web.edit_other_kind', { kind: String(raw.kind).toUpperCase() })} disabled />
 			{:else}
-				<select bind:value={kind}>
+				<select bind:value={kind} onchange={kindChanged}>
 					{#each KINDS as k (k)}<option value={k}>{k.toUpperCase()}</option>{/each}
 				</select>
 			{/if}
