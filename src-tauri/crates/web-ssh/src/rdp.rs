@@ -767,3 +767,13 @@ mod tests {
         assert!(terminated("server denied the connection").is_some());
     }
 }
+
+#[cfg(test)]
+mod tls_versions {
+    /// Windows' RDP speaks TLS 1.2 only (no TLS 1.3), so the browser must
+    /// offer 1.2 too.
+    #[test]
+    fn rdp_offers_tls12() {
+        assert!(rustls::DEFAULT_VERSIONS.iter().any(|v| v.version == rustls::ProtocolVersion::TLSv1_2));
+    }
+}

@@ -35,10 +35,17 @@
 		return !!onaction && !!vault.source && !vault.readOnly && !vault.error;
 	}
 
+	/** A menu at all: a vault that opened (a read-only one still shows its
+	 *  credentials, keys, Trash and tags). */
+	function menuable(target: Target): boolean {
+		if (!onaction || target.vault.error || !target.vault.source) return false;
+		return writable(target.vault) || (!target.session && !target.folder) || (!!target.session && connectable.has(target.session.kind));
+	}
+
 	function openMenu(event: MouseEvent, target: Target) {
-		if (!writable(target.vault)) return;
+		if (!menuable(target)) return;
 		event.preventDefault();
-		menu = { x: Math.min(event.clientX, innerWidth - 220), y: Math.min(event.clientY, innerHeight - 260), target };
+		menu = { x: Math.min(event.clientX, innerWidth - 220), y: Math.min(event.clientY, innerHeight - 340), target };
 	}
 
 	// A long press opens the menu on touch screens; iOS Safari sends no
@@ -48,7 +55,7 @@
 
 	function holdStart(event: PointerEvent, target: Target) {
 		pressed = false;
-		if (event.pointerType !== 'touch' || !writable(target.vault)) return;
+		if (event.pointerType !== 'touch' || !menuable(target)) return;
 		holdEnd();
 		const { clientX: x, clientY: y } = event;
 		press = {
@@ -57,7 +64,7 @@
 			timer: setTimeout(() => {
 				press = null;
 				pressed = true;
-				menu = { x: Math.min(x, innerWidth - 220), y: Math.min(y, innerHeight - 260), target };
+				menu = { x: Math.min(x, innerWidth - 220), y: Math.min(y, innerHeight - 340), target };
 			}, 500)
 		};
 	}
@@ -253,7 +260,7 @@
 					{#if vault.organization}<span class="org">{vault.organization}</span>{/if}
 					{#if vault.readOnly}<span class="org">{t('web.edit_viewer')}</span>{/if}
 				</button>
-				{#if writable(vault)}
+				{#if onaction && !vault.error && vault.source}
 					<button class="add" title={t('web.edit_more')} aria-label={t('web.edit_more')} onclick={(e) => openMenu(e, { vault })}>⋯</button>
 				{/if}
 			</div>
@@ -281,6 +288,7 @@
 <svelte:window onkeydown={(e) => e.key === 'Escape' && (menu = null)} />
 {#if menu}
 	{@const target = menu.target}
+	{@const canWrite = writable(target.vault)}
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div class="backdrop" onclick={() => (menu = null)} oncontextmenu={(e) => { e.preventDefault(); menu = null; }}></div>
 	<div class="menu" role="menu" style:left="{menu.x}px" style:top="{menu.y}px">
@@ -288,17 +296,28 @@
 			{#if connectable.has(target.session.kind)}
 				<button role="menuitem" onclick={() => act('connect')}>{t('web.connect')}</button>
 			{/if}
-			<button role="menuitem" onclick={() => act('edit')}>{t('web.edit_session')}</button>
-			<button role="menuitem" onclick={() => act('duplicate')}>{t('web.edit_duplicate')}</button>
-			<button role="menuitem" class="danger" onclick={() => act('trash')}>{t('web.edit_trash')}</button>
+			{#if canWrite}
+				<button role="menuitem" onclick={() => act('edit')}>{t('web.edit_session')}</button>
+				<button role="menuitem" onclick={() => act('duplicate')}>{t('web.edit_duplicate')}</button>
+				<button role="menuitem" class="danger" onclick={() => act('trash')}>{t('web.edit_trash')}</button>
+			{/if}
 		{:else}
-			<button role="menuitem" onclick={() => act('new-session')}>{t('web.edit_new_session')}</button>
-			<button role="menuitem" onclick={() => act('new-folder')}>{t('web.edit_new_folder')}</button>
-			{#if target.folder}
+			{#if canWrite}
+				<button role="menuitem" onclick={() => act('new-session')}>{t('web.edit_new_session')}</button>
+				<button role="menuitem" onclick={() => act('new-folder')}>{t('web.edit_new_folder')}</button>
+			{/if}
+			{#if target.folder && canWrite}
 				<button role="menuitem" onclick={() => act('rename')}>{t('web.edit_rename')}</button>
 				{#if folderEmpty(target.vault, target.folder.id)}
 					<button role="menuitem" class="danger" onclick={() => act('delete-folder')}>{t('web.edit_delete_folder')}</button>
 				{/if}
+			{/if}
+			{#if !target.folder}
+				{#if canWrite}<hr />{/if}
+				<button role="menuitem" onclick={() => act('credentials')}>{t('web.vault_credentials')}…</button>
+				{#if target.vault.personal}<button role="menuitem" onclick={() => act('keys')}>{t('web.vault_keys')}…</button>{/if}
+				<button role="menuitem" onclick={() => act('vault-trash')}>{t('web.vault_trash')}{target.vault.trash?.length ? ` (${target.vault.trash.length})` : ''}…</button>
+				<button role="menuitem" onclick={() => act('tags')}>{t('web.vault_tags')}…</button>
 			{/if}
 		{/if}
 	</div>
@@ -361,6 +380,11 @@
 	.menu button:hover,
 	.menu button:focus-visible {
 		background: var(--bg-3, rgba(127, 127, 127, 0.15));
+	}
+	.menu hr {
+		border: none;
+		border-top: 1px solid var(--border);
+		margin: 4px 0;
 	}
 	.menu .danger {
 		color: var(--danger, #d33);

@@ -153,9 +153,33 @@ export function savedLogin(session: Record<string, any>, credentials: Map<string
 	const auth = credential?.auth_method ?? session.auth_method ?? {};
 	const login: Login = { username: credential?.username || session.username || '' };
 	if (auth.type === 'Password' && auth.password) login.password = auth.password;
-	if (auth.type === 'Key' && auth.key_content) {
-		login.key = auth.key_content;
-		login.passphrase = auth.passphrase ?? '';
+	if (auth.type === 'Key') {
+		// A key kept in the session, or one imported into the vault by id
+		// ("My default key": the one the person picked as theirs).
+		const id = auth.key_id === DEFAULT_KEY ? savedKeys.defaultKey : auth.key_id;
+		const stored = id ? savedKeys.keys.get(id) : undefined;
+		if (auth.key_content) {
+			login.key = auth.key_content;
+			login.passphrase = auth.passphrase ?? '';
+		} else if (stored?.private_key) {
+			login.key = stored.private_key;
+			login.passphrase = auth.passphrase || stored.passphrase || '';
+		}
 	}
 	return login;
+}
+
+/** What `auth_method.key_id` names for "My default key". */
+const DEFAULT_KEY = '@default';
+
+/** The account's imported SSH keys (synced to all devices), by key id. */
+const savedKeys: { keys: Map<string, { private_key: string; passphrase?: string }>; defaultKey: string | null } = {
+	keys: new Map(),
+	defaultKey: null
+};
+
+/** Keep the keys the vaults hold while unlocked (empty on lock). */
+export function setSavedKeys(keys: Map<string, { private_key: string; passphrase?: string }>, defaultKey: string | null) {
+	savedKeys.keys = keys;
+	savedKeys.defaultKey = defaultKey;
 }

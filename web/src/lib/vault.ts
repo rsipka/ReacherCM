@@ -57,6 +57,64 @@ export interface Folder {
 	raw?: Record<string, any>;
 }
 
+/** An imported SSH key (the app's `ssh_key` records; keys kept for
+ *  selected devices only are sealed for those and not readable here). */
+export interface SshKey {
+	id: string;
+	recordId: string;
+	name: string;
+	private_key: string;
+	passphrase?: string;
+	public_key?: string;
+}
+
+/** The id an item had in the app's internal vault it was copied from
+ *  (`__ssh_keys___<id>` in the personal vault), else the record's own. */
+function plainId(recordId: string): string {
+	const m = /^__[a-z_]+?__(?:_)(.+)$/.exec(recordId);
+	return m ? m[1] : recordId;
+}
+
+function sshKeys(opened: Opened): SshKey[] {
+	const out: SshKey[] = [];
+	for (const item of opened.items) {
+		if (item.category !== 'ssh_key' || !item.data) continue;
+		try {
+			const k = JSON.parse(item.data);
+			if (typeof k?.private_key !== 'string') continue;
+			out.push({
+				id: plainId(item.id),
+				recordId: item.id,
+				name: item.name,
+				private_key: k.private_key,
+				passphrase: typeof k.passphrase === 'string' ? k.passphrase : undefined,
+				public_key: typeof k.public_key === 'string' ? k.public_key : undefined
+			});
+		} catch {
+			/* skip a damaged record */
+		}
+	}
+	return out.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+}
+
+/** The person's pick for "My default key" (a setting record). */
+function defaultKey(opened: Opened): string | null {
+	const item = opened.items.find((i) => plainId(i.id) === 'ssh_default_key' && i.data);
+	return item?.data?.trim() || null;
+}
+
+/** A session in a vault's Trash (the app's `trash` records). */
+export interface Trashed {
+	recordId: string;
+	name: string;
+	host: string;
+	/** When it was deleted, in seconds since the epoch. */
+	at: number;
+	folderPath: string | null;
+	/** The session as stored, with its `trash` mark. */
+	raw: Record<string, any>;
+}
+
 /** Where a vault is stored and how to write it (see lib/edit.ts). */
 export interface VaultSource {
 	path: string;
@@ -82,6 +140,16 @@ export interface VaultView {
 	tagStyles: TagStyle[];
 	/** Saved credentials by id, for sessions that log in with one. */
 	credentials: Map<string, Record<string, any>>;
+	/** The vault record of each saved credential, by credential id. */
+	credentialRecords?: Map<string, string>;
+	/** Sessions in its Trash, newest first. */
+	trash?: Trashed[];
+	/** Imported SSH keys kept for every device, by key id (personal vault). */
+	sshKeys?: SshKey[];
+	/** The key "My default key" means, when picked (personal vault). */
+	defaultKey?: string | null;
+	/** The record holding the tag looks, when there is one. */
+	tagStylesRecord?: { recordId: string; raw: Record<string, any> };
 	/** Translation key when the vault did not open. */
 	error?: string;
 	/** Set when the vault opened: where it is written. */
@@ -197,6 +265,53 @@ function credentials(opened: Opened): Map<string, Record<string, any>> {
 	return out;
 }
 
+function credentialRecords(opened: Opened): Map<string, string> {
+	const out = new Map<string, string>();
+	for (const item of opened.items) {
+		if (item.category !== 'credential' || !item.data) continue;
+		try {
+			const c = JSON.parse(item.data);
+			if (c?.id) out.set(c.id, item.id);
+		} catch {
+			/* skip */
+		}
+	}
+	return out;
+}
+
+function trash(opened: Opened): Trashed[] {
+	const out: Trashed[] = [];
+	for (const item of opened.items) {
+		if (item.category !== 'trash' || !item.data) continue;
+		try {
+			const s = JSON.parse(item.data);
+			const mark = s?.trash ?? {};
+			out.push({
+				recordId: item.id,
+				name: s.name ?? item.name,
+				host: s.host ?? '',
+				at: typeof mark.at === 'number' ? mark.at : item.updated_at,
+				folderPath: typeof mark.folder_path === 'string' ? mark.folder_path : null,
+				raw: s
+			});
+		} catch {
+			/* skip a damaged record */
+		}
+	}
+	return out.sort((a, b) => b.at - a.at);
+}
+
+function tagStylesRecord(opened: Opened): VaultView['tagStylesRecord'] {
+	const item = opened.items.find((i) => i.category === 'custom:tag_styles' && i.data);
+	if (!item?.data) return undefined;
+	try {
+		const raw = JSON.parse(item.data);
+		return raw && typeof raw === 'object' ? { recordId: item.id, raw } : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 function failure(error: unknown): string {
 	const code = readerError(error);
 	if (code.startsWith('web.')) return code;
@@ -212,6 +327,11 @@ function view(id: string, opened: Opened, extra: Partial<VaultView> = {}): Vault
 		folders: list,
 		tagStyles: tagStyles(opened),
 		credentials: credentials(opened),
+		credentialRecords: credentialRecords(opened),
+		trash: trash(opened),
+		tagStylesRecord: tagStylesRecord(opened),
+		sshKeys: sshKeys(opened),
+		defaultKey: defaultKey(opened),
 		...extra
 	};
 }
