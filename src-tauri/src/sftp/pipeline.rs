@@ -165,27 +165,113 @@ async fn read_open(
 
 /// Write a remote file at `path` from `next_chunk`, which hands out the
 /// data in order, at most the given number of bytes at a time, and `None`
-/// at the end. The file is created, or emptied if it exists. Returns how
-/// many bytes were written.
+/// at the end. Returns how many bytes were written.
+///
+/// The data goes to a hidden file next to `path` first and takes its place
+/// only once all of it is written and the file closed, so a dropped
+/// connection, a full disk or a failed write leaves a file that was there
+/// as it was. The swap is atomic where the server has
+/// `posix-rename@openssh.com` (OpenSSH, also on Windows); elsewhere the old
+/// file is moved aside, the new one put in its place and the old one
+/// deleted, and put back if the new one cannot take its place. A link at
+/// `path` is written through, as before, so the link stays.
 pub(crate) async fn write_file(
     proto: &SftpProtocol,
     path: &str,
     mut next_chunk: impl FnMut(usize) -> Result<Option<Vec<u8>>, TransferError>,
     mut progress: impl FnMut(u64),
 ) -> Result<u64, TransferError> {
+    let existing = match proto.session.lstat(path).await {
+        Ok(attrs) => Some(attrs.attrs),
+        Err(e) if is_status(&e, StatusCode::NoSuchFile) => None,
+        Err(e) => return Err(failure(path, e)),
+    };
+    if existing.as_ref().is_some_and(|a| a.is_symlink()) {
+        return write_in_place(proto, path, &mut next_chunk, &mut progress).await;
+    }
+
+    let staged = staging_path(path, "part");
+    // The new file takes the old one's permissions (not its owner: a file
+    // put in place belongs to the account that wrote it).
+    let mut attrs = FileAttributes::empty();
+    attrs.permissions = existing.as_ref().and_then(|a| a.permissions).map(|p| p & 0o7777);
     let handle = proto
         .session
-        .open(
-            path,
-            OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE,
-            FileAttributes::empty(),
-        )
+        .open(&staged, OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE, attrs)
         .await
         .map_err(|e| failure(path, e))?
         .handle;
     let result = write_open(proto, path, &handle, &mut next_chunk, &mut progress).await;
     // Some servers only report a failed write (a full disk) when the file
     // is closed, so a close that fails fails the write.
+    let closed = proto.session.close(handle).await;
+    let done = match (result, closed) {
+        (Ok(done), Ok(_)) => done,
+        (Ok(_), Err(e)) => {
+            let _ = proto.session.remove(staged.as_str()).await;
+            return Err(failure(path, e));
+        }
+        (Err(e), _) => {
+            let _ = proto.session.remove(staged.as_str()).await;
+            return Err(e);
+        }
+    };
+    if let Err(e) = publish(proto, &staged, path, existing.is_some()).await {
+        let _ = proto.session.remove(staged.as_str()).await;
+        return Err(e);
+    }
+    Ok(done)
+}
+
+/// Put the written file `staged` in the place of `path`.
+async fn publish(proto: &SftpProtocol, staged: &str, path: &str, replaces: bool) -> Result<(), TransferError> {
+    if !replaces {
+        return proto.session.rename(staged, path).await.map(|_| ()).map_err(|e| failure(path, e));
+    }
+    if proto.posix_rename {
+        match proto.session.posix_rename(staged, path).await {
+            Ok(_) => return Ok(()),
+            Err(e) if is_status(&e, StatusCode::OpUnsupported) => {}
+            Err(e) => return Err(failure(path, e)),
+        }
+    }
+    // Plain SFTP renames refuse to replace a file: the old one steps aside
+    // first and comes back if the new one cannot take its place.
+    let aside = staging_path(path, "old");
+    proto.session.rename(path, aside.as_str()).await.map_err(|e| failure(path, e))?;
+    if let Err(e) = proto.session.rename(staged, path).await {
+        let _ = proto.session.rename(aside.as_str(), path).await;
+        return Err(failure(path, e));
+    }
+    let _ = proto.session.remove(aside.as_str()).await;
+    Ok(())
+}
+
+/// A hidden name beside `path` for a file on its way in (or out):
+/// `/dir/.name.reachercm-1a2b3c4d.part`.
+pub(crate) fn staging_path(path: &str, ending: &str) -> String {
+    let (dir, name) = match path.rfind('/') {
+        Some(at) => (&path[..=at], &path[at + 1..]),
+        None => ("", path),
+    };
+    let tag = &uuid::Uuid::new_v4().simple().to_string()[..8];
+    format!("{dir}.{name}.reachercm-{tag}.{ending}")
+}
+
+/// Write through `path` itself (a link to a file elsewhere).
+async fn write_in_place(
+    proto: &SftpProtocol,
+    path: &str,
+    next_chunk: &mut impl FnMut(usize) -> Result<Option<Vec<u8>>, TransferError>,
+    progress: &mut impl FnMut(u64),
+) -> Result<u64, TransferError> {
+    let handle = proto
+        .session
+        .open(path, OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE, FileAttributes::empty())
+        .await
+        .map_err(|e| failure(path, e))?
+        .handle;
+    let result = write_open(proto, path, &handle, next_chunk, progress).await;
     let closed = proto.session.close(handle).await;
     match (result, closed) {
         (Ok(done), Ok(_)) => Ok(done),
@@ -255,14 +341,24 @@ async fn write_open(
 mod tests {
     use super::*;
     use russh_sftp::client::rawsession::RawSftpSession;
-    use russh_sftp::protocol::{Data, Handle, Status};
+    use russh_sftp::protocol::{Attrs, Data, Handle, Packet, Status, Version};
+    use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
 
-    /// An SFTP server holding one file in memory, that answers a read with
-    /// at most `max_read` bytes, as the protocol allows.
-    struct OneFile {
-        data: Arc<Mutex<Vec<u8>>>,
+    type Files = Arc<Mutex<HashMap<String, Vec<u8>>>>;
+
+    /// An SFTP server keeping its files in memory, that answers a read with
+    /// at most `max_read` bytes, as the protocol allows. `fail_write_after`
+    /// makes writes fail once a file holds that many bytes (a full disk or a
+    /// dropped link); `fail_rename_onto` refuses to put a staged file there.
+    #[derive(Default)]
+    struct Server {
+        files: Files,
+        handles: HashMap<Vec<u8>, String>,
         max_read: usize,
+        posix_rename: bool,
+        fail_write_after: Option<usize>,
+        fail_rename_onto: Option<String>,
     }
 
     fn ok(id: u32) -> Status {
@@ -274,26 +370,77 @@ mod tests {
         }
     }
 
-    impl russh_sftp::server::Handler for OneFile {
+    impl Server {
+        fn path(&self, handle: &SftpHandle) -> Result<String, StatusCode> {
+            self.handles.get(handle.as_bytes()).cloned().ok_or(StatusCode::Failure)
+        }
+
+        fn rename(&mut self, from: &str, to: &str, replace: bool) -> Result<(), StatusCode> {
+            if self.fail_rename_onto.as_deref() == Some(to) && from.ends_with(".part") {
+                return Err(StatusCode::PermissionDenied);
+            }
+            let mut files = self.files.lock().unwrap();
+            if !replace && files.contains_key(to) {
+                return Err(StatusCode::Failure);
+            }
+            let data = files.remove(from).ok_or(StatusCode::NoSuchFile)?;
+            files.insert(to.to_string(), data);
+            Ok(())
+        }
+    }
+
+    impl russh_sftp::server::Handler for Server {
         type Error = StatusCode;
 
         fn unimplemented(&self) -> Self::Error {
             StatusCode::OpUnsupported
         }
 
-        async fn open(&mut self, id: u32, _: String, flags: OpenFlags, _: FileAttributes) -> Result<Handle, Self::Error> {
-            if flags.contains(OpenFlags::TRUNCATE) {
-                self.data.lock().unwrap().clear();
+        async fn init(&mut self, _: u32, _: HashMap<String, String>) -> Result<Version, Self::Error> {
+            let mut version = Version::new();
+            if self.posix_rename {
+                version.extensions.insert("posix-rename@openssh.com".into(), "1".into());
             }
-            Ok(Handle { id, handle: "h".into() })
+            Ok(version)
         }
 
-        async fn close(&mut self, id: u32, _: SftpHandle) -> Result<Status, Self::Error> {
+        async fn open(&mut self, id: u32, path: String, flags: OpenFlags, _: FileAttributes) -> Result<Handle, Self::Error> {
+            let mut files = self.files.lock().unwrap();
+            let exists = files.contains_key(&path);
+            if flags.contains(OpenFlags::EXCLUDE) && exists {
+                return Err(StatusCode::Failure);
+            }
+            if !exists && !flags.contains(OpenFlags::CREATE) {
+                return Err(StatusCode::NoSuchFile);
+            }
+            let file = files.entry(path.clone()).or_default();
+            if flags.contains(OpenFlags::TRUNCATE) {
+                file.clear();
+            }
+            drop(files);
+            let handle = format!("h{}", self.handles.len());
+            self.handles.insert(handle.clone().into_bytes(), path);
+            Ok(Handle { id, handle: handle.into() })
+        }
+
+        async fn close(&mut self, id: u32, handle: SftpHandle) -> Result<Status, Self::Error> {
+            self.handles.remove(handle.as_bytes());
             Ok(ok(id))
         }
 
-        async fn read(&mut self, id: u32, _: SftpHandle, offset: u64, len: u32) -> Result<Data, Self::Error> {
-            let data = self.data.lock().unwrap();
+        async fn lstat(&mut self, id: u32, path: String) -> Result<Attrs, Self::Error> {
+            let files = self.files.lock().unwrap();
+            let file = files.get(&path).ok_or(StatusCode::NoSuchFile)?;
+            let mut attrs = FileAttributes::empty();
+            attrs.size = Some(file.len() as u64);
+            attrs.permissions = Some(0o100644);
+            Ok(Attrs { id, attrs })
+        }
+
+        async fn read(&mut self, id: u32, handle: SftpHandle, offset: u64, len: u32) -> Result<Data, Self::Error> {
+            let path = self.path(&handle)?;
+            let files = self.files.lock().unwrap();
+            let data = files.get(&path).ok_or(StatusCode::NoSuchFile)?;
             let start = offset as usize;
             if start >= data.len() {
                 return Err(StatusCode::Eof);
@@ -302,24 +449,77 @@ mod tests {
             Ok(Data { id, data: data[start..end].to_vec() })
         }
 
-        async fn write(&mut self, id: u32, _: SftpHandle, offset: u64, chunk: Vec<u8>) -> Result<Status, Self::Error> {
-            let mut data = self.data.lock().unwrap();
+        async fn write(&mut self, id: u32, handle: SftpHandle, offset: u64, chunk: Vec<u8>) -> Result<Status, Self::Error> {
+            let path = self.path(&handle)?;
+            let mut files = self.files.lock().unwrap();
+            let data = files.get_mut(&path).ok_or(StatusCode::NoSuchFile)?;
             let end = offset as usize + chunk.len();
+            if self.fail_write_after.is_some_and(|limit| end > limit) {
+                return Err(StatusCode::Failure);
+            }
             if data.len() < end {
                 data.resize(end, 0);
             }
             data[offset as usize..end].copy_from_slice(&chunk);
             Ok(ok(id))
         }
+
+        async fn remove(&mut self, id: u32, path: String) -> Result<Status, Self::Error> {
+            self.files.lock().unwrap().remove(&path).ok_or(StatusCode::NoSuchFile)?;
+            Ok(ok(id))
+        }
+
+        async fn rename(&mut self, id: u32, from: String, to: String) -> Result<Status, Self::Error> {
+            self.rename(&from, &to, false)?;
+            Ok(ok(id))
+        }
+
+        async fn extended(&mut self, id: u32, request: String, data: Vec<u8>) -> Result<Packet, Self::Error> {
+            if request != "posix-rename@openssh.com" || !self.posix_rename {
+                return Err(StatusCode::OpUnsupported);
+            }
+            let mut at = 0;
+            let mut field = || {
+                let len = u32::from_be_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+                let out = String::from_utf8(data[at + 4..at + 4 + len].to_vec()).unwrap();
+                at += 4 + len;
+                out
+            };
+            let (from, to) = (field(), field());
+            self.rename(&from, &to, true)?;
+            Ok(Packet::Status(ok(id)))
+        }
     }
 
-    async fn serve(content: Vec<u8>, max_read: usize) -> (SftpProtocol, Arc<Mutex<Vec<u8>>>) {
-        let (client, server) = tokio::io::duplex(1 << 20);
-        let data = Arc::new(Mutex::new(content));
-        russh_sftp::server::run(server, OneFile { data: data.clone(), max_read }).await;
+    async fn start(server: Server) -> (SftpProtocol, Files) {
+        let (client, end) = tokio::io::duplex(1 << 20);
+        let files = server.files.clone();
+        let posix_rename = server.posix_rename;
+        russh_sftp::server::run(end, server).await;
         let session = RawSftpSession::new(client);
         session.init().await.unwrap();
-        (SftpProtocol { session: Arc::new(session), read_len: 32 * 1024, write_len: 32 * 1024 }, data)
+        (SftpProtocol { session: Arc::new(session), read_len: 32 * 1024, write_len: 32 * 1024, posix_rename }, files)
+    }
+
+    async fn serve(content: Vec<u8>, max_read: usize) -> (SftpProtocol, Files) {
+        let files: Files = Arc::new(Mutex::new(HashMap::from([("/f".to_string(), content)])));
+        start(Server { files, max_read, ..Default::default() }).await
+    }
+
+    fn chunks(content: &[u8]) -> impl FnMut(usize) -> Result<Option<Vec<u8>>, TransferError> + '_ {
+        let mut rest = content;
+        move |max: usize| {
+            let (now, later) = rest.split_at(max.min(rest.len()));
+            rest = later;
+            Ok((!now.is_empty()).then(|| now.to_vec()))
+        }
+    }
+
+    /// Every file the server holds, by path.
+    fn listing(files: &Files) -> Vec<String> {
+        let mut out: Vec<String> = files.lock().unwrap().keys().cloned().collect();
+        out.sort();
+        out
     }
 
     fn pattern(len: usize) -> Vec<u8> {
@@ -383,18 +583,58 @@ mod tests {
     #[tokio::test]
     async fn a_file_writes_whole() {
         let content = pattern(777_777);
-        let (proto, stored) = serve(b"old content that must go".to_vec(), usize::MAX).await;
-        let mut rest = &content[..];
-        let next = |max: usize| {
-            let (now, later) = rest.split_at(max.min(rest.len()));
-            rest = later;
-            Ok((!now.is_empty()).then(|| now.to_vec()))
-        };
-        let mut reported = 0;
-        let n = write_file(&proto, "/f", next, |d| reported = d).await.unwrap();
-        assert_eq!(n, content.len() as u64);
-        assert_eq!(reported, n);
-        assert_eq!(*stored.lock().unwrap(), content);
+        for posix_rename in [true, false] {
+            let files: Files = Arc::new(Mutex::new(HashMap::from([("/d/f".to_string(), b"old content that must go".to_vec())])));
+            let (proto, stored) = start(Server { files, posix_rename, ..Default::default() }).await;
+            let mut reported = 0;
+            let n = write_file(&proto, "/d/f", chunks(&content), |d| reported = d).await.unwrap();
+            assert_eq!(n, content.len() as u64);
+            assert_eq!(reported, n);
+            assert_eq!(stored.lock().unwrap()["/d/f"], content);
+            assert_eq!(listing(&stored), ["/d/f"], "nothing staged is left behind");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_new_file_appears_only_when_complete() {
+        let (proto, stored) = start(Server { fail_write_after: Some(100_000), ..Default::default() }).await;
+        let content = pattern(300_000);
+        assert!(write_file(&proto, "/new", chunks(&content), |_| {}).await.is_err());
+        assert!(listing(&stored).is_empty());
+    }
+
+    /// A write that fails part way (a full disk, a dropped link) leaves
+    /// the file that was there as it was.
+    #[tokio::test]
+    async fn a_failed_write_keeps_the_old_file() {
+        for posix_rename in [true, false] {
+            let files: Files = Arc::new(Mutex::new(HashMap::from([("/f".to_string(), b"original".to_vec())])));
+            let (proto, stored) = start(Server { files, posix_rename, fail_write_after: Some(100_000), ..Default::default() }).await;
+            let content = pattern(300_000);
+            assert!(write_file(&proto, "/f", chunks(&content), |_| {}).await.is_err());
+            assert_eq!(stored.lock().unwrap()["/f"], b"original");
+            assert_eq!(listing(&stored), ["/f"]);
+        }
+    }
+
+    /// When the new file cannot take the old one's place, the old one stays.
+    #[tokio::test]
+    async fn a_failed_swap_keeps_the_old_file() {
+        for posix_rename in [true, false] {
+            let files: Files = Arc::new(Mutex::new(HashMap::from([("/f".to_string(), b"original".to_vec())])));
+            let server = Server { files, posix_rename, fail_rename_onto: Some("/f".into()), ..Default::default() };
+            let (proto, stored) = start(server).await;
+            assert!(write_file(&proto, "/f", chunks(&pattern(50_000)), |_| {}).await.is_err());
+            assert_eq!(stored.lock().unwrap()["/f"], b"original");
+            assert_eq!(listing(&stored), ["/f"]);
+        }
+    }
+
+    #[test]
+    fn staged_files_sit_hidden_beside_the_target() {
+        let p = staging_path("/srv/www/index.html", "part");
+        assert!(p.starts_with("/srv/www/.index.html.reachercm-") && p.ends_with(".part"), "{p}");
+        assert!(staging_path("f", "old").starts_with(".f.reachercm-"));
     }
 
     #[tokio::test]
