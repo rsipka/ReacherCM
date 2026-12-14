@@ -29,11 +29,12 @@
 	let cursor = $state('default');
 	let buttons = 0;
 	let raf = 0;
+	/** What the remote's clipboard holds as far as we know, text or picture
+	 *  (one clipboard, so its kind is part of it): what we sent or it sent
+	 *  us. A paste of the same thing isn't sent again. */
 	let lastClip = '';
 	let ended = false;
 	let observer: ResizeObserver | null = null;
-	/** The last picture either side copied, so it is not sent back. */
-	let lastPicture = '';
 	const player = new SoundPlayer();
 	/** The remote has played sound (the mute button shows from then on). */
 	let hasSound = $state(false);
@@ -42,11 +43,19 @@
 	let windows = $state<RailWindow[]>([]);
 	let notice = $state('');
 
-	/** A short fingerprint of a picture, to tell copies apart. */
+	/** A picture as `lastClip` keeps it: every byte hashed (two FNV-1a). */
 	function pictureKey(png: Uint8Array): string {
-		let h = 0x811c9dc5;
-		for (let i = 0; i < png.length; i += Math.max(1, png.length >> 12)) h = Math.imul(h ^ png[i], 0x01000193);
-		return `${png.length}:${h >>> 0}`;
+		let a = 0x811c9dc5;
+		let b = 0x01000193;
+		for (let i = 0; i < png.length; i++) {
+			a = Math.imul(a ^ png[i], 0x01000193);
+			b = Math.imul(b ^ png[i], 0x811c9dc5) ^ (b >>> 15);
+		}
+		return `picture:${png.length}:${a >>> 0}:${b >>> 0}`;
+	}
+
+	function textKey(text: string): string {
+		return `text:${text}`;
 	}
 
 	const screen: Screen = {
@@ -79,13 +88,13 @@
 			cursor = `url(${c.toDataURL()}) ${hx} ${hy}, default`;
 		},
 		clipboard(text) {
-			lastClip = text;
+			lastClip = textKey(text);
 			// Only works while the page has focus; otherwise the copy waits for
 			// the next paste the other way.
 			void navigator.clipboard?.writeText(text).catch(() => undefined);
 		},
 		clipboardPicture(png) {
-			lastPicture = pictureKey(png);
+			lastClip = pictureKey(png);
 			// Only works while the page has focus, as with text.
 			if (typeof ClipboardItem === 'undefined') return;
 			const blob = new Blob([png as Uint8Array<ArrayBuffer>], { type: 'image/png' });
@@ -230,8 +239,8 @@
 		const text = e.clipboardData?.getData('text/plain');
 		// Text wins over a picture, as in the app.
 		if (text) {
-			if (text !== lastClip) {
-				lastClip = text;
+			if (textKey(text) !== lastClip) {
+				lastClip = textKey(text);
 				remote?.clipboard(text);
 			}
 			flushPaste();
@@ -248,21 +257,33 @@
 		if (timer) clearTimeout(timer);
 		heldKeys ??= [];
 		void asPng(file)
+			.catch(() => null)
 			.then((png) => {
-				const key = png && pictureKey(png);
-				if (png && key !== lastPicture) {
-					lastPicture = key!;
-					remote?.clipboardPicture?.(png);
+				if (png) {
+					const key = pictureKey(png);
+					if (key !== lastClip) {
+						lastClip = key;
+						remote?.clipboardPicture?.(png);
+					}
 				}
-			})
-			.finally(releaseKeys);
+				releaseKeys(!!png);
+			});
 	}
 
-	function releaseKeys() {
-		flushPaste();
+	/** Sends the keys held during a picture paste. With no picture, the
+	 *  Ctrl+V is dropped (it would paste what the remote had before). */
+	function releaseKeys(paste: boolean) {
+		const held = pendingPaste;
+		if (paste) flushPaste();
+		else if (held) {
+			clearTimeout(held.timer);
+			pendingPaste = null;
+		}
 		const keys = heldKeys ?? [];
 		heldKeys = null;
 		for (const k of keys) {
+			// The V's release goes with its press.
+			if (!paste && held && k.type === 'keyup' && k.code === held.event.code) continue;
 			if (k.type === 'keydown') remote?.keyDown(k);
 			else remote?.keyUp(k);
 		}
