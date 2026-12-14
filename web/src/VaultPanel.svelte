@@ -121,7 +121,8 @@
 			return;
 		}
 		const id = newId();
-		const data: Record<string, any> = { private_key: material.endsWith('\n') ? material : `${material}\n`, origin: 'imported' };
+		// As the app stores it (camelCase), or the app cannot read it.
+		const data: Record<string, any> = { privateKey: material.endsWith('\n') ? material : `${material}\n`, origin: 'imported' };
 		if (keyPassphrase) data.passphrase = keyPassphrase;
 		if (await run([{ id, name: keyName.trim(), category: 'ssh_key', data: JSON.stringify(data) }])) {
 			importing = false;
