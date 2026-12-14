@@ -28,33 +28,34 @@
 
 ## Documentation
 
-- [Sync, backup, and recovery](docs/sync.md)
+- [Sync, backup, and recovery](docs/sync.md): sync locations, Sync accounts, adding devices, organization vaults, recovery
 - [Import and migration](docs/import-and-migration.md)
 - [Platform compatibility](docs/platform-compatibility.md)
-- [Contributing to the app](CONTRIBUTING.md)
+- [Web app (beta)](docs/web-app.md)
+- [Reacher CM Sync](https://github.com/rsipka/ReacherCM-Sync): run your own Sync server, Reacher Link hub and web app
+- [Contributing](CONTRIBUTING.md), [releases](.github/dev-release.md) and [CI runners](.github/ci-runners.md)
 
 ## Why Reacher CM?
 
-PuTTY hasn't changed in decades, MobaXterm is Windows-only, and Termius charges a subscription for the basics. Reach, which Reacher CM is built on, is an SSH client built from scratch: native Rust networking, a fast UI, encrypted storage, and apps for Windows, macOS, Linux, Android and iOS. Local use requires no account. A Reacher CM Sync server account is required for account-based sync.
+Reach, which Reacher CM is built on, is an SSH client built from scratch: native Rust networking, a fast UI, encrypted storage, and apps for Windows, macOS, Linux, Android and iOS. Local use requires no account. A Reacher CM Sync server account is required for account-based sync.
 
-Reacher CM adds what people moving from Remote Desktop Manager and similar tools miss most: importing from RDM and other tools, saved credentials shared by many sessions, password managers, session notes, Telnet and serial sessions, broadcast input, and several ways to sync an encrypted vault.
+Reacher CM turns it into a connection manager for many kinds of machines: more session types, saved credentials shared by many sessions, password managers, routes through tunnels and jump hosts, organization vaults on your own Sync server, and imports from other tools.
 
 ## Added in Reacher CM
 
-- **Imports from other tools**: Remote Desktop Manager (RDP, SSH, VNC and Telnet entries, folders, logins and notes), mRemoteNG, MobaXterm, PuTTY, WinSCP and Tabby.
-- **Saved credentials**: one login kept once in a vault and used by many sessions, by every session in a folder, or by a jump host.
-- **Password managers**: take a password from Passbolt, 1Password, Bitwarden or KeePass instead of keeping a copy.
-- **Session notes and custom fields**, like RDM's Documentation tab, encrypted and synced with the session.
-- **Edit many sessions at once**, and favorites on the start screen.
-- **Telnet and serial sessions** for switches, routers and console servers, and **macOS login** for Macs over VNC.
-- **tmux on the server**: sessions that survive a dropped connection, with tmux windows as tabs, and the tmux session and window in the terminal bar with a dropdown to switch.
-- **Broadcast input**: type into several terminals at once.
-- **RDP clipboard with pictures and file drops**: copy pictures both ways, drop files onto the desktop, see transfer progress, choose per session what the clipboard carries, and send and save files from a phone.
-- **Searchable session history**, encrypted, with secrets masked.
-- **Terminal your way**: hundreds of color schemes and your own themes, cursor style, copy and paste behaviour, and your installed fonts.
-- **Local-first sync**: vaults work offline. Personal data can sync through a Reacher CM account, Turso, a folder, SFTP, Git, SMB, or S3. [Set up sync or move a vault](docs/sync.md).
-- **Settings regrouped and searchable**, on desktop and phone.
-- **Update checks you can switch off**, signed **apt and dnf repositories**, a **Czech translation**, and early **iOS** builds.
+- **More session types**: Telnet, serial, VNC with macOS login, SPICE (and Proxmox's `.vv` files), X11 desktops, FTP/FTPS, SFTP and SCP, web sessions for management pages, WinBox, Proxmox VE and Backup Server, and server management over Redfish (iDRAC, iLO and others) with remote and text consoles.
+- **Connect through**: chain a WireGuard tunnel, SOCKS or HTTP proxies, SSH jump hosts (saved or typed in) and [Reacher Link](https://github.com/rsipka/ReacherCM-Sync/blob/main/docs/reacher-link.md) agents on supported session types, databases and Kubernetes clusters ([routing limits](docs/platform-compatibility.md#connect-through-limits)). Several addresses per session, picked by hand or automatically.
+- **Your own Sync server**: [Reacher CM Sync](https://github.com/rsipka/ReacherCM-Sync) adds accounts, end-to-end encrypted personal and organization vaults with key rotation, device approval by code or QR, synced settings and terminal history, and a [web app](docs/web-app.md) (beta). Vaults can also sync through a folder, SFTP, Git, SMB, S3 or Turso, and work offline. [Set up sync](docs/sync.md).
+- **Imports** from Remote Desktop Manager, mRemoteNG, MobaXterm, PuTTY, WinSCP and Tabby.
+- **Saved credentials** used by many sessions, folders and jump hosts, with folders and password history, and **password managers** (Passbolt, 1Password, Bitwarden, KeePass) instead of a copy.
+- **SSH keys managed for you**: generate, sync to chosen devices, deploy, rotate and remove on servers, and see authorized keys across many servers. Post-quantum key exchange, saved host keys per session, X11 forwarding.
+- **Organizing many sessions**: folders with icons and colours, tags, favorites, search with `tag:`/`type:`/`folder:`/`is:` filters, bulk edit, compare, clone, move between vaults, a synced trash, and notes and custom fields per session.
+- **Terminal**: tmux, Byobu and Zellij sessions that survive a dropped connection, broadcast input, split panes in any direction, floating windows and multi-monitor layouts, tab colours, command history beside the cursor (including Atuin), line numbers and times, error and address highlighting, ZMODEM, a session log viewer, and hundreds of colour schemes.
+- **Remote desktop**: RDP clipboard with pictures and files, RemoteApp, RD Gateway, shared drives, Kerberos login, newer picture formats, and FreeRDP as an alternative.
+- **Files**: a dual-pane file manager with copy/move dialogs, view, edit and compare.
+- **Tools**: ping, port scan and Wake-on-LAN, local TFTP/FTP/SFTP/HTTP servers, screenshots of a session, server monitoring (also for MikroTik), Ansible and Terraform/OpenTofu workspaces.
+- **Phones**: long-press menus, touch scrolling and selection, Face ID and fingerprint for vaults and SSH keys, and sessions a phone can't open greyed out.
+- **Updates** you can switch off, with release, pre-release and nightly channels, signed **apt and dnf repositories**, a **Czech translation**, and **iOS** builds for LiveContainer.
 
 See the [changelog](CHANGELOG.md) for details.
 
@@ -81,7 +82,6 @@ See the [changelog](CHANGELOG.md) for details.
 
 - **Encrypted vault** for sessions, passwords and keys (XChaCha20-Poly1305, Argon2id), with optional encrypted cloud sync.
 - **Master password**, plus unlock with Windows Hello, Touch ID, iOS Face ID, Android biometrics, or a FIDO2 security key on supported devices. Auto-lock when idle or when your computer locks.
-- **Password managers**: point a session at a Passbolt, 1Password, Bitwarden or KeePass entry instead of keeping a copy.
 - **Encrypted backups** of vaults, secrets, and settings require an export password. Restoring a full backup replaces current app data.
 - **Zero-trust defaults**: anything that opens a door, like session sharing or the MCP server, stays off until you switch it on.
 
