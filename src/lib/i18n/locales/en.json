@@ -6035,5 +6035,7 @@
   "web.log_start_all_unmasked": "Log all output, unmasked",
   "web.log_start_printable_unmasked": "Log printable output, unmasked",
   "web.log_file_too_large": "That file is larger than {{size}}. Open it in the app.",
-  "web.log_view_cut": "The log is longer than the viewer keeps: its start is left out here. Screen shows it while replaying."
+  "web.log_view_cut": "The log is longer than the viewer keeps: its start is left out here. Screen shows it while replaying.",
+  "web.log_export_cut": "Reacher CM: the start of this log is left out here, as it was too long to replay in the browser. The original log ({{name}}) has everything.",
+  "web.log_export_cut_notice": "The start of the log is left out (too long to replay here); the text says so on its first line. The original log has everything."
 }

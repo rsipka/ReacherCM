@@ -6035,5 +6035,7 @@
   "web.log_start_all_unmasked": "Registrar toda la salida sin ocultar",
   "web.log_start_printable_unmasked": "Registrar la salida imprimible sin ocultar",
   "web.log_file_too_large": "El archivo supera {{size}}. Ábralo en la aplicación.",
-  "web.log_view_cut": "El registro es más largo de lo que guarda el visor: aquí falta su comienzo. Pantalla lo muestra al reproducir."
+  "web.log_view_cut": "El registro es más largo de lo que guarda el visor: aquí falta su comienzo. Pantalla lo muestra al reproducir.",
+  "web.log_export_cut": "Reacher CM: aquí falta el comienzo de este registro, era demasiado largo para reproducirlo en el navegador. El registro original ({{name}}) lo tiene todo.",
+  "web.log_export_cut_notice": "Falta el comienzo del registro (demasiado largo para reproducirlo aquí); el texto lo indica en su primera línea. El registro original lo tiene todo."
 }

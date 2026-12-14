@@ -6035,5 +6035,7 @@
   "web.log_start_all_unmasked": "Registra tutto l'output senza mascherare",
   "web.log_start_printable_unmasked": "Registra l'output stampabile senza mascherare",
   "web.log_file_too_large": "Il file supera {{size}}. Aprilo nell'app.",
-  "web.log_view_cut": "Il log è più lungo di quanto il visualizzatore conservi: qui manca l'inizio. Schermo lo mostra durante la riproduzione."
+  "web.log_view_cut": "Il log è più lungo di quanto il visualizzatore conservi: qui manca l'inizio. Schermo lo mostra durante la riproduzione.",
+  "web.log_export_cut": "Reacher CM: qui manca l'inizio di questo log, troppo lungo da riprodurre nel browser. Il log originale ({{name}}) contiene tutto.",
+  "web.log_export_cut_notice": "Manca l'inizio del log (troppo lungo da riprodurre qui); il testo lo dice nella prima riga. Il log originale contiene tutto."
 }

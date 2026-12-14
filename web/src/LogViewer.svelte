@@ -360,17 +360,28 @@
 		return name.replace(/\.(log|txt)$/i, '') + '.txt';
 	}
 
+	/**
+	 * The text to copy or save. When the replay dropped the log's start,
+	 * the text says so on its first line, so a copy is never taken for the
+	 * whole record; the original log file has everything.
+	 */
+	async function exportText(): Promise<string> {
+		const text = await ensurePlain();
+		return plainCut ? `[${t('web.log_export_cut', { name: log.name || 'session.log' })}]\n\n${text}` : text;
+	}
+
 	async function copyText(): Promise<void> {
 		try {
-			await navigator.clipboard.writeText(await ensurePlain());
-			notice = t('logviewer.copied');
+			await navigator.clipboard.writeText(await exportText());
+			notice = plainCut ? t('web.log_export_cut_notice') : t('logviewer.copied');
 		} catch (e) {
 			notice = String(e);
 		}
 	}
 
 	async function saveText(): Promise<void> {
-		download(textName(), await ensurePlain());
+		download(textName(), await exportText());
+		notice = plainCut ? t('web.log_export_cut_notice') : '';
 	}
 
 	function close(): void {

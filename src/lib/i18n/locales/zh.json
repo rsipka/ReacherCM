@@ -6035,5 +6035,7 @@
   "web.log_start_all_unmasked": "记录全部输出（不隐藏）",
   "web.log_start_printable_unmasked": "记录可打印输出（不隐藏）",
   "web.log_file_too_large": "该文件大于 {{size}}。请在应用中打开。",
-  "web.log_view_cut": "日志长于查看器能保留的长度：此处缺少开头部分。“屏幕”回放时可以看到。"
+  "web.log_view_cut": "日志长于查看器能保留的长度：此处缺少开头部分。“屏幕”回放时可以看到。",
+  "web.log_export_cut": "Reacher CM：此日志的开头在此处缺失，因为它太长，无法在浏览器中回放。原始日志（{{name}}）包含全部内容。",
+  "web.log_export_cut_notice": "日志开头缺失（太长，无法在此回放）；文本第一行已注明。原始日志包含全部内容。"
 }
