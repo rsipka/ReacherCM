@@ -107,6 +107,83 @@ impl WebIdentity {
     }
 }
 
+/// A change from the page: `data` null deletes the item for good.
+#[derive(serde::Deserialize)]
+struct PageChange {
+    id: String,
+    name: String,
+    category: String,
+    data: Option<String>,
+}
+
+fn changes(value: JsValue) -> Result<Vec<PageChange>, JsError> {
+    serde_wasm_bindgen::from_value(value).map_err(|_| JsError::new("format"))
+}
+
+fn borrowed(list: &[PageChange]) -> Vec<crate::edit::Change<'_>> {
+    list.iter()
+        .map(|c| crate::edit::Change {
+            id: &c.id,
+            name: &c.name,
+            category: &c.category,
+            data: c.data.as_deref().map(str::as_bytes),
+        })
+        .collect()
+}
+
+#[wasm_bindgen]
+impl WebIdentity {
+    /// The bundle with `changes` (`[{id, name, category, data}]`) written
+    /// in, for the server to take with `If-Match`. `device` names this
+    /// browser in the records; `nowMs` is the time.
+    #[wasm_bindgen(js_name = editVault)]
+    pub fn edit_vault(&self, bundle: &[u8], changes: JsValue, device: &str, now_ms: f64) -> Result<Vec<u8>, JsError> {
+        let mut list = self::changes(changes)?;
+        let out = crate::edit::edit(bundle, &self.0, &borrowed(&list), device, now_ms as i64).map_err(fail);
+        for c in &mut list {
+            if let Some(d) = &mut c.data {
+                d.zeroize();
+            }
+        }
+        out
+    }
+
+    /// As `editVault`, for an organization vault (the same access as
+    /// `openOrganizationVault`). A viewer is refused (`read_only`).
+    #[wasm_bindgen(js_name = editOrganizationVault)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn edit_organization_vault(
+        &self,
+        bundle: &[u8],
+        organization: &str,
+        vault: &str,
+        role: &str,
+        key_epoch: u32,
+        wrapped_key: Option<String>,
+        owner: &str,
+        changes: JsValue,
+        device: &str,
+        now_ms: f64,
+    ) -> Result<Vec<u8>, JsError> {
+        let access = crate::OrganizationAccess {
+            organization,
+            vault,
+            role,
+            key_epoch: key_epoch.into(),
+            wrapped_key: wrapped_key.as_deref(),
+        };
+        let mut list = self::changes(changes)?;
+        let out = crate::edit::edit_organization(bundle, &self.0, &access, owner, &borrowed(&list), device, now_ms as i64)
+            .map_err(fail);
+        for c in &mut list {
+            if let Some(d) = &mut c.data {
+                d.zeroize();
+            }
+        }
+        out
+    }
+}
+
 /// This browser's side of "Approve this device" on a trusted device.
 #[wasm_bindgen]
 pub struct ApprovalRequest(crate::enrollment::Recipient);

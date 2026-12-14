@@ -1,0 +1,173 @@
+<!--
+	The synced preferences a browser can use. They are the account's, so a
+	change here reaches every device that syncs preferences; the rest are
+	on the Sync portal's Preferences page.
+-->
+<script lang="ts">
+	import { t } from '../../src/lib/i18n';
+	import { LANGUAGES } from '../../src/lib/i18n/languages';
+	import { PrefsError, prefs, savePrefs, type CursorStyle, type Theme } from './lib/prefs.svelte';
+
+	interface Props {
+		onclose: () => void;
+	}
+	let { onclose }: Props = $props();
+
+	let locale = $state(prefs.locale ?? '');
+	let theme = $state<Theme>(prefs.theme);
+	let fontFamily = $state(prefs.fontFamily === 'monospace' ? '' : prefs.fontFamily);
+	let fontSize = $state(String(prefs.fontSize));
+	let cursorStyle = $state<CursorStyle>(prefs.cursorStyle);
+	let cursorBlink = $state(prefs.cursorBlink);
+	let scrollback = $state(String(prefs.scrollback));
+	let busy = $state(false);
+	let error = $state('');
+
+	const SCROLLBACK = [1000, 10000, 50000, 100000, 0];
+
+	async function save(event: SubmitEvent) {
+		event.preventDefault();
+		error = '';
+		const size = Number(fontSize);
+		if (!Number.isInteger(size) || size < 8 || size > 32) {
+			error = t('web.prefs_font_size_range');
+			return;
+		}
+		const changes: Parameters<typeof savePrefs>[0] = {};
+		if ((locale || null) !== prefs.locale && locale) changes.locale = locale;
+		if (theme !== prefs.theme) changes.theme = theme;
+		const family = fontFamily.trim() || 'monospace';
+		if (family !== prefs.fontFamily) changes.fontFamily = family;
+		if (size !== prefs.fontSize) changes.fontSize = size;
+		if (cursorStyle !== prefs.cursorStyle) changes.cursorStyle = cursorStyle;
+		if (cursorBlink !== prefs.cursorBlink) changes.cursorBlink = cursorBlink;
+		if (Number(scrollback) !== prefs.scrollback) changes.scrollback = Number(scrollback);
+		if (Object.keys(changes).length === 0) {
+			onclose();
+			return;
+		}
+		busy = true;
+		try {
+			await savePrefs(changes);
+			onclose();
+		} catch (e) {
+			error = t(e instanceof PrefsError ? e.message : 'web.prefs_failed');
+		} finally {
+			busy = false;
+		}
+	}
+</script>
+
+<form class="editor card" onsubmit={save}>
+	<h2>{t('web.prefs_title')}</h2>
+	<p class="muted">{t('web.prefs_body')}</p>
+	<div class="grid">
+		<label>
+			<span>{t('web.prefs_language')}</span>
+			<select bind:value={locale}>
+				{#if !locale}<option value="">{t('web.prefs_language_browser')}</option>{/if}
+				{#each LANGUAGES as l (l.code)}<option value={l.code}>{l.name}</option>{/each}
+			</select>
+		</label>
+		<label>
+			<span>{t('web.prefs_theme')}</span>
+			<select bind:value={theme}>
+				<option value="system">{t('web.prefs_theme_system')}</option>
+				<option value="dark">{t('web.prefs_theme_dark')}</option>
+				<option value="light">{t('web.prefs_theme_light')}</option>
+			</select>
+		</label>
+		<label>
+			<span>{t('web.prefs_font')}</span>
+			<input bind:value={fontFamily} placeholder="monospace" spellcheck="false" />
+		</label>
+		<label>
+			<span>{t('web.prefs_font_size')}</span>
+			<input bind:value={fontSize} inputmode="numeric" />
+		</label>
+		<label>
+			<span>{t('web.prefs_cursor')}</span>
+			<select bind:value={cursorStyle}>
+				<option value="block">{t('web.prefs_cursor_block')}</option>
+				<option value="underline">{t('web.prefs_cursor_underline')}</option>
+				<option value="bar">{t('web.prefs_cursor_bar')}</option>
+			</select>
+		</label>
+		<label>
+			<span>{t('web.prefs_scrollback')}</span>
+			<select bind:value={scrollback}>
+				{#each [...new Set([...SCROLLBACK, Number(scrollback)])] as n (n)}
+					<option value={String(n)}>{n === 0 ? t('web.prefs_scrollback_unlimited') : n.toLocaleString()}</option>
+				{/each}
+			</select>
+		</label>
+		<label class="check wide">
+			<input type="checkbox" bind:checked={cursorBlink} />
+			<span>{t('web.prefs_cursor_blink')}</span>
+		</label>
+	</div>
+	<p class="muted small">
+		{t('web.prefs_more')}
+		<a href="../account/preferences" target="_blank" rel="noopener">{t('web.prefs_portal')}</a>
+	</p>
+	{#if error}<p class="error" role="alert">{error}</p>{/if}
+	<div class="row">
+		<button class="primary" type="submit" disabled={busy}>{busy ? t('web.edit_saving') : t('web.edit_save')}</button>
+		<button type="button" onclick={onclose} disabled={busy}>{t('web.cancel')}</button>
+	</div>
+</form>
+
+<style>
+	.editor {
+		align-items: stretch;
+	}
+	.grid {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 10px 14px;
+	}
+	.wide {
+		grid-column: 1 / -1;
+	}
+	label {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		font-size: 12px;
+		color: var(--text-2);
+	}
+	label.check {
+		flex-direction: row;
+		align-items: center;
+		gap: 8px;
+		color: inherit;
+		font-size: 13px;
+	}
+	input:not([type='checkbox']),
+	select {
+		width: 100%;
+		font-size: 13px;
+	}
+	input[type='checkbox'] {
+		width: auto;
+	}
+	h2,
+	p {
+		margin: 0;
+	}
+	.small {
+		font-size: 12px;
+	}
+	a {
+		color: var(--accent);
+	}
+	.row {
+		display: flex;
+		gap: 8px;
+	}
+	@media (max-width: 560px) {
+		.grid {
+			grid-template-columns: 1fr;
+		}
+	}
+</style>

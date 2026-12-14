@@ -1,5 +1,5 @@
 // The account's vaults, opened in the browser with the identity the master
-// password unlocks. Read-only: nothing is written back.
+// password unlocks. Changes are written back by lib/edit.ts.
 
 import { api } from './auth';
 import type { Transfer } from './approval';
@@ -22,6 +22,9 @@ export interface Opened {
 
 export interface Session {
 	id: string;
+	/** The vault record holding it: the session id, or `__sessions___<id>`
+	 *  for one copied into the personal vault under another name. */
+	recordId: string;
 	name: string;
 	kind: string;
 	host: string;
@@ -43,11 +46,28 @@ export interface Session {
 /** A session folder, as the desktop app saves it. */
 export interface Folder {
 	id: string;
+	/** The vault record holding it (see Session.recordId). */
+	recordId?: string;
 	name: string;
 	parent_id: string | null;
 	icon?: string | null;
 	color?: string | null;
 	session_sort?: 'manual' | 'name' | 'host' | null;
+	/** The folder as saved, so a change keeps what the page does not show. */
+	raw?: Record<string, any>;
+}
+
+/** Where a vault is stored and how to write it (see lib/edit.ts). */
+export interface VaultSource {
+	path: string;
+	organization?: {
+		id: string;
+		role: string;
+		key_epoch: number;
+		wrapped_key?: string;
+		/** The owner key the approving device verified. */
+		owner: string;
+	};
 }
 
 export interface VaultView {
@@ -64,6 +84,10 @@ export interface VaultView {
 	credentials: Map<string, Record<string, any>>;
 	/** Translation key when the vault did not open. */
 	error?: string;
+	/** Set when the vault opened: where it is written. */
+	source?: VaultSource;
+	/** The account may only read it (an organization viewer). */
+	readOnly?: boolean;
 }
 
 export async function unlock(transfer: Transfer, password: string): Promise<WebIdentity> {
@@ -88,11 +112,13 @@ function folders(opened: Opened): Folder[] {
 			if (typeof f?.id !== 'string' || typeof f?.name !== 'string') continue;
 			out.push({
 				id: f.id,
+				recordId: item.id,
 				name: f.name,
 				parent_id: typeof f.parent_id === 'string' ? f.parent_id : null,
 				icon: typeof f.icon === 'string' ? f.icon : null,
 				color: typeof f.color === 'string' ? f.color : null,
-				session_sort: ['manual', 'name', 'host'].includes(f.session_sort) ? f.session_sort : null
+				session_sort: ['manual', 'name', 'host'].includes(f.session_sort) ? f.session_sort : null,
+				raw: f
 			});
 		} catch {
 			/* not a folder record */
@@ -136,6 +162,7 @@ function sessions(opened: Opened, list: Folder[]): Session[] {
 			const s = JSON.parse(item.data);
 			out.push({
 				id: s.id ?? item.id,
+				recordId: item.id,
 				name: s.name ?? item.name,
 				kind: s.kind ?? 'ssh',
 				host: s.host ?? '',
@@ -202,7 +229,7 @@ export async function load(identity: WebIdentity, transfer: Transfer): Promise<V
 			const data = await bundle(`/api/v1/vaults/${encodeURIComponent(personal)}/bundle`);
 			if (data) {
 				const opened = identity.openVault(data) as Opened;
-				views.push(view(personal, opened, { personal: true }));
+				views.push(view(personal, opened, { personal: true, source: { path: `/api/v1/vaults/${encodeURIComponent(personal)}/bundle` } }));
 			}
 		} catch (error) {
 			views.push(empty(personal, { personal: true, error: failure(error) }));
@@ -241,7 +268,22 @@ export async function load(identity: WebIdentity, transfer: Transfer): Promise<V
 					access.wrapped_key,
 					trusted.owner
 				) as Opened;
-				views.push(view(access.id, opened, { organization: org.name }));
+				views.push(
+					view(access.id, opened, {
+						organization: org.name,
+						readOnly: access.role === 'viewer',
+						source: {
+							path: `/api/v1/organizations/${org.id}/vaults/${access.id}/bundle`,
+							organization: {
+								id: org.id,
+								role: access.role,
+								key_epoch: access.key_epoch,
+								wrapped_key: access.wrapped_key,
+								owner: trusted.owner
+							}
+						}
+					})
+				);
 			} catch (error) {
 				views.push(empty(access.id, { organization: org.name, error: failure(error) }));
 			}

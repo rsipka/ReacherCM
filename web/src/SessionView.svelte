@@ -10,6 +10,7 @@
 	import DesktopView from './DesktopView.svelte';
 	import { beginRdp, DesktopLoginError, startRdp, startVnc, type Remote, type Screen } from './lib/remote';
 	import { keysymForEvent } from '#lib/vnc/keysym.js';
+	import { terminalOptions } from './lib/prefs.svelte';
 
 	interface Props {
 		found: Found;
@@ -52,6 +53,15 @@
 	let chain: Chain | null = null;
 	let telnet: WebTelnet | null = null;
 	let term: Terminal | null = null;
+	const PHONE = matchMedia('(pointer: coarse)').matches;
+	// The synced terminal preferences, followed live (also a change made in
+	// the page's Preferences while this terminal is open).
+	$effect(() => {
+		const options = terminalOptions(PHONE);
+		if (!term) return;
+		term.options = options;
+		fit?.fit();
+	});
 	let fit: FitAddon | null = null;
 	let observer: ResizeObserver | null = null;
 	let routePlan: Plan | null = null;
@@ -177,7 +187,7 @@
 	async function startTerminal(tcp: import('./lib/ssh').WebTcp | null) {
 		step = 'terminal';
 		await tick();
-		term = new Terminal({ cursorBlink: true, fontFamily: 'ui-monospace, Menlo, Consolas, monospace', fontSize: 14 });
+		term = new Terminal(terminalOptions(PHONE));
 		fit = new FitAddon();
 		term.loadAddon(fit);
 		term.open(termEl!);

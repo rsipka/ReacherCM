@@ -10,8 +10,8 @@
 	import TagMarker from '#lib/components/tags/TagMarker.svelte';
 	import { getDistroIcon } from '#lib/data/distro-icons.js';
 	import { MAX_MARKERS, markersFor, type VaultTagStyles } from '#lib/sessions/tags.js';
-	import { buildTree, matcher, type Node } from './lib/tree';
-	import type { Session, VaultView } from './lib/vault';
+	import { buildTree, matcher, type Action, type Node, type Target } from './lib/tree';
+	import type { Folder, Session, VaultView } from './lib/vault';
 
 	interface Props {
 		vaults: VaultView[];
@@ -22,9 +22,71 @@
 		open: Set<string>;
 		current: string | null;
 		onopen: (session: Session, vault: VaultView) => void;
+		/** A menu action on a session, folder or vault (only offered when it can be written). */
+		onaction?: (action: Action, target: Target) => void;
 	}
 
-	let { vaults, search = $bindable(), connectable, open, current, onopen }: Props = $props();
+	let { vaults, search = $bindable(), connectable, open, current, onopen, onaction }: Props = $props();
+
+	/** The open menu: where, and for what. */
+	let menu = $state<{ x: number; y: number; target: Target } | null>(null);
+
+	function writable(vault: VaultView): boolean {
+		return !!onaction && !!vault.source && !vault.readOnly && !vault.error;
+	}
+
+	function openMenu(event: MouseEvent, target: Target) {
+		if (!writable(target.vault)) return;
+		event.preventDefault();
+		menu = { x: Math.min(event.clientX, innerWidth - 220), y: Math.min(event.clientY, innerHeight - 260), target };
+	}
+
+	// A long press opens the menu on touch screens; iOS Safari sends no
+	// contextmenu event for one.
+	let press: { timer: ReturnType<typeof setTimeout>; x: number; y: number } | null = null;
+	let pressed = false;
+
+	function holdStart(event: PointerEvent, target: Target) {
+		pressed = false;
+		if (event.pointerType !== 'touch' || !writable(target.vault)) return;
+		holdEnd();
+		const { clientX: x, clientY: y } = event;
+		press = {
+			x,
+			y,
+			timer: setTimeout(() => {
+				press = null;
+				pressed = true;
+				menu = { x: Math.min(x, innerWidth - 220), y: Math.min(y, innerHeight - 260), target };
+			}, 500)
+		};
+	}
+
+	function holdMove(event: PointerEvent) {
+		if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) holdEnd();
+	}
+
+	function holdEnd() {
+		if (press) clearTimeout(press.timer);
+		press = null;
+	}
+
+	/** The click that ends a long press only opened the menu. */
+	function afterHold(): boolean {
+		const was = pressed;
+		pressed = false;
+		return was;
+	}
+
+	function act(action: Action) {
+		const target = menu?.target;
+		menu = null;
+		if (target) onaction?.(action, target);
+	}
+
+	function folderEmpty(vault: VaultView, id: string): boolean {
+		return !vault.sessions.some((s) => s.folderId === id) && !vault.folders.some((f) => f.parent_id === id);
+	}
 
 	const KEY = 'reachercm-web-collapsed';
 	let collapsed = $state<Set<string>>(new Set(read()));
@@ -86,7 +148,12 @@
 		style:padding-left="{10 + depth * 14}px"
 		title={can ? `${s.name}\n${address(s)}` : t('web.list_unavailable')}
 		aria-disabled={!can}
-		onclick={() => can && onopen(s, vault)}
+		onclick={() => !afterHold() && can && onopen(s, vault)}
+		oncontextmenu={(e) => openMenu(e, { vault, session: s })}
+		onpointerdown={(e) => holdStart(e, { vault, session: s })}
+		onpointermove={holdMove}
+		onpointerup={holdEnd}
+		onpointercancel={holdEnd}
 	>
 		<span class="os" aria-hidden="true">
 			{#if getDistroIcon(s.os)}
@@ -133,7 +200,17 @@
 
 {#snippet folder(node: Node, vault: VaultView, depth: number)}
 	{@const id = `${vault.id}/${node.folder.id}`}
-	<button class="folder" style:padding-left="{6 + depth * 14}px" aria-expanded={isOpen(id)} onclick={() => toggle(id)}>
+	<button
+		class="folder"
+		style:padding-left="{6 + depth * 14}px"
+		aria-expanded={isOpen(id)}
+		onclick={() => !afterHold() && toggle(id)}
+		oncontextmenu={(e) => openMenu(e, { vault, folder: node.folder })}
+		onpointerdown={(e) => holdStart(e, { vault, folder: node.folder })}
+		onpointermove={holdMove}
+		onpointerup={holdEnd}
+		onpointercancel={holdEnd}
+	>
 		<svg class="chevron" class:turned={isOpen(id)} width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
 		<FolderIcon icon={node.folder.icon} color={node.folder.color} size={14} />
 		<span class="name">{node.folder.name}</span>
@@ -169,11 +246,17 @@
 		{/if}
 		{#each shown as { vault, tree } (vault.id)}
 			{@const id = `vault:${vault.id}`}
-			<button class="vault" aria-expanded={isOpen(id)} onclick={() => toggle(id)}>
-				<svg class="chevron" class:turned={isOpen(id)} width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
-				<span class="name">{vault.name || t('web.vault_unnamed')}</span>
-				{#if vault.organization}<span class="org">{vault.organization}</span>{/if}
-			</button>
+			<div class="vault-row">
+				<button class="vault" aria-expanded={isOpen(id)} onclick={() => toggle(id)} oncontextmenu={(e) => openMenu(e, { vault })}>
+					<svg class="chevron" class:turned={isOpen(id)} width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+					<span class="name">{vault.name || t('web.vault_unnamed')}</span>
+					{#if vault.organization}<span class="org">{vault.organization}</span>{/if}
+					{#if vault.readOnly}<span class="org">{t('web.edit_viewer')}</span>{/if}
+				</button>
+				{#if writable(vault)}
+					<button class="add" title={t('web.edit_more')} aria-label={t('web.edit_more')} onclick={(e) => openMenu(e, { vault })}>⋯</button>
+				{/if}
+			</div>
 			{#if isOpen(id)}
 				{#if vault.error}
 					<p class="error">{t(vault.error)}</p>
@@ -195,7 +278,93 @@
 	</div>
 </div>
 
+<svelte:window onkeydown={(e) => e.key === 'Escape' && (menu = null)} />
+{#if menu}
+	{@const target = menu.target}
+	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+	<div class="backdrop" onclick={() => (menu = null)} oncontextmenu={(e) => { e.preventDefault(); menu = null; }}></div>
+	<div class="menu" role="menu" style:left="{menu.x}px" style:top="{menu.y}px">
+		{#if target.session}
+			{#if connectable.has(target.session.kind)}
+				<button role="menuitem" onclick={() => act('connect')}>{t('web.connect')}</button>
+			{/if}
+			<button role="menuitem" onclick={() => act('edit')}>{t('web.edit_session')}</button>
+			<button role="menuitem" onclick={() => act('duplicate')}>{t('web.edit_duplicate')}</button>
+			<button role="menuitem" class="danger" onclick={() => act('trash')}>{t('web.edit_trash')}</button>
+		{:else}
+			<button role="menuitem" onclick={() => act('new-session')}>{t('web.edit_new_session')}</button>
+			<button role="menuitem" onclick={() => act('new-folder')}>{t('web.edit_new_folder')}</button>
+			{#if target.folder}
+				<button role="menuitem" onclick={() => act('rename')}>{t('web.edit_rename')}</button>
+				{#if folderEmpty(target.vault, target.folder.id)}
+					<button role="menuitem" class="danger" onclick={() => act('delete-folder')}>{t('web.edit_delete_folder')}</button>
+				{/if}
+			{/if}
+		{/if}
+	</div>
+{/if}
+
 <style>
+	.vault-row {
+		display: flex;
+		align-items: center;
+		margin-top: 8px;
+	}
+	.vault-row:first-child {
+		margin-top: 0;
+	}
+	.vault-row .vault {
+		flex: 1;
+		min-width: 0;
+	}
+	.add {
+		width: auto;
+		flex-shrink: 0;
+		border: none;
+		background: none;
+		padding: 2px 8px;
+		color: var(--text-2);
+		cursor: pointer;
+		font-size: 15px;
+		line-height: 1;
+	}
+	.add:hover {
+		color: inherit;
+	}
+	.backdrop {
+		position: fixed;
+		inset: 0;
+		z-index: 20;
+	}
+	.menu {
+		position: fixed;
+		z-index: 21;
+		min-width: 200px;
+		background: var(--bg-2);
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+		padding: 4px;
+		display: flex;
+		flex-direction: column;
+	}
+	.menu button {
+		text-align: left;
+		border: none;
+		background: none;
+		padding: 7px 10px;
+		border-radius: 5px;
+		font-size: 13px;
+		cursor: pointer;
+		color: inherit;
+	}
+	.menu button:hover,
+	.menu button:focus-visible {
+		background: var(--bg-3, rgba(127, 127, 127, 0.15));
+	}
+	.menu .danger {
+		color: var(--danger, #d33);
+	}
 	.tree {
 		display: flex;
 		flex-direction: column;
@@ -239,10 +408,6 @@
 		text-transform: uppercase;
 		letter-spacing: 0.04em;
 		color: var(--text-2);
-		margin-top: 8px;
-	}
-	.vault:first-child {
-		margin-top: 0;
 	}
 	.org {
 		font-weight: normal;
