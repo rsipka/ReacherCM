@@ -244,7 +244,7 @@ fn file_kind(attrs: &FileAttributes) -> Option<u32> {
 }
 
 fn not_a_file(path: &str) -> TransferError {
-    TransferError::Remote(format!("{path}: a folder or other non-file is already there; nothing was changed"))
+    TransferError::Remote(format!("{path}: what is there is not a plain file (or the server does not say), so it was left alone and nothing was changed"))
 }
 
 /// Put the written file `staged` in the place of `path`.
@@ -260,7 +260,13 @@ async fn publish(proto: &SftpProtocol, staged: &str, path: &str, replaces: bool)
         }
     }
     // Plain SFTP renames refuse to replace a file: the old one steps aside
-    // first and comes back if the new one cannot take its place.
+    // first and comes back if the new one cannot take its place. Only a
+    // confirmed regular file, checked again now (something else may have
+    // taken the name during the upload, or the server may not say what it is).
+    let now = proto.session.lstat(path).await.map_err(|e| failure(path, e))?.attrs;
+    if file_kind(&now) != Some(S_IFREG) {
+        return Err(not_a_file(path));
+    }
     let aside = staging_path(path, "old");
     proto.session.rename(path, aside.as_str()).await.map_err(|e| failure(path, e))?;
     if let Err(e) = proto.session.rename(staged, path).await {
@@ -390,6 +396,8 @@ mod tests {
         /// Moving the old file back fails too.
         fail_restore: bool,
         dirs: Vec<String>,
+        /// lstat gives no file type (permissions without type bits).
+        untyped: bool,
     }
 
     fn ok(id: u32) -> Status {
@@ -469,7 +477,7 @@ mod tests {
             let file = files.get(&path).ok_or(StatusCode::NoSuchFile)?;
             let mut attrs = FileAttributes::empty();
             attrs.size = Some(file.len() as u64);
-            attrs.permissions = Some(0o100644);
+            attrs.permissions = Some(if self.untyped { 0o644 } else { 0o100644 });
             Ok(Attrs { id, attrs })
         }
 
@@ -676,6 +684,18 @@ mod tests {
             assert!(err.to_string().contains("nothing was changed"), "{err}");
             assert!(listing(&stored).is_empty(), "nothing staged or moved");
         }
+    }
+
+    /// Without posix-rename, only a confirmed file is moved aside: a target
+    /// the server gives no type for is left alone.
+    #[tokio::test]
+    async fn an_untyped_target_is_not_moved_aside() {
+        let files: Files = Arc::new(Mutex::new(HashMap::from([("/f".to_string(), b"original".to_vec())])));
+        let (proto, stored) = start(Server { files, untyped: true, ..Default::default() }).await;
+        let err = write_file(&proto, "/f", chunks(&pattern(5000)), |_| {}).await.unwrap_err();
+        assert!(err.to_string().contains("nothing was changed"), "{err}");
+        assert_eq!(listing(&stored), ["/f"], "staged file removed, original in place");
+        assert_eq!(stored.lock().unwrap()["/f"], b"original");
     }
 
     /// When the old file cannot be put back either, the error says where it is.

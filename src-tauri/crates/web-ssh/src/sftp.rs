@@ -74,7 +74,7 @@ fn file_kind(meta: &FileAttributes) -> Option<u32> {
 }
 
 fn not_a_file(path: &str) -> JsValue {
-    js_err(format!("sftp: {path}: a folder or other non-file is already there; nothing was changed"))
+    js_err(format!("sftp: {path}: what is there is not a plain file (or the server does not say), so it was left alone and nothing was changed"))
 }
 
 async fn write_all(file: &mut File, data: &[u8], on_progress: &Option<Function>) -> Result<(), JsValue> {
@@ -100,6 +100,13 @@ async fn publish(s: &SftpSession, staged: &str, path: &str, replaces: bool) -> R
         Ok(false) => {}
         Err(e) if is_status(&e, StatusCode::OpUnsupported) => {}
         Err(e) => return Err(sftp_err(e)),
+    }
+    // Only a confirmed regular file steps aside, checked again now
+    // (something else may have taken the name during the upload, or the
+    // server may not say what it is).
+    let now = s.symlink_metadata(path).await.map_err(sftp_err)?;
+    if file_kind(&now) != Some(S_IFREG) {
+        return Err(not_a_file(path));
     }
     let aside = staging_path(path, "old");
     s.rename(path, aside.as_str()).await.map_err(sftp_err)?;
