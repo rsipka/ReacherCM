@@ -6017,5 +6017,18 @@
   "web.files_progress": "{{name}}：{{done}} / {{total}}",
   "web.files_drop": "将文件拖放到此处，即可上传到此文件夹。",
   "web.files_col_size": "大小",
-  "web.files_col_modified": "修改时间"
+  "web.files_col_modified": "修改时间",
+  "web.close": "关闭",
+  "web.log_button": "会话日志",
+  "web.log_save": "保存日志…",
+  "web.log_on": "正在记录此标签页（{{size}}）",
+  "web.log_paused": "日志已暂停（{{size}}）",
+  "web.log_stopped": "日志已停止（{{size}}）",
+  "web.log_full": "日志已达上限并停止（{{size}}）",
+  "web.log_none": "此标签页未记录日志。",
+  "web.log_start_all": "记录全部会话输出",
+  "web.log_start_printable": "记录可打印输出",
+  "web.log_note": "日志保存在此页面中，直到标签页关闭。如需保留，请保存。",
+  "web.prefs_log_hint": "在浏览器中，日志随标签页保存，并以下载方式存储。",
+  "web.termtheme_custom": "你的自定义主题（在应用中显示）"
 }

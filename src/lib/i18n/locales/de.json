@@ -6017,5 +6017,18 @@
   "web.files_progress": "{{name}}: {{done}} von {{total}}",
   "web.files_drop": "Dateien hier ablegen, um sie in diesen Ordner hochzuladen.",
   "web.files_col_size": "Größe",
-  "web.files_col_modified": "Geändert"
+  "web.files_col_modified": "Geändert",
+  "web.close": "Schließen",
+  "web.log_button": "Sitzungsprotokoll",
+  "web.log_save": "Protokoll speichern…",
+  "web.log_on": "Dieser Tab wird protokolliert ({{size}})",
+  "web.log_paused": "Protokoll pausiert ({{size}})",
+  "web.log_stopped": "Protokoll beendet ({{size}})",
+  "web.log_full": "Das Protokoll hat sein Limit erreicht und wurde beendet ({{size}})",
+  "web.log_none": "Dieser Tab wird nicht protokolliert.",
+  "web.log_start_all": "Gesamte Sitzungsausgabe protokollieren",
+  "web.log_start_printable": "Druckbare Ausgabe protokollieren",
+  "web.log_note": "Das Protokoll bleibt in dieser Seite, bis der Tab geschlossen wird. Speichern Sie es, um es zu behalten.",
+  "web.prefs_log_hint": "Im Browser bleibt das Protokoll beim Tab und wird als Download gespeichert.",
+  "web.termtheme_custom": "Eigenes Design (in der App angezeigt)"
 }

@@ -6017,5 +6017,18 @@
   "web.files_progress": "{{name}}: {{done}} z {{total}}",
   "web.files_drop": "Přetáhněte sem soubory a nahrají se do této složky.",
   "web.files_col_size": "Velikost",
-  "web.files_col_modified": "Změněno"
+  "web.files_col_modified": "Změněno",
+  "web.close": "Zavřít",
+  "web.log_button": "Log relace",
+  "web.log_save": "Uložit log…",
+  "web.log_on": "Tato karta se loguje ({{size}})",
+  "web.log_paused": "Log pozastaven ({{size}})",
+  "web.log_stopped": "Log zastaven ({{size}})",
+  "web.log_full": "Log dosáhl limitu a zastavil se ({{size}})",
+  "web.log_none": "Tato karta se neloguje.",
+  "web.log_start_all": "Logovat veškerý výstup relace",
+  "web.log_start_printable": "Logovat tisknutelný výstup",
+  "web.log_note": "Log zůstává v této stránce, dokud se karta nezavře. Uložte si ho, pokud ho chcete zachovat.",
+  "web.prefs_log_hint": "V prohlížeči se log drží u karty a ukládá se jako stažený soubor.",
+  "web.termtheme_custom": "Vlastní motiv (zobrazí se v aplikaci)"
 }

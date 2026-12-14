@@ -6017,5 +6017,18 @@
   "web.files_progress": "{{name}}: {{done}} di {{total}}",
   "web.files_drop": "Trascina qui i file per caricarli in questa cartella.",
   "web.files_col_size": "Dimensione",
-  "web.files_col_modified": "Modificato"
+  "web.files_col_modified": "Modificato",
+  "web.close": "Chiudi",
+  "web.log_button": "Log della sessione",
+  "web.log_save": "Salva log…",
+  "web.log_on": "Log di questa scheda attivo ({{size}})",
+  "web.log_paused": "Log in pausa ({{size}})",
+  "web.log_stopped": "Log fermato ({{size}})",
+  "web.log_full": "Il log ha raggiunto il limite e si è fermato ({{size}})",
+  "web.log_none": "Questa scheda non è nel log.",
+  "web.log_start_all": "Registra tutto l'output della sessione",
+  "web.log_start_printable": "Registra l'output stampabile",
+  "web.log_note": "Il log resta in questa pagina finché la scheda non si chiude. Salvalo per conservarlo.",
+  "web.prefs_log_hint": "Nel browser il log resta con la scheda e si salva come download.",
+  "web.termtheme_custom": "Tema personale (mostrato nell'app)"
 }
