@@ -398,26 +398,35 @@
 		return !!last && !isProxy(last);
 	}
 
-	/** Starts the remote desktop on DesktopView's screen. */
-	function startDesktop(screen: Screen): Promise<Remote> {
+	/** How long a remote desktop's login may take once its connection is open. */
+	const DESKTOP_LOGIN_SECONDS = 60;
+
+	/** Starts the remote desktop on DesktopView's screen; `signal` (the
+	 *  view going away) ends the login and drops its connection. */
+	function startDesktop(screen: Screen, signal: AbortSignal): Promise<Remote> {
 		if (kind === 'rdp') {
 			const start = rdpStart;
 			rdpStart = null;
 			if (!start) return Promise.reject(new Error('no connection'));
-			return startRdp(start, rdpPassword, screen, { fixed: !!fixedSize(session.rdp?.resolution), clipboard: session.rdp_clipboard !== 'off' });
+			if (signal.aborted) {
+				start.free();
+				return Promise.reject(new Cancelled());
+			}
+			const look = { fixed: !!fixedSize(session.rdp?.resolution), clipboard: session.rdp_clipboard !== 'off' };
+			return routeStep(signal, target, (stop) => startRdp(start, rdpPassword, screen, look, stop), DESKTOP_LOGIN_SECONDS);
 		}
 		const conn = vncStart ?? desktopTcp;
 		vncStart = null;
 		desktopTcp = null;
 		if (!conn) return Promise.reject(new Error('no connection'));
+		if (signal.aborted) {
+			conn.free();
+			return Promise.reject(new Cancelled());
+		}
 		const saved = desktopLogin ?? savedLogin(session, found.credentials, found.folders);
 		login = { username: saved.username };
-		return startVnc(
-			conn,
-			{ username: saved.username ?? '', password: saved.password ?? '', privatePath: privateWay() },
-			screen,
-			keysymForEvent
-		);
+		const vncLogin = { username: saved.username ?? '', password: saved.password ?? '', privatePath: privateWay() };
+		return routeStep(signal, target, (stop) => startVnc(conn, vncLogin, screen, keysymForEvent, stop), DESKTOP_LOGIN_SECONDS);
 	}
 
 	async function desktopFailed(e: unknown) {

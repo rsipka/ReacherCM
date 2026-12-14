@@ -169,7 +169,8 @@ impl WebVnc {
     /// the middle (through SSH). `onResize(width, height)` comes first, then
     /// `onDraw(x, y, w, h, rgba)` for each change; `onCursor(w, h, hotX,
     /// hotY, rgba)` (w 0: hidden), `onClipboard(text)`, and `onClose(error or
-    /// null)` once the connection ends.
+    /// null)` once the connection ends. `stop` ends the login (see
+    /// `stop.rs`), dropping the connection.
     #[allow(clippy::too_many_arguments)]
     pub fn start(
         tcp: WebTcp,
@@ -181,17 +182,21 @@ impl WebVnc {
         on_cursor: Function,
         on_clipboard: Function,
         on_close: Function,
+        stop: Option<Promise>,
     ) -> Promise {
         let mut tcp = tcp;
         let io = tcp.io.take();
         let keep = tcp.keep.take();
         future_to_promise(async move {
             let mut io = io.ok_or_else(|| js_err("the connection is closed"))?;
-            let login = apple::Login { username: &username, password: &password, private_path };
-            let prelude = apple::negotiate(&mut io, &login).await.map_err(js_err)?;
-            let stream = OneThreadIo(Box::new(apple::Shim::new(io, prelude)));
-            let page = Page { on_resize, on_draw, on_cursor, on_clipboard };
-            Ok(run(stream, password, page, on_close, keep).await?.into())
+            let started = async move {
+                let login = apple::Login { username: &username, password: &password, private_path };
+                let prelude = apple::negotiate(&mut io, &login).await.map_err(js_err)?;
+                let stream = OneThreadIo(Box::new(apple::Shim::new(io, prelude)));
+                let page = Page { on_resize, on_draw, on_cursor, on_clipboard };
+                run(stream, password, page, on_close, keep).await
+            };
+            Ok(crate::stop::guarded(started, stop).await?.into())
         })
     }
 
@@ -269,20 +274,24 @@ impl VncStart {
         on_cursor: Function,
         on_clipboard: Function,
         on_close: Function,
+        stop: Option<Promise>,
     ) -> Promise {
         let begun = self.inner.borrow_mut().take();
         future_to_promise(async move {
             let Begun { mut tls, subtype, keep, .. } = begun.ok_or_else(|| js_err("the connection is closed"))?;
-            let prelude = match subtype {
-                Some(subtype) => vencrypt::after_tls(&mut tls, subtype, &username, &password).await.map_err(vencrypt_error)?,
-                None => {
-                    let login = apple::Login { username: &username, password: &password, private_path };
-                    apple::negotiate(&mut tls, &login).await.map_err(js_err)?
-                }
+            let started = async move {
+                let prelude = match subtype {
+                    Some(subtype) => vencrypt::after_tls(&mut tls, subtype, &username, &password).await.map_err(vencrypt_error)?,
+                    None => {
+                        let login = apple::Login { username: &username, password: &password, private_path };
+                        apple::negotiate(&mut tls, &login).await.map_err(js_err)?
+                    }
+                };
+                let stream = OneThreadIo(Box::new(apple::Shim::new(tls, prelude)));
+                let page = Page { on_resize, on_draw, on_cursor, on_clipboard };
+                run(stream, password, page, on_close, keep).await
             };
-            let stream = OneThreadIo(Box::new(apple::Shim::new(tls, prelude)));
-            let page = Page { on_resize, on_draw, on_cursor, on_clipboard };
-            Ok(run(stream, password, page, on_close, keep).await?.into())
+            Ok(crate::stop::guarded(started, stop).await?.into())
         })
     }
 }

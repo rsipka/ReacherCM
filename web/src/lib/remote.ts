@@ -67,7 +67,8 @@ export async function startVnc(
 	conn: WebTcp | VncStart,
 	login: { username: string; password: string; privatePath: boolean },
 	screen: Screen,
-	keysym: (e: KeyboardEvent) => number | null
+	keysym: (e: KeyboardEvent) => number | null,
+	stop?: Promise<string>
 ): Promise<Remote> {
 	let vnc: WebVnc;
 	const callbacks = [
@@ -80,8 +81,8 @@ export async function startVnc(
 	try {
 		vnc = (
 			conn instanceof VncStart
-				? await conn.finish(login.username, login.password, login.privatePath, ...callbacks)
-				: await WebVnc.start(conn, login.username, login.password, login.privatePath, ...callbacks)
+				? await conn.finish(login.username, login.password, login.privatePath, ...callbacks, stop)
+				: await WebVnc.start(conn, login.username, login.password, login.privatePath, ...callbacks, stop)
 		) as WebVnc;
 	} catch (e) {
 		throw loginError(e, login.password, 'vnc');
@@ -166,7 +167,13 @@ export interface RdpLook {
 }
 
 /** RDP, second step: log in and show the desktop. */
-export async function startRdp(start: RdpStart, password: string, screen: Screen, look: RdpLook = { fixed: false, clipboard: true }): Promise<Remote> {
+export async function startRdp(
+	start: RdpStart,
+	password: string,
+	screen: Screen,
+	look: RdpLook = { fixed: false, clipboard: true },
+	stop?: Promise<string>
+): Promise<Remote> {
 	let rdp: WebRdp;
 	try {
 		rdp = (await start.finish(
@@ -174,7 +181,8 @@ export async function startRdp(start: RdpStart, password: string, screen: Screen
 			(x: number, y: number, w: number, h: number, rgba: Uint8ClampedArray) => screen.draw(x, y, w, h, rgba),
 			(w: number, h: number, hx: number, hy: number, rgba: Uint8ClampedArray) => screen.cursor(w, h, hx, hy, rgba),
 			(text: string) => look.clipboard && screen.clipboard(text),
-			(error: string | null) => screen.closed(error)
+			(error: string | null) => screen.closed(error),
+			stop
 		)) as WebRdp;
 	} catch (e) {
 		throw loginError(e, password, 'rdp');

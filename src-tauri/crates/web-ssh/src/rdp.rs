@@ -181,27 +181,33 @@ impl RdpStart {
         on_cursor: Function,
         on_clipboard: Function,
         on_close: Function,
+        stop: Option<Promise>,
     ) -> Promise {
         let started = self.inner.borrow_mut().take();
         future_to_promise(async move {
             let Started { tls, mut connector, upgrade, server_name, certificate, clipboard, keep } =
                 started.ok_or_else(|| js_err("already started"))?;
             let public_key = server_public_key(&certificate).map_err(js_err)?;
-            let mut framed = LocalTokioFramed::new(tls);
-            let upgraded = ironrdp_tokio::mark_as_upgraded(upgrade, &mut connector);
-            let result = ironrdp_tokio::connect_finalize(
-                upgraded,
-                connector,
-                &mut framed,
-                &mut NoNetwork,
-                ServerName::new(server_name),
-                public_key,
-                None,
-            )
-            .await
-            .map_err(connect_error)?
-            .into_connected()
-            .map_err(|e| js_err(format!("{e:?}")))?;
+            // The login: `stop` ends it (see `stop.rs`), dropping the connection.
+            let login = async move {
+                let mut framed = LocalTokioFramed::new(tls);
+                let upgraded = ironrdp_tokio::mark_as_upgraded(upgrade, &mut connector);
+                let result = ironrdp_tokio::connect_finalize(
+                    upgraded,
+                    connector,
+                    &mut framed,
+                    &mut NoNetwork,
+                    ServerName::new(server_name),
+                    public_key,
+                    None,
+                )
+                .await
+                .map_err(connect_error)?
+                .into_connected()
+                .map_err(|e| js_err(format!("{e:?}")))?;
+                Ok((framed, result))
+            };
+            let (framed, result) = crate::stop::guarded(login, stop).await?;
 
             let (input, commands) = mpsc::unbounded_channel::<Input>();
             let page = Page { on_resize, on_draw, on_cursor, on_clipboard };

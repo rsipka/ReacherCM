@@ -185,17 +185,17 @@ const STEP_SECONDS = 20;
 
 /**
  * Run one network step on the way (`label` names it for a message). The
- * WebAssembly side gets a promise that says "timeout" after STEP_SECONDS
+ * WebAssembly side gets a promise that says "timeout" after `seconds`
  * or "cancelled" once `signal` aborts (the tab closed); it then drops the
  * step and its connection. A timeout becomes an error naming the step, a
  * cancel `Cancelled`; other failures come back as they are.
  */
-export async function step<T>(signal: AbortSignal, label: string, run: (stop: Promise<string>) => Promise<T>): Promise<T> {
+export async function step<T>(signal: AbortSignal, label: string, run: (stop: Promise<string>) => Promise<T>, seconds = STEP_SECONDS): Promise<T> {
 	if (signal.aborted) throw new Cancelled();
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let onAbort = () => {};
 	const stop = new Promise<string>((resolve) => {
-		timer = setTimeout(() => resolve('timeout'), STEP_SECONDS * 1000);
+		timer = setTimeout(() => resolve('timeout'), seconds * 1000);
 		onAbort = () => resolve('cancelled');
 		signal.addEventListener('abort', onAbort, { once: true });
 	});
@@ -204,7 +204,7 @@ export async function step<T>(signal: AbortSignal, label: string, run: (stop: Pr
 	} catch (e) {
 		const message = e instanceof Error ? e.message : String(e);
 		if (signal.aborted || message === 'stopped:cancelled') throw new Cancelled();
-		if (message === 'stopped:timeout') throw new SshError('web.route_timeout', { host: label, seconds: String(STEP_SECONDS) });
+		if (message === 'stopped:timeout') throw new SshError('web.route_timeout', { host: label, seconds: String(seconds) });
 		throw e;
 	} finally {
 		clearTimeout(timer);
