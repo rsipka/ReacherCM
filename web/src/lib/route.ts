@@ -180,6 +180,38 @@ export class Cancelled extends Error {
 	}
 }
 
+/** How long one step on the way may take to answer (as the app gives a proxy). */
+const STEP_SECONDS = 20;
+
+/**
+ * Run one network step on the way (`label` names it for a message). The
+ * WebAssembly side gets a promise that says "timeout" after STEP_SECONDS
+ * or "cancelled" once `signal` aborts (the tab closed); it then drops the
+ * step and its connection. A timeout becomes an error naming the step, a
+ * cancel `Cancelled`; other failures come back as they are.
+ */
+export async function step<T>(signal: AbortSignal, label: string, run: (stop: Promise<string>) => Promise<T>): Promise<T> {
+	if (signal.aborted) throw new Cancelled();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let onAbort = () => {};
+	const stop = new Promise<string>((resolve) => {
+		timer = setTimeout(() => resolve('timeout'), STEP_SECONDS * 1000);
+		onAbort = () => resolve('cancelled');
+		signal.addEventListener('abort', onAbort, { once: true });
+	});
+	try {
+		return await run(stop);
+	} catch (e) {
+		const message = e instanceof Error ? e.message : String(e);
+		if (signal.aborted || message === 'stopped:cancelled') throw new Cancelled();
+		if (message === 'stopped:timeout') throw new SshError('web.route_timeout', { host: label, seconds: String(STEP_SECONDS) });
+		throw e;
+	} finally {
+		clearTimeout(timer);
+		signal.removeEventListener('abort', onAbort);
+	}
+}
+
 /** Open SSH connections, last first when closing. */
 export class Chain {
 	readonly hops: WebSsh[] = [];
@@ -251,7 +283,8 @@ export async function open(
 	agent: string,
 	target: Hop | null,
 	prompts: Prompts,
-	messages: LoginMessages
+	messages: LoginMessages,
+	signal: AbortSignal
 ): Promise<{ chain: Chain; tcp: WebTcp | null }> {
 	const chain = new Chain();
 	const ways: Way[] = target ? [...p.hops, target] : p.hops;
@@ -260,23 +293,29 @@ export async function open(
 
 	/** A byte connection to host:port from where the route has got to. */
 	async function reach(host: string, port: number): Promise<WebTcp> {
-		const first = proxies[0]?.proxy ?? { host, port };
+		const first = proxies[0] ? { ...proxies[0].proxy, label: proxies[0].label } : { host, port, label: hostPort(host, port) };
 		const via = chain.last;
-		let tcp: WebTcp;
-		try {
-			tcp = via ? await WebTcp.through(via, first.host, first.port) : await connectTcp(agent, first.host, first.port);
-		} catch (e) {
-			throw wasmError(e);
-		}
+		let tcp: WebTcp = await step(signal, first.label, async (stop) => {
+			try {
+				return via ? await WebTcp.through(via, first.host, first.port, stop) : await connectTcp(agent, first.host, first.port, stop);
+			} catch (e) {
+				if (e instanceof Error && e.message.startsWith('stopped:')) throw e;
+				throw wasmError(e);
+			}
+		});
 		for (const [i, hop] of proxies.entries()) {
 			const next = proxies[i + 1]?.proxy ?? { host, port };
 			prompts.progress(hop.label);
-			try {
-				tcp = await WebTcp.proxy(tcp, hop.proxy.type, hop.proxy.username, hop.proxy.password, next.host, next.port);
-			} catch (e) {
-				const reason = e instanceof Error ? e.message : String(e);
-				throw new SshError('web.route_proxy_failed', { proxy: hop.label, reason });
-			}
+			const asked: WebTcp = tcp;
+			tcp = await step(signal, hop.label, async (stop) => {
+				try {
+					return await WebTcp.proxy(asked, hop.proxy.type, hop.proxy.username, hop.proxy.password, next.host, next.port, stop);
+				} catch (e) {
+					const reason = e instanceof Error ? e.message : String(e);
+					if (reason.startsWith('stopped:')) throw e;
+					throw new SshError('web.route_proxy_failed', { proxy: hop.label, reason });
+				}
+			});
 		}
 		proxies = [];
 		return tcp;
@@ -290,20 +329,32 @@ export async function open(
 			}
 			prompts.progress(way.label);
 			const tcp = await reach(way.host, way.port);
-			let ssh: WebSsh;
-			try {
-				ssh = await WebSsh.over(tcp);
-			} catch (e) {
-				throw wasmError(e);
+			if (signal.aborted) {
+				tcp.free();
+				throw new Cancelled();
 			}
+			const ssh: WebSsh = await step(signal, way.label, async (stop) => {
+				try {
+					return await WebSsh.over(tcp, stop);
+				} catch (e) {
+					if (e instanceof Error && e.message.startsWith('stopped:')) throw e;
+					throw wasmError(e);
+				}
+			});
 			chain.hops.push(ssh);
 			await verify(ssh, way, prompts);
+			if (signal.aborted) throw new Cancelled();
 			await logIn(ssh, way, prompts, messages.unreadable, messages.failed);
+			if (signal.aborted) throw new Cancelled();
 		}
 		let tcp: WebTcp | null = null;
 		if (!target) {
 			prompts.progress(hostPort(p.host, p.port));
 			tcp = await reach(p.host, p.port);
+			if (signal.aborted) {
+				tcp.free();
+				throw new Cancelled();
+			}
 		}
 		return { chain, tcp };
 	} catch (e) {

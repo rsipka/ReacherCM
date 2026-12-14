@@ -5850,6 +5850,8 @@
   "web.route_remove": "Убрать",
   "web.route_add_link": "+ Агент Reacher Link",
   "web.route_add_ssh": "+ SSH-сеанс",
+  "web.route_timeout": "{{host}} не ответил за {{seconds}} секунд.",
+  "web.desktop_needs_username": "Этот сервер входит по имени пользователя и паролю. Введите и то, и другое.",
   "web.route_add_proxy": "+ Прокси",
   "web.route_proxy_type": "Тип",
   "web.route_proxy_add": "Добавить прокси",

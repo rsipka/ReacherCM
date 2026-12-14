@@ -198,17 +198,22 @@ async fn http_connect<S: AsyncRead + AsyncWrite + Unpin>(s: &mut S, login: Optio
 impl WebTcp {
     /// Through the proxy this connection goes to (`kind` socks5, socks4 or
     /// http, with an optional login), a connection to `host:port`. `tcp`
-    /// is used up; the new connection keeps what it ran through.
-    pub fn proxy(tcp: WebTcp, kind: String, username: Option<String>, password: Option<String>, host: String, port: u16) -> Promise {
+    /// is used up; the new connection keeps what it ran through. `stop`
+    /// ends a proxy that does not answer (see `stop.rs`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn proxy(tcp: WebTcp, kind: String, username: Option<String>, password: Option<String>, host: String, port: u16, stop: Option<Promise>) -> Promise {
         let mut tcp = tcp;
         let io = tcp.io.take();
         let keep = tcp.keep.take();
         let password = password.map(Zeroizing::new);
         future_to_promise(async move {
             let mut io = io.ok_or_else(|| js_err("the connection is closed"))?;
-            through(&mut io, &kind, username.as_deref(), password.as_ref().map(|p| p.as_str()), &host, port)
-                .await
-                .map_err(js_err)?;
+            let asked = async {
+                through(&mut io, &kind, username.as_deref(), password.as_ref().map(|p| p.as_str()), &host, port)
+                    .await
+                    .map_err(js_err)
+            };
+            crate::stop::guarded(asked, stop).await?;
             Ok(WebTcp { io: Some(io), keep }.into())
         })
     }

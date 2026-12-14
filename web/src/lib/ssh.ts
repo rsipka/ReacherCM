@@ -86,12 +86,14 @@ export function wasmError(error: unknown): SshError {
 	return new SshError(AGENT_ERRORS[code] ?? 'web.ssh_error_connect', { reason: message });
 }
 
-/** A plain byte connection to host:port through the agent. */
-export async function connectTcp(agent: string, host: string, port: number): Promise<WebTcp> {
+/** A plain byte connection to host:port through the agent; `stop` ends it (see route.ts `step`). */
+export async function connectTcp(agent: string, host: string, port: number, stop?: Promise<string>): Promise<WebTcp> {
 	const g = await grant(agent, host, port);
 	try {
-		return await WebTcp.connect(g.hub_url, g.pass, g.agent_public_key);
+		return await WebTcp.connect(g.hub_url, g.pass, g.agent_public_key, stop);
 	} catch (error) {
+		// A stopped step is the caller's to tell (route.ts `step`).
+		if (error instanceof Error && error.message.startsWith('stopped:')) throw error;
 		throw wasmError(error);
 	}
 }

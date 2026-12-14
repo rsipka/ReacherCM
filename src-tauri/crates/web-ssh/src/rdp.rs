@@ -91,7 +91,8 @@ impl WebRdp {
     /// Negotiate over `tcp` (used up) and run TLS. `serverName` is the host
     /// as the session names it (CredSSP checks it); the login is sent only
     /// by `RdpStart.finish`, once the page has accepted the certificate.
-    /// `options` is the session's saved `rdp` settings as JSON (or empty).
+    /// `options` is the session's saved `rdp` settings as JSON (or empty);
+    /// `stop` ends the attempt (see `stop.rs`).
     #[allow(clippy::too_many_arguments)]
     pub fn begin(
         tcp: WebTcp,
@@ -102,6 +103,7 @@ impl WebRdp {
         width: u16,
         height: u16,
         options: String,
+        stop: Option<Promise>,
     ) -> Promise {
         let mut tcp = tcp;
         let io = tcp.io.take();
@@ -126,13 +128,17 @@ impl WebRdp {
                 DrdynvcClient::new().with_dynamic_channel(DisplayControlClient::new(|_| Ok(Vec::new()))),
             );
 
-            let mut framed = LocalTokioFramed::new(io);
-            let upgrade = ironrdp_tokio::connect_begin(&mut framed, &mut connector).await.map_err(connect_error)?;
-            let (io, leftover) = framed.into_inner();
-            if !leftover.is_empty() {
-                return Err(js_err("unexpected data before TLS"));
-            }
-            let (tls, certificate) = tls(io, &server_name, "rdp-server").await.map_err(js_err)?;
+            let negotiated = async {
+                let mut framed = LocalTokioFramed::new(io);
+                let upgrade = ironrdp_tokio::connect_begin(&mut framed, &mut connector).await.map_err(connect_error)?;
+                let (io, leftover) = framed.into_inner();
+                if !leftover.is_empty() {
+                    return Err(js_err("unexpected data before TLS"));
+                }
+                let (tls, certificate) = tls(io, &server_name, "rdp-server").await.map_err(js_err)?;
+                Ok((upgrade, tls, certificate))
+            };
+            let (upgrade, tls, certificate) = crate::stop::guarded(negotiated, stop).await?;
             let started = Started { tls, connector, upgrade, server_name, certificate, clipboard, keep };
             Ok(RdpStart { inner: RefCell::new(Some(started)) }.into())
         })

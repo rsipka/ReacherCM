@@ -20,6 +20,7 @@ mod agent;
 mod cert;
 mod proxy;
 mod sftp;
+mod stop;
 mod tcp;
 mod telnet;
 mod rdp;
@@ -190,14 +191,14 @@ impl WebSsh {
 
     /// SSH over `tcp` (used up), a byte connection to the server made some
     /// other way (through proxies, say). Resolves to a new `WebSsh`; check
-    /// its `hostKey()`.
-    pub fn over(tcp: WebTcp) -> Promise {
+    /// its `hostKey()`. `stop` ends the handshake (see `stop.rs`).
+    pub fn over(tcp: WebTcp, stop: Option<Promise>) -> Promise {
         let mut tcp = tcp;
         let io = tcp.io.take();
         let keep = tcp.keep.take();
         future_to_promise(async move {
             let io = io.ok_or_else(|| js_err("the connection is closed"))?;
-            Ok(handshake(io, keep).await?.into())
+            Ok(stop::guarded(handshake(io, keep), stop).await?.into())
         })
     }
 

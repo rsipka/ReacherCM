@@ -5850,6 +5850,8 @@
   "web.route_remove": "Rimuovi",
   "web.route_add_link": "+ Agente Reacher Link",
   "web.route_add_ssh": "+ Sessione SSH",
+  "web.route_timeout": "{{host}} non ha risposto entro {{seconds}} secondi.",
+  "web.desktop_needs_username": "Questo server accede con nome utente e password. Inseriscili entrambi.",
   "web.route_add_proxy": "+ Proxy",
   "web.route_proxy_type": "Tipo",
   "web.route_proxy_add": "Aggiungi proxy",

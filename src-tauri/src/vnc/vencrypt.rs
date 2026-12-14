@@ -105,6 +105,11 @@ fn at_least_38(version: &[u8; 12]) -> bool {
     (major, minor) >= (3, 8)
 }
 
+/// What [`choose`] says when only X509Plain is offered and no user name is
+/// known (the web app asks for one when it sees this).
+pub(super) const NEEDS_USERNAME: &str =
+    "This VNC server logs in with a user name and password (VeNCrypt X509Plain). Enter the user name in the session.";
+
 /// Which subtype, in the server's order of preference: the first one
 /// Reacher CM speaks. X509Plain needs a user name, so without one it is
 /// passed over for another.
@@ -118,7 +123,7 @@ pub(super) fn choose(offered: &[u32], has_username: bool) -> Result<u32, String>
         return Ok(t);
     }
     if offered.contains(&X509_PLAIN) {
-        return Err("This VNC server logs in with a user name and password (VeNCrypt X509Plain). Enter the user name in the session.".to_string());
+        return Err(NEEDS_USERNAME.to_string());
     }
     if offered.iter().any(|t| matches!(*t, TLS_NONE | TLS_VNC | TLS_PLAIN)) {
         return Err(

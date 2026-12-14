@@ -199,22 +199,29 @@ impl WebVnc {
     /// is the session's `vencrypt` (TLS negotiated inside RFB) or `tls` (the
     /// whole connection, as an iDRAC with SSL encryption on). Resolves to a
     /// `VncStart` whose `certificate()` the page checks before `finish`.
-    /// `hasUsername`: a user name will be given (VeNCrypt's X509Plain).
-    pub fn begin(tcp: WebTcp, encryption: String, host: String, has_username: bool) -> Promise {
+    /// `hasUsername`: a user name will be given (VeNCrypt's X509Plain);
+    /// a server that wants one fails with `vnc_needs_username` without it.
+    /// `stop` ends the attempt (see `stop.rs`), dropping the connection.
+    pub fn begin(tcp: WebTcp, encryption: String, host: String, has_username: bool, stop: Option<Promise>) -> Promise {
         let mut tcp = tcp;
         let io = tcp.io.take();
         let keep = tcp.keep.take();
         future_to_promise(async move {
             let mut io = io.ok_or_else(|| js_err("the connection is closed"))?;
-            let subtype = match encryption.as_str() {
-                "vencrypt" => Some(vencrypt::before_tls(&mut io, has_username).await.map_err(js_err)?),
-                "tls" => None,
-                other => return Err(js_err(format!("unknown VNC encryption: {other}"))),
+            let begun = async move {
+                let subtype = match encryption.as_str() {
+                    "vencrypt" => Some(vencrypt::before_tls(&mut io, has_username).await.map_err(|e| {
+                        js_err(if e == vencrypt::NEEDS_USERNAME { "vnc_needs_username" } else { e.as_str() })
+                    })?),
+                    "tls" => None,
+                    other => return Err(js_err(format!("unknown VNC encryption: {other}"))),
+                };
+                let (tls, certificate) = tls(io, &host, "vnc-server")
+                    .await
+                    .map_err(|e| js_err(format!("TLS with the VNC server failed: {e}")))?;
+                Ok(Begun { tls, subtype, certificate, keep })
             };
-            let (tls, certificate) = tls(io, &host, "vnc-server")
-                .await
-                .map_err(|e| js_err(format!("TLS with the VNC server failed: {e}")))?;
-            let begun = Begun { tls, subtype, certificate, keep };
+            let begun = crate::stop::guarded(begun, stop).await?;
             Ok(VncStart { inner: RefCell::new(Some(begun)) }.into())
         })
     }

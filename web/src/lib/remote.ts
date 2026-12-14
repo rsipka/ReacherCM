@@ -38,7 +38,7 @@ export interface Remote {
 /** A failed login, with what to ask for. */
 export class DesktopLoginError extends Error {
 	constructor(
-		readonly reason: 'wrong_password' | 'needs_password',
+		readonly reason: 'wrong_password' | 'needs_password' | 'needs_username',
 		message: string
 	) {
 		super(message);
@@ -54,8 +54,12 @@ const XK_DELETE = 0xffff;
  * inside RFB) or `tls` (from the first byte). The result's `certificate()`
  * is for the page to check before `startVnc` logs in.
  */
-export async function beginVnc(tcp: WebTcp, encryption: 'vencrypt' | 'tls', host: string, hasUsername: boolean): Promise<VncStart> {
-	return (await WebVnc.begin(tcp, encryption, host, hasUsername)) as VncStart;
+export async function beginVnc(tcp: WebTcp, encryption: 'vencrypt' | 'tls', host: string, hasUsername: boolean, stop?: Promise<string>): Promise<VncStart> {
+	try {
+		return (await WebVnc.begin(tcp, encryption, host, hasUsername, stop)) as VncStart;
+	} catch (e) {
+		throw loginError(e, '', 'vnc');
+	}
 }
 
 /** VNC over `conn` (used up): a plain connection, or an encrypted one from `beginVnc`. */
@@ -129,6 +133,7 @@ function loginError(e: unknown, password: string, prefix: 'vnc' | 'rdp'): unknow
 		return new DesktopLoginError(password ? 'wrong_password' : 'needs_password', message);
 	}
 	if (message === `${prefix}_needs_password`) return new DesktopLoginError('needs_password', message);
+	if (message === `${prefix}_needs_username`) return new DesktopLoginError('needs_username', message);
 	return e;
 }
 
@@ -142,10 +147,11 @@ export async function beginRdp(
 	login: { username: string; password: string; domain: string },
 	width: number,
 	height: number,
-	options: Record<string, unknown> | undefined
+	options: Record<string, unknown> | undefined,
+	stop?: Promise<string>
 ): Promise<RdpStart> {
 	try {
-		return (await WebRdp.begin(tcp, host, login.username, login.password, login.domain, width, height, options ? JSON.stringify(options) : '')) as RdpStart;
+		return (await WebRdp.begin(tcp, host, login.username, login.password, login.domain, width, height, options ? JSON.stringify(options) : '', stop)) as RdpStart;
 	} catch (e) {
 		throw loginError(e, login.password, 'rdp');
 	}

@@ -5850,6 +5850,8 @@
   "web.route_remove": "Odebrat",
   "web.route_add_link": "+ Agent Reacher Link",
   "web.route_add_ssh": "+ Relace SSH",
+  "web.route_timeout": "{{host}} neodpověděl do {{seconds}} sekund.",
+  "web.desktop_needs_username": "Tento server se přihlašuje uživatelským jménem a heslem. Zadejte obojí.",
   "web.route_add_proxy": "+ Proxy",
   "web.route_proxy_type": "Typ",
   "web.route_proxy_add": "Přidat proxy",

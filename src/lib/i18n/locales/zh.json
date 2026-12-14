@@ -5850,6 +5850,8 @@
   "web.route_remove": "移除",
   "web.route_add_link": "+ Reacher Link 代理",
   "web.route_add_ssh": "+ SSH 会话",
+  "web.route_timeout": "{{host}} 在 {{seconds}} 秒内没有响应。",
+  "web.desktop_needs_username": "此服务器使用用户名和密码登录。请两者都输入。",
   "web.route_add_proxy": "+ 代理",
   "web.route_proxy_type": "类型",
   "web.route_proxy_add": "添加代理",
