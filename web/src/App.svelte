@@ -9,6 +9,10 @@
 	import { setPersonalLogins, setSavedKeys } from './lib/ssh';
 	import icon from '../../static/app-icon.png';
 	import SessionView from './SessionView.svelte';
+	import BroadcastBar from './BroadcastBar.svelte';
+	import { broadcastTargets, stopBroadcast } from './lib/broadcast.svelte';
+	import { BROADCAST_ICON } from '#lib/terminal/broadcast.js';
+	import * as split from '#lib/terminal/split.js';
 	import SessionTree from './SessionTree.svelte';
 	import type { Found } from './lib/route';
 	import type { CredentialFolder, Folder, Session } from './lib/vault';
@@ -120,10 +124,14 @@
 		};
 		addEventListener('dragover', keepPage);
 		addEventListener('drop', keepPage);
+		// The split shows with room for it; below, the focused pane alone.
+		const resized = () => (wide = innerWidth >= split.SPLIT_MIN_WIDTH);
+		addEventListener('resize', resized);
 		return () => {
 			for (const name of ['pointerdown', 'keydown']) removeEventListener(name, activity, true);
 			removeEventListener('dragover', keepPage);
 			removeEventListener('drop', keepPage);
+			removeEventListener('resize', resized);
 			clearTimeout(poll);
 			clearTimeout(idle);
 		};
@@ -279,6 +287,8 @@
 		clearTimeout(idle);
 		tabs = [];
 		active = null;
+		layout = null;
+		stopBroadcast();
 		identity?.free();
 		identity = null;
 		vaults = [];
@@ -334,14 +344,111 @@
 			found: { raw: session.raw, credentials: vault.credentials, folders: folderMap(vault) },
 			color: tabColor(session, vault)
 		});
+		selectTab(key);
+	}
+
+	// ---- Split view (the app's rules, #lib/terminal/split) -----------------
+	// Tabs side by side, split any way. The tab views stay where they are in
+	// the page (so their connections live on); the layout only places them.
+	let layout = $state<split.Layout>(null);
+	let wide = $state(innerWidth >= split.SPLIT_MIN_WIDTH);
+	let area: HTMLDivElement | undefined = $state();
+	const keyOf = (k: number | null) => (k === null ? '' : String(k));
+	/** The split is on screen: there is room, and the tab in front is in it. */
+	const splitShown = $derived(wide && !!layout && active !== null && split.contains(layout, keyOf(active)));
+	const geo = $derived(splitShown ? split.geometry(layout) : { panes: [], dividers: [] });
+
+	/** A tab chosen in the bar: with a split on screen, it takes the focused pane. */
+	function selectTab(key: number) {
+		if (layout && active !== null && split.contains(layout, keyOf(active)) && !split.contains(layout, keyOf(key))) {
+			layout = split.activate(layout, keyOf(active), keyOf(key));
+		}
 		active = key;
 	}
+
+	function splitPartner(key: number): string | null {
+		return split.neighbour(tabs.map((tab) => keyOf(tab.key)), keyOf(key), split.leaves(layout));
+	}
+
+	function splitTab(key: number, dir: split.Direction) {
+		const other = splitPartner(key);
+		if (!other) return;
+		layout = split.insert(splitShown ? layout : null, keyOf(key), other, split.sideOf(dir));
+		active = key;
+	}
+
+	function leaveSplit(key: number) {
+		const next = split.remove(layout, keyOf(key));
+		layout = next.layout;
+		if (active === key && next.focus) active = Number(next.focus);
+	}
+
+	/** Dragging a divider. */
+	function dragDivider(event: PointerEvent, d: split.DividerRect) {
+		const el = event.currentTarget as HTMLElement;
+		el.setPointerCapture(event.pointerId);
+		const move = (e: PointerEvent) => {
+			const box = area?.getBoundingClientRect();
+			if (!box || !layout) return;
+			layout = split.setRatio(layout, d.path, split.ratioAt(d, (e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height));
+		};
+		const up = () => {
+			el.removeEventListener('pointermove', move);
+			el.removeEventListener('pointerup', up);
+			el.removeEventListener('pointercancel', up);
+		};
+		el.addEventListener('pointermove', move);
+		el.addEventListener('pointerup', up);
+		el.addEventListener('pointercancel', up);
+	}
+
+	// A tab dragged from the bar onto the terminal area: beside a pane, in
+	// it, or along a whole side, as the app does.
+	const TAB_DRAG = 'application/x-reachercm-tab';
+	let dragging = $state<string | null>(null);
+	let drop = $state<split.Drop | null>(null);
+
+	function dropFor(event: DragEvent): split.Drop | null {
+		const box = area?.getBoundingClientRect();
+		if (!box || !dragging) return null;
+		return split.dropAt(splitShown ? layout : null, active !== null ? keyOf(active) : undefined, event.clientX - box.left, event.clientY - box.top, box.width, box.height);
+	}
+
+	function onDragOver(event: DragEvent) {
+		if (!dragging || !wide) return;
+		event.preventDefault();
+		drop = dropFor(event);
+	}
+
+	function onDrop(event: DragEvent) {
+		const id = dragging;
+		const d = dropFor(event);
+		dragging = null;
+		drop = null;
+		if (!id || !d || !wide) return;
+		event.preventDefault();
+		if (d.target === null) layout = split.insertAtEdge(layout, id, d.zone as split.Side);
+		else if (d.zone === 'center') {
+			if (splitShown && layout) layout = split.place(layout, d.target, id);
+		} else layout = split.insert(splitShown ? layout : null, d.target, id, d.zone);
+		active = Number(id);
+	}
+
+	const DROP_LABEL: Record<split.Zone, string> = {
+		left: 'split.drop_left',
+		right: 'split.drop_right',
+		top: 'split.drop_up',
+		bottom: 'split.drop_down',
+		center: 'split.drop_here'
+	};
 
 	function closeTab(key: number) {
 		const at = tabs.findIndex((tab) => tab.key === key);
 		if (at < 0) return;
 		tabs.splice(at, 1);
-		if (active === key) active = tabs[Math.min(at, tabs.length - 1)]?.key ?? null;
+		const next = split.remove(layout, keyOf(key));
+		layout = next.layout;
+		if (active === key) active = next.focus ? Number(next.focus) : (tabs[Math.min(at, tabs.length - 1)]?.key ?? null);
 	}
 
 	/** Update only the vault that was written, including each step of a bulk edit. */
@@ -791,8 +898,26 @@
 				<nav class="tabs" aria-label={t('web.tabs')}>
 					<button class="tab list-tab" class:active={active === null} onclick={() => (active = null)}>{t('web.tab_sessions')}</button>
 					{#each tabs as tab (tab.key)}
-						<span class="tab" class:active={active === tab.key} class:colored={!!tab.color} style:--tab-color={tab.color}>
-							<button class="tab-name" onclick={() => (active = tab.key)}>{tab.title}</button>
+						<!-- svelte-ignore a11y_no_static_element_interactions -->
+						<span
+							class="tab"
+							class:active={active === tab.key}
+							class:in-split={splitShown && split.contains(layout, keyOf(tab.key))}
+							class:colored={!!tab.color}
+							style:--tab-color={tab.color}
+							draggable={wide}
+							title={wide ? t('split.drag_hint') : undefined}
+							ondragstart={(e) => {
+								dragging = keyOf(tab.key);
+								e.dataTransfer?.setData(TAB_DRAG, keyOf(tab.key));
+								if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+							}}
+							ondragend={() => ((dragging = null), (drop = null))}
+						>
+							{#if broadcastTargets().includes(keyOf(tab.key))}
+								<svg class="tab-mark" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-label={t('broadcast.tab_mark')}><title>{t('broadcast.tab_mark')}</title><path d={BROADCAST_ICON} /></svg>
+							{/if}
+							<button class="tab-name" onclick={() => selectTab(tab.key)}>{tab.title}</button>
 							<button class="tab-close" onclick={() => closeTab(tab.key)} title={t('web.close_tab')} aria-label={t('web.close_tab')}>×</button>
 						</span>
 					{/each}
@@ -839,14 +964,52 @@
 				<p class="muted note">{t('web.read_only_note')}</p>
 			</aside>
 			<section class="work">
-				{#each tabs as tab (tab.key)}
-					<div class="pane" hidden={active !== tab.key}>
-						<SessionView found={tab.found} {lookup} active={active === tab.key} snippets={snippetList} onclose={() => closeTab(tab.key)} />
-					</div>
-				{/each}
-				{#if active === null}
-					<p class="muted empty">{t('web.list_pick')}</p>
-				{/if}
+				<BroadcastBar active={active !== null ? keyOf(active) : null} />
+				<!-- svelte-ignore a11y_no_static_element_interactions -->
+				<div class="area" class:split={splitShown} bind:this={area} ondragover={onDragOver} ondragleave={(e) => e.target === area && (drop = null)} ondrop={onDrop}>
+					{#each tabs as tab (tab.key)}
+						{@const rect = geo.panes.find((p) => p.id === keyOf(tab.key))}
+						<!-- svelte-ignore a11y_no_static_element_interactions -->
+						<div
+							class="pane"
+							class:placed={!!rect}
+							class:focused={!!rect && active === tab.key}
+							hidden={!rect && active !== tab.key}
+							style={rect ? split.paneStyle(rect) : undefined}
+							onpointerdowncapture={() => rect && (active = tab.key)}
+						>
+							<SessionView
+								found={tab.found}
+								{lookup}
+								active={active === tab.key}
+								snippets={snippetList}
+								tabId={keyOf(tab.key)}
+								split={wide
+									? {
+											can: !!splitPartner(tab.key),
+											inSplit: !!rect,
+											onsplit: (dir) => splitTab(tab.key, dir),
+											onremove: () => leaveSplit(tab.key),
+											onunsplit: () => (layout = null)
+										}
+									: undefined}
+								onclose={() => closeTab(tab.key)}
+							/>
+						</div>
+					{/each}
+					{#each geo.dividers as d (d.path)}
+						<!-- svelte-ignore a11y_no_static_element_interactions -->
+						<div class="divider {d.dir}" style={split.dividerStyle(d)} title={t('split.divider')} onpointerdown={(e) => dragDivider(e, d)}></div>
+					{/each}
+					{#if drop}
+						<div class="drop" style="left:{drop.preview.x * 100}%;top:{drop.preview.y * 100}%;width:{drop.preview.w * 100}%;height:{drop.preview.h * 100}%">
+							<span>{t(DROP_LABEL[drop.zone])}</span>
+						</div>
+					{/if}
+					{#if active === null}
+						<p class="muted empty">{t('web.list_pick')}</p>
+					{/if}
+				</div>
 			</section>
 		</div>
 		{#if dialog}
@@ -1069,9 +1232,60 @@
 		grid-area: work;
 		min-height: 0;
 		min-width: 0;
+		display: flex;
+		flex-direction: column;
+	}
+	.area {
+		position: relative;
+		flex: 1;
+		min-height: 0;
 	}
 	.pane {
 		height: 100%;
+	}
+	.pane.placed {
+		position: absolute;
+		padding: 4px;
+		border: 1px solid transparent;
+		border-radius: 8px;
+		overflow: hidden;
+	}
+	.pane.focused {
+		border-color: var(--accent);
+	}
+	.divider {
+		position: absolute;
+		z-index: 5;
+		touch-action: none;
+	}
+	.divider.row {
+		cursor: col-resize;
+	}
+	.divider.column {
+		cursor: row-resize;
+	}
+	.divider:hover {
+		background: color-mix(in srgb, var(--accent) 50%, transparent);
+	}
+	.drop {
+		position: absolute;
+		z-index: 6;
+		pointer-events: none;
+		background: color-mix(in srgb, var(--accent) 22%, transparent);
+		border: 2px solid var(--accent);
+		border-radius: 8px;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+	}
+	.drop span {
+		background: var(--bg-2);
+		padding: 4px 10px;
+		border-radius: 6px;
+	}
+	.tab-mark {
+		margin-left: 8px;
+		color: var(--color-warning);
 	}
 	.empty {
 		margin-top: 40px;

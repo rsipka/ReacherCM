@@ -6051,5 +6051,6 @@
   "web.log_file_too_large": "Soubor je větší než {{size}}. Otevřete ho v aplikaci.",
   "web.log_view_cut": "Log je delší, než prohlížeč pojme: jeho začátek tu chybí. Obrazovka ho ukáže při přehrávání.",
   "web.log_export_cut": "Reacher CM: začátek tohoto logu tu chybí, protože byl na přehrání v prohlížeči příliš dlouhý. Původní log ({{name}}) obsahuje vše.",
-  "web.log_export_cut_notice": "Začátek logu chybí (na přehrání zde je příliš dlouhý); text to uvádí na prvním řádku. Původní log obsahuje vše."
+  "web.log_export_cut_notice": "Začátek logu chybí (na přehrání zde je příliš dlouhý); text to uvádí na prvním řádku. Původní log obsahuje vše.",
+  "web.broadcast_one": "Pro vysílání je vybrán jeden terminál. Přidejte další jeho tlačítkem vysílání."
 }

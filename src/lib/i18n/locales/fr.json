@@ -6051,5 +6051,6 @@
   "web.log_file_too_large": "Ce fichier dépasse {{size}}. Ouvrez-le dans l'application.",
   "web.log_view_cut": "Le journal est plus long que ce que garde la visionneuse : son début manque ici. Écran le montre pendant la relecture.",
   "web.log_export_cut": "Reacher CM : le début de ce journal manque ici, il était trop long pour être relu dans le navigateur. Le journal original ({{name}}) contient tout.",
-  "web.log_export_cut_notice": "Le début du journal manque (trop long pour être relu ici) ; le texte l'indique sur sa première ligne. Le journal original contient tout."
+  "web.log_export_cut_notice": "Le début du journal manque (trop long pour être relu ici) ; le texte l'indique sur sa première ligne. Le journal original contient tout.",
+  "web.broadcast_one": "Un terminal est choisi pour la diffusion. Ajoutez-en un autre avec son bouton de diffusion."
 }
