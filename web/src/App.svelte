@@ -15,8 +15,10 @@
 	import type { Action, Target, VaultTab } from './lib/tree';
 	import VaultPanel from './VaultPanel.svelte';
 	import CredentialList from './CredentialList.svelte';
-	import { EditError, deleteChange, folderChange, newId, sessionChange, trashChange, write } from './lib/edit';
-	import { loadPrefs, resetPrefs } from './lib/prefs.svelte';
+	import { EditError, deleteChange, folderChange, newId, personalLoginChange, sessionChange, trashChange, write, type MyLogin } from './lib/edit';
+	import { loadPrefs, prefs, resetPrefs } from './lib/prefs.svelte';
+	import { folderColorCss } from '#lib/data/palette.js';
+	import { resolveTabColor, type TabColorFolder } from '#lib/sessions/tab-colors.js';
 	import SessionEditor from './SessionEditor.svelte';
 	import FolderEditor from './FolderEditor.svelte';
 	import PrefsPanel from './PrefsPanel.svelte';
@@ -47,6 +49,8 @@
 		session: string;
 		title: string;
 		found: Found;
+		/** The tab's colour (the app's tab colours), if any. */
+		color: string | null;
 	}
 	let tabs = $state<Tab[]>([]);
 	/** The tab showing; null: the session list. */
@@ -270,11 +274,36 @@
 		return undefined;
 	}
 
+	/** A session's tab colour, as the app picks it: its own, its folders',
+	 *  then (as the Tab colours setting says) folder icons and tags. */
+	function tabColor(session: Session, vault: VaultView): string | null {
+		const folders = new Map<string, TabColorFolder>(
+			vault.folders.map((f) => [f.id, { id: f.id, parent_id: f.parent_id, tab_color: f.raw?.tab_color ?? null, color: f.color ?? null }])
+		);
+		// The vault's own tag looks first, then the account's.
+		const looks = [...vault.tagStyles, ...(vaults.find((v) => v.personal)?.tagStyles ?? [])];
+		const tagColor = (tags: readonly string[]) => {
+			for (const tag of tags) {
+				const look = looks.find((l) => l.name.toLowerCase() === tag.toLowerCase());
+				const css = look?.color ? (folderColorCss(look.color) ?? (/^#[0-9a-f]{6}$/i.test(look.color) ? look.color : undefined)) : undefined;
+				if (css) return { css, tag };
+			}
+			return null;
+		};
+		return resolveTabColor({ tab_color: session.raw.tab_color, folder_id: session.folderId, tags: session.tags }, folders, prefs.tabColors, tagColor)?.css ?? null;
+	}
+
 	function openTab(session: Session, vault: VaultView) {
 		// By id: the tab keeps a proxied copy, never the same object.
 		const same = tabs.filter((tab) => tab.session === session.id).length;
 		const key = nextKey++;
-		tabs.push({ key, session: session.id, title: same ? `${session.name} (${same + 1})` : session.name, found: { raw: session.raw, credentials: vault.credentials, folders: folderMap(vault) } });
+		tabs.push({
+			key,
+			session: session.id,
+			title: same ? `${session.name} (${same + 1})` : session.name,
+			found: { raw: session.raw, credentials: vault.credentials, folders: folderMap(vault) },
+			color: tabColor(session, vault)
+		});
 		active = key;
 	}
 
@@ -342,8 +371,23 @@
 		}
 	}
 
-	async function saveSession(vault: VaultView, raw: Record<string, any>, recordId: string) {
-		await change(vault, [sessionChange(raw, recordId)]);
+	async function saveSession(vault: VaultView, raw: Record<string, any>, recordId: string, mine?: MyLogin) {
+		const personal = vaults.find((v) => v.personal);
+		if (mine && personal && personal.id !== vault.id) {
+			// The reader's own login goes in their own vault, never the shared one.
+			// The shared session first: if it fails, nothing has changed.
+			await change(vault, [sessionChange(raw, recordId)]);
+			try {
+				await change(personal, [personalLoginChange(mine.target, mine.credentialId)]);
+			} catch {
+				// The session is saved; say plainly that the login is not.
+				dialog = null;
+				error = t('web.edit_login_not_saved');
+				return;
+			}
+		} else {
+			await change(vault, [sessionChange(raw, recordId), ...(mine ? [personalLoginChange(mine.target, mine.credentialId)] : [])]);
+		}
 		dialog = null;
 	}
 
@@ -356,6 +400,9 @@
 	}
 
 	const CONNECTABLE = new Set(['ssh', 'telnet', 'vnc', 'rdp']);
+
+	/** The person's snippets (their own vault). */
+	const snippetList = $derived(vaults.find((v) => v.personal)?.snippets ?? []);
 
 	const trashCount = $derived(vaults.reduce((sum, v) => sum + (v.trash?.length ?? 0), 0));
 	const openIds = $derived(new Set(tabs.map((tab) => tab.session)));
@@ -434,7 +481,7 @@
 				<nav class="tabs" aria-label={t('web.tabs')}>
 					<button class="tab list-tab" class:active={active === null} onclick={() => (active = null)}>{t('web.tab_sessions')}</button>
 					{#each tabs as tab (tab.key)}
-						<span class="tab" class:active={active === tab.key}>
+						<span class="tab" class:active={active === tab.key} class:colored={!!tab.color} style:--tab-color={tab.color}>
 							<button class="tab-name" onclick={() => (active = tab.key)}>{tab.title}</button>
 							<button class="tab-close" onclick={() => closeTab(tab.key)} title={t('web.close_tab')} aria-label={t('web.close_tab')}>×</button>
 						</span>
@@ -475,7 +522,7 @@
 			<section class="work">
 				{#each tabs as tab (tab.key)}
 					<div class="pane" hidden={active !== tab.key}>
-						<SessionView found={tab.found} {lookup} active={active === tab.key} onclose={() => closeTab(tab.key)} />
+						<SessionView found={tab.found} {lookup} active={active === tab.key} snippets={snippetList} onclose={() => closeTab(tab.key)} />
 					</div>
 				{/each}
 				{#if active === null}
@@ -494,7 +541,8 @@
 							session={d.session}
 							folderId={d.folderId}
 							duplicate={d.duplicate}
-							onsave={(raw, recordId) => saveSession(d.vault, raw, recordId)}
+							personalVault={vaults.find((v) => v.personal && !v.error)}
+							onsave={(raw, recordId, mine) => saveSession(d.vault, raw, recordId, mine)}
 							oncancel={() => (dialog = null)}
 						/>
 					{:else if dialog.kind === 'folder'}
@@ -745,6 +793,9 @@
 		border: 1px solid var(--border);
 		border-bottom: none;
 		background: var(--bg-2);
+	}
+	.tab.colored {
+		box-shadow: inset 0 3px 0 var(--tab-color);
 	}
 	.tab.active {
 		background: var(--bg-3);

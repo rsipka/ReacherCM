@@ -97,6 +97,7 @@ impl WebRdp {
     /// Negotiate over `tcp` (used up) and run TLS. `serverName` is the host
     /// as the session names it (CredSSP checks it); the login is sent only
     /// by `RdpStart.finish`, once the page has accepted the certificate.
+    /// `options` is the session's saved `rdp` settings as JSON (or empty).
     #[allow(clippy::too_many_arguments)]
     pub fn begin(
         tcp: WebTcp,
@@ -106,16 +107,25 @@ impl WebRdp {
         domain: String,
         width: u16,
         height: u16,
+        options: String,
     ) -> Promise {
         let mut tcp = tcp;
         let io = tcp.io.take();
         let keep = tcp.keep.take();
         future_to_promise(async move {
             let io = io.ok_or_else(|| js_err("the connection is closed"))?;
-            let config = config(username, password, domain, width, height);
+            let options: Options = if options.trim().is_empty() {
+                Options::default()
+            } else {
+                serde_json::from_str(&options).map_err(|e| js_err(format!("rdp settings: {e}")))?
+            };
+            let config = options.apply(config(username, password, domain, width, height));
             // The browser has no local address to tell; the server only logs it.
             let client_addr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 33899));
             let mut connector = ClientConnector::new(config, client_addr);
+            if let Some(cluster) = options.cluster_data() {
+                connector = connector.with_cluster_data(cluster);
+            }
             let (clip_tx, clipboard) = mpsc::unbounded_channel();
             connector.attach_static_channel(CliprdrClient::new(Box::new(ClipBackend { tx: clip_tx })));
             connector.attach_static_channel(
@@ -583,6 +593,67 @@ fn config(username: String, password: String, domain: String, width: u16, height
     }
 }
 
+/// The session's own settings the browser follows, as the app saves them
+/// (`RdpOptions`); the rest (sound, drives, gateway...) are the app's.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(default)]
+struct Options {
+    color_depth: Option<u32>,
+    keyboard_layout: Option<u32>,
+    performance: Option<String>,
+    program: Option<String>,
+    work_dir: Option<String>,
+    remote_app: Option<bool>,
+    admin: Option<bool>,
+}
+
+impl Options {
+    /// The console (administrative) session, as the app asks for it: GCC
+    /// Client Cluster Data naming session 0 ([MS-RDPBCGR] 2.2.1.3.5).
+    fn cluster_data(&self) -> Option<ironrdp_pdu::gcc::ClientClusterData> {
+        use ironrdp_pdu::gcc::{ClientClusterData, RedirectionFlags, RedirectionVersion};
+        (self.admin == Some(true)).then(|| ClientClusterData {
+            flags: RedirectionFlags::REDIRECTION_SUPPORTED | RedirectionFlags::REDIRECTED_SESSION_FIELD_VALID,
+            redirection_version: RedirectionVersion::V5,
+            redirected_session_id: 0,
+        })
+    }
+
+    fn apply(&self, mut config: ironrdp_connector::Config) -> ironrdp_connector::Config {
+        use ironrdp_pdu::rdp::client_info::PerformanceFlags;
+        if self.color_depth == Some(16) {
+            if let Some(bitmap) = config.bitmap.as_mut() {
+                bitmap.color_depth = 16;
+            }
+        }
+        if let Some(layout) = self.keyboard_layout.filter(|l| *l != 0) {
+            config.keyboard_layout = layout;
+        }
+        match self.performance.as_deref() {
+            Some("fast") => {
+                config.performance_flags = PerformanceFlags::DISABLE_WALLPAPER
+                    | PerformanceFlags::DISABLE_FULLWINDOWDRAG
+                    | PerformanceFlags::DISABLE_MENUANIMATIONS
+                    | PerformanceFlags::DISABLE_THEMING
+                    | PerformanceFlags::DISABLE_CURSOR_SHADOW;
+            }
+            Some("best") => {
+                config.performance_flags = PerformanceFlags::ENABLE_FONT_SMOOTHING | PerformanceFlags::ENABLE_DESKTOP_COMPOSITION;
+            }
+            _ => {}
+        }
+        // A program instead of the desktop; a RemoteApp needs the app's
+        // window handling, so the browser shows the desktop for one.
+        if let Some(program) = self.program.as_deref().map(str::trim).filter(|p| !p.is_empty() && self.remote_app != Some(true)) {
+            config.alternate_shell = program.to_string();
+            if let Some(dir) = self.work_dir.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+                config.work_dir = dir.to_string();
+            }
+        }
+        config
+    }
+}
+
 /// A connect error in words the page can match: a refused login is
 /// `rdp_wrong_password`, a missing one `rdp_needs_password`.
 fn connect_error(e: ironrdp_connector::ConnectorError) -> JsValue {
@@ -749,7 +820,6 @@ impl CliprdrBackend for ClipBackend {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -766,6 +836,43 @@ mod tests {
         assert_eq!(terminated("user logoff"), None);
         assert!(terminated("server denied the connection").is_some());
     }
+
+    #[test]
+    fn saved_settings_apply_and_the_rest_is_ignored() {
+        // As the app saves them: unset fields as null, and settings only the
+        // app follows (sound, drives, gateway...).
+        let saved = r#"{"resolution":"1920x1080","scale":null,"color_depth":16,"keyboard_layout":1029,
+            "sound":"off","performance":"fast","admin":true,"program":" notepad.exe ","work_dir":"C:\\Temp",
+            "drives":["/home/me"],"gateway":"gw.example.com"}"#;
+        let options: Options = serde_json::from_str(saved).unwrap();
+        let applied = options.apply(config("user".into(), String::new(), String::new(), 1280, 720));
+        assert_eq!(applied.bitmap.as_ref().unwrap().color_depth, 16);
+        assert_eq!(applied.keyboard_layout, 0x0405);
+        assert!(applied.performance_flags.contains(ironrdp_pdu::rdp::client_info::PerformanceFlags::DISABLE_WALLPAPER));
+        assert_eq!(applied.alternate_shell, "notepad.exe");
+        assert_eq!(applied.work_dir, "C:\\Temp");
+
+        // A RemoteApp's program is not started as the shell here.
+        let app: Options = serde_json::from_str(r#"{"program":"calc.exe","remote_app":true}"#).unwrap();
+        assert!(app.apply(config("u".into(), String::new(), String::new(), 1280, 720)).alternate_shell.is_empty());
+
+        // Nothing saved: what every session gets.
+        let none = Options::default().apply(config("u".into(), String::new(), String::new(), 1280, 720));
+        assert_eq!(none.bitmap.as_ref().unwrap().color_depth, 32);
+        assert_eq!(none.keyboard_layout, 0);
+    }
+
+    #[test]
+    fn console_session_asks_for_session_zero() {
+        use ironrdp_pdu::gcc::RedirectionFlags;
+        let admin: Options = serde_json::from_str(r#"{"admin":true}"#).unwrap();
+        let cluster = admin.cluster_data().expect("console session asked for");
+        assert!(cluster.flags.contains(RedirectionFlags::REDIRECTED_SESSION_FIELD_VALID));
+        assert_eq!(cluster.redirected_session_id, 0);
+        assert!(Options::default().cluster_data().is_none());
+        let off: Options = serde_json::from_str(r#"{"admin":false}"#).unwrap();
+        assert!(off.cluster_data().is_none());
+    }
 }
 
 #[cfg(test)]
@@ -776,4 +883,5 @@ mod tls_versions {
     fn rdp_offers_tls12() {
         assert!(rustls::DEFAULT_VERSIONS.iter().any(|v| v.version == rustls::ProtocolVersion::TLSv1_2));
     }
+
 }

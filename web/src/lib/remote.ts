@@ -129,24 +129,33 @@ export async function beginRdp(
 	host: string,
 	login: { username: string; password: string; domain: string },
 	width: number,
-	height: number
+	height: number,
+	options: Record<string, unknown> | undefined
 ): Promise<RdpStart> {
 	try {
-		return (await WebRdp.begin(tcp, host, login.username, login.password, login.domain, width, height)) as RdpStart;
+		return (await WebRdp.begin(tcp, host, login.username, login.password, login.domain, width, height, options ? JSON.stringify(options) : '')) as RdpStart;
 	} catch (e) {
 		throw loginError(e, login.password, 'rdp');
 	}
 }
 
+/** How the session's own settings shape an RDP tab. */
+export interface RdpLook {
+	/** A fixed desktop size: it does not follow the tab. */
+	fixed: boolean;
+	/** Copy and paste between here and the desktop (the session's Clipboard). */
+	clipboard: boolean;
+}
+
 /** RDP, second step: log in and show the desktop. */
-export async function startRdp(start: RdpStart, password: string, screen: Screen): Promise<Remote> {
+export async function startRdp(start: RdpStart, password: string, screen: Screen, look: RdpLook = { fixed: false, clipboard: true }): Promise<Remote> {
 	let rdp: WebRdp;
 	try {
 		rdp = (await start.finish(
 			(w: number, h: number) => screen.resize(w, h),
 			(x: number, y: number, w: number, h: number, rgba: Uint8ClampedArray) => screen.draw(x, y, w, h, rgba),
 			(w: number, h: number, hx: number, hy: number, rgba: Uint8ClampedArray) => screen.cursor(w, h, hx, hy, rgba),
-			(text: string) => screen.clipboard(text),
+			(text: string) => look.clipboard && screen.clipboard(text),
 			(error: string | null) => screen.closed(error)
 		)) as WebRdp;
 	} catch (e) {
@@ -197,17 +206,19 @@ export async function startRdp(start: RdpStart, password: string, screen: Screen
 			rdp.pointerMove(x, y);
 			rdp.wheel(true, up ? 120 : -120);
 		},
-		clipboard: (text) => rdp.clipboard(text),
+		clipboard: (text) => look.clipboard && rdp.clipboard(text),
 		ctrlAltDel() {
 			const keys: [number, boolean][] = [SCANCODES.ControlLeft, SCANCODES.AltLeft, SCANCODES.Delete];
 			for (const [code, ext] of keys) rdp.key(code, ext, true);
 			for (const [code, ext] of [...keys].reverse()) rdp.key(code, ext, false);
 		},
-		fit(width, height) {
-			clearTimeout(fitTimer);
-			// Only once the person stops dragging the window.
-			fitTimer = setTimeout(() => rdp.resize(Math.round(width), Math.round(height)), 500);
-		},
+		fit: look.fixed
+			? undefined
+			: (width, height) => {
+					clearTimeout(fitTimer);
+					// Only once the person stops dragging the window.
+					fitTimer = setTimeout(() => rdp.resize(Math.round(width), Math.round(height)), 500);
+				},
 		close() {
 			clearTimeout(fitTimer);
 			rdp.close();
@@ -215,3 +226,5 @@ export async function startRdp(start: RdpStart, password: string, screen: Screen
 		}
 	};
 }
+
+export { fixedSize } from './rdp-size';
