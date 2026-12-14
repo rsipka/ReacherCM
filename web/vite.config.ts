@@ -14,7 +14,7 @@ const sync = process.env.SYNC_URL ?? 'http://127.0.0.1:8080';
 // The app's locale files hold every string of the app; the web app ships
 // its own, the device approval's, and the app's own labels for what the
 // session editor and terminal share with it (so they read the same).
-const KEEP = ['web.', 'sync_account.link_', 'session.', 'credential.', 'tabcolor.', 'cursor.', 'snippets.'];
+const KEEP = ['web.', 'sync_account.link_', 'session.', 'credential.', 'tabcolor.', 'cursor.', 'snippets.', 'bulk.', 'folder.', 'password_history.'];
 function webStrings(): Plugin {
 	return {
 		name: 'reachercm-web-strings',
