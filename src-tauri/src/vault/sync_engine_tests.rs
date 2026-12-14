@@ -647,3 +647,69 @@ async fn a_removed_host_key_stays_removed() {
         assert_eq!(hosts(&p, "host_keys_removed"), vec!["srv.example.com:22"]);
     }
 }
+
+/// Two devices that write the same items again without changing them (a
+/// device joined again, a vault read in full after a reset) must not end up
+/// with a "(conflict copy)" of every item: each copy is sealed under its own
+/// key, so only the decrypted content says whether anything differs.
+#[tokio::test]
+async fn unchanged_items_written_on_two_devices_make_no_conflict_copies() {
+    let w = world(false).await;
+    let a = device(&w, "a").await;
+    let b = device(&w, "b").await;
+    for id in ["s1", "s2", "s3"] {
+        a.put(id, id).await;
+    }
+    a.sync(&w).await;
+    b.sync(&w).await;
+    assert_eq!(b.names().await, vec!["s1", "s2", "s3"]);
+
+    // Both write every item again, same content, new encryption.
+    for id in ["s1", "s2", "s3"] {
+        a.put(id, id).await;
+        b.put(id, id).await;
+    }
+    a.later(5_000).await;
+    assert_eq!(a.sync(&w).await.conflicts, 0);
+    assert_eq!(b.sync(&w).await.conflicts, 0, "remote newer, same content");
+    assert_eq!(a.sync(&w).await.conflicts, 0);
+    assert_eq!(a.names().await, vec!["s1", "s2", "s3"]);
+    assert_eq!(b.names().await, vec!["s1", "s2", "s3"]);
+
+    // Read in full again with everything marked as changed here, as after a
+    // backend reset: local wins, theirs is the same, so no copy either.
+    sync_local::reset(&b.local).await.unwrap();
+    sync_local::mark_all_dirty(&b.local).await.unwrap();
+    b.later(60_000).await;
+    assert_eq!(b.sync(&w).await.conflicts, 0);
+    assert_eq!(b.names().await, vec!["s1", "s2", "s3"]);
+
+    // A real difference still keeps a copy.
+    a.sync(&w).await;
+    a.put("s1", "edited on a").await;
+    b.put("s1", "edited on b").await;
+    a.later(120_000).await;
+    a.sync(&w).await;
+    assert_eq!(b.sync(&w).await.conflicts, 1);
+}
+
+/// Copies left by older versions: one holding exactly what its original
+/// holds goes, with its removal sent as a change; one that differs stays.
+#[tokio::test]
+async fn identical_conflict_copies_are_removed_and_different_ones_kept() {
+    let w = world(false).await;
+    let a = device(&w, "a").await;
+    a.put_json("s1", serde_json::json!({ "id": "s1", "name": "web", "host": "10.0.0.1" })).await;
+    a.put_json("s2", serde_json::json!({ "id": "s2", "name": "db", "host": "10.0.0.2" })).await;
+    a.put_json("c1", serde_json::json!({ "id": "c1", "name": "web (conflict copy 2026-12-13 23:47)", "host": "10.0.0.1",
+        "host_keys": [{ "host": "10.0.0.1", "key_type": "ssh-ed25519", "fingerprint": "SHA256:x" }] })).await;
+    a.put_json("c2", serde_json::json!({ "id": "c2", "name": "db (conflict copy 2026-12-13 23:47)", "host": "10.0.0.9" })).await;
+    for (id, name) in [("s1", "web"), ("s2", "db"), ("c1", "web (conflict copy 2026-12-13 23:47)"), ("c2", "db (conflict copy 2026-12-13 23:47)")] {
+        a.local.execute("UPDATE secrets SET name = ? WHERE id = ?", (name, id)).await.unwrap();
+    }
+    a.sync(&w).await;
+    assert_eq!(remove_identical_conflict_copies(&a.local, &a.target.master).await.unwrap(), 1);
+    assert_eq!(a.names().await, vec!["db", "db (conflict copy 2026-12-13 23:47)", "web"]);
+    assert!(sync_local::dirty(&a.local).await.unwrap().iter().any(|d| d.id == "c1" && d.deleted), "the removal is sent");
+    assert_eq!(remove_identical_conflict_copies(&a.local, &a.target.master).await.unwrap(), 0);
+}

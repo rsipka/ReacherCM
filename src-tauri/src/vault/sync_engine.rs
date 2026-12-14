@@ -517,6 +517,9 @@ pub(super) async fn merge_records(target: &Target, local: &Connection, incoming:
                     } else {
                         None
                     };
+                    // The same item on both sides (re-encrypted, or written
+                    // again unchanged) is no conflict: nothing would be lost.
+                    let losing = losing.filter(|mine| record.row.as_ref().is_none_or(|theirs| !same_content(&target.master, mine, theirs)));
                     if let Some(mine) = losing.filter(|mine| restored || keeps_conflict_copy(&mine.category)) {
                         if conflict_copy(local, &target.master, &mine).await? {
                             report.conflicts += 1;
@@ -532,7 +535,8 @@ pub(super) async fn merge_records(target: &Target, local: &Connection, incoming:
                     report.pulled += 1;
                 } else if let Some(theirs) = &record.row {
                     if !change.deleted && keeps_conflict_copy(&theirs.category)
-                        && sync_local::read_row(local, &record.id).await?.as_ref() != Some(theirs)
+                        && sync_local::read_row(local, &record.id).await?
+                            .is_some_and(|mine| !same_content(&target.master, &mine, theirs))
                         && conflict_copy(local, &target.master, theirs).await?
                     {
                         report.conflicts += 1;
@@ -636,6 +640,84 @@ async fn keep_host_keys(local: &Connection, master: &Dek, kept: &Row, other: &Ro
         .await?;
     tracing::info!(record = %kept.id, "Sync: kept saved host keys of the other copy of a session");
     Ok(())
+}
+
+/// Whether two versions of an item hold the same thing: the same name,
+/// kind and decrypted content. Saved host keys are left out, as they are
+/// merged rather than lost. Each version is sealed with its own random key,
+/// so the stored bytes of two equal versions never match.
+fn same_content(master: &Dek, a: &Row, b: &Row) -> bool {
+    if a == b {
+        return true;
+    }
+    if a.name != b.name || a.category != b.category {
+        return false;
+    }
+    let without_keys = |mut value: serde_json::Value| {
+        if let Some(obj) = value.as_object_mut() {
+            obj.remove(crate::ssh::session_hostkeys::KEYS_FIELD);
+            obj.remove(crate::ssh::session_hostkeys::REMOVED_FIELD);
+        }
+        value
+    };
+    match (open_row(master, a), open_row(master, b)) {
+        (Some(x), Some(y)) => without_keys(x) == without_keys(y),
+        _ => false,
+    }
+}
+
+/// Delete every "(conflict copy …)" whose original, the item of the same
+/// kind under the name without the suffix, holds the very same content:
+/// nothing is lost with it. A copy that differs in anything (other than
+/// saved host keys, which merge) stays. Returns how many went.
+pub(super) async fn remove_identical_conflict_copies(local: &Connection, master: &Dek) -> Result<usize, VaultError> {
+    let mut found = local
+        .query("SELECT 1 FROM secrets WHERE name LIKE '% (conflict copy %)' LIMIT 1", ())
+        .await?;
+    if found.next().await?.is_none() {
+        return Ok(0);
+    }
+    drop(found);
+    let suffix = regex::Regex::new(r" \(conflict copy \d{4}-\d{2}-\d{2} \d{2}:\d{2}\)$").expect("valid pattern");
+    let rows = sync_local::all_rows(local).await?;
+    let mut removed = 0;
+    for copy in &rows {
+        let Some(m) = suffix.find(&copy.name) else { continue };
+        let base = &copy.name[..m.start()];
+        let Some(mut theirs) = open_row(master, copy) else { continue };
+        let copied_id = theirs.get("id").and_then(|v| v.as_str()) == Some(copy.id.as_str());
+        if let Some(obj) = theirs.as_object_mut() {
+            if let Some(serde_json::Value::String(name)) = obj.get_mut("name") {
+                if let Some(at) = suffix.find(name) {
+                    name.truncate(at.start());
+                }
+            }
+            obj.remove(crate::ssh::session_hostkeys::KEYS_FIELD);
+            obj.remove(crate::ssh::session_hostkeys::REMOVED_FIELD);
+        }
+        let mut same = false;
+        for original in rows.iter().filter(|r| r.id != copy.id && r.category == copy.category && r.name == base) {
+            let Some(mut mine) = open_row(master, original) else { continue };
+            if let Some(obj) = mine.as_object_mut() {
+                obj.remove(crate::ssh::session_hostkeys::KEYS_FIELD);
+                obj.remove(crate::ssh::session_hostkeys::REMOVED_FIELD);
+            }
+            let mut theirs = theirs.clone();
+            if let (true, Some(obj)) = (copied_id, theirs.as_object_mut()) {
+                obj.insert("id".into(), serde_json::Value::String(original.id.clone()));
+            }
+            if mine == theirs {
+                same = true;
+                break;
+            }
+        }
+        if same {
+            local.execute("DELETE FROM secrets WHERE id = ?", [copy.id.as_str()]).await?;
+            tracing::info!(copy = %copy.id, "Removed a conflict copy identical to its original");
+            removed += 1;
+        }
+    }
+    Ok(removed)
 }
 
 fn keeps_conflict_copy(category: &str) -> bool {
