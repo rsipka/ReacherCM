@@ -460,74 +460,77 @@ function empty(id: string, extra: Partial<VaultView> = {}): VaultView {
 	return { id, name: '', sessions: [], folders: [], tagStyles: [], credentials: new Map(), ...extra };
 }
 
+/** Reopen the exact bytes accepted by Sync without downloading them again. */
+export function openView(identity: WebIdentity, id: string, source: VaultSource, data: Uint8Array, organization?: string): VaultView {
+	const org = source.organization;
+	if (!org) return view(id, identity.openVault(data) as Opened, { personal: true, source });
+	const opened = identity.openOrganizationVault(data, org.id, id, org.role, org.key_epoch, org.wrapped_key, org.owner) as Opened;
+	return view(id, opened, { organization, readOnly: org.role === 'viewer', source });
+}
+
+// Sync has four bundle slots across all clients. Use two workers and
+// preserve the server's ordering regardless of which request finishes first.
+async function parallel<T, R>(items: T[], run: (item: T) => Promise<R>): Promise<R[]> {
+	const results: R[] = [];
+	let next = 0;
+	async function worker() {
+		while (next < items.length) {
+			const index = next++;
+			results[index] = await run(items[index]);
+		}
+	}
+	await Promise.all([worker(), worker()]);
+	return results;
+}
+
+interface Organization { id: string; name: string }
+interface Access { id: string; role: string; key_epoch: number; wrapped_key?: string }
+
+async function sharedVaults() {
+	const response = await api('/api/v1/organizations');
+	if (!response.ok) return [];
+	const organizations: Organization[] = await response.json();
+	const lists = await parallel(organizations, async (org) => {
+		const list = await api(`/api/v1/organizations/${org.id}/vaults`);
+		const grants: Access[] = list.ok ? await list.json() : [];
+		return grants.map((access) => ({ org, access }));
+	});
+	return lists.flat();
+}
+
 /** Every vault this identity can open: the personal one and organization vaults. */
 export async function load(identity: WebIdentity, transfer: Transfer): Promise<VaultView[]> {
-	const views: VaultView[] = [];
 	const personal = transfer.identity.internal_vault_ids?.__personal__;
-	if (personal) {
+	const path = `/api/v1/vaults/${encodeURIComponent(personal ?? '')}/bundle`;
+	// Fetch the personal bundle during discovery. Do not use the identity
+	// until discovery succeeds, since a failed unlock frees it.
+	const [data, shared] = await Promise.all([
+		personal ? bundle(path).catch((error) => ({ error: failure(error) })) : null,
+		sharedVaults()
+	]);
+	const views: VaultView[] = [];
+	if (personal && data) {
 		try {
-			const data = await bundle(`/api/v1/vaults/${encodeURIComponent(personal)}/bundle`);
-			if (data) {
-				const opened = identity.openVault(data) as Opened;
-				views.push(view(personal, opened, { personal: true, source: { path: `/api/v1/vaults/${encodeURIComponent(personal)}/bundle` } }));
-			}
+			views.push('error' in data ? empty(personal, { personal: true, error: data.error }) : openView(identity, personal, { path }, data));
 		} catch (error) {
 			views.push(empty(personal, { personal: true, error: failure(error) }));
 		}
 	}
-	const organizations = await api('/api/v1/organizations');
-	if (!organizations.ok) return views;
-	for (const org of (await organizations.json()) as { id: string; name: string }[]) {
-		const list = await api(`/api/v1/organizations/${org.id}/vaults`);
-		if (!list.ok) continue;
-		for (const access of (await list.json()) as {
-			id: string;
-			role: string;
-			key_epoch: number;
-			wrapped_key?: string;
-		}[]) {
-			const trusted = transfer.organizations.find(
-				(o) => o.organization.toLowerCase() === org.id.toLowerCase() && o.vault.toLowerCase() === access.id.toLowerCase()
-			);
-			if (!trusted) {
-				views.push(empty(access.id, { organization: org.name, error: 'web.vault_not_approved' }));
-				continue;
-			}
-			try {
-				const data = await bundle(`/api/v1/organizations/${org.id}/vaults/${access.id}/bundle`);
-				if (!data) {
-					views.push(empty(access.id, { organization: org.name }));
-					continue;
-				}
-				const opened = identity.openOrganizationVault(
-					data,
-					org.id,
-					access.id,
-					access.role,
-					access.key_epoch,
-					access.wrapped_key,
-					trusted.owner
-				) as Opened;
-				views.push(
-					view(access.id, opened, {
-						organization: org.name,
-						readOnly: access.role === 'viewer',
-						source: {
-							path: `/api/v1/organizations/${org.id}/vaults/${access.id}/bundle`,
-							organization: {
-								id: org.id,
-								role: access.role,
-								key_epoch: access.key_epoch,
-								wrapped_key: access.wrapped_key,
-								owner: trusted.owner
-							}
-						}
-					})
-				);
-			} catch (error) {
-				views.push(empty(access.id, { organization: org.name, error: failure(error) }));
-			}
+	const others = await parallel(shared, async ({ org, access }) => {
+		const trusted = transfer.organizations.find(
+			(o) => o.organization.toLowerCase() === org.id.toLowerCase() && o.vault.toLowerCase() === access.id.toLowerCase()
+		);
+		if (!trusted) return empty(access.id, { organization: org.name, error: 'web.vault_not_approved' });
+		const source = {
+			path: `/api/v1/organizations/${org.id}/vaults/${access.id}/bundle`,
+			organization: { id: org.id, role: access.role, key_epoch: access.key_epoch, wrapped_key: access.wrapped_key, owner: trusted.owner }
+		};
+		try {
+			const bytes = await bundle(source.path);
+			return bytes ? openView(identity, access.id, source, bytes, org.name) : empty(access.id, { organization: org.name });
+		} catch (error) {
+			return empty(access.id, { organization: org.name, error: failure(error) });
 		}
-	}
-	return views;
+	});
+	return views.concat(others);
 }

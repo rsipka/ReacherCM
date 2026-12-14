@@ -4,7 +4,7 @@
 	import { AuthError, finishSignIn, isCallback, signIn, signOut, signedIn } from './lib/auth';
 	import { ApprovalError, Request, TRANSFER, type Transfer } from './lib/approval';
 	import * as store from './lib/store';
-	import { load, unlock, type VaultView } from './lib/vault';
+	import { load, openView, unlock, type VaultView } from './lib/vault';
 	import { readerError, type WebIdentity } from './lib/wasm';
 	import { setPersonalLogins, setSavedKeys } from './lib/ssh';
 	import icon from '../../static/app-icon.png';
@@ -257,7 +257,11 @@
 			// A vault that opened before but could not be downloaded now (a
 			// proxy or network fault) stays as it was, with a notice, instead
 			// of disappearing or turning empty.
-			vaults = (await load(identity, transfer)).map((v) => {
+			const me = identity;
+			const loaded = await load(me, transfer);
+			// A lock or a completed save supersedes a refresh still in flight.
+			if (identity !== me || vaults !== before) return;
+			vaults = loaded.map((v) => {
 				const old = v.error === 'web.vault_download_failed' ? before.find((o) => o.id === v.id && !o.error) : undefined;
 				if (old) kept = true;
 				return old ?? v;
@@ -340,11 +344,15 @@
 		if (active === key) active = tabs[Math.min(at, tabs.length - 1)]?.key ?? null;
 	}
 
-	/** Write changes to a vault, then show the vaults as they now are. */
+	/** Update only the vault that was written, including each step of a bulk edit. */
 	async function change(vault: VaultView, changes: Parameters<typeof write>[2], prepare?: Parameters<typeof write>[3]) {
 		if (!identity) throw new EditError('web.edit_unavailable');
+		const me = identity;
+		const path = vault.source?.path;
+		const before = vaults.find((v) => v.source?.path === path);
+		let saved: Uint8Array;
 		try {
-			await write(identity, vault, changes, prepare);
+			saved = await write(me, vault, changes, prepare);
 		} catch (e) {
 			// The vault's key may have changed since the page read it: read the
 			// vaults again so the next try uses the new one.
@@ -352,7 +360,19 @@
 			if (e instanceof EditError && (e.key === 'web.edit_rotation' || e.key === 'web.edit_conflict')) await reload();
 			throw e;
 		}
-		await reload();
+		if (identity !== me) return;
+		// If another refresh or save replaced this view meanwhile, get the
+		// authoritative version rather than painting an older response over it.
+		if (!before || !vault.source || !vaults.includes(before)) return reload();
+		try {
+			const updated = openView(me, vault.id, vault.source, saved, vault.organization);
+			vaults = vaults.map((v) => v === before ? updated : v);
+			keepKeys();
+		} catch {
+			// Sync acknowledged the write. A display failure must never be
+			// mistaken for a rejected write by cross-vault move recovery.
+			await reload();
+		}
 	}
 
 	async function onaction(action: Action, target: Target) {
@@ -582,6 +602,9 @@
 				return null;
 			}
 		};
+		// A lost reply leaves no acknowledged bundle to display. Refresh
+		// once at the end if a separate read confirmed any such write.
+		let recovered = false;
 		try {
 			await change(target, plan.target);
 		} catch (e) {
@@ -602,6 +625,7 @@
 				await reload();
 				throw new EditError('web.vault_move_check');
 			}
+			recovered = true;
 		}
 		let failure: unknown = null;
 		let unsure = false;
@@ -626,6 +650,7 @@
 					failure = e;
 					undo.add(id);
 				} else if ((await holds(source, removals.map((r) => r.id))) === false) {
+					recovered = true;
 					moved += group.sessions.length; // gone: the reply was lost
 				} else {
 					// Still there, or can't tell: the write may yet land
@@ -650,10 +675,8 @@
 				unsure = true;
 			}
 		}
-		if (unsure) {
-			await reload();
-			throw new EditError('web.vault_move_check');
-		}
+		if (unsure || recovered) await reload();
+		if (unsure) throw new EditError('web.vault_move_check');
 		if (failure) throw failure;
 		dialog = null;
 		const parts = [t('session.vault_moved', { vault: vaultLabel(target), count: String(moved) })];

@@ -13,7 +13,32 @@ pub struct Organization {
     role: String,
 }
 
-#[derive(Deserialize)]
+type OrganizationScope = ((url::Url, String), Uuid);
+
+// Only for one sync pass. Never share grants across accounts, servers or
+// organizations. A failed request leaves no entry so another vault can retry.
+#[derive(Default)]
+pub(super) struct AccessLists {
+    lists: HashMap<OrganizationScope, HashMap<Uuid, SharedAccess>>,
+}
+
+impl AccessLists {
+    pub(super) async fn get(&mut self, target: &AccountTarget) -> Result<SharedAccess, VaultError> {
+        let org = target.organization.ok_or(VaultError::Locked)?;
+        let entry = self.lists.entry((target.account_scope(), org));
+        let list = match entry {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                let access = VaultManager::target_access(target, org).await?;
+                entry.insert(access.into_iter().map(|grant| (grant.id, grant)).collect())
+            }
+        };
+        list.get(&target.vault_id).cloned()
+            .ok_or_else(|| organization_error("This account has no access to the vault"))
+    }
+}
+
+#[derive(Clone, Deserialize)]
 pub(super) struct SharedAccess {
     id: Uuid,
     role: String,

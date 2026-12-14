@@ -181,6 +181,7 @@ async fn sync_selected_vaults(
         Err(e) => return (changed, vec![(only.unwrap_or_default().to_string(), e)]),
     };
     let mut failed = Vec::new();
+    let mut access_lists = organization_sync::AccessLists::default();
     for target in targets {
         if let Some((scope, changes)) = hint {
             let sync_engine::Backend::Account(account) = &target.backend else { continue };
@@ -198,7 +199,7 @@ async fn sync_selected_vaults(
         let target = if let sync_engine::Backend::Account(account) = &target.backend {
             if account.organization.is_some() {
                 let updated = async {
-                    let access = VaultManager::organization_access_for(account).await?;
+                    let access = access_lists.get(account).await?;
                     let mut manager = manager.lock().await;
                     manager.apply_organization_access(&target.vault_id, account, access).await?;
                     manager.sync_targets(Some(&target.vault_id))?.pop().ok_or(VaultError::Locked)
