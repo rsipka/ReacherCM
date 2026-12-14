@@ -12,6 +12,10 @@ pub(crate) const ORG_PREFIX: &str = "reachercm-org:";
 pub(crate) const TRANSFER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 const MAX_BYTES: usize = 64 << 20;
 const HISTORY_HEADER: &str = "X-Reacher-Vault-History";
+/// Sent by Reacher CM Sync with a 404 for a vault that has no bundle. A 404
+/// without it may come from a reverse proxy or another service at the same
+/// address, and says nothing about the vault.
+const MISSING_HEADER: &str = "X-Reacher-Vault-Missing";
 const RESTORE_REQUEST: &str = "X-Reacher-Vault-Restore-Request";
 const ACTIVE_REVISION: &str = "X-Reacher-Vault-Active-Revision";
 
@@ -35,6 +39,8 @@ pub struct AccountTarget {
 pub(super) enum BundleDownload {
     Current(Option<(Vec<u8>, String)>),
     Unchanged,
+    /// A 404 that the Sync server did not mark as a missing vault.
+    NotFoundUnconfirmed,
 }
 
 fn error(message: &str) -> VaultError {
@@ -176,6 +182,7 @@ impl AccountTarget {
     pub(crate) async fn get(&self) -> Result<Option<(Vec<u8>, String)>, VaultError> {
         match self.download(None).await? {
             BundleDownload::Current(download) => Ok(download),
+            BundleDownload::NotFoundUnconfirmed => Ok(None),
             BundleDownload::Unchanged => Err(error("Unexpected unchanged vault bundle")),
         }
     }
@@ -190,7 +197,10 @@ impl AccountTarget {
             }
         }).await?;
         match response.status() {
-            StatusCode::NOT_FOUND => return Ok(BundleDownload::Current(None)),
+            StatusCode::NOT_FOUND if response.headers().get(MISSING_HEADER).is_some_and(|v| v == "1") => {
+                return Ok(BundleDownload::Current(None))
+            }
+            StatusCode::NOT_FOUND => return Ok(BundleDownload::NotFoundUnconfirmed),
             StatusCode::NOT_MODIFIED if cached.is_some_and(valid_revision) => return Ok(BundleDownload::Unchanged),
             StatusCode::OK => {}
             _ => return Err(error("The sync server could not download the vault bundle")),

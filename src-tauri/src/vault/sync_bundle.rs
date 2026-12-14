@@ -336,19 +336,41 @@ pub async fn sync(target: &Target, local: &Connection, store: &mut Store) -> Res
         false
     };
     sync_local::set_state(local, sync_engine::STATE_FORMAT, "file").await?;
+    // Copies that hold exactly what their original holds (made by older
+    // versions when every item was written again on two devices) go; their
+    // removal is sent with this sync.
+    if !read_only {
+        if let Err(e) = sync_engine::remove_identical_conflict_copies(local, &target.master).await {
+            tracing::warn!(vault = %target.vault_id, "Could not check conflict copies: {}", e);
+        }
+    }
     for attempt in 0..ATTEMPTS {
         use super::sync_account_store::BundleDownload;
 
         let seen = counter_seen(local).await?;
         let downloaded = match store {
-            Store::Account(account) if attempt == 0 && sync_local::dirty_count(local).await? == 0 => {
-                let cached = sync_local::state(local, STATE_ACCOUNT_ETAG).await?;
+            Store::Account(account) => {
+                let cached = if attempt == 0 && sync_local::dirty_count(local).await? == 0 {
+                    sync_local::state(local, STATE_ACCOUNT_ETAG).await?
+                } else {
+                    None
+                };
                 match account.download(cached.as_deref()).await? {
                     BundleDownload::Current(bundle) => bundle,
                     BundleDownload::Unchanged => {
                         report.applied_revision = cached;
                         return Ok(report);
                     }
+                    // A vault this device has read before does not vanish on
+                    // a bare 404: that is a proxy or a server being set up,
+                    // and taking it as gone would count every item as a
+                    // change of this device.
+                    BundleDownload::NotFoundUnconfirmed if seen > 0 => {
+                        return Err(VaultError::SyncError(
+                            "The sync server answered \"not found\" for this vault without saying the vault is gone. Check the server's address and reverse proxy; nothing was changed.".into(),
+                        ));
+                    }
+                    BundleDownload::NotFoundUnconfirmed => None,
                 }
             }
             _ => store.get().await?,
