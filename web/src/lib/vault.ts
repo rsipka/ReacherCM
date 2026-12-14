@@ -146,6 +146,9 @@ export interface VaultView {
 	trash?: Trashed[];
 	/** Imported SSH keys kept for every device, by key id (personal vault). */
 	sshKeys?: SshKey[];
+	/** The reader's own login for sessions and folders that ask for each
+	 *  person's own, by session or folder id (personal vault). */
+	loginChoices?: Map<string, string>;
 	/** The key "My default key" means, when picked (personal vault). */
 	defaultKey?: string | null;
 	/** The record holding the tag looks, when there is one. */
@@ -265,6 +268,21 @@ function credentials(opened: Opened): Map<string, Record<string, any>> {
 	return out;
 }
 
+/** The person's own login choices (the app's `custom:personal_login`). */
+function loginChoices(opened: Opened): Map<string, string> {
+	const out = new Map<string, string>();
+	for (const item of opened.items) {
+		if (item.category !== 'custom:personal_login' || !item.data) continue;
+		try {
+			const c = JSON.parse(item.data);
+			if (typeof c?.target === 'string' && typeof c?.credential_id === 'string') out.set(c.target, c.credential_id);
+		} catch {
+			/* skip */
+		}
+	}
+	return out;
+}
+
 function credentialRecords(opened: Opened): Map<string, string> {
 	const out = new Map<string, string>();
 	for (const item of opened.items) {
@@ -332,6 +350,7 @@ function view(id: string, opened: Opened, extra: Partial<VaultView> = {}): Vault
 		tagStylesRecord: tagStylesRecord(opened),
 		sshKeys: sshKeys(opened),
 		defaultKey: defaultKey(opened),
+		loginChoices: loginChoices(opened),
 		...extra
 	};
 }

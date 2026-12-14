@@ -128,7 +128,7 @@
 		desktopEnded = '';
 		const targetHop: Hop | null =
 			kind === 'ssh'
-				? { label: session.name || target, host: session.host, port, login: savedLogin(session, found.credentials), session }
+				? { label: session.name || target, host: session.host, port, login: savedLogin(session, found.credentials, found.folders), session }
 				: null;
 		try {
 			const opened = await openRoute(
@@ -209,7 +209,7 @@
 		});
 		observer.observe(termEl!);
 		if (kind === 'telnet' && tcp) {
-			const saved = savedLogin(session, found.credentials);
+			const saved = savedLogin(session, found.credentials, found.folders);
 			login = { username: saved.username };
 			telnet = WebTelnet.start(
 				tcp,
@@ -238,7 +238,7 @@
 		const tcp = desktopTcp;
 		desktopTcp = null;
 		if (!tcp) throw new Error('no connection');
-		const saved = desktopLogin ?? savedLogin(session, found.credentials);
+		const saved = desktopLogin ?? savedLogin(session, found.credentials, found.folders);
 		login = { username: saved.username };
 		rdpPassword = saved.password ?? '';
 		// The desktop as big as the tab (the bar above it taken off).
@@ -247,7 +247,7 @@
 		const start = await beginRdp(
 			tcp,
 			session.host ?? '',
-			{ username: saved.username ?? '', password: rdpPassword, domain: session.domain ?? '' },
+			{ username: saved.username ?? '', password: rdpPassword, domain: saved.domain ?? session.domain ?? '' },
 			width,
 			height
 		);
@@ -279,7 +279,7 @@
 		const tcp = desktopTcp;
 		desktopTcp = null;
 		if (!tcp) return Promise.reject(new Error('no connection'));
-		const saved = desktopLogin ?? savedLogin(session, found.credentials);
+		const saved = desktopLogin ?? savedLogin(session, found.credentials, found.folders);
 		login = { username: saved.username };
 		return startVnc(
 			tcp,
@@ -291,7 +291,7 @@
 
 	async function desktopFailed(e: unknown) {
 		if (e instanceof DesktopLoginError) {
-			const saved = desktopLogin ?? savedLogin(session, found.credentials);
+			const saved = desktopLogin ?? savedLogin(session, found.credentials, found.folders);
 			promptHop = { label: session.name || target, host: session.host, port, login: saved, session } as Hop;
 			login = { username: saved.username ?? '', password: '' };
 			loginError = e.reason === 'wrong_password' ? t('web.ssh_auth_failed') : '';

@@ -6,7 +6,7 @@
 	import * as store from './lib/store';
 	import { load, unlock, type VaultView } from './lib/vault';
 	import { readerError, type WebIdentity } from './lib/wasm';
-	import { setSavedKeys } from './lib/ssh';
+	import { setPersonalLogins, setSavedKeys } from './lib/ssh';
 	import icon from '../../static/app-icon.png';
 	import SessionView from './SessionView.svelte';
 	import SessionTree from './SessionTree.svelte';
@@ -209,6 +209,12 @@
 	function keepKeys() {
 		const personal = vaults.find((v) => v.personal);
 		setSavedKeys(new Map((personal?.sshKeys ?? []).map((k) => [k.id, k])), personal?.defaultKey ?? null);
+		setPersonalLogins(personal?.credentials ?? new Map(), personal?.loginChoices ?? new Map());
+	}
+
+	/** A vault's folders as saved, by id: a session takes its folder's credential. */
+	function folderMap(vault: VaultView): Map<string, Record<string, any>> {
+		return new Map(vault.folders.map((f) => [f.id, f.raw ?? { id: f.id, parent_id: f.parent_id }]));
 	}
 
 	async function reload() {
@@ -233,6 +239,7 @@
 		identity = null;
 		vaults = [];
 		setSavedKeys(new Map(), null);
+		setPersonalLogins(new Map(), new Map());
 		search = '';
 		dialog = null;
 		resetPrefs();
@@ -248,7 +255,7 @@
 	function lookup(id: string): Found | undefined {
 		for (const vault of vaults) {
 			const s = vault.sessions.find((x) => x.id === id);
-			if (s) return { raw: s.raw, credentials: vault.credentials };
+			if (s) return { raw: s.raw, credentials: vault.credentials, folders: folderMap(vault) };
 		}
 		return undefined;
 	}
@@ -257,7 +264,7 @@
 		// By id: the tab keeps a proxied copy, never the same object.
 		const same = tabs.filter((tab) => tab.session === session.id).length;
 		const key = nextKey++;
-		tabs.push({ key, session: session.id, title: same ? `${session.name} (${same + 1})` : session.name, found: { raw: session.raw, credentials: vault.credentials } });
+		tabs.push({ key, session: session.id, title: same ? `${session.name} (${same + 1})` : session.name, found: { raw: session.raw, credentials: vault.credentials, folders: folderMap(vault) } });
 		active = key;
 	}
 
