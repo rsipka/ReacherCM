@@ -6030,5 +6030,10 @@
   "web.log_start_printable": "Druckbare Ausgabe protokollieren",
   "web.log_note": "Das Protokoll bleibt in dieser Seite, bis der Tab geschlossen wird. Speichern Sie es, um es zu behalten.",
   "web.prefs_log_hint": "Im Browser bleibt das Protokoll beim Tab und wird als Download gespeichert.",
-  "web.termtheme_custom": "Eigenes Design (in der App angezeigt)"
+  "web.termtheme_custom": "Eigenes Design (in der App angezeigt)",
+  "web.log_mask_note": "Ihre Einstellungen maskieren Geheimnisse in Protokollen, was der Browser nicht kann, daher wird dieser Tab nicht protokolliert. Hier können Sie ein unmaskiertes Protokoll starten.",
+  "web.log_start_all_unmasked": "Gesamte Ausgabe unmaskiert protokollieren",
+  "web.log_start_printable_unmasked": "Druckbare Ausgabe unmaskiert protokollieren",
+  "web.log_file_too_large": "Die Datei ist größer als {{size}}. Öffnen Sie sie in der App.",
+  "web.log_view_cut": "Das Protokoll ist länger, als der Viewer behält: sein Anfang fehlt hier. Bildschirm zeigt ihn beim Abspielen."
 }

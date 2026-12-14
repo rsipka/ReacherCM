@@ -13,7 +13,7 @@
 	import { t } from '../../src/lib/i18n';
 	import { withoutAltScreen, guessSize, rawParts, findAll, type RawPart } from '#lib/terminal/log-replay.js';
 	import { sessionPalette, terminalOptions } from './lib/prefs.svelte';
-	import { download, type ViewedLog } from './lib/session-log';
+	import { download, LOG_LIMIT, replayRows, type ViewedLog } from './lib/session-log';
 
 	interface Props {
 		log: ViewedLog;
@@ -86,7 +86,7 @@
 			disableStdin: true,
 			cursorBlink: false,
 			cursorInactiveStyle: 'none',
-			scrollback: 200_000,
+			scrollback: replayRows(c),
 			scrollOnEraseInDisplay: true,
 			allowProposedApi: true,
 			theme: untrack(() => ({ ...palette }))
@@ -108,9 +108,10 @@
 		term = tm;
 		search = s;
 		written = 0;
+		queued = false;
+		want = data.length;
 		pos = data.length;
-		tm.write(data, followCursor);
-		written = data.length;
+		pump();
 		return () => {
 			playing = false;
 			sub.dispose();
@@ -127,19 +128,44 @@
 		if (term) term.options.theme = { ...p };
 	});
 
+	/** Where the replay is asked to be; the terminal catches up one write at a time. */
+	let want = 0;
+	/** A write is in xterm's queue: a reset now would not clear it. */
+	let queued = false;
+
 	/** Shows the replay up to `to` bytes: onward from where it is, or again from the start. */
 	function seek(to: number): void {
+		want = Math.max(0, Math.min(bytes.length, Math.round(to)));
+		pos = want;
+		pump();
+	}
+
+	/**
+	 * Brings the terminal to `want`. Only one write is ever queued, and
+	 * `written` moves when xterm has parsed it, so a rewind (reset and
+	 * replay) never runs while bytes past the new position are still
+	 * waiting to be drawn.
+	 */
+	function pump(): void {
 		const tm = term;
-		if (!tm) return;
-		to = Math.max(0, Math.min(bytes.length, Math.round(to)));
-		if (to < written) {
+		if (!tm || queued) return;
+		if (want < written) {
 			tm.reset();
 			written = 0;
 		}
-		if (to > written) tm.write(bytes.subarray(written, to), followCursor);
-		else followCursor();
-		written = to;
-		pos = to;
+		if (want === written) {
+			followCursor();
+			return;
+		}
+		const to = want;
+		queued = true;
+		tm.write(bytes.subarray(written, to), () => {
+			if (term !== tm) return;
+			queued = false;
+			written = to;
+			followCursor();
+			pump();
+		});
 	}
 
 	/** Keeps the cursor's row in sight when the screen is taller than the pane. */
@@ -159,11 +185,13 @@
 	let playTimer: ReturnType<typeof setInterval> | undefined;
 	$effect(() => {
 		if (!playing) return;
-		if (untrack(() => pos) >= bytes.length) seek(0);
+		if (untrack(() => want) >= bytes.length) seek(0);
 		// About 20 seconds from start to end, whatever the size.
 		const step = Math.max(64, Math.ceil(bytes.length / 600));
 		playTimer = setInterval(() => {
-			const next = Math.min(bytes.length, written + step);
+			// Waits for the last step to be drawn before the next.
+			if (queued) return;
+			const next = Math.min(bytes.length, want + step);
 			seek(next);
 			if (next >= bytes.length) playing = false;
 		}, 33);
@@ -174,13 +202,16 @@
 	let plain = $state('');
 	let plainFor: { bytes: Uint8Array; cols: number; rows: number } | null = null;
 	let plainBusy = $state(false);
+	/** The replay kept fewer rows than the log has: its start is not in Text. */
+	let plainCut = $state(false);
 
 	/** The replay's screen and scrollback as text, wrapped lines joined. */
 	function replayToText(data: Uint8Array, c: number, r: number): Promise<string> {
 		return new Promise((resolve) => {
-			const tm = new Terminal({ cols: c, rows: r, scrollback: 1_000_000, scrollOnEraseInDisplay: true, allowProposedApi: true });
+			const tm = new Terminal({ cols: c, rows: r, scrollback: replayRows(c), scrollOnEraseInDisplay: true, allowProposedApi: true });
 			tm.write(data, () => {
 				const buf = tm.buffer.normal;
+				plainCut = buf.length >= replayRows(c) + r;
 				const lines: string[] = [];
 				for (let y = 0; y < buf.length; y++) {
 					const line = buf.getLine(y);
@@ -360,6 +391,11 @@
 		(e.currentTarget as HTMLInputElement).value = '';
 		if (!file) return;
 		notice = '';
+		// Read only what the app itself would open.
+		if (file.size > LOG_LIMIT) {
+			notice = t('web.log_file_too_large', { size: sizeLabel(LOG_LIMIT) });
+			return;
+		}
 		log = { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) };
 	}
 
@@ -471,6 +507,9 @@
 				</div>
 			{:else}
 				<pre class="text" class:raw={view === 'raw'} bind:this={textBox} style:font-family={font} style:font-size="{Math.max(11, fontSize - 1)}px">{#if view === 'text' && plainBusy}{t('logviewer.preparing')}{:else}{#each segments as s, i (i)}{#if s.match}<mark class:current={s.current} class:code={s.code}>{s.text}</mark>{:else if s.code}<span class="code">{s.text}</span>{:else}{s.text}{/if}{/each}{/if}</pre>
+				{#if view === 'text' && plainCut && !plainBusy}
+					<p class="note">{t('web.log_view_cut')}</p>
+				{/if}
 				{#if view === 'raw' && rawCut}
 					<p class="note">{t('logviewer.raw_cut', { size: sizeLabel(RAW_LIMIT) })}</p>
 				{/if}

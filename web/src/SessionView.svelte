@@ -15,7 +15,7 @@
 	import { prefs, sessionPalette, terminalOptions } from './lib/prefs.svelte';
 	import FindBar from './FindBar.svelte';
 	import LogViewer from './LogViewer.svelte';
-	import { expandLogName, download, SessionLog, type LogKind, type ViewedLog } from './lib/session-log';
+	import { expandLogName, download, LOG_LIMIT, SessionLog, type LogKind, type ViewedLog } from './lib/session-log';
 	import KeyBar from './KeyBar.svelte';
 	import SnippetsMenu from './SnippetsMenu.svelte';
 	import { withModifiers, type Held } from './lib/keybar';
@@ -208,12 +208,18 @@
 	}
 
 	let logFile = $state<HTMLInputElement | undefined>();
+	let logNotice = $state('');
 
 	/** A log file from this computer, in the viewer. */
 	async function openLogFile(e: Event) {
 		const input = e.currentTarget as HTMLInputElement;
 		const file = input.files?.[0];
 		input.value = '';
+		logNotice = '';
+		if (file && file.size > LOG_LIMIT) {
+			logNotice = t('web.log_file_too_large', { size: sizeLabel(LOG_LIMIT) });
+			return;
+		}
 		if (file) viewing = { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) };
 	}
 
@@ -385,7 +391,8 @@
 			}
 			return true;
 		});
-		if (prefs.logMode !== 'off') startLog(prefs.logMode);
+		// Masked logs are the app's: the browser starts an unmasked one only when asked.
+		if (prefs.logMode !== 'off' && !prefs.logMask) startLog(prefs.logMode);
 		const onData = (data: Uint8Array) => {
 			log?.push(data);
 			term?.write(data);
@@ -637,9 +644,9 @@
 								<button role="menuitem" onclick={() => logAction('stop')}>{t('history.log_stop')}</button>
 							{/if}
 						{:else if step === 'terminal'}
-							<p class="muted small">{t('web.log_none')}</p>
-							<button role="menuitem" onclick={() => ((logMenu = false), startLog('all'))}>{t('web.log_start_all')}</button>
-							<button role="menuitem" onclick={() => ((logMenu = false), startLog('printable'))}>{t('web.log_start_printable')}</button>
+							<p class="muted small">{prefs.logMode !== 'off' && prefs.logMask ? t('web.log_mask_note') : t('web.log_none')}</p>
+							<button role="menuitem" onclick={() => ((logMenu = false), startLog('all'))}>{prefs.logMask ? t('web.log_start_all_unmasked') : t('web.log_start_all')}</button>
+							<button role="menuitem" onclick={() => ((logMenu = false), startLog('printable'))}>{prefs.logMask ? t('web.log_start_printable_unmasked') : t('web.log_start_printable')}</button>
 						{/if}
 						<button role="menuitem" onclick={() => ((logMenu = false), logFile?.click())}>{t('logviewer.open_file')}</button>
 						<p class="muted small note">{t('web.log_note')}</p>
@@ -730,6 +737,7 @@
 		{/if}
 	{/if}
 	{#if step === 'terminal' || step === 'closed'}
+		{#if logNotice}<p class="error small">{logNotice}</p>{/if}
 		{#if finding && search}
 			<FindBar bind:this={findBar} {search} initial={finding.initial} onclose={closeFind} />
 		{/if}

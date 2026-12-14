@@ -6030,5 +6030,10 @@
   "web.log_start_printable": "Logovat tisknutelný výstup",
   "web.log_note": "Log zůstává v této stránce, dokud se karta nezavře. Uložte si ho, pokud ho chcete zachovat.",
   "web.prefs_log_hint": "V prohlížeči se log drží u karty a ukládá se jako stažený soubor.",
-  "web.termtheme_custom": "Vlastní motiv (zobrazí se v aplikaci)"
+  "web.termtheme_custom": "Vlastní motiv (zobrazí se v aplikaci)",
+  "web.log_mask_note": "Vaše nastavení v logech maskuje tajné údaje, což prohlížeč neumí, proto se tato karta neloguje. Nemaskovaný log pro ni můžete spustit zde.",
+  "web.log_start_all_unmasked": "Logovat veškerý výstup bez maskování",
+  "web.log_start_printable_unmasked": "Logovat tisknutelný výstup bez maskování",
+  "web.log_file_too_large": "Soubor je větší než {{size}}. Otevřete ho v aplikaci.",
+  "web.log_view_cut": "Log je delší, než prohlížeč pojme: jeho začátek tu chybí. Obrazovka ho ukáže při přehrávání."
 }

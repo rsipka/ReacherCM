@@ -6030,5 +6030,10 @@
   "web.log_start_printable": "Journaliser la sortie imprimable",
   "web.log_note": "Le journal reste dans cette page jusqu'à la fermeture de l'onglet. Enregistrez-le pour le garder.",
   "web.prefs_log_hint": "Dans le navigateur, le journal reste avec l'onglet et s'enregistre comme un téléchargement.",
-  "web.termtheme_custom": "Votre propre thème (affiché dans l'application)"
+  "web.termtheme_custom": "Votre propre thème (affiché dans l'application)",
+  "web.log_mask_note": "Vos réglages masquent les secrets dans les journaux, ce que le navigateur ne sait pas faire : cet onglet n'est donc pas journalisé. Vous pouvez lancer ici un journal non masqué.",
+  "web.log_start_all_unmasked": "Journaliser toute la sortie, sans masquage",
+  "web.log_start_printable_unmasked": "Journaliser la sortie imprimable, sans masquage",
+  "web.log_file_too_large": "Ce fichier dépasse {{size}}. Ouvrez-le dans l'application.",
+  "web.log_view_cut": "Le journal est plus long que ce que garde la visionneuse : son début manque ici. Écran le montre pendant la relecture."
 }

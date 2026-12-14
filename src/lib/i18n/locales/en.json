@@ -6030,5 +6030,10 @@
   "web.log_start_printable": "Log printable output",
   "web.log_note": "The log stays in this page until the tab closes. Save it to keep it.",
   "web.prefs_log_hint": "In the browser the log is kept with the tab and saved as a download.",
-  "web.termtheme_custom": "Your own theme (shown in the app)"
+  "web.termtheme_custom": "Your own theme (shown in the app)",
+  "web.log_mask_note": "Your settings mask secrets in logs, which the browser can't do, so this tab isn't logged. You can start an unmasked log for it here.",
+  "web.log_start_all_unmasked": "Log all output, unmasked",
+  "web.log_start_printable_unmasked": "Log printable output, unmasked",
+  "web.log_file_too_large": "That file is larger than {{size}}. Open it in the app.",
+  "web.log_view_cut": "The log is longer than the viewer keeps: its start is left out here. Screen shows it while replaying."
 }

@@ -6030,5 +6030,10 @@
   "web.log_start_printable": "记录可打印输出",
   "web.log_note": "日志保存在此页面中，直到标签页关闭。如需保留，请保存。",
   "web.prefs_log_hint": "在浏览器中，日志随标签页保存，并以下载方式存储。",
-  "web.termtheme_custom": "你的自定义主题（在应用中显示）"
+  "web.termtheme_custom": "你的自定义主题（在应用中显示）",
+  "web.log_mask_note": "你的设置会在日志中隐藏机密，浏览器做不到，因此此标签页不记录日志。你可以在这里开始一个不隐藏的日志。",
+  "web.log_start_all_unmasked": "记录全部输出（不隐藏）",
+  "web.log_start_printable_unmasked": "记录可打印输出（不隐藏）",
+  "web.log_file_too_large": "该文件大于 {{size}}。请在应用中打开。",
+  "web.log_view_cut": "日志长于查看器能保留的长度：此处缺少开头部分。“屏幕”回放时可以看到。"
 }

@@ -12,6 +12,17 @@ export type LogState = 'on' | 'paused' | 'stopped';
 /** The most a tab keeps; past it the log stops (and says so in the file). */
 export const LOG_LIMIT = 64 * 1024 * 1024;
 
+/**
+ * How many rows a replay terminal keeps, so a long log can't make it hold
+ * more cells than this (xterm keeps 12 bytes a cell, so about 150 MB);
+ * the oldest rows go first, as in a terminal.
+ */
+export const REPLAY_CELLS = 12_000_000;
+
+export function replayRows(cols: number): number {
+	return Math.max(1000, Math.min(200_000, Math.floor(REPLAY_CELLS / Math.max(1, cols))));
+}
+
 export const DEFAULT_LOG_NAME = '&S-&H-&Y&M&D-&T.log';
 
 const pad = (n: number) => String(n).padStart(2, '0');

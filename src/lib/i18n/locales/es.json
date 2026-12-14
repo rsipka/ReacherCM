@@ -6030,5 +6030,10 @@
   "web.log_start_printable": "Registrar la salida imprimible",
   "web.log_note": "El registro se queda en esta página hasta que se cierre la pestaña. Guárdelo para conservarlo.",
   "web.prefs_log_hint": "En el navegador el registro se guarda con la pestaña y se descarga como archivo.",
-  "web.termtheme_custom": "Tema propio (se muestra en la aplicación)"
+  "web.termtheme_custom": "Tema propio (se muestra en la aplicación)",
+  "web.log_mask_note": "Su configuración oculta secretos en los registros, algo que el navegador no puede hacer, así que esta pestaña no se registra. Puede iniciar aquí un registro sin ocultar.",
+  "web.log_start_all_unmasked": "Registrar toda la salida sin ocultar",
+  "web.log_start_printable_unmasked": "Registrar la salida imprimible sin ocultar",
+  "web.log_file_too_large": "El archivo supera {{size}}. Ábralo en la aplicación.",
+  "web.log_view_cut": "El registro es más largo de lo que guarda el visor: aquí falta su comienzo. Pantalla lo muestra al reproducir."
 }

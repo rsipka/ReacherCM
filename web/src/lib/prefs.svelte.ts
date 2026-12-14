@@ -40,6 +40,8 @@ export interface Prefs {
 	logMode: LogMode;
 	logName: string;
 	logHeader: boolean;
+	/** The app masks secrets in its text logs; the browser can't, so it then logs only when asked. */
+	logMask: boolean;
 }
 
 export type LogMode = 'off' | 'printable' | 'all';
@@ -64,7 +66,8 @@ const DEFAULTS: Prefs = {
 	gutterPhones: false,
 	logMode: 'off',
 	logName: '',
-	logHeader: true
+	logHeader: true,
+	logMask: false
 };
 
 /** The preferences in use; terminals follow changes live. */
@@ -105,6 +108,7 @@ function decode(values: Record<string, string>): Prefs {
 	if (['off', 'printable', 'all'].includes(values.sessionLogMode)) out.logMode = values.sessionLogMode as LogMode;
 	if (typeof values.sessionLogName === 'string') out.logName = values.sessionLogName;
 	out.logHeader = flag(values.sessionLogHeader, true);
+	out.logMask = flag(values.sessionLogMaskSecrets, false);
 	return out;
 }
 

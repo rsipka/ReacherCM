@@ -6030,5 +6030,10 @@
   "web.log_start_printable": "Registra l'output stampabile",
   "web.log_note": "Il log resta in questa pagina finché la scheda non si chiude. Salvalo per conservarlo.",
   "web.prefs_log_hint": "Nel browser il log resta con la scheda e si salva come download.",
-  "web.termtheme_custom": "Tema personale (mostrato nell'app)"
+  "web.termtheme_custom": "Tema personale (mostrato nell'app)",
+  "web.log_mask_note": "Le tue impostazioni mascherano i segreti nei log, cosa che il browser non sa fare, quindi questa scheda non è registrata. Qui puoi avviare un log non mascherato.",
+  "web.log_start_all_unmasked": "Registra tutto l'output senza mascherare",
+  "web.log_start_printable_unmasked": "Registra l'output stampabile senza mascherare",
+  "web.log_file_too_large": "Il file supera {{size}}. Aprilo nell'app.",
+  "web.log_view_cut": "Il log è più lungo di quanto il visualizzatore conservi: qui manca l'inizio. Schermo lo mostra durante la riproduzione."
 }
