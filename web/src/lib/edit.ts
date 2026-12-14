@@ -14,10 +14,20 @@ import { ConflictError, rebase, type Change, type RecordState } from './merge';
 export type { Change } from './merge';
 
 export class EditError extends Error {
-	/** A translation key. */
-	constructor(readonly key: string) {
+	/** A translation key. `unclear`: the write was sent but no answer said
+	 *  whether it was kept (no reply, or a server error from a proxy that
+	 *  may have passed it on), so it may still have gone through. */
+	constructor(
+		readonly key: string,
+		readonly unclear = false
+	) {
 		super(key);
 	}
+}
+
+/** Whether a failed write may still have reached the vault. */
+export function unclearWrite(e: unknown): boolean {
+	return !(e instanceof EditError) || e.unclear;
 }
 
 const DEVICE_KEY = 'reachercm-web-device';
@@ -34,8 +44,17 @@ function device(): string {
 
 const ATTEMPTS = 4;
 
-/** Write `changes` into `vault`. */
-export async function write(identity: WebIdentity, vault: VaultView, changes: Change[]): Promise<void> {
+/**
+ * Write `changes` into `vault`. With `prepare`, the changes are worked out
+ * again from each copy of the vault read for an attempt (the copy the
+ * conditional write goes onto); nothing to change writes nothing.
+ */
+export async function write(
+	identity: WebIdentity,
+	vault: VaultView,
+	changes: Change[],
+	prepare?: (now: Map<string, RecordState>) => Change[]
+): Promise<void> {
 	const source = vault.source;
 	if (!source) throw new EditError('web.edit_unavailable');
 	if (vault.readOnly) throw new EditError('web.edit_read_only');
@@ -54,6 +73,10 @@ export async function write(identity: WebIdentity, vault: VaultView, changes: Ch
 					: identity.openVault(bundle)
 			) as Opened;
 			const now = new Map<string, RecordState>(opened.items.map((i) => [i.id, { category: i.category, data: i.data }]));
+			if (prepare) {
+				changes = prepare(now);
+				if (!changes.length) return;
+			}
 			const rebased = vault.records ? rebase(changes, vault.records, now) : changes;
 			next = org
 				? identity.editOrganizationVault(bundle, org.id, vault.id, org.role, org.key_epoch, org.wrapped_key, org.owner, rebased, device(), Date.now())
@@ -69,7 +92,12 @@ export async function write(identity: WebIdentity, vault: VaultView, changes: Ch
 			'X-Reacher-Vault-History': '1'
 		};
 		if (source.organization) headers['X-Reacher-Vault-Key-Epoch'] = String(source.organization.key_epoch);
-		const put = await api(source.path, { method: 'PUT', headers, body: next as BodyInit });
+		let put: Response;
+		try {
+			put = await api(source.path, { method: 'PUT', headers, body: next as BodyInit });
+		} catch {
+			throw new EditError('web.edit_failed', true); // sent, no reply
+		}
 		switch (put.status) {
 			case 204:
 				return;
@@ -85,7 +113,8 @@ export async function write(identity: WebIdentity, vault: VaultView, changes: Ch
 			case 507:
 				throw new EditError('web.edit_too_big');
 			default:
-				throw new EditError('web.edit_failed');
+				// A server error may come from a proxy after Sync kept it.
+				throw new EditError('web.edit_failed', put.status >= 500);
 		}
 	}
 	throw new EditError('web.edit_busy');

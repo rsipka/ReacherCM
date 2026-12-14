@@ -20,7 +20,7 @@
 	import type { FolderFields } from './FolderEditor.svelte';
 	import VaultPanel from './VaultPanel.svelte';
 	import CredentialList from './CredentialList.svelte';
-	import { EditError, baseWithout, deleteChange, folderChange, newId, personalLoginChange, readRecords, sessionChange, trashChange, write, type MyLogin } from './lib/edit';
+	import { EditError, baseWithout, deleteChange, folderChange, newId, personalLoginChange, readRecords, sessionChange, unclearWrite, trashChange, write, type MyLogin } from './lib/edit';
 	import { loadPrefs, prefs, resetPrefs } from './lib/prefs.svelte';
 	import { folderColorCss } from '#lib/data/palette.js';
 	import { resolveTabColor, type TabColorFolder } from '#lib/sessions/tab-colors.js';
@@ -341,10 +341,10 @@
 	}
 
 	/** Write changes to a vault, then show the vaults as they now are. */
-	async function change(vault: VaultView, changes: Parameters<typeof write>[2]) {
+	async function change(vault: VaultView, changes: Parameters<typeof write>[2], prepare?: Parameters<typeof write>[3]) {
 		if (!identity) throw new EditError('web.edit_unavailable');
 		try {
-			await write(identity, vault, changes);
+			await write(identity, vault, changes, prepare);
 		} catch (e) {
 			// The vault's key may have changed since the page read it: read the
 			// vaults again so the next try uses the new one.
@@ -551,12 +551,6 @@
 		if (changed) tell(t('bulk.done_toast', { count: String(changed) }));
 	}
 
-	/** A failed write that may still have reached the server: no reply, or
-	 *  one that does not say it was refused. */
-	function unclear(e: unknown): boolean {
-		return !(e instanceof EditError) || e.key === 'web.edit_failed';
-	}
-
 	/**
 	 * Sessions moved to another vault, as the app moves them: written into
 	 * the target first, then taken out of each vault they were in. When a
@@ -593,7 +587,7 @@
 		} catch (e) {
 			// Refused (another device wrote the same record, no rights, a
 			// new key, too big...): nothing was written, nothing moves.
-			if (!unclear(e)) throw e;
+			if (!unclearWrite(e)) throw e;
 			// No clear answer: the write may have gone through with its
 			// reply lost. Go on only if the target holds exactly what this
 			// move wrote.
@@ -627,21 +621,30 @@
 				await change(source, removals);
 				moved += group.sessions.length;
 			} catch (e) {
-				const left = !source ? true : unclear(e) ? await holds(source, removals.map((r) => r.id)) : true;
-				if (left === false) moved += group.sessions.length; // gone: the reply was lost
-				else if (left === true) {
+				if (!source || !unclearWrite(e)) {
+					// Refused: the sessions stay there, their copies go.
 					failure = e;
 					undo.add(id);
-				} else unsure = true;
+				} else if ((await holds(source, removals.map((r) => r.id))) === false) {
+					moved += group.sessions.length; // gone: the reply was lost
+				} else {
+					// Still there, or can't tell: the write may yet land
+					// (a slow server), so the copies stay too.
+					unsure = true;
+				}
 			}
 		}
 		if (undo.size) {
 			try {
 				// Only what is still as this move wrote it goes; a record
 				// another device changed or links to stays (and is reported).
-				const now = await readRecords(me, target);
-				const { changes, kept } = undoVaultMove(plan, undo, now);
-				if (changes.length) await change({ ...target, records: vaultMoveWrites(plan) }, changes);
+				// Worked out on the very copy the guarded write goes onto.
+				let kept = 0;
+				await change({ ...target, records: vaultMoveWrites(plan) }, [], (now) => {
+					const undone = undoVaultMove(plan, undo, now);
+					kept = undone.kept;
+					return undone.changes;
+				});
 				if (kept) unsure = true;
 			} catch {
 				unsure = true;
