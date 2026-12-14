@@ -20,7 +20,7 @@
 	import type { FolderFields } from './FolderEditor.svelte';
 	import VaultPanel from './VaultPanel.svelte';
 	import CredentialList from './CredentialList.svelte';
-	import { EditError, deleteChange, folderChange, newId, personalLoginChange, sessionChange, trashChange, write, type MyLogin } from './lib/edit';
+	import { EditError, baseWithout, deleteChange, folderChange, newId, personalLoginChange, sessionChange, trashChange, write, type MyLogin } from './lib/edit';
 	import { loadPrefs, prefs, resetPrefs } from './lib/prefs.svelte';
 	import { folderColorCss } from '#lib/data/palette.js';
 	import { resolveTabColor, type TabColorFolder } from '#lib/sessions/tab-colors.js';
@@ -479,6 +479,8 @@
 		const raw = $state.snapshot(session.raw) as Record<string, any>;
 		delete raw.password_history;
 		await change(vault, [sessionChange(raw, session.recordId)]);
+		// The editor stays open on its copy: its Save merges from one without the history.
+		if (dialog?.kind === 'session') dialog = { ...dialog, vault: baseWithout(dialog.vault, session.recordId, 'password_history') };
 	}
 
 	/** The vault as it is now (after a write the page reads them again). */

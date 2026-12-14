@@ -196,3 +196,23 @@ export function personalLoginChange(target: string, credentialId: string | null)
 	if (!credentialId) return deleteChange(id);
 	return { id, name: id, category: 'custom:personal_login', data: JSON.stringify({ target, credential_id: credentialId }) };
 }
+
+/**
+ * `vault` as if one field of a record had been saved without the rest:
+ * after a change written on its own while an editor stays open (Clear
+ * history), the editor's later save starts from this, so the merge sees
+ * only its own changes and not a clash with that one.
+ */
+export function baseWithout<T extends { records?: Map<string, { category: string; data: string | null }> }>(vault: T, recordId: string, field: string): T {
+	const before = vault.records?.get(recordId);
+	if (!before?.data) return vault;
+	try {
+		const data = JSON.parse(before.data);
+		delete data[field];
+		const records = new Map(vault.records);
+		records.set(recordId, { category: before.category, data: JSON.stringify(data) });
+		return { ...vault, records };
+	} catch {
+		return vault;
+	}
+}

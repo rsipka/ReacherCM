@@ -11,6 +11,7 @@
 	import { TAG_SHAPES, tagKey, type TagShape } from '#lib/sessions/tags.js';
 	import {
 		EditError,
+		baseWithout,
 		credentialChange,
 		deleteChange,
 		deleteCredentialChanges,
@@ -166,9 +167,12 @@
 		if (stored) {
 			const out = $state.snapshot(stored) as Record<string, any>;
 			delete out.password_history;
-			if (!(await run([credentialChange(out, vault.credentialRecords?.get(out.id) ?? out.id)]))) throw new Error(error);
+			const recordId = vault.credentialRecords?.get(out.id) ?? out.id;
+			if (!(await run([credentialChange(out, recordId)]))) throw new Error(error);
+			// The form's later Save merges from a copy without the history.
+			editingBase = baseWithout(editingBase, recordId, 'password_history');
 		}
-		delete editing.password_history;
+		if (editing) delete editing.password_history;
 	}
 
 	async function deleteCredential(c: Record<string, any>) {
