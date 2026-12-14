@@ -10,8 +10,10 @@
 
 	interface Props {
 		onclose: () => void;
+		/** Open the tag looks (kept in the vault, as the app's Settings > Tags). */
+		ontags?: () => void;
 	}
-	let { onclose }: Props = $props();
+	let { onclose, ontags }: Props = $props();
 
 	let locale = $state(prefs.locale ?? '');
 	let theme = $state<Theme>(prefs.theme);
@@ -106,6 +108,9 @@
 			<span>{t('web.prefs_cursor_blink')}</span>
 		</label>
 	</div>
+	{#if ontags}
+		<p class="small"><button type="button" class="link" onclick={ontags}>{t('web.vault_tags')}…</button></p>
+	{/if}
 	<p class="muted small">
 		{t('web.prefs_more')}
 		<a href="../account/preferences" target="_blank" rel="noopener">{t('web.prefs_portal')}</a>
@@ -118,6 +123,14 @@
 </form>
 
 <style>
+	.link {
+		background: none;
+		border: none;
+		padding: 0;
+		color: var(--accent, inherit);
+		text-decoration: underline;
+		cursor: pointer;
+	}
 	.editor {
 		align-items: stretch;
 	}

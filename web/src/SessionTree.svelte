@@ -10,7 +10,7 @@
 	import TagMarker from '#lib/components/tags/TagMarker.svelte';
 	import { getDistroIcon } from '#lib/data/distro-icons.js';
 	import { MAX_MARKERS, markersFor, type VaultTagStyles } from '#lib/sessions/tags.js';
-	import { buildTree, matcher, type Action, type Node, type Target } from './lib/tree';
+	import { buildTree, matcher, vaultLabel, type Action, type Node, type Target } from './lib/tree';
 	import type { Folder, Session, VaultView } from './lib/vault';
 
 	interface Props {
@@ -256,7 +256,7 @@
 			<div class="vault-row">
 				<button class="vault" aria-expanded={isOpen(id)} onclick={() => toggle(id)} oncontextmenu={(e) => openMenu(e, { vault })}>
 					<svg class="chevron" class:turned={isOpen(id)} width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
-					<span class="name">{vault.name || t('web.vault_unnamed')}</span>
+					<span class="name">{vaultLabel(vault)}</span>
 					{#if vault.organization}<span class="org">{vault.organization}</span>{/if}
 					{#if vault.readOnly}<span class="org">{t('web.edit_viewer')}</span>{/if}
 				</button>

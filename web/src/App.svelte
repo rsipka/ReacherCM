@@ -14,6 +14,7 @@
 	import type { Folder, Session } from './lib/vault';
 	import type { Action, Target, VaultTab } from './lib/tree';
 	import VaultPanel from './VaultPanel.svelte';
+	import CredentialList from './CredentialList.svelte';
 	import { EditError, deleteChange, folderChange, newId, sessionChange, trashChange, write } from './lib/edit';
 	import { loadPrefs, resetPrefs } from './lib/prefs.svelte';
 	import SessionEditor from './SessionEditor.svelte';
@@ -38,6 +39,8 @@
 	let identity: WebIdentity | null = null;
 	let vaults = $state<VaultView[]>([]);
 	let search = $state('');
+	/** The sidebar's list: sessions or saved credentials (as the app's tabs). */
+	let listTab = $state<'sessions' | 'credentials'>('sessions');
 	interface Tab {
 		key: number;
 		/** The saved session's id, for the list's marks. */
@@ -56,7 +59,7 @@
 		| { kind: 'session'; vault: VaultView; session: Session | null; folderId: string | null; duplicate: boolean }
 		| { kind: 'folder'; vault: VaultView; folder: Folder | null; parentId: string | null }
 		| { kind: 'prefs' }
-		| { kind: 'vault'; vaultId: string; tab: VaultTab };
+		| { kind: 'vault'; vaultId: string; tab: VaultTab; edit?: string | null };
 	let dialog = $state<Dialog | null>(null);
 
 	function authMessage(e: unknown): string {
@@ -212,6 +215,13 @@
 		setPersonalLogins(personal?.credentials ?? new Map(), personal?.loginChoices ?? new Map());
 	}
 
+	/** A vault's own page (credentials, SSH keys, Trash, tag looks). The
+	 *  personal vault by default, else the first that opened. */
+	function openVaultPage(tab: VaultTab, vault?: VaultView, edit?: string | null) {
+		const target = vault ?? vaults.find((v) => v.personal && !v.error) ?? vaults.find((v) => !v.error);
+		if (target) dialog = { kind: 'vault', vaultId: target.id, tab, edit };
+	}
+
 	/** A vault's folders as saved, by id: a session takes its folder's credential. */
 	function folderMap(vault: VaultView): Map<string, Record<string, any>> {
 		return new Map(vault.folders.map((f) => [f.id, f.raw ?? { id: f.id, parent_id: f.parent_id }]));
@@ -347,6 +357,7 @@
 
 	const CONNECTABLE = new Set(['ssh', 'telnet', 'vnc', 'rdp']);
 
+	const trashCount = $derived(vaults.reduce((sum, v) => sum + (v.trash?.length ?? 0), 0));
 	const openIds = $derived(new Set(tabs.map((tab) => tab.session)));
 	const currentId = $derived(tabs.find((tab) => tab.key === active)?.session ?? null);
 </script>
@@ -431,15 +442,34 @@
 				</nav>
 			{/if}
 			<aside class="sidebar">
-				<SessionTree
-					{vaults}
-					bind:search
-					connectable={CONNECTABLE}
-					open={openIds}
-					current={currentId}
-					onopen={openTab}
-					{onaction}
-				/>
+				<div class="side-bar">
+					<div class="list-tabs" role="tablist">
+						<button role="tab" aria-selected={listTab === 'sessions'} class:on={listTab === 'sessions'} onclick={() => (listTab = 'sessions')}>{t('web.tab_sessions')}</button>
+						<button role="tab" aria-selected={listTab === 'credentials'} class:on={listTab === 'credentials'} onclick={() => (listTab = 'credentials')}>{t('web.list_tab_credentials')}</button>
+					</div>
+					{#if vaults.some((v) => v.personal && !v.error)}
+						<button class="icon" title={t('web.vault_keys')} aria-label={t('web.vault_keys')} onclick={() => openVaultPage('keys')}>
+							<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5" /><path d="M10.7 12.3 21 2M16 7l3 3M18 5l2 2" /></svg>
+						</button>
+					{/if}
+					<button class="icon" title={t('web.vault_trash')} aria-label={t('web.vault_trash')} onclick={() => openVaultPage('trash', vaults.find((v) => v.trash?.length && !v.error))}>
+						<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" /></svg>
+						{#if trashCount}<span class="count">{trashCount}</span>{/if}
+					</button>
+				</div>
+				{#if listTab === 'credentials'}
+					<CredentialList {vaults} bind:search onopen={(vault, id) => openVaultPage('credentials', vault, id)} />
+				{:else}
+					<SessionTree
+						{vaults}
+						bind:search
+						connectable={CONNECTABLE}
+						open={openIds}
+						current={currentId}
+						onopen={openTab}
+						{onaction}
+					/>
+				{/if}
 				<p class="muted note">{t('web.read_only_note')}</p>
 			</aside>
 			<section class="work">
@@ -480,10 +510,20 @@
 						{@const d = dialog}
 						{@const vault = vaults.find((v) => v.id === d.vaultId)}
 						{#if vault}
-							<VaultPanel {vault} bind:tab={d.tab} onwrite={(changes) => change(vault, changes)} onclose={() => (dialog = null)} />
+							{#key d.vaultId + (d.edit ?? '')}
+								<VaultPanel
+									{vault}
+									{vaults}
+									bind:tab={d.tab}
+									edit={d.edit}
+									onvault={(id) => (dialog = { kind: 'vault', vaultId: id, tab: d.tab })}
+									onwrite={(changes) => change(vault, changes)}
+									onclose={() => (dialog = null)}
+								/>
+							{/key}
 						{/if}
 					{:else}
-						<PrefsPanel onclose={() => (dialog = null)} />
+						<PrefsPanel onclose={() => (dialog = null)} ontags={() => openVaultPage('tags')} />
 					{/if}
 				</div>
 			</div>
@@ -587,6 +627,48 @@
 		min-height: 0;
 		border-right: 1px solid var(--border);
 		padding-right: 10px;
+	}
+	.side-bar {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		margin-bottom: 8px;
+	}
+	.list-tabs {
+		display: flex;
+		flex: 1;
+		gap: 2px;
+		background: var(--bg-2, rgba(127, 127, 127, 0.1));
+		border-radius: 8px;
+		padding: 2px;
+	}
+	.list-tabs button {
+		flex: 1;
+		border: none;
+		background: none;
+		border-radius: 6px;
+		padding: 4px 8px;
+		font-size: 13px;
+		color: var(--muted);
+	}
+	.list-tabs button.on {
+		background: var(--bg, #fff);
+		color: inherit;
+		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
+	}
+	.side-bar .icon {
+		position: relative;
+		border: none;
+		background: none;
+		padding: 5px 6px;
+		color: var(--muted);
+		display: inline-flex;
+		align-items: center;
+		gap: 3px;
+		font-size: 11px;
+	}
+	.side-bar .icon:hover {
+		color: inherit;
 	}
 	.note {
 		font-size: 12px;
