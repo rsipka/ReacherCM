@@ -11,6 +11,7 @@
 	import { agents as listAgents, SshError, type Agent } from './lib/ssh';
 	import { server } from './lib/auth';
 	import { prefs } from './lib/prefs.svelte';
+	import TermThemeSelect from './TermThemeSelect.svelte';
 	import type { Folder, Session, VaultView } from './lib/vault';
 	import { inheritedTabColor, type TabColorFolder } from '#lib/sessions/tab-colors.js';
 	import { RDP_KEYBOARDS, RDP_RESOLUTIONS } from '#lib/sessions/rdp-lists.js';
@@ -165,6 +166,7 @@
 	let backspace = $state<string>(terminal.backspace === 'ctrlh' ? 'ctrlh' : '');
 	let cursorStyle = $state<string>(['block', 'underline', 'bar'].includes(raw.cursor_style) ? raw.cursor_style : '');
 	let cursorBlink = $state<string>(raw.cursor_blink === true ? 'on' : raw.cursor_blink === false ? 'off' : '');
+	let terminalTheme = $state<string>(typeof raw.terminal_theme === 'string' ? raw.terminal_theme : '');
 
 	/** Telnet. */
 	const telnetRaw: Record<string, any> = raw.telnet && typeof raw.telnet === 'object' ? raw.telnet : {};
@@ -369,6 +371,8 @@
 			else delete out.cursor_style;
 			if (cursorBlink) out.cursor_blink = cursorBlink === 'on';
 			else delete out.cursor_blink;
+			if (terminalTheme) out.terminal_theme = terminalTheme;
+			else delete out.terminal_theme;
 		}
 		if (kindNow === 'telnet') {
 			const next = { ...telnetRaw, mode: telnetMode, newline: telnetNewline, backspace: telnetBackspace };
@@ -659,6 +663,10 @@
 							<option value="on">{t('cursor.blink_on')}</option>
 							<option value="off">{t('cursor.blink_off')}</option>
 						</select>
+					</label>
+					<label class="wide">
+						<span>{t('termtheme.session_title')}</span>
+						<TermThemeSelect bind:value={terminalTheme} defaultLabel={t('termtheme.session_default')} />
 					</label>
 				</div>
 			</details>

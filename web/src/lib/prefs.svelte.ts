@@ -8,7 +8,7 @@ import { api } from './auth';
 import { loadLocale } from '../../../src/lib/i18n';
 import { LANGUAGES } from '../../../src/lib/i18n/languages';
 import { scrollbackLines } from '#lib/terminal/scrollback.js';
-import type { ITheme } from '@xterm/xterm';
+import { loadTermThemes, terminalPalette } from './term-theme.svelte';
 
 export type Theme = 'dark' | 'light' | 'system';
 export type CursorStyle = 'block' | 'underline' | 'bar';
@@ -28,7 +28,23 @@ export interface Prefs {
 	barKeys: string[] | null;
 	/** When the key row shows: on phones and tablets, always or never. */
 	barShow: 'auto' | 'always' | 'never';
+	/** The app theme (its terminal colours are the default ones). */
+	themeId: string;
+	themeLight: string;
+	themeDark: string;
+	/** Line numbers and times left of terminals; phones hide them unless gutterPhones. */
+	lineNumbers: boolean;
+	timestamps: boolean;
+	gutterPhones: boolean;
+	/** Session logging (kept in the page here, saved as a download). */
+	logMode: LogMode;
+	logName: string;
+	logHeader: boolean;
+	/** The app masks secrets in its text logs; the browser can't, so it then logs only when asked. */
+	logMask: boolean;
 }
+
+export type LogMode = 'off' | 'printable' | 'all';
 
 const DEFAULTS: Prefs = {
 	locale: null,
@@ -41,13 +57,21 @@ const DEFAULTS: Prefs = {
 	scrollback: 0,
 	tabColors: 'folder-icons',
 	barKeys: null,
-	barShow: 'auto'
+	barShow: 'auto',
+	themeId: '',
+	themeLight: '',
+	themeDark: '',
+	lineNumbers: false,
+	timestamps: false,
+	gutterPhones: false,
+	logMode: 'off',
+	logName: '',
+	logHeader: true,
+	logMask: false
 };
 
 /** The preferences in use; terminals follow changes live. */
 export const prefs: Prefs = $state({ ...DEFAULTS });
-/** The terminal colours of `prefs.terminalThemeId`, when the page has them. */
-export const palette = $state<{ theme: ITheme | null }>({ theme: null });
 
 let revision = 0;
 /** Whether the server's copy was read (else nothing is written). */
@@ -76,12 +100,22 @@ function decode(values: Record<string, string>): Prefs {
 		/* the default row */
 	}
 	if (['auto', 'always', 'never'].includes(values.mobileBarShow)) out.barShow = values.mobileBarShow as Prefs['barShow'];
+	for (const key of ['themeId', 'themeLight', 'themeDark'] as const) if (typeof values[key] === 'string') out[key] = values[key];
+	const flag = (value: string | undefined, fallback: boolean) => (value === 'true' ? true : value === 'false' ? false : fallback);
+	out.lineNumbers = flag(values.terminalLineNumbers, false);
+	out.timestamps = flag(values.terminalTimestamps, false);
+	out.gutterPhones = flag(values.terminalGutterPhones, false);
+	if (['off', 'printable', 'all'].includes(values.sessionLogMode)) out.logMode = values.sessionLogMode as LogMode;
+	if (typeof values.sessionLogName === 'string') out.logName = values.sessionLogName;
+	out.logHeader = flag(values.sessionLogHeader, true);
+	out.logMask = flag(values.sessionLogMaskSecrets, false);
 	return out;
 }
 
 /** Read the account's preferences and apply them. Failing is fine: the
  *  page keeps its defaults. */
 export async function loadPrefs(): Promise<void> {
+	void loadTermThemes();
 	try {
 		const response = await api(PATH);
 		if (!response.ok) return;
@@ -103,23 +137,7 @@ async function apply(next: Prefs) {
 		await loadLocale(language).catch(() => {});
 		document.documentElement.lang = language;
 	}
-	palette.theme = await terminalPalette(next.terminalThemeId);
-}
-
-/** A bundled scheme's colours (`scheme:<name>`). The app's own themes and
- *  the user's custom ones are not in the page: those keep the default. */
-async function terminalPalette(id: string): Promise<ITheme | null> {
-	if (!id.startsWith('scheme:')) return null;
-	try {
-		const [{ default: schemes }, { unpackPalette }] = await Promise.all([
-			import('#lib/data/terminal-schemes.json'),
-			import('#lib/terminal/color-schemes.js')
-		]);
-		const found = (schemes.schemes as [string, string][]).find(([name]) => name === id.slice(7));
-		return found ? (unpackPalette(found[1]) as ITheme) : null;
-	} catch {
-		return null;
-	}
+	await loadTermThemes();
 }
 
 export class PrefsError extends Error {}
@@ -135,6 +153,11 @@ export async function savePrefs(changes: Partial<Prefs>): Promise<void> {
 	if (changes.cursorStyle) wire.terminalCursorStyle = changes.cursorStyle;
 	if (changes.cursorBlink !== undefined) wire.terminalCursorBlink = String(changes.cursorBlink);
 	if (changes.scrollback !== undefined) wire.terminalScrollback = String(changes.scrollback);
+	if (changes.terminalThemeId !== undefined) wire.terminalThemeId = changes.terminalThemeId;
+	if (changes.lineNumbers !== undefined) wire.terminalLineNumbers = String(changes.lineNumbers);
+	if (changes.timestamps !== undefined) wire.terminalTimestamps = String(changes.timestamps);
+	if (changes.gutterPhones !== undefined) wire.terminalGutterPhones = String(changes.gutterPhones);
+	if (changes.logMode !== undefined) wire.sessionLogMode = changes.logMode;
 	for (let attempt = 0; attempt < 2; attempt++) {
 		const response = await api(PATH, {
 			method: 'PATCH',
@@ -161,12 +184,17 @@ export function resetPrefs() {
 	loaded = false;
 	revision = 0;
 	Object.assign(prefs, DEFAULTS);
-	palette.theme = null;
 	delete document.documentElement.dataset.theme;
 }
 
+/** The terminal colours for a session's own theme (none: the defaults). */
+export function sessionPalette(sessionTheme?: string | null) {
+	return terminalPalette(sessionTheme, prefs.terminalThemeId, prefs);
+}
+
 /** xterm.js options for the current preferences. */
-export function terminalOptions(phone: boolean) {
+export function terminalOptions(phone: boolean, sessionTheme?: string | null) {
+	const theme = sessionPalette(sessionTheme);
 	const family = prefs.fontFamily && prefs.fontFamily !== 'monospace' ? `${cssFamily(prefs.fontFamily)}, ui-monospace, Menlo, Consolas, monospace` : 'ui-monospace, Menlo, Consolas, monospace';
 	return {
 		fontFamily: family,
@@ -174,7 +202,7 @@ export function terminalOptions(phone: boolean) {
 		cursorStyle: prefs.cursorStyle,
 		cursorBlink: prefs.cursorBlink,
 		scrollback: scrollbackLines(prefs.scrollback, phone),
-		...(palette.theme ? { theme: palette.theme } : {})
+		...(theme ? { theme } : {})
 	};
 }
 
