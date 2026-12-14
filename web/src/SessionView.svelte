@@ -8,18 +8,24 @@
 	import { Cancelled, Chain, open as openRoute, plan as planRoute, type Found, type Hop, type Lookup, type Plan } from './lib/route';
 	import FilesView from './FilesView.svelte';
 	import DesktopView from './DesktopView.svelte';
-	import { beginRdp, DesktopLoginError, startRdp, startVnc, type Remote, type Screen } from './lib/remote';
+	import { beginRdp, DesktopLoginError, fixedSize, startRdp, startVnc, type Remote, type Screen } from './lib/remote';
 	import { keysymForEvent } from '#lib/vnc/keysym.js';
-	import { terminalOptions } from './lib/prefs.svelte';
+	import { prefs, terminalOptions } from './lib/prefs.svelte';
+	import KeyBar from './KeyBar.svelte';
+	import SnippetsMenu from './SnippetsMenu.svelte';
+	import { withModifiers, type Held } from './lib/keybar';
+	import type { Snippet } from './lib/vault';
 
 	interface Props {
 		found: Found;
 		lookup: Lookup;
 		/** The tab is showing. */
 		active: boolean;
+		/** The person's snippets. */
+		snippets?: Snippet[];
 		onclose: () => void;
 	}
-	let { found, lookup, active, onclose }: Props = $props();
+	let { found, lookup, active, snippets = [], onclose }: Props = $props();
 
 	type Step = 'agents' | 'connecting' | 'hostkey' | 'login' | 'terminal' | 'closed' | 'desktop' | 'error';
 	let step = $state<Step>('connecting');
@@ -54,10 +60,23 @@
 	let telnet: WebTelnet | null = null;
 	let term: Terminal | null = null;
 	const PHONE = matchMedia('(pointer: coarse)').matches;
+	/** Ctrl/Alt held from the key row for the next key. */
+	let held = $state<Held>({ ctrl: false, alt: false });
+	let showSnippets = $state(false);
+	let showKeys = $state(true);
+	const keyRow = $derived(prefs.barShow === 'always' || (PHONE && prefs.barShow !== 'never'));
+	/** The synced preferences, with the session's own cursor on top. */
+	function sessionTerminalOptions() {
+		const options = terminalOptions(PHONE);
+		const style = found.raw.cursor_style;
+		if (style === 'block' || style === 'underline' || style === 'bar') options.cursorStyle = style;
+		if (typeof found.raw.cursor_blink === 'boolean') options.cursorBlink = found.raw.cursor_blink;
+		return options;
+	}
 	// The synced terminal preferences, followed live (also a change made in
 	// the page's Preferences while this terminal is open).
 	$effect(() => {
-		const options = terminalOptions(PHONE);
+		const options = sessionTerminalOptions();
 		if (!term) return;
 		term.options = options;
 		fit?.fit();
@@ -187,12 +206,11 @@
 	async function startTerminal(tcp: import('./lib/ssh').WebTcp | null) {
 		step = 'terminal';
 		await tick();
-		term = new Terminal(terminalOptions(PHONE));
+		term = new Terminal(sessionTerminalOptions());
 		fit = new FitAddon();
 		term.loadAddon(fit);
 		term.open(termEl!);
 		fit.fit();
-		const encoder = new TextEncoder();
 		const onData = (data: Uint8Array) => term?.write(data);
 		const onClose = (status: unknown) => {
 			if (kind === 'telnet') {
@@ -221,16 +239,52 @@
 				onData,
 				onClose
 			);
-			term.onData((data) => void telnet?.write(encoder.encode(data)).catch(() => undefined));
+			term.onData((data) => send(data));
 			term.onResize(({ cols, rows }) => void telnet?.resize(cols, rows));
 		} else {
 			const ssh = chain?.last;
 			if (!ssh) return;
-			term.onData((data) => void ssh.write(encoder.encode(data)).catch(() => undefined));
+			term.onData((data) => send(data));
 			term.onResize(({ cols, rows }) => void ssh.resize(cols, rows));
-			await ssh.openShell('xterm-256color', term.cols, term.rows, onData, onClose);
+			await ssh.openShell(termType(), term.cols, term.rows, onData, onClose);
 		}
 		if (active) term.focus();
+	}
+
+	const encoder = new TextEncoder();
+
+	/** The terminal type the session announces (TERM), as the app does. */
+	function termType(): string {
+		const term = session.terminal?.term;
+		return typeof term === 'string' && term.trim() && term.trim().length <= 64 && /^[\x21-\x7e]+$/.test(term.trim()) ? term.trim() : 'xterm-256color';
+	}
+
+	/** Typed or tapped input to the server: a key held on the key row
+	 *  applies, and Backspace sends what the session says (SSH; Telnet's
+	 *  own settings do that for it). */
+	function send(data: string) {
+		let out = withModifiers(data, held);
+		if (held.ctrl || held.alt) held = { ctrl: false, alt: false };
+		if (kind === 'ssh' && session.terminal?.backspace === 'ctrlh') out = out.replaceAll('\x7f', '\b');
+		const bytes = encoder.encode(out);
+		if (kind === 'telnet') void telnet?.write(bytes).catch(() => undefined);
+		else void chain?.last?.write(bytes).catch(() => undefined);
+	}
+
+	/** A snippet into the terminal; `run` presses Enter after it. */
+	function pickSnippet(command: string, run: boolean) {
+		showSnippets = false;
+		term?.paste(command);
+		if (run) send('\r');
+		term?.focus();
+	}
+
+	/** Bytes from the key row, as typed (no modifiers left to apply). */
+	function sendKey(seq: string) {
+		const bytes = encoder.encode(seq);
+		if (kind === 'telnet') void telnet?.write(bytes).catch(() => undefined);
+		else void chain?.last?.write(bytes).catch(() => undefined);
+		term?.focus();
 	}
 
 	/** RDP: TLS to the server, then its certificate checked like an SSH host key. */
@@ -241,15 +295,18 @@
 		const saved = desktopLogin ?? savedLogin(session, found.credentials, found.folders);
 		login = { username: saved.username };
 		rdpPassword = saved.password ?? '';
-		// The desktop as big as the tab (the bar above it taken off).
-		const width = Math.max(640, Math.round(root?.clientWidth ?? 1024));
-		const height = Math.max(480, Math.round((root?.clientHeight ?? 800) - 90));
+		// The desktop as big as the tab (the bar above it taken off), unless
+		// the session asks for a fixed size.
+		const fixed = fixedSize(session.rdp?.resolution);
+		const width = fixed?.width ?? Math.max(640, Math.round(root?.clientWidth ?? 1024));
+		const height = fixed?.height ?? Math.max(480, Math.round((root?.clientHeight ?? 800) - 90));
 		const start = await beginRdp(
 			tcp,
 			session.host ?? '',
 			{ username: saved.username ?? '', password: rdpPassword, domain: saved.domain ?? session.domain ?? '' },
 			width,
-			height
+			height,
+			session.rdp && typeof session.rdp === 'object' ? session.rdp : undefined
 		);
 		const cert = start.certificate() as { algorithm: string; fingerprint: string };
 		// Kept apart from SSH keys of the same host, as the app does.
@@ -274,7 +331,7 @@
 			const start = rdpStart;
 			rdpStart = null;
 			if (!start) return Promise.reject(new Error('no connection'));
-			return startRdp(start, rdpPassword, screen);
+			return startRdp(start, rdpPassword, screen, { fixed: !!fixedSize(session.rdp?.resolution), clipboard: session.rdp_clipboard !== 'off' });
 		}
 		const tcp = desktopTcp;
 		desktopTcp = null;
@@ -367,6 +424,17 @@
 			<span class="muted">· {t('web.ssh_via', { agent: [agentName, ...hops].filter(Boolean).join(' → ') })}</span>
 		{/if}
 		<span class="spacer"></span>
+		{#if step === 'terminal'}
+			<span class="anchor">
+				<button class:on={showSnippets} onclick={() => (showSnippets = !showSnippets)} aria-pressed={showSnippets} aria-haspopup="dialog">{t('web.term_snippets')}</button>
+				{#if showSnippets}
+					<SnippetsMenu {snippets} onpick={pickSnippet} onclose={() => ((showSnippets = false), term?.focus())} />
+				{/if}
+			</span>
+			{#if keyRow}
+				<button class:on={showKeys} onclick={() => (showKeys = !showKeys)} aria-pressed={showKeys}>{t('web.term_keys')}</button>
+			{/if}
+		{/if}
 		{#if kind === 'ssh' && (step === 'terminal' || step === 'closed')}
 			<button class:on={showFiles} onclick={toggleFiles} aria-pressed={showFiles}>{t('web.files')}</button>
 		{/if}
@@ -452,6 +520,9 @@
 				</div>
 			{/if}
 		</div>
+		{#if step === 'terminal' && keyRow && showKeys}
+			<KeyBar bind:held appCursor={() => term?.modes.applicationCursorKeysMode ?? false} send={sendKey} />
+		{/if}
 		{#if step === 'closed'}
 			<p class="muted closed">{message} <button onclick={onclose}>{t('web.close_tab')}</button></p>
 		{/if}
@@ -473,6 +544,9 @@
 	}
 	.spacer {
 		flex: 1;
+	}
+	.anchor {
+		position: relative;
 	}
 	.card {
 		background: var(--bg-2);

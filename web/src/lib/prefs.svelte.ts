@@ -22,6 +22,12 @@ export interface Prefs {
 	cursorStyle: CursorStyle;
 	cursorBlink: boolean;
 	scrollback: number;
+	/** Where tab colours come from (the app's Tab colours setting). */
+	tabColors: 'off' | 'set' | 'folder-icons' | 'tags';
+	/** The phone key row's keys, in order (null: the default row). */
+	barKeys: string[] | null;
+	/** When the key row shows: on phones and tablets, always or never. */
+	barShow: 'auto' | 'always' | 'never';
 }
 
 const DEFAULTS: Prefs = {
@@ -32,7 +38,10 @@ const DEFAULTS: Prefs = {
 	fontSize: 14,
 	cursorStyle: 'block',
 	cursorBlink: true,
-	scrollback: 0
+	scrollback: 0,
+	tabColors: 'folder-icons',
+	barKeys: null,
+	barShow: 'auto'
 };
 
 /** The preferences in use; terminals follow changes live. */
@@ -59,6 +68,14 @@ function decode(values: Record<string, string>): Prefs {
 	if (values.terminalCursorBlink === 'true' || values.terminalCursorBlink === 'false') out.cursorBlink = values.terminalCursorBlink === 'true';
 	const lines = Number(values.terminalScrollback);
 	if (Number.isSafeInteger(lines) && lines >= 0) out.scrollback = lines;
+	if (['off', 'set', 'folder-icons', 'tags'].includes(values.tabColors)) out.tabColors = values.tabColors as Prefs['tabColors'];
+	try {
+		const keys = values.mobileBarKeys ? JSON.parse(values.mobileBarKeys) : null;
+		if (Array.isArray(keys)) out.barKeys = keys.filter((k: unknown): k is string => typeof k === 'string');
+	} catch {
+		/* the default row */
+	}
+	if (['auto', 'always', 'never'].includes(values.mobileBarShow)) out.barShow = values.mobileBarShow as Prefs['barShow'];
 	return out;
 }
 

@@ -3,10 +3,17 @@
 `release.yml` builds a release for every tag that starts with `v`:
 
 - `vYY.M.N-dev.K` makes **Reacher CM Dev**, published as a GitHub pre-release.
-- `vYY.M.N` makes a stable release, published as the latest release. Only a
-  stable release signs the apt and dnf repositories (secrets
-  `APT_GPG_PRIVATE_KEY`, `APT_GPG_PASSPHRASE`) and then redeploys the website,
-  which hosts the dnf repository.
+- `vYY.M.N` makes a stable release, published as the latest release.
+
+Every release signs its `.rpm` with the repository key (secrets
+`APT_GPG_PRIVATE_KEY`, `APT_GPG_PASSPHRASE`; newer Fedora refuses unsigned
+packages). Stable and dev releases also sign the apt and dnf repositories and
+redeploy the website, which hosts them: stable in `apt/` and `rpm/`, dev builds
+in `apt-dev/` and `rpm-dev/`. A missing key or wrong passphrase stops the
+release as a draft. Nightly builds leave the repositories alone. Every
+release also attaches the web app (`reachercm-web.tar.gz` with `.sha256` and a
+`.sig` from the updater key), which Sync servers install; see
+[the web app](../docs/web-app.md#releases).
 
 ## Version numbers
 

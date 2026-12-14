@@ -411,3 +411,28 @@ async fn change_password_requires_unlock() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A read-modify-write writes only over the version it read: a write made
+/// meanwhile (a sync merging host keys, on its own connection) is not
+/// overwritten, and the caller reads again.
+#[tokio::test]
+async fn a_versioned_write_refuses_a_secret_written_meanwhile() {
+    let dir = tmp_dir("versioned-write");
+    let mut mgr = VaultManager::new(dir.clone());
+    mgr.init_identity("versioned-write-pass").await.unwrap();
+    let vault = mgr.create_vault("v", VaultType::Private, None, None).await.unwrap();
+    let put = |text: &str| SecretBox::new(Box::new(text.as_bytes().to_vec()));
+    let id = mgr.create_secret(&vault.id, "s", SecretCategory::Session, put("first")).await.unwrap();
+
+    let (plain, version) = mgr.read_secret_versioned(&vault.id, &id).await.unwrap();
+    assert_eq!(plain.expose_secret().as_slice(), b"first");
+    // Someone else writes it before this edit does.
+    mgr.update_secret(&vault.id, &id, put("merged meanwhile")).await.unwrap();
+    assert!(!mgr.update_secret_if_unchanged(&vault.id, &id, &version, put("stale edit")).await.unwrap());
+    assert_eq!(mgr.read_secret(&vault.id, &id).await.unwrap().expose_secret().as_slice(), b"merged meanwhile");
+
+    // Read again: now it goes through.
+    let (_, version) = mgr.read_secret_versioned(&vault.id, &id).await.unwrap();
+    assert!(mgr.update_secret_if_unchanged(&vault.id, &id, &version, put("edit")).await.unwrap());
+    assert_eq!(mgr.read_secret(&vault.id, &id).await.unwrap().expose_secret().as_slice(), b"edit");
+}

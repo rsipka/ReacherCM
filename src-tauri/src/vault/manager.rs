@@ -2792,6 +2792,75 @@ impl VaultManager {
         Ok(())
     }
 
+    /// A secret with its version: the stored ciphertext, which every write
+    /// replaces (each is sealed with a fresh nonce and key). For a
+    /// read-modify-write that must not overwrite a write made meanwhile (see
+    /// [`Self::update_secret_if_unchanged`]).
+    pub async fn read_secret_versioned(
+        &self,
+        vault_id: &str,
+        secret_id: &str,
+    ) -> Result<(SecretBox<Vec<u8>>, Vec<u8>), VaultError> {
+        let vault = self
+            .vaults
+            .get(vault_id)
+            .ok_or_else(|| VaultError::NotFound(vault_id.to_string()))?;
+        let master_dek = vault
+            .master_dek
+            .as_ref()
+            .ok_or_else(|| VaultError::NotUnlocked(vault_id.to_string()))?;
+        let mut rows = vault
+            .query("SELECT nonce, ciphertext, wrapped_dek FROM secrets WHERE id = ?1", [secret_id])
+            .await?;
+        let row = rows
+            .next()
+            .await?
+            .ok_or_else(|| VaultError::SecretNotFound(secret_id.to_string()))?;
+        let version: Vec<u8> = row.get(1)?;
+        let plaintext = decrypt_stored(master_dek, row.get(0)?, version.clone(), row.get(2)?)?;
+        Ok((plaintext, version))
+    }
+
+    /// Like [`Self::update_secret`], but only while the secret is still the
+    /// version read (`version` from [`Self::read_secret_versioned`]), in one
+    /// statement. Returns false, writing nothing, when it was written
+    /// meanwhile (by this app or by a sync on another connection).
+    pub async fn update_secret_if_unchanged(
+        &self,
+        vault_id: &str,
+        secret_id: &str,
+        version: &[u8],
+        plaintext: SecretBox<Vec<u8>>,
+    ) -> Result<bool, VaultError> {
+        let vault = self
+            .vaults
+            .get(vault_id)
+            .ok_or_else(|| VaultError::NotFound(vault_id.to_string()))?;
+        vault.ensure_organization_writable().await?;
+        let master_dek = vault
+            .master_dek
+            .as_ref()
+            .ok_or_else(|| VaultError::NotUnlocked(vault_id.to_string()))?;
+        let payload = encrypt_secret(master_dek, plaintext.expose_secret())?;
+        let written = vault
+            .execute(
+                "UPDATE secrets SET nonce = ?, ciphertext = ?, wrapped_dek = ?, updated_at = ? WHERE id = ? AND ciphertext = ?",
+                (
+                    payload.nonce.as_slice(),
+                    payload.ciphertext.as_slice(),
+                    serde_json::to_string(&payload.wrapped_dek)?,
+                    now_timestamp(),
+                    secret_id,
+                    version,
+                ),
+            )
+            .await?;
+        if written > 0 {
+            vault.changed();
+        }
+        Ok(written > 0)
+    }
+
     /// Write a secret's payload and its category together, in one write, so
     /// a sync never sends one without the other (moving a session to the
     /// Trash and back changes both).
