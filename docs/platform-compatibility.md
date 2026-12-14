@@ -21,4 +21,4 @@ Unsupported saved session types can remain visible in the list so you can edit, 
 
 See the [iOS build and sideloading guide](../src-tauri/ios/README.md) and the [Sync guide](sync.md#add-a-phone-tablet-or-another-computer) for mobile setup.
 
-The [web app](web-app.md) (beta) runs in a browser and opens SSH sessions through Reacher Link agents.
+The [web app](web-app.md) (beta) runs in a browser and opens SSH, Telnet, RDP and VNC sessions through Reacher Link agents.
