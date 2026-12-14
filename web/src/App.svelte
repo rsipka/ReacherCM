@@ -11,8 +11,13 @@
 	import SessionView from './SessionView.svelte';
 	import SessionTree from './SessionTree.svelte';
 	import type { Found } from './lib/route';
-	import type { Folder, Session } from './lib/vault';
-	import type { Action, Target, VaultTab } from './lib/tree';
+	import type { CredentialFolder, Folder, Session } from './lib/vault';
+	import { vaultLabel, type Action, type BulkAction, type Picked, type Target, type VaultTab } from './lib/tree';
+	import { applyPatch, credentialFolderChange, newCredentialFolder, folderMoveChange, moveToFolder, orderChanges, planVaultMove, sessionChange as sessionRecord, type BulkPatch } from './lib/bulk';
+	import BulkEditor from './BulkEditor.svelte';
+	import CredentialFolderEditor from './CredentialFolderEditor.svelte';
+	import MoveToVault from './MoveToVault.svelte';
+	import type { FolderFields } from './FolderEditor.svelte';
 	import VaultPanel from './VaultPanel.svelte';
 	import CredentialList from './CredentialList.svelte';
 	import { EditError, deleteChange, folderChange, newId, personalLoginChange, sessionChange, trashChange, write, type MyLogin } from './lib/edit';
@@ -63,8 +68,19 @@
 		| { kind: 'session'; vault: VaultView; session: Session | null; folderId: string | null; duplicate: boolean }
 		| { kind: 'folder'; vault: VaultView; folder: Folder | null; parentId: string | null }
 		| { kind: 'prefs' }
-		| { kind: 'vault'; vaultId: string; tab: VaultTab; edit?: string | null };
+		| { kind: 'bulk'; picked: Picked[] }
+		| { kind: 'cred-folder'; vault: VaultView; folder: CredentialFolder | null; parentId: string | null }
+		| { kind: 'vault-move'; picked: Picked[] }
+		| { kind: 'vault'; vaultId: string; tab: VaultTab; edit?: string | null; folderId?: string | null };
 	let dialog = $state<Dialog | null>(null);
+	/** What a change did, for a moment (as the app's toasts). */
+	let notice = $state('');
+	let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+	function tell(text: string) {
+		notice = text;
+		clearTimeout(noticeTimer);
+		noticeTimer = setTimeout(() => (notice = ''), 6000);
+	}
 
 	function authMessage(e: unknown): string {
 		if (e instanceof ApprovalError) return t(e.key);
@@ -221,9 +237,9 @@
 
 	/** A vault's own page (credentials, SSH keys, Trash, tag looks). The
 	 *  personal vault by default, else the first that opened. */
-	function openVaultPage(tab: VaultTab, vault?: VaultView, edit?: string | null) {
+	function openVaultPage(tab: VaultTab, vault?: VaultView, edit?: string | null, folderId?: string | null) {
 		const target = vault ?? vaults.find((v) => v.personal && !v.error) ?? vaults.find((v) => !v.error);
-		if (target) dialog = { kind: 'vault', vaultId: target.id, tab, edit };
+		if (target) dialog = { kind: 'vault', vaultId: target.id, tab, edit, folderId };
 	}
 
 	/** A vault's folders as saved, by id: a session takes its folder's credential. */
@@ -413,11 +429,178 @@
 		});
 	}
 
-	async function saveFolder(vault: VaultView, folder: Folder | null, name: string, parentId: string | null) {
+	async function saveFolder(vault: VaultView, folder: Folder | null, fields: FolderFields, mine?: MyLogin) {
+		const raw: Record<string, any> = folder ? { ...($state.snapshot(folder.raw) ?? {}) } : vault.personal ? {} : { vault_id: vault.id };
+		const set = (key: string, value: string | null) => {
+			if (value) raw[key] = value;
+			else delete raw[key];
+		};
+		set('icon', fields.icon);
+		set('color', fields.color);
+		set('tab_color', fields.tabColor);
+		set('credential_id', fields.credentialId);
 		const next: Folder = folder
-			? { ...folder, raw: $state.snapshot(folder.raw), name, parent_id: parentId }
-			: { id: newId(), name, parent_id: parentId, raw: vault.personal ? {} : { vault_id: vault.id } };
-		await closingOnConflict(() => change(vault, [folderChange(next)]));
+			? { ...folder, raw, name: fields.name, parent_id: fields.parentId }
+			: { id: newId(), name: fields.name, parent_id: fields.parentId, raw };
+		await closingOnConflict(async () => {
+			const personal = vaults.find((v) => v.personal);
+			if (mine && personal && personal.id !== vault.id) {
+				// The folder first, then the reader's own login in their own vault.
+				await change(vault, [folderChange(next)]);
+				try {
+					await change(personal, [personalLoginChange(mine.target, mine.credentialId)]);
+				} catch {
+					error = t('web.edit_login_not_saved');
+				}
+			} else {
+				await change(vault, [folderChange(next), ...(mine ? [personalLoginChange(mine.target, mine.credentialId)] : [])]);
+			}
+		});
+	}
+
+	/** A folder of the Credentials list saved, as the app stores it. */
+	async function saveCredentialFolder(
+		vault: VaultView,
+		folder: CredentialFolder | null,
+		fields: { name: string; parentId: string | null; icon: string | null; color: string | null }
+	) {
+		const raw: Record<string, any> = folder ? { ...($state.snapshot(folder.raw) as Record<string, any>) } : newCredentialFolder(vault, fields.name, null);
+		raw.name = fields.name;
+		for (const [key, value] of [['parent_id', fields.parentId], ['icon', fields.icon], ['color', fields.color]] as const) {
+			if (value) raw[key] = value;
+			else delete raw[key];
+		}
+		await change(vault, [credentialFolderChange(raw, folder?.recordId ?? raw.id)]);
+		dialog = null;
+	}
+
+	/** A saved session's previous passwords forgotten (Clear history). */
+	async function clearSessionHistory(vault: VaultView, session: Session) {
+		const raw = $state.snapshot(session.raw) as Record<string, any>;
+		delete raw.password_history;
+		await change(vault, [sessionChange(raw, session.recordId)]);
+	}
+
+	/** The vault as it is now (after a write the page reads them again). */
+	function fresh(id: string): VaultView | undefined {
+		return vaults.find((v) => v.id === id);
+	}
+
+	/** Selected sessions grouped by vault. */
+	function byVault(picked: Picked[]): Map<string, Picked[]> {
+		const out = new Map<string, Picked[]>();
+		for (const p of picked) out.set(p.vault.id, [...(out.get(p.vault.id) ?? []), p]);
+		return out;
+	}
+
+	async function onbulk(action: BulkAction, picked: Picked[], folderId?: string | null) {
+		error = '';
+		if (!picked.length) return;
+		try {
+			switch (action) {
+				case 'edit':
+					dialog = { kind: 'bulk', picked };
+					return;
+				case 'vault':
+					dialog = { kind: 'vault-move', picked };
+					return;
+				case 'move': {
+					const vault = picked[0].vault;
+					if (picked.some((p) => p.vault.id !== vault.id)) return;
+					const changes = moveToFolder(picked.map((p) => p.session), folderId ?? null);
+					if (changes.length) await change(vault, changes);
+					return;
+				}
+				case 'trash': {
+					const ask = picked.length === 1 ? t('web.edit_trash_confirm', { name: picked[0].session.name }) : t('web.bulk_trash_confirm', { count: String(picked.length) });
+					if (!confirm(ask)) return;
+					for (const list of byVault(picked).values()) {
+						// The vault as the sessions were read from it (the merge's base).
+						const vault = list[0].vault;
+						await change(
+							vault,
+							list.map((p) => trashChange($state.snapshot(p.session.raw), p.session.recordId, p.session.folder))
+						);
+					}
+					return;
+				}
+			}
+		} catch (e) {
+			error = t(e instanceof EditError ? e.key : 'web.edit_failed');
+		}
+	}
+
+	/** The bulk editor's Save: each vault written once. */
+	async function saveBulk(picked: Picked[], patch: BulkPatch) {
+		let changed = 0;
+		await closingOnConflict(async () => {
+			for (const list of byVault(picked).values()) {
+				// The vault as the sessions were read from it (the merge's base).
+				const vault = list[0].vault;
+				const changes = list
+					.map((p) => ({ p, r: applyPatch($state.snapshot(p.session.raw) as Record<string, any>, patch, vault.folders, !vault.personal) }))
+					.filter(({ r }) => r.changed)
+					.map(({ p, r }) => sessionRecord(r.out, p.session.recordId));
+				if (!changes.length) continue;
+				await change(vault, changes);
+				changed += changes.length;
+			}
+		});
+		if (changed) tell(t('bulk.done_toast', { count: String(changed) }));
+	}
+
+	/**
+	 * Sessions moved to another vault, as the app moves them: written into
+	 * the target first, then taken out of where they were. If taking them
+	 * out fails, the copies in the target go again, so nothing is in two
+	 * vaults.
+	 */
+	async function moveToVault(picked: Picked[], target: VaultView, folderId: string | null, copy: boolean) {
+		// As read when the move started: the merge's base for each vault.
+		const items = picked.map((p) => ({ vault: p.vault, session: p.session }));
+		const plan = planVaultMove(items, target, folderId, copy);
+		if (!plan.moved) {
+			dialog = null;
+			return;
+		}
+		await change(target, plan.target);
+		for (const [id, removals] of plan.sources) {
+			const source = items.find((i) => i.vault.id === id)?.vault;
+			try {
+				if (!source) throw new EditError('web.edit_failed');
+				await change(source, removals);
+			} catch (e) {
+				const ids = new Set(items.filter((i) => i.vault.id === id).map((i) => String(i.session.raw.id ?? i.session.id)));
+				const now = fresh(target.id);
+				if (now) await change(now, [...ids].map((x) => deleteChange(x))).catch(() => undefined);
+				throw e;
+			}
+		}
+		dialog = null;
+		const parts = [t('session.vault_moved', { vault: vaultLabel(target), count: String(plan.moved) })];
+		if (plan.copied) parts.push(t('session.vault_moved_creds_copied', { count: String(plan.copied) }));
+		if (plan.unlinked) parts.push(t('session.vault_moved_creds_unlinked', { count: String(plan.unlinked) }));
+		tell(parts.join(' '));
+	}
+
+	/** Sessions dragged onto a folder, or between two sessions (`order`). */
+	async function dropSessions(vault: VaultView, sessions: Session[], folderId: string | null, order?: string[]) {
+		error = '';
+		try {
+			const changes = order ? orderChanges(vault.sessions, order, folderId) : moveToFolder(sessions, folderId);
+			if (changes.length) await change(vault, changes);
+		} catch (e) {
+			error = t(e instanceof EditError ? e.key : 'web.edit_failed');
+		}
+	}
+
+	async function dropFolder(vault: VaultView, folder: Folder, parentId: string | null) {
+		error = '';
+		try {
+			await change(vault, [folderMoveChange(folder, parentId)]);
+		} catch (e) {
+			error = t(e instanceof EditError ? e.key : 'web.edit_failed');
+		}
 	}
 
 	const CONNECTABLE = new Set(['ssh', 'telnet', 'vnc', 'rdp']);
@@ -451,6 +634,9 @@
 
 	{#if error}
 		<p class="error" role="alert">{error}</p>
+	{/if}
+	{#if notice}
+		<p class="notice" role="status">{notice}</p>
 	{/if}
 
 	{#if stage === 'signed-out'}
@@ -526,7 +712,13 @@
 					</button>
 				</div>
 				{#if listTab === 'credentials'}
-					<CredentialList {vaults} bind:search onopen={(vault, id) => openVaultPage('credentials', vault, id)} />
+					<CredentialList
+						{vaults}
+						bind:search
+						onopen={(vault, id, folderId) => openVaultPage('credentials', vault, id, folderId)}
+						onfolder={(vault, folder, parentId) => (dialog = { kind: 'cred-folder', vault, folder, parentId })}
+						onwrite={change}
+					/>
 				{:else}
 					<SessionTree
 						{vaults}
@@ -536,6 +728,9 @@
 						current={currentId}
 						onopen={openTab}
 						{onaction}
+						{onbulk}
+						ondropsessions={dropSessions}
+						ondropfolder={dropFolder}
 					/>
 				{/if}
 				<p class="muted note">{t('web.read_only_note')}</p>
@@ -564,6 +759,7 @@
 							duplicate={d.duplicate}
 							personalVault={vaults.find((v) => v.personal && !v.error)}
 							onsave={(raw, recordId, mine) => saveSession(d.vault, raw, recordId, mine)}
+							onclearhistory={d.session && !d.duplicate ? () => clearSessionHistory(d.vault, d.session!) : undefined}
 							oncancel={() => (dialog = null)}
 						/>
 					{:else if dialog.kind === 'folder'}
@@ -572,7 +768,8 @@
 							vault={d.vault}
 							folder={d.folder}
 							parentId={d.parentId}
-							onsave={(name, parentId) => saveFolder(d.vault, d.folder, name, parentId)}
+							personalVault={vaults.find((v) => v.personal && !v.error)}
+							onsave={(fields, mine) => saveFolder(d.vault, d.folder, fields, mine)}
 							oncancel={() => (dialog = null)}
 						/>
 					{:else if dialog.kind === 'vault'}
@@ -585,12 +782,28 @@
 									{vaults}
 									bind:tab={d.tab}
 									edit={d.edit}
+									folderId={d.folderId}
 									onvault={(id) => (dialog = { kind: 'vault', vaultId: id, tab: d.tab })}
 									onwrite={(changes, base) => change(base, changes)}
 									onclose={() => (dialog = null)}
 								/>
 							{/key}
 						{/if}
+					{:else if dialog.kind === 'bulk'}
+						{@const d = dialog}
+						<BulkEditor picked={d.picked} onsave={(patch) => saveBulk(d.picked, patch)} oncancel={() => (dialog = null)} />
+					{:else if dialog.kind === 'cred-folder'}
+						{@const d = dialog}
+						<CredentialFolderEditor
+							vault={d.vault}
+							folder={d.folder}
+							parentId={d.parentId}
+							onsave={(fields) => saveCredentialFolder(d.vault, d.folder, fields)}
+							oncancel={() => (dialog = null)}
+						/>
+					{:else if dialog.kind === 'vault-move'}
+						{@const d = dialog}
+						<MoveToVault picked={d.picked} {vaults} onsave={(target, folderId, copy) => moveToVault(d.picked, target, folderId, copy)} oncancel={() => (dialog = null)} />
 					{:else}
 						<PrefsPanel onclose={() => (dialog = null)} ontags={() => openVaultPage('tags')} />
 					{/if}
@@ -677,6 +890,11 @@
 	}
 	.error {
 		color: var(--danger);
+	}
+	.notice {
+		margin: 0 0 8px;
+		font-size: 13px;
+		color: var(--text-2);
 	}
 	/* Desktop-like: the session list on the left, tabs and the session on
 	   the right. On a phone one at a time, the tab bar switching. */
