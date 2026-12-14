@@ -4,6 +4,8 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+- **In-app updates on Fedora and other RPM installs** — An app installed from the RPM (or with `dnf install reacher-cm`) offered the AppImage when an update came out, and *Update* then failed. Releases now sign the RPM for the in-app updater and list it in the update feed, so the app downloads the new RPM and installs it, as the Debian package already did. Takes effect from the next release.
+
 ### v26.12.1-dev.10 · 2026-12-14
 
 - **Joining your vaults after Sync sign-in, simpler** — Signing in to Reacher CM Sync on any device (not only phones) now goes straight on to its vaults: if the account already has a personal vault, the request for access starts at once. The waiting screen shows the QR code right away (no extra button), three short steps, and when the QR renews; once the other device picks the request up, the six-digit code to compare replaces the QR. On the device that approves, *Review* in the notice opens the request directly with its code, the device's name and *Approve* / *Deny*. *Settings > Sync* starts with a *Your vaults* card (join, start a new personal vault, shared vaults); *Device approvals* now only lists other devices' requests, so a device that already syncs no longer offers *Join your synced vaults*. While signed in to Sync, the start screen no longer offers a local-only vault (*Initialize*), which could not be moved off Sync later; it is back once signed out. In all 10 languages.

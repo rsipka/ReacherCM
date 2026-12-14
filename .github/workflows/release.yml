@@ -409,12 +409,19 @@ jobs:
       # RPM reserves hyphens, so put the dev suffix in its Release field.
       # The package is signed with the repository key before it is uploaded:
       # RPM 6 (newer Fedora) refuses unsigned packages by default.
+      # The in-app updater's signature is made last, over the GPG-signed file
+      # (rpmsign rewrites the package, so Tauri's own updater artifacts would
+      # no longer match). publish-release adds it to latest.json as
+      # linux-x86_64-rpm; without that entry an RPM install falls back to
+      # linux-x86_64, the AppImage, which the RPM installer cannot use.
       - name: Bundle, sign and upload the RPM
         if: matrix.platform == 'ubuntu-22.04'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
           REPO_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
@@ -423,7 +430,11 @@ jobs:
           npx tauri bundle --ci --bundles rpm \
             --config "{\"version\":\"${version%-dev.*}\",\"bundle\":{\"createUpdaterArtifacts\":false,\"linux\":{\"rpm\":{\"release\":\"$release\"}}}}"
           bash scripts/sign-rpm.sh src-tauri/target/release/bundle/rpm/*.rpm
-          gh release upload "$GITHUB_REF_NAME" src-tauri/target/release/bundle/rpm/*.rpm --clobber
+          for f in src-tauri/target/release/bundle/rpm/*.rpm; do
+            npx tauri signer sign "$f"
+            test -s "$f.sig"
+          done
+          gh release upload "$GITHUB_REF_NAME" src-tauri/target/release/bundle/rpm/*.rpm src-tauri/target/release/bundle/rpm/*.rpm.sig --clobber
 
   # The web app (beta): the Sync server's web service downloads this
   # signed build from the release (see docs/web-app.md).
@@ -516,6 +527,41 @@ jobs:
       # First: checking out later would clean away the files below.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      # tauri-action writes latest.json from its own bundles only, and the RPM
+      # is bundled apart (see build-desktop). Add it here, once every build
+      # has finished, so no other job's latest.json upload can drop it.
+      - name: Add the RPM to the updater manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.create-release.outputs.id }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets" --paginate --slurp > assets.json
+          # A re-run may find the temporary upload of an interrupted attempt.
+          for stale in $(jq -r '.[][] | select(.name == "latest.rpm.json") | .id' assets.json); do
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$stale"
+          done
+          rpm=$(jq -r '[.[][] | select(.name | endswith(".x86_64.rpm"))] | if length == 1 then .[0].name else empty end' assets.json)
+          [ -n "$rpm" ] || { echo "::error::The release needs exactly one .x86_64.rpm."; exit 1; }
+          rpm_url=$(jq -r --arg n "$rpm" '.[][] | select(.name == $n) | .url' assets.json)
+          sig_id=$(jq -r --arg n "$rpm.sig" '.[][] | select(.name == $n) | .id' assets.json)
+          [ -n "$sig_id" ] || { echo "::error::$rpm.sig is missing from the release."; exit 1; }
+          manifest_id=$(jq -r '.[][] | select(.name == "latest.json") | .id' assets.json)
+          [ -n "$manifest_id" ] || { echo "::error::latest.json is missing from the release."; exit 1; }
+          gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$sig_id" > rpm.sig
+          gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$manifest_id" > latest.json
+          jq --arg url "$rpm_url" --rawfile sig rpm.sig \
+            '.platforms["linux-x86_64-rpm"] = {signature: ($sig | rtrimstr("\n")), url: $url}' \
+            latest.json > latest.new.json
+          # Upload under another name first, so a failed upload never leaves
+          # the release without latest.json.
+          new_id=$(gh api --method POST -H "Content-Type: application/json" \
+            "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?name=latest.rpm.json" \
+            --input latest.new.json --jq .id)
+          gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$manifest_id"
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/assets/$new_id" -f name=latest.json --jq .name
+          rm -f assets.json rpm.sig latest.json latest.new.json
+
       # The last look before users see it: every platform the updater serves
       # must be in latest.json with a signature. Anything missing stops the
       # release here, as a draft, instead of leaving those users without the
@@ -532,7 +578,7 @@ jobs:
           gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$asset" > latest.json
           jq -e --arg version "${GITHUB_REF_NAME#v}" '(.version | ltrimstr("v")) == $version' latest.json >/dev/null
           missing=0
-          for platform in windows-x86_64 darwin-aarch64 darwin-x86_64 linux-x86_64; do
+          for platform in windows-x86_64 darwin-aarch64 darwin-x86_64 linux-x86_64 linux-x86_64-rpm; do
             sig=$(jq -r --arg p "$platform" '.platforms[$p].signature // empty' latest.json)
             if [ -z "$sig" ]; then
               echo "::error::latest.json has no signed entry for $platform."
