@@ -15,6 +15,7 @@
 	import { folderColors } from '#lib/data/palette.js';
 	import { inheritedTabColor, NO_TAB_COLOR, type TabColorFolder } from '#lib/sessions/tab-colors.js';
 	import { RDP_KEYBOARDS, RDP_RESOLUTIONS } from '#lib/sessions/rdp-lists.js';
+	import { savedResolution } from './lib/rdp-size';
 
 	interface Props {
 		vault: VaultView;
@@ -337,7 +338,7 @@
 				if (value === '' || value === null || value === undefined || value === false) delete next[key];
 				else next[key] = value;
 			};
-			set('resolution', /^\d{3,5}x\d{3,5}$/.test(rdpResolution) ? rdpResolution : null);
+			set('resolution', savedResolution(rdpResolution, rdpRaw.resolution));
 			set('color_depth', rdpColors ? Number(rdpColors) : null);
 			set('keyboard_layout', rdpKeyboard ? parseInt(rdpKeyboard, 16) : null);
 			set('performance', rdpPerformance);

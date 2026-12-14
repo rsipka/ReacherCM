@@ -375,9 +375,16 @@
 		const personal = vaults.find((v) => v.personal);
 		if (mine && personal && personal.id !== vault.id) {
 			// The reader's own login goes in their own vault, never the shared one.
-			if (!identity) throw new EditError('web.edit_unavailable');
-			await write(identity, personal, [personalLoginChange(mine.target, mine.credentialId)]);
+			// The shared session first: if it fails, nothing has changed.
 			await change(vault, [sessionChange(raw, recordId)]);
+			try {
+				await change(personal, [personalLoginChange(mine.target, mine.credentialId)]);
+			} catch {
+				// The session is saved; say plainly that the login is not.
+				dialog = null;
+				error = t('web.edit_login_not_saved');
+				return;
+			}
 		} else {
 			await change(vault, [sessionChange(raw, recordId), ...(mine ? [personalLoginChange(mine.target, mine.credentialId)] : [])]);
 		}

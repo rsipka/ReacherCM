@@ -5912,6 +5912,7 @@
   "web.edit_read_only": "Puoi solo leggere questo vault.",
   "web.edit_failed": "Impossibile salvare la modifica. Riprova.",
   "web.edit_rotation": "La chiave di questo vault è in fase di modifica. Riprova quando l’app di un proprietario avrà finito.",
+  "web.edit_login_not_saved": "La sessione è stata salvata, ma il tuo accesso personale no. Apri l'editor della sessione e sceglilo di nuovo.",
   "web.edit_restore_pending": "Un ripristino di questo vault attende di essere completato nell’app. Riprova dopo.",
   "web.edit_too_big": "Il vault supera il limite del server.",
   "web.edit_busy": "Altri dispositivi continuano a modificare questo vault. Riprova tra poco.",

@@ -123,6 +123,9 @@ impl WebRdp {
             // The browser has no local address to tell; the server only logs it.
             let client_addr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 33899));
             let mut connector = ClientConnector::new(config, client_addr);
+            if let Some(cluster) = options.cluster_data() {
+                connector = connector.with_cluster_data(cluster);
+            }
             let (clip_tx, clipboard) = mpsc::unbounded_channel();
             connector.attach_static_channel(CliprdrClient::new(Box::new(ClipBackend { tx: clip_tx })));
             connector.attach_static_channel(
@@ -601,9 +604,21 @@ struct Options {
     program: Option<String>,
     work_dir: Option<String>,
     remote_app: Option<bool>,
+    admin: Option<bool>,
 }
 
 impl Options {
+    /// The console (administrative) session, as the app asks for it: GCC
+    /// Client Cluster Data naming session 0 ([MS-RDPBCGR] 2.2.1.3.5).
+    fn cluster_data(&self) -> Option<ironrdp_pdu::gcc::ClientClusterData> {
+        use ironrdp_pdu::gcc::{ClientClusterData, RedirectionFlags, RedirectionVersion};
+        (self.admin == Some(true)).then(|| ClientClusterData {
+            flags: RedirectionFlags::REDIRECTION_SUPPORTED | RedirectionFlags::REDIRECTED_SESSION_FIELD_VALID,
+            redirection_version: RedirectionVersion::V5,
+            redirected_session_id: 0,
+        })
+    }
+
     fn apply(&self, mut config: ironrdp_connector::Config) -> ironrdp_connector::Config {
         use ironrdp_pdu::rdp::client_info::PerformanceFlags;
         if self.color_depth == Some(16) {
@@ -845,6 +860,18 @@ mod tests {
         let none = Options::default().apply(config("u".into(), String::new(), String::new(), 1280, 720));
         assert_eq!(none.bitmap.as_ref().unwrap().color_depth, 32);
         assert_eq!(none.keyboard_layout, 0);
+    }
+
+    #[test]
+    fn console_session_asks_for_session_zero() {
+        use ironrdp_pdu::gcc::RedirectionFlags;
+        let admin: Options = serde_json::from_str(r#"{"admin":true}"#).unwrap();
+        let cluster = admin.cluster_data().expect("console session asked for");
+        assert!(cluster.flags.contains(RedirectionFlags::REDIRECTED_SESSION_FIELD_VALID));
+        assert_eq!(cluster.redirected_session_id, 0);
+        assert!(Options::default().cluster_data().is_none());
+        let off: Options = serde_json::from_str(r#"{"admin":false}"#).unwrap();
+        assert!(off.cluster_data().is_none());
     }
 }
 

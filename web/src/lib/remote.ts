@@ -227,8 +227,4 @@ export async function startRdp(start: RdpStart, password: string, screen: Screen
 	};
 }
 
-/** A saved fixed size ("1920x1080"), or null to follow the tab. */
-export function fixedSize(resolution: unknown): { width: number; height: number } | null {
-	const m = typeof resolution === 'string' ? /^(\d{3,5})x(\d{3,5})$/.exec(resolution) : null;
-	return m ? { width: Number(m[1]), height: Number(m[2]) } : null;
-}
+export { fixedSize } from './rdp-size';

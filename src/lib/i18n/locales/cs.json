@@ -5912,6 +5912,7 @@
   "web.edit_read_only": "Tento trezor smíte jen číst.",
   "web.edit_failed": "Změnu se nepodařilo uložit. Zkuste to znovu.",
   "web.edit_rotation": "Klíč tohoto trezoru se právě mění. Zkuste to znovu, až to aplikace vlastníka dokončí.",
+  "web.edit_login_not_saved": "Relace se uložila, ale vaše vlastní přihlášení ne. Otevřete editor relace a vyberte ho znovu.",
   "web.edit_restore_pending": "Obnovení tohoto trezoru čeká na dokončení v aplikaci. Zkuste to znovu potom.",
   "web.edit_too_big": "Trezor překračuje limit serveru.",
   "web.edit_busy": "Jiná zařízení tento trezor stále mění. Zkuste to za chvíli znovu.",

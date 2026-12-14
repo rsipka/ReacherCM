@@ -5912,6 +5912,7 @@
   "web.edit_read_only": "你只能读取此保管库。",
   "web.edit_failed": "无法保存更改。请重试。",
   "web.edit_rotation": "此保管库的密钥正在更换。请在所有者的应用完成后重试。",
+  "web.edit_login_not_saved": "会话已保存，但您自己的登录未保存。请打开会话编辑器并重新选择。",
   "web.edit_restore_pending": "此保管库的恢复正在应用中等待完成。之后请重试。",
   "web.edit_too_big": "保管库超出服务器限制。",
   "web.edit_busy": "其他设备正在不断更改此保管库。请稍后重试。",

@@ -5912,6 +5912,7 @@
   "web.edit_read_only": "Vous pouvez seulement lire ce coffre.",
   "web.edit_failed": "La modification n’a pas pu être enregistrée. Réessayez.",
   "web.edit_rotation": "La clé de ce coffre est en cours de changement. Réessayez quand l’application d’un propriétaire aura terminé.",
+  "web.edit_login_not_saved": "La session a été enregistrée, mais pas votre propre identifiant. Ouvrez l'éditeur de la session et choisissez-le à nouveau.",
   "web.edit_restore_pending": "Une restauration de ce coffre attend d’être terminée dans l’application. Réessayez ensuite.",
   "web.edit_too_big": "Le coffre dépasse la limite du serveur.",
   "web.edit_busy": "D’autres appareils modifient sans cesse ce coffre. Réessayez dans un instant.",

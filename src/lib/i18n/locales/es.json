@@ -5912,6 +5912,7 @@
   "web.edit_read_only": "Solo puede leer esta bóveda.",
   "web.edit_failed": "No se pudo guardar el cambio. Inténtelo de nuevo.",
   "web.edit_rotation": "La clave de esta bóveda se está cambiando. Inténtelo de nuevo cuando la aplicación de un propietario termine.",
+  "web.edit_login_not_saved": "La sesión se guardó, pero tu propio inicio de sesión no. Abre el editor de la sesión y elígelo de nuevo.",
   "web.edit_restore_pending": "Una restauración de esta bóveda está pendiente en la aplicación. Inténtelo de nuevo después.",
   "web.edit_too_big": "La bóveda supera el límite del servidor.",
   "web.edit_busy": "Otros dispositivos siguen cambiando esta bóveda. Inténtelo de nuevo en un momento.",

@@ -5912,6 +5912,7 @@
   "web.edit_read_only": "Sie dürfen diesen Tresor nur lesen.",
   "web.edit_failed": "Die Änderung konnte nicht gespeichert werden. Versuchen Sie es erneut.",
   "web.edit_rotation": "Der Schlüssel dieses Tresors wird gerade geändert. Versuchen Sie es erneut, wenn die App eines Besitzers fertig ist.",
+  "web.edit_login_not_saved": "Die Sitzung wurde gespeichert, Ihre eigene Anmeldung aber nicht. Öffnen Sie den Editor der Sitzung und wählen Sie sie erneut.",
   "web.edit_restore_pending": "Eine Wiederherstellung dieses Tresors wartet in der App auf den Abschluss. Versuchen Sie es danach erneut.",
   "web.edit_too_big": "Der Tresor überschreitet das Limit des Servers.",
   "web.edit_busy": "Andere Geräte ändern diesen Tresor ständig. Versuchen Sie es gleich erneut.",

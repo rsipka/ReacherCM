@@ -5912,6 +5912,7 @@
   "web.edit_read_only": "You may only read this vault.",
   "web.edit_failed": "The change could not be saved. Try again.",
   "web.edit_rotation": "This vault's key is being changed. Try again when an owner's app has finished.",
+  "web.edit_login_not_saved": "The session was saved, but your own login was not. Open the session's editor and choose it again.",
   "web.edit_restore_pending": "A restore of this vault is waiting to finish in the app. Try again after that.",
   "web.edit_too_big": "The vault is too large for the server's limit.",
   "web.edit_busy": "Other devices keep changing this vault. Try again in a moment.",
