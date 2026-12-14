@@ -232,6 +232,9 @@ jobs:
         working-directory: src-tauri/crates/web-ssh
         run: cargo test --locked
 
+      - name: Test the web app's own rules
+        run: npm run web-rdp-size:test
+
       - name: Check and build the web app
         run: |
           npm run web:check
