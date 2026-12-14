@@ -35,7 +35,7 @@ async fn keys_are_kept_replaced_and_removed_on_the_record() {
     m.create_secret_with_id(&team, "b", "b", SecretCategory::Session, put_session("b", Some(other))).await.unwrap();
 
     let add = |e: SavedHostKey| move |keys: &mut Vec<SavedHostKey>| {
-        hk::put(keys, e);
+        hk::put(keys, e.clone());
         true
     };
     edit_keys(&m, "a", add(entry("example.com:22", "one"))).await.unwrap();

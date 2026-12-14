@@ -18,33 +18,57 @@ fn keys_of(obj: &serde_json::Map<String, serde_json::Value>) -> Vec<SavedHostKey
 /// Change the host keys of one session; `edit` returns whether it changed
 /// anything, and only then is the record written. An empty list is no field;
 /// a server whose key is removed gets a removal mark (see `hk::set_keys`).
+///
+/// The record is written only if nobody wrote it since it was read (a sync
+/// runs on its own connection and may merge keys into it meanwhile);
+/// otherwise it is read again and `edit` applied to that, so neither change
+/// is lost.
 async fn edit_keys(
     manager: &crate::vault::VaultManager,
     session_id: &str,
-    edit: impl FnOnce(&mut Vec<SavedHostKey>) -> bool,
+    edit: impl FnMut(&mut Vec<SavedHostKey>) -> bool,
 ) -> Result<Vec<SavedHostKey>, String> {
     if manager.is_locked() {
         return Err("Vault is locked".to_string());
     }
     let loc = locate_session(manager, session_id).await.ok_or_else(|| format!("Session not found: {session_id}"))?;
-    let plaintext = manager.read_secret(&loc.vault_id, &loc.secret_id).await.map_err(|e| e.to_string())?;
-    use secrecy::ExposeSecret;
-    let mut value: serde_json::Value =
-        serde_json::from_slice(plaintext.expose_secret()).map_err(|e| format!("Invalid session data: {e}"))?;
-    let Some(obj) = value.as_object_mut() else { return Err(format!("Invalid session data: {session_id}")) };
-    let before = keys_of(obj);
-    let mut keys = before.clone();
-    if !edit(&mut keys) {
-        return Ok(keys);
-    }
-    hk::set_keys(obj, &before, &keys);
-    let json = serde_json::to_vec(&value).map_err(|e| e.to_string())?;
-    manager
-        .update_secret(&loc.vault_id, &loc.secret_id, SecretBox::new(Box::new(json)))
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(keys)
+    edit_record_keys(manager, &loc.vault_id, &loc.secret_id, edit).await
 }
+
+/// [`edit_keys`] for the session stored under `secret_id` in `vault_id`.
+async fn edit_record_keys(
+    manager: &crate::vault::VaultManager,
+    vault_id: &str,
+    secret_id: &str,
+    mut edit: impl FnMut(&mut Vec<SavedHostKey>) -> bool,
+) -> Result<Vec<SavedHostKey>, String> {
+    for _ in 0..ATTEMPTS {
+        let (plaintext, version) = manager.read_secret_versioned(vault_id, secret_id).await.map_err(|e| e.to_string())?;
+        use secrecy::ExposeSecret;
+        let mut value: serde_json::Value =
+            serde_json::from_slice(plaintext.expose_secret()).map_err(|e| format!("Invalid session data: {e}"))?;
+        let Some(obj) = value.as_object_mut() else { return Err(format!("Invalid session data: {secret_id}")) };
+        let before = keys_of(obj);
+        let mut keys = before.clone();
+        if !edit(&mut keys) {
+            return Ok(keys);
+        }
+        hk::set_keys(obj, &before, &keys);
+        let json = serde_json::to_vec(&value).map_err(|e| e.to_string())?;
+        if manager
+            .update_secret_if_unchanged(vault_id, secret_id, &version, SecretBox::new(Box::new(json)))
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            return Ok(keys);
+        }
+        tracing::debug!("Session changed while its host keys were edited; applying the edit again");
+    }
+    Err("The session kept changing while its host keys were saved; try again".to_string())
+}
+
+/// How often an edit is applied again to a session written meanwhile.
+const ATTEMPTS: usize = 5;
 
 /// Keep a key accepted while connecting (Accept and save).
 pub(crate) async fn store_host_key(state: &AppState, session_id: &str, entry: SavedHostKey) -> Result<(), String> {
@@ -53,7 +77,7 @@ pub(crate) async fn store_host_key(state: &AppState, session_id: &str, entry: Sa
         if keys.contains(&entry) {
             return false;
         }
-        hk::put(keys, entry);
+        hk::put(keys, entry.clone());
         true
     })
     .await
@@ -89,6 +113,8 @@ pub async fn session_host_key_remove(
     let manager = state.vault_manager.lock().await;
     let mut gone = Vec::new();
     let left = edit_keys(&manager, &session_id, |keys| {
+        // Applied again if the session was written meanwhile.
+        gone.clear();
         let before = keys.len();
         keys.retain(|k| {
             let drop = host.as_ref().is_none_or(|h| &k.host == h);
@@ -131,7 +157,7 @@ pub async fn session_host_key_replace(
     let manager = state.vault_manager.lock().await;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
     edit_keys(&manager, &session_id, |keys| {
-        hk::put(keys, SavedHostKey { host: host.trim().to_string(), key_type: String::new(), fingerprint, saved_at: Some(now) });
+        hk::put(keys, SavedHostKey { host: host.trim().to_string(), key_type: String::new(), fingerprint: fingerprint.clone(), saved_at: Some(now) });
         true
     })
     .await
@@ -162,17 +188,18 @@ async fn clear_all(manager: &crate::vault::VaultManager) -> HostKeysCleared {
         let Ok(secrets) = manager.read_secrets_in(&vault_id, &["session", "custom:session"]).await else { continue };
         for (meta, plaintext) in secrets {
             let Ok(plaintext) = plaintext else { continue };
-            let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(plaintext.expose_secret()) else { continue };
-            let Some(obj) = value.as_object_mut() else { continue };
-            let before = keys_of(obj);
-            if before.is_empty() {
+            let Ok(value) = serde_json::from_slice::<serde_json::Value>(plaintext.expose_secret()) else { continue };
+            if value.as_object().is_none_or(|obj| keys_of(obj).is_empty()) {
                 continue;
             }
-            hk::set_keys(obj, &before, &[]);
-            let written = match serde_json::to_vec(&value) {
-                Ok(json) => manager.update_secret(&vault_id, &meta.id, SecretBox::new(Box::new(json))).await.map_err(|e| e.to_string()),
-                Err(e) => Err(e.to_string()),
-            };
+            // Written only over the version read (a sync may merge keys meanwhile).
+            let written = edit_record_keys(manager, &vault_id, &meta.id, |keys| {
+                let any = !keys.is_empty();
+                keys.clear();
+                any
+            })
+            .await
+            .map(|_| ());
             match written {
                 Ok(()) => out.sessions += 1,
                 Err(e) => {

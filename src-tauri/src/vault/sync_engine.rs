@@ -708,8 +708,9 @@ async fn remove_identical_copies_in(conn: &Connection, master: &Dek) -> Result<u
     for copy in &rows {
         let Some(m) = suffix.find(&copy.name) else { continue };
         let base = &copy.name[..m.start()];
+        // As it is now: a copy of this copy may have merged its keys in.
         // Either version that does not open whole: the copy stays.
-        let Some(copy_full) = open_row(master, copy) else { continue };
+        let Some(copy_full) = current.get(&copy.id).cloned().or_else(|| open_row(master, copy)) else { continue };
         let mut theirs = copy_full.clone();
         let copied_id = theirs.get("id").and_then(|v| v.as_str()) == Some(copy.id.as_str());
         if let Some(serde_json::Value::String(name)) = theirs.get_mut("name") {

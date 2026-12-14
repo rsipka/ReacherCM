@@ -796,3 +796,32 @@ async fn a_key_removal_held_only_by_a_conflict_copy_reaches_other_devices() {
         assert_eq!(hosts(&p, "host_keys_removed"), vec!["10.0.0.1:22"]);
     }
 }
+
+/// A copy of a conflict copy: whichever goes first, the saved keys of both
+/// end up on the session that stays.
+#[tokio::test]
+async fn keys_of_a_copy_of_a_conflict_copy_reach_the_session() {
+    let w = world(false).await;
+    let a = device(&w, "a").await;
+    let key = |host: &str, fp: &str| serde_json::json!({ "host": host, "key_type": "ssh-ed25519", "fingerprint": fp, "saved_at": 5 });
+    let outer = "web (conflict copy 2026-12-13 23:47)";
+    let inner = "web (conflict copy 2026-12-13 23:47) (conflict copy 2026-12-13 23:48)";
+    // Ids sort the inner copy first, so it merges into the outer one before
+    // the outer one goes.
+    a.put_json("s1", serde_json::json!({ "id": "s1", "name": "web", "host": "10.0.0.1" })).await;
+    a.put_json("z-outer", serde_json::json!({ "id": "z-outer", "name": outer, "host": "10.0.0.1",
+        "host_keys": [key("10.0.0.2:22", "SHA256:outer")] })).await;
+    a.put_json("a-inner", serde_json::json!({ "id": "a-inner", "name": inner, "host": "10.0.0.1",
+        "host_keys": [key("10.0.0.3:22", "SHA256:inner")] })).await;
+    for (id, name) in [("s1", "web"), ("z-outer", outer), ("a-inner", inner)] {
+        a.local.execute("UPDATE secrets SET name = ? WHERE id = ?", (name, id)).await.unwrap();
+    }
+    a.sync(&w).await;
+    assert_eq!(remove_identical_conflict_copies(&a.local, &a.target.master).await.unwrap(), 2);
+    assert_eq!(a.names().await, vec!["web"]);
+    let hosts: Vec<String> = a.payload("s1").await["host_keys"].as_array().unwrap().iter()
+        .map(|k| k["host"].as_str().unwrap().to_string()).collect();
+    for host in ["10.0.0.2:22", "10.0.0.3:22"] {
+        assert!(hosts.iter().any(|h| h == host), "{host} kept: {hosts:?}");
+    }
+}
