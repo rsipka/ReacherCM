@@ -13,14 +13,14 @@
 	import type { Found } from './lib/route';
 	import type { CredentialFolder, Folder, Session } from './lib/vault';
 	import { vaultLabel, type Action, type BulkAction, type Picked, type Target, type VaultTab } from './lib/tree';
-	import { applyPatch, credentialFolderChange, newCredentialFolder, folderMoveChange, moveToFolder, orderChanges, planVaultMove, sessionChange as sessionRecord, type BulkPatch } from './lib/bulk';
+	import { applyPatch, credentialFolderChange, newCredentialFolder, folderMoveChange, moveToFolder, orderChanges, planVaultMove, undoVaultMove, sessionChange as sessionRecord, type BulkPatch } from './lib/bulk';
 	import BulkEditor from './BulkEditor.svelte';
 	import CredentialFolderEditor from './CredentialFolderEditor.svelte';
 	import MoveToVault from './MoveToVault.svelte';
 	import type { FolderFields } from './FolderEditor.svelte';
 	import VaultPanel from './VaultPanel.svelte';
 	import CredentialList from './CredentialList.svelte';
-	import { EditError, baseWithout, deleteChange, folderChange, newId, personalLoginChange, sessionChange, trashChange, write, type MyLogin } from './lib/edit';
+	import { EditError, baseWithout, deleteChange, folderChange, newId, personalLoginChange, readRecords, sessionChange, trashChange, write, type MyLogin } from './lib/edit';
 	import { loadPrefs, prefs, resetPrefs } from './lib/prefs.svelte';
 	import { folderColorCss } from '#lib/data/palette.js';
 	import { resolveTabColor, type TabColorFolder } from '#lib/sessions/tab-colors.js';
@@ -553,35 +553,91 @@
 
 	/**
 	 * Sessions moved to another vault, as the app moves them: written into
-	 * the target first, then taken out of where they were. If taking them
-	 * out fails, the copies in the target go again, so nothing is in two
-	 * vaults.
+	 * the target first, then taken out of each vault they were in. When a
+	 * vault's write fails, that vault is read again: if the sessions left it
+	 * anyway (the reply was lost), the move stands; if they are still there,
+	 * their copies (and the credentials copied only for them) go out of the
+	 * target again, as do those of the vaults not reached yet. When either
+	 * side can't be read, nothing is taken out: a session in two vaults is
+	 * better than in none, and the person is told to check.
 	 */
 	async function moveToVault(picked: Picked[], target: VaultView, folderId: string | null, copy: boolean) {
+		if (!identity) throw new EditError('web.edit_unavailable');
+		const me = identity;
 		// As read when the move started: the merge's base for each vault.
 		const items = picked.map((p) => ({ vault: p.vault, session: p.session }));
 		const plan = planVaultMove(items, target, folderId, copy);
 		if (!plan.moved) {
+			if (plan.taken) throw new EditError('web.vault_move_taken');
 			dialog = null;
 			return;
 		}
-		await change(target, plan.target);
+		/** Whether every record in `ids` is there (true), none is (false), or it can't be told (null). */
+		const holds = async (vault: VaultView, ids: string[]): Promise<boolean | null> => {
+			try {
+				const now = await readRecords(me, vault);
+				const there = ids.filter((id) => now.get(id)?.data != null).length;
+				return there === ids.length ? true : there === 0 ? false : null;
+			} catch {
+				return null;
+			}
+		};
+		const allSessions = [...plan.groups.values()].flatMap((g) => g.sessions);
+		try {
+			await change(target, plan.target);
+		} catch (e) {
+			// The write may have gone through with its reply lost.
+			const written = await holds(target, allSessions);
+			if (written === false) throw e;
+			if (written === null) {
+				await reload();
+				throw new EditError('web.vault_move_check');
+			}
+		}
+		let failure: unknown = null;
+		let unsure = false;
+		let moved = 0;
+		const undo = new Set<string>();
 		for (const [id, removals] of plan.sources) {
+			const group = plan.groups.get(id);
+			if (!group) continue;
+			if (failure || unsure) {
+				// Not reached: these sessions stay where they were.
+				undo.add(id);
+				continue;
+			}
 			const source = items.find((i) => i.vault.id === id)?.vault;
 			try {
 				if (!source) throw new EditError('web.edit_failed');
 				await change(source, removals);
+				moved += group.sessions.length;
 			} catch (e) {
-				const ids = new Set(items.filter((i) => i.vault.id === id).map((i) => String(i.session.raw.id ?? i.session.id)));
-				const now = fresh(target.id);
-				if (now) await change(now, [...ids].map((x) => deleteChange(x))).catch(() => undefined);
-				throw e;
+				const left = source ? await holds(source, removals.map((r) => r.id)) : true;
+				if (left === false) moved += group.sessions.length; // gone: the reply was lost
+				else if (left === true) {
+					failure = e;
+					undo.add(id);
+				} else unsure = true;
 			}
 		}
+		if (undo.size) {
+			try {
+				const now = await readRecords(me, target);
+				await change({ ...target, records: now }, undoVaultMove(plan, undo));
+			} catch {
+				unsure = true;
+			}
+		}
+		if (unsure) {
+			await reload();
+			throw new EditError('web.vault_move_check');
+		}
+		if (failure) throw failure;
 		dialog = null;
-		const parts = [t('session.vault_moved', { vault: vaultLabel(target), count: String(plan.moved) })];
+		const parts = [t('session.vault_moved', { vault: vaultLabel(target), count: String(moved) })];
 		if (plan.copied) parts.push(t('session.vault_moved_creds_copied', { count: String(plan.copied) }));
 		if (plan.unlinked) parts.push(t('session.vault_moved_creds_unlinked', { count: String(plan.unlinked) }));
+		if (plan.taken) parts.push(t('web.vault_move_taken'));
 		tell(parts.join(' '));
 	}
 

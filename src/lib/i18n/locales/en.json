@@ -5883,6 +5883,8 @@
   "web.bulk_set": "Set",
   "web.back": "Back",
   "web.bulk_trash_confirm": "Move {{count}} sessions to the Trash? Every device keeps them there for 30 days and can restore them.",
+  "web.vault_move_taken": "Some sessions were not moved: that vault already holds a record with the same ID.",
+  "web.vault_move_check": "The move could not be confirmed. Check both vaults: some sessions may now be in both.",
   "web.edit_rename": "Rename or move",
   "web.edit_delete_folder": "Delete folder",
   "web.edit_delete_folder_confirm": "Delete the empty folder \"{{name}}\"?",

@@ -15,7 +15,8 @@ import {
 	moveToFolder,
 	orderChanges,
 	placeAt,
-	planVaultMove
+	planVaultMove,
+	undoVaultMove
 } from '../web/src/lib/bulk.ts';
 
 let failures = 0;
@@ -114,6 +115,37 @@ console.log('move to another vault');
 	check('already there: skipped', same.skipped === 1 && same.target.length === 0);
 	const back = planVaultMove([{ vault: to, session: session('s3', { vault_id: 'v2' }) }], from, null, true);
 	check('into the personal vault: no vault id', !('vault_id' in data(back.target[0])));
+
+	// An id the target already holds is never overwritten.
+	const taken = { ...to, records: new Map([['s1', { category: 'session', data: '{}' }]]) };
+	const blocked = planVaultMove([{ vault: from, session: s }], taken, null, true);
+	check('occupied id: not moved', blocked.taken === 1 && blocked.moved === 0 && blocked.target.length === 0 && !blocked.sources.size);
+	const inTrash = { ...to, records: new Map([['s1', { category: 'trash', data: '{}' }]]) };
+	check('occupied by a trashed record too', planVaultMove([{ vault: from, session: s }], inTrash, null, true).taken === 1);
+
+	// Undo: a failed source takes out only its own sessions and the copies
+	// nobody else links to.
+	const other = { ...from, id: 'v3', credentials: new Map([['c1', cred], ['c9', { ...cred, id: 'c9', name: 'other' }]]) };
+	const batch = planVaultMove(
+		[
+			{ vault: from, session: session('a1', { credential_id: 'c1' }) },
+			{ vault: other, session: session('b1', { credential_id: 'c1' }) },
+			{ vault: other, session: session('b2', { credential_id: 'c9' }) }
+		],
+		to,
+		null,
+		true
+	);
+	const ids = (cs) => cs.map((c) => c.id).sort().join();
+	const c1copy = batch.groups.get('v1').created[0];
+	const c9copy = batch.groups.get('v3').created[0];
+	check('copies tracked per source', batch.groups.get('v1').created.length === 1 && batch.groups.get('v3').created.length === 1 && batch.groups.get('v3').uses.has(c1copy));
+	const undoB = undoVaultMove(batch, new Set(['v3']));
+	check('undo of one source keeps a copy another moved session uses', ids(undoB) === [c9copy, 'b1', 'b2'].sort().join() && undoB.every((c) => c.data === null), ids(undoB));
+	const undoA = undoVaultMove(batch, new Set(['v1']));
+	check('undo keeps a copy a later source still uses', ids(undoA) === 'a1', ids(undoA));
+	const undoAll = undoVaultMove(batch, new Set(['v1', 'v3']));
+	check('undo of all takes every copy out', ids(undoAll) === [c1copy, c9copy, 'a1', 'b1', 'b2'].sort().join());
 }
 
 console.log('credential folders');

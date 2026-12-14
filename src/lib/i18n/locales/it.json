@@ -5883,6 +5883,8 @@
   "web.bulk_set": "Imposta",
   "web.back": "Indietro",
   "web.bulk_trash_confirm": "Spostare {{count}} sessioni nel cestino? Ogni dispositivo le conserva lì per 30 giorni e può ripristinarle.",
+  "web.vault_move_taken": "Alcune sessioni non sono state spostate: quel vault contiene già un record con lo stesso ID.",
+  "web.vault_move_check": "Non è stato possibile confermare lo spostamento. Controlla entrambi i vault: alcune sessioni potrebbero ora trovarsi in tutti e due.",
   "web.edit_rename": "Rinomina o sposta",
   "web.edit_delete_folder": "Elimina cartella",
   "web.edit_delete_folder_confirm": "Eliminare la cartella vuota «{{name}}»?",

@@ -5883,6 +5883,8 @@
   "web.bulk_set": "Establecer",
   "web.back": "Atrás",
   "web.bulk_trash_confirm": "¿Mover {{count}} sesiones a la papelera? Cada dispositivo las guarda allí 30 días y puede restaurarlas.",
+  "web.vault_move_taken": "Algunas sesiones no se movieron: esa bóveda ya tiene un registro con el mismo ID.",
+  "web.vault_move_check": "No se pudo confirmar el traslado. Revisa ambas bóvedas: algunas sesiones pueden estar ahora en las dos.",
   "web.edit_rename": "Renombrar o mover",
   "web.edit_delete_folder": "Eliminar carpeta",
   "web.edit_delete_folder_confirm": "¿Eliminar la carpeta vacía «{{name}}»?",

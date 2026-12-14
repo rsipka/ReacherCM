@@ -5883,6 +5883,8 @@
   "web.bulk_set": "设置",
   "web.back": "返回",
   "web.bulk_trash_confirm": "将 {{count}} 个会话移到回收站？每台设备都会在那里保留 30 天，并可恢复。",
+  "web.vault_move_taken": "部分会话未移动：该保管库中已有相同 ID 的记录。",
+  "web.vault_move_check": "无法确认移动结果。请检查两个保管库：部分会话现在可能同时存在于两者中。",
   "web.edit_rename": "重命名或移动",
   "web.edit_delete_folder": "删除文件夹",
   "web.edit_delete_folder_confirm": "删除空文件夹“{{name}}”？",

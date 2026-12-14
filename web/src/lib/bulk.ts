@@ -40,6 +40,8 @@ export interface VaultLike {
 	tagStyles: { name: string; shape: string; color?: string | null }[];
 	tagStylesRecord?: { recordId: string; raw: Record<string, any> };
 	credentialFolders?: { id: string; recordId: string; name: string; parent_id: string | null; raw: Record<string, any> }[];
+	/** Every record as read, by record id. */
+	records?: Map<string, { category: string; data: string | null }>;
 }
 
 /** A copy of a record (plain JSON; the page's state proxies can't be structured-cloned). */
@@ -316,8 +318,13 @@ export interface VaultMovePlan {
 	target: Change[];
 	/** Then each source vault: its sessions removed. */
 	sources: Map<string, Change[]>;
+	/** What each source vault's sessions put into the target, to take out
+	 *  again if they could not leave their old vault. */
+	groups: Map<string, VaultMoveGroup>;
 	moved: number;
 	skipped: number;
+	/** Not moved: the target already holds a record under the session's id. */
+	taken: number;
 	copied: number;
 	unlinked: number;
 }
@@ -334,7 +341,15 @@ export interface VaultMovePlan {
  * old folder goes.
  */
 export function planVaultMove(items: { vault: VaultLike; session: SessionLike }[], target: VaultLike, folderId: string | null, copy: boolean): VaultMovePlan {
-	const plan: VaultMovePlan = { target: [], sources: new Map(), moved: 0, skipped: 0, copied: 0, unlinked: 0 };
+	const plan: VaultMovePlan = { target: [], sources: new Map(), groups: new Map(), moved: 0, skipped: 0, taken: 0, copied: 0, unlinked: 0 };
+	// Ids the target already uses: a moved session written there would
+	// overwrite that record (the save would take it for an edit).
+	const used = new Set<string>();
+	for (const [id, r] of target.records ?? []) if (r.data != null) used.add(id);
+	for (const s of target.sessions) {
+		used.add(s.id);
+		used.add(s.recordId);
+	}
 	// Credentials in the target, with the copies made here.
 	const there = new Map(target.credentials);
 	const looks = [...target.tagStyles];
@@ -346,10 +361,19 @@ export function planVaultMove(items: { vault: VaultLike; session: SessionLike }[
 			plan.skipped++;
 			continue;
 		}
+		const recordId = String(session.raw?.id ?? session.id);
+		if (used.has(recordId)) {
+			plan.taken++;
+			continue;
+		}
+		used.add(recordId);
+		const group = plan.groups.get(vault.id) ?? { sessions: [], created: [], uses: new Set<string>() };
+		plan.groups.set(vault.id, group);
 		const obj: Record<string, any> = clone(session.raw);
 		const carry = (record: Record<string, any>, id: string) => {
 			if (there.has(id)) {
 				record.credential_id = id;
+				group.uses.add(id);
 				return;
 			}
 			const found = vault.credentials.get(id);
@@ -359,6 +383,7 @@ export function planVaultMove(items: { vault: VaultLike; session: SessionLike }[
 				);
 				if (same) {
 					record.credential_id = same.id;
+					group.uses.add(same.id);
 					return;
 				}
 				const made: Record<string, any> = { ...clone(found), id: crypto.randomUUID() };
@@ -368,6 +393,8 @@ export function planVaultMove(items: { vault: VaultLike; session: SessionLike }[
 				there.set(made.id, made);
 				plan.target.push(credentialChange(made, made.id));
 				plan.copied++;
+				group.created.push(made.id);
+				group.uses.add(made.id);
 				record.credential_id = made.id;
 				return;
 			}
@@ -393,7 +420,8 @@ export function planVaultMove(items: { vault: VaultLike; session: SessionLike }[
 		obj.folder_id = folderId;
 		delete obj.order;
 		markVault(obj, target);
-		plan.target.push(sessionChange(obj, String(obj.id ?? session.id)));
+		plan.target.push(sessionChange(obj, recordId));
+		group.sessions.push(recordId);
 		const list = plan.sources.get(vault.id) ?? [];
 		list.push(deleted(session.recordId));
 		plan.sources.set(vault.id, list);
@@ -414,6 +442,33 @@ export function planVaultMove(items: { vault: VaultLike; session: SessionLike }[
 		plan.target.push({ id: target.tagStylesRecord?.recordId ?? 'tag-styles', name: 'tag-styles', category: 'custom:tag_styles', data: JSON.stringify(raw) });
 	}
 	return plan;
+}
+
+export interface VaultMoveGroup {
+	/** The sessions' records in the target. */
+	sessions: string[];
+	/** Credential copies this group made there. */
+	created: string[];
+	/** Credentials there its sessions link to (copies made by any group). */
+	uses: Set<string>;
+}
+
+/**
+ * What goes out of the target again when the sources in `undo` kept their
+ * sessions: those sessions, and the credential copies they made that no
+ * other source's sessions (moved, or left in place unverified) link to.
+ */
+export function undoVaultMove(plan: VaultMovePlan, undo: Set<string>): Change[] {
+	const keep = new Set<string>();
+	for (const [id, g] of plan.groups) if (!undo.has(id)) for (const c of g.uses) keep.add(c);
+	const out: Change[] = [];
+	for (const id of undo) {
+		const g = plan.groups.get(id);
+		if (!g) continue;
+		for (const s of g.sessions) out.push(deleted(s));
+		for (const c of g.created) if (!keep.has(c)) out.push(deleted(c));
+	}
+	return out;
 }
 
 // ---- The Credentials list's folders ----

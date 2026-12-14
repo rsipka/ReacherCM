@@ -91,6 +91,29 @@ export async function write(identity: WebIdentity, vault: VaultView, changes: Ch
 	throw new EditError('web.edit_busy');
 }
 
+/**
+ * The records `vault` holds on the server now, read afresh (not the page's
+ * copy). Throws EditError when they can't be read.
+ */
+export async function readRecords(identity: WebIdentity, vault: VaultView): Promise<Map<string, RecordState>> {
+	const source = vault.source;
+	if (!source) throw new EditError('web.edit_unavailable');
+	const current = await fetchBundle(source.path, { cache: 'no-store' });
+	if (!current.ok) throw new EditError('web.edit_failed');
+	const bundle = new Uint8Array(await current.arrayBuffer());
+	try {
+		const org = source.organization;
+		const opened = (
+			org
+				? identity.openOrganizationVault(bundle, org.id, vault.id, org.role, org.key_epoch, org.wrapped_key, org.owner)
+				: identity.openVault(bundle)
+		) as Opened;
+		return new Map(opened.items.map((i) => [i.id, { category: i.category, data: i.data }]));
+	} catch {
+		throw new EditError('web.edit_failed');
+	}
+}
+
 /** A new id, as the app makes them. */
 export function newId(): string {
 	return crypto.randomUUID();

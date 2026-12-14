@@ -5883,6 +5883,8 @@
   "web.bulk_set": "Nastavit",
   "web.back": "Zpět",
   "web.bulk_trash_confirm": "Přesunout {{count}} relací do koše? Každé zařízení je tam drží 30 dní a může je obnovit.",
+  "web.vault_move_taken": "Některé relace nebyly přesunuty: cílový trezor už obsahuje záznam se stejným ID.",
+  "web.vault_move_check": "Přesun se nepodařilo ověřit. Zkontrolujte oba trezory: některé relace teď mohou být v obou.",
   "web.edit_rename": "Přejmenovat nebo přesunout",
   "web.edit_delete_folder": "Smazat složku",
   "web.edit_delete_folder_confirm": "Smazat prázdnou složku „{{name}}“?",

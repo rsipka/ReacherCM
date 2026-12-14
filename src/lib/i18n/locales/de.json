@@ -5883,6 +5883,8 @@
   "web.bulk_set": "Setzen",
   "web.back": "Zurück",
   "web.bulk_trash_confirm": "{{count}} Sitzungen in den Papierkorb verschieben? Jedes Gerät behält sie dort 30 Tage lang und kann sie wiederherstellen.",
+  "web.vault_move_taken": "Einige Sitzungen wurden nicht verschoben: Dieser Tresor enthält bereits einen Eintrag mit derselben ID.",
+  "web.vault_move_check": "Das Verschieben konnte nicht bestätigt werden. Prüfen Sie beide Tresore: Einige Sitzungen sind jetzt möglicherweise in beiden.",
   "web.edit_rename": "Umbenennen oder verschieben",
   "web.edit_delete_folder": "Ordner löschen",
   "web.edit_delete_folder_confirm": "Den leeren Ordner „{{name}}“ löschen?",
