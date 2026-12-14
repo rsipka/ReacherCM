@@ -42,6 +42,10 @@ export interface Prefs {
 	logHeader: boolean;
 	/** The app masks secrets in its text logs; the browser can't, so it then logs only when asked. */
 	logMask: boolean;
+	/** RDP: the graphics pipeline (the app's setting of that name). */
+	rdpGraphicsPipeline: boolean;
+	/** RDP: its newer picture formats (off: announced as a thin client). */
+	rdpNewGraphicsFormats: boolean;
 }
 
 export type LogMode = 'off' | 'printable' | 'all';
@@ -67,7 +71,9 @@ const DEFAULTS: Prefs = {
 	logMode: 'off',
 	logName: '',
 	logHeader: true,
-	logMask: false
+	logMask: false,
+	rdpGraphicsPipeline: false,
+	rdpNewGraphicsFormats: true
 };
 
 /** The preferences in use; terminals follow changes live. */
@@ -109,6 +115,8 @@ function decode(values: Record<string, string>): Prefs {
 	if (typeof values.sessionLogName === 'string') out.logName = values.sessionLogName;
 	out.logHeader = flag(values.sessionLogHeader, true);
 	out.logMask = flag(values.sessionLogMaskSecrets, false);
+	if (values.rdpGraphicsPipeline === 'true' || values.rdpGraphicsPipeline === 'false') out.rdpGraphicsPipeline = values.rdpGraphicsPipeline === 'true';
+	if (values.rdpNewGraphicsFormats === 'true' || values.rdpNewGraphicsFormats === 'false') out.rdpNewGraphicsFormats = values.rdpNewGraphicsFormats === 'true';
 	return out;
 }
 
@@ -158,6 +166,8 @@ export async function savePrefs(changes: Partial<Prefs>): Promise<void> {
 	if (changes.timestamps !== undefined) wire.terminalTimestamps = String(changes.timestamps);
 	if (changes.gutterPhones !== undefined) wire.terminalGutterPhones = String(changes.gutterPhones);
 	if (changes.logMode !== undefined) wire.sessionLogMode = changes.logMode;
+	if (changes.rdpGraphicsPipeline !== undefined) wire.rdpGraphicsPipeline = String(changes.rdpGraphicsPipeline);
+	if (changes.rdpNewGraphicsFormats !== undefined) wire.rdpNewGraphicsFormats = String(changes.rdpNewGraphicsFormats);
 	for (let attempt = 0; attempt < 2; attempt++) {
 		const response = await api(PATH, {
 			method: 'PATCH',

@@ -33,7 +33,12 @@ const KEEP = [
 	'settings.line_numbers',
 	'settings.timestamps',
 	'settings.gutter_phones',
-	'settings.log_'
+	'settings.log_',
+	'rdp.remote_app_',
+	'titlebar.mute',
+	'titlebar.unmute',
+	'settings.rdp_section',
+	'settings.rdp_gfx'
 ];
 function webStrings(): Plugin {
 	return {

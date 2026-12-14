@@ -5,7 +5,8 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
 	import { t } from '../../src/lib/i18n';
-	import type { Remote, Screen } from './lib/remote';
+	import type { RailWindow, Remote, Screen } from './lib/remote';
+	import { SoundPlayer } from './lib/rdp-sound';
 
 	interface Props {
 		/** Logs in and starts the desktop; `signal` ends a login still running when the view goes away. */
@@ -31,6 +32,22 @@
 	let lastClip = '';
 	let ended = false;
 	let observer: ResizeObserver | null = null;
+	/** The last picture either side copied, so it is not sent back. */
+	let lastPicture = '';
+	const player = new SoundPlayer();
+	/** The remote has played sound (the mute button shows from then on). */
+	let hasSound = $state(false);
+	let muted = $state(false);
+	/** A RemoteApp's windows (the app's window row). */
+	let windows = $state<RailWindow[]>([]);
+	let notice = $state('');
+
+	/** A short fingerprint of a picture, to tell copies apart. */
+	function pictureKey(png: Uint8Array): string {
+		let h = 0x811c9dc5;
+		for (let i = 0; i < png.length; i += Math.max(1, png.length >> 12)) h = Math.imul(h ^ png[i], 0x01000193);
+		return `${png.length}:${h >>> 0}`;
+	}
 
 	const screen: Screen = {
 		resize(w, h) {
@@ -67,8 +84,26 @@
 			// the next paste the other way.
 			void navigator.clipboard?.writeText(text).catch(() => undefined);
 		},
+		clipboardPicture(png) {
+			lastPicture = pictureKey(png);
+			// Only works while the page has focus, as with text.
+			if (typeof ClipboardItem === 'undefined') return;
+			const blob = new Blob([png as Uint8Array<ArrayBuffer>], { type: 'image/png' });
+			void navigator.clipboard?.write([new ClipboardItem({ 'image/png': blob })]).catch(() => undefined);
+		},
+		sound(message) {
+			if (message.type === 'wave') hasSound = true;
+			player.handle(message);
+		},
+		windows(list) {
+			windows = list;
+		},
+		notice(message) {
+			notice = message;
+		},
 		closed(error) {
 			ended = true;
+			player.close();
 			cancelAnimationFrame(raf);
 			onclosed(error);
 		}
@@ -133,6 +168,7 @@
 		const p = point(e);
 		if (!p || !remote) return;
 		if (e.type === 'pointerdown') {
+			player.unlock();
 			frame?.focus();
 			buttons |= bit(e.button);
 			canvas?.setPointerCapture(e.pointerId);
@@ -156,6 +192,7 @@
 
 	function onKey(e: KeyboardEvent) {
 		if (!remote) return;
+		if (e.type === 'keydown') player.unlock();
 		if (e.type === 'keydown' && (e.ctrlKey || e.metaKey) && e.code === 'KeyV' && !e.repeat) {
 			// Not prevented, so the browser sends its paste event (asking for
 			// the clipboard here would make some browsers show a Paste button).
@@ -182,11 +219,59 @@
 	function onPaste(e: ClipboardEvent) {
 		e.preventDefault();
 		const text = e.clipboardData?.getData('text/plain');
-		if (text && text !== lastClip) {
-			lastClip = text;
-			remote?.clipboard(text);
+		// Text wins over a picture, as in the app.
+		if (text) {
+			if (text !== lastClip) {
+				lastClip = text;
+				remote?.clipboard(text);
+			}
+			flushPaste();
+			return;
 		}
-		flushPaste();
+		const file = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith('image/'));
+		if (!file || !remote?.clipboardPicture) {
+			flushPaste();
+			return;
+		}
+		// The picture first, then the held Ctrl+V, so the remote pastes it.
+		const timer = pendingPaste?.timer;
+		if (timer) clearTimeout(timer);
+		void asPng(file)
+			.then((png) => {
+				const key = png && pictureKey(png);
+				if (png && key !== lastPicture) {
+					lastPicture = key!;
+					remote?.clipboardPicture?.(png);
+				}
+			})
+			.finally(flushPaste);
+	}
+
+	/** A pasted picture as PNG (other formats drawn and saved as PNG). */
+	async function asPng(file: File): Promise<Uint8Array | null> {
+		if (file.type === 'image/png') return new Uint8Array(await file.arrayBuffer());
+		try {
+			const bitmap = await createImageBitmap(file);
+			const c = document.createElement('canvas');
+			c.width = bitmap.width;
+			c.height = bitmap.height;
+			c.getContext('2d')!.drawImage(bitmap, 0, 0);
+			const blob = await new Promise<Blob | null>((resolve) => c.toBlob(resolve, 'image/png'));
+			return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
+		} catch {
+			return null;
+		}
+	}
+
+	function toggleMute() {
+		muted = !muted;
+		player.setMuted(muted);
+		frame?.focus();
+	}
+
+	function windowClick(w: RailWindow) {
+		remote?.windowCommand?.(w.id, w.state === 'minimized' ? 'restore' : 'activate');
+		frame?.focus();
 	}
 
 	function onBlur() {
@@ -203,14 +288,37 @@
 		cancelAnimationFrame(raf);
 		remote?.close();
 		remote = null;
+		player.close();
 	});
 </script>
 
 <div class="desktop">
 	<div class="bar">
 		<button onclick={() => remote?.ctrlAltDel()} disabled={!remote}>{t('web.desktop_ctrl_alt_del')}</button>
+		{#if hasSound}
+			<button onclick={toggleMute} aria-pressed={muted} title={muted ? t('titlebar.unmute') : t('titlebar.mute')}>
+				{muted ? '🔇' : '🔊'}
+			</button>
+		{/if}
 		{#if width}<span class="muted">{width} × {height}</span>{/if}
 	</div>
+	{#if notice}<p class="notice" role="alert">{notice}</p>{/if}
+	{#if windows.length}
+		<div class="rail-row" role="toolbar" aria-label={t('rdp.remote_app_windows')}>
+			{#each windows as w (w.id)}
+				<div class="rail-win" class:minimized={w.state === 'minimized'}>
+					<button type="button" class="rail-title" title={w.title} onclick={() => windowClick(w)}>{w.title || t('rdp.remote_app_untitled')}</button>
+					<button
+						type="button"
+						class="rail-close"
+						title={t('rdp.remote_app_close')}
+						aria-label={t('rdp.remote_app_close')}
+						onclick={() => remote?.windowCommand?.(w.id, 'close')}>×</button
+					>
+				</div>
+			{/each}
+		</div>
+	{/if}
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 	<div
 		class="frame"
@@ -273,6 +381,48 @@
 		max-height: 100%;
 		touch-action: none;
 		image-rendering: auto;
+	}
+	.notice {
+		margin: 0;
+		padding: 6px 10px;
+		border-radius: 6px;
+		background: var(--bg-2, rgba(255, 170, 0, 0.12));
+		color: var(--text);
+		font-size: 12px;
+	}
+	.rail-row {
+		display: flex;
+		gap: 4px;
+		overflow-x: auto;
+		flex: none;
+	}
+	.rail-win {
+		flex: none;
+		display: flex;
+		align-items: center;
+		max-width: 240px;
+		border: 1px solid var(--border);
+		border-radius: 6px;
+	}
+	.rail-win.minimized {
+		opacity: 0.6;
+	}
+	.rail-title,
+	.rail-close {
+		font-size: 12px;
+		background: transparent;
+		border: none;
+		color: var(--text);
+		padding: 3px 8px;
+	}
+	.rail-title {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.rail-close {
+		padding: 3px 6px;
+		color: var(--text-2);
 	}
 	.waiting {
 		position: absolute;

@@ -5,9 +5,19 @@
 //! Two steps, so the page can ask about the server's certificate before any
 //! password is sent: `WebRdp.begin` negotiates and runs TLS, and the
 //! `RdpStart` it gives back logs in with `finish`.
+//!
+//! As in the app: the graphics pipeline when asked for (its H.264 decoded
+//! by the browser, see `gfx`), remote sound (`sound`), text and pictures on
+//! the clipboard both ways, and a RemoteApp's windows inside the tab
+//! (`rail`).
+
+mod gfx;
+mod rail;
+mod sound;
 
 use std::cell::RefCell;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
+use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
 use ironrdp_cliprdr::backend::CliprdrBackend;
@@ -15,6 +25,7 @@ use ironrdp_cliprdr::pdu::{
     ClipboardFormat, ClipboardFormatId, ClipboardGeneralCapabilityFlags, FileContentsRequest, FileContentsResponse,
     FormatDataRequest, FormatDataResponse, LockDataId, OwnedFormatDataResponse,
 };
+use ironrdp_cliprdr::pdu::ClipboardFormatName;
 use ironrdp_cliprdr::CliprdrClient;
 use ironrdp_connector::connection_activation::ConnectionActivationState;
 use ironrdp_connector::{ClientConnector, Credentials, DesktopSize, ServerName};
@@ -25,8 +36,8 @@ use ironrdp_input::{Database, MouseButton, MousePosition, Operation, Scancode, W
 use ironrdp_pdu::geometry::{InclusiveRectangle, Rectangle as _};
 use ironrdp_pdu::input::fast_path::FastPathInputEvent;
 use ironrdp_session::image::DecodedImage;
-use ironrdp_session::{ActiveStage, ActiveStageBuilder, ActiveStageOutput};
-use ironrdp_tokio::{single_sequence_step_read, LocalTokioFramed, NetworkClient};
+use ironrdp_session::{composite_graphics_pipeline, ActiveStage, ActiveStageBuilder, ActiveStageOutput};
+use ironrdp_tokio::{LocalTokioFramed, NetworkClient};
 use js_sys::{Function, Promise, Uint8ClampedArray};
 use sha2::Digest as _;
 use tokio::io::AsyncWriteExt as _;
@@ -63,12 +74,20 @@ struct Started {
     server_name: String,
     certificate: Vec<u8>,
     clipboard: mpsc::UnboundedReceiver<Clip>,
+    asked: Asked,
+    sound: mpsc::UnboundedReceiver<sound::Sound>,
+    gfx: Option<gfx::Gfx>,
+    remote_app: Option<ironrdp_rail::pdu::ExecutePdu>,
     keep: Keep,
 }
 
 enum Input {
     Fast(Vec<FastPathInputEvent>),
     Clipboard(String),
+    /// A picture (PNG) for the remote clipboard.
+    Picture(Vec<u8>),
+    /// A RemoteApp window's command.
+    Window(u32, String),
     Resize(u32, u32),
     Close,
 }
@@ -78,12 +97,113 @@ enum Input {
 enum Clip {
     /// The server has text: ask for it.
     RemoteHasText,
-    /// The server asks for ours.
-    WantsOurText,
+    /// The server has a picture (and no text) in this format: ask for it.
+    RemoteHasPicture(ClipboardFormatId, Picture),
+    /// The server asks for ours, in this format.
+    Wants(ClipboardFormatId),
     /// The server's text.
     Text(String),
+    /// The server's picture, as PNG.
+    Png(Vec<u8>),
     /// The channel is up: offer what we have.
     Ready,
+}
+
+/// The forms a picture comes in on the clipboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Picture {
+    Png,
+    DibV5,
+    Dib,
+}
+
+/// What was last asked of the server, so its answer is read as that.
+type Asked = Arc<Mutex<Option<Picture>>>;
+
+/// The id this side gives the PNG format it offers (as the app).
+const PNG_FORMAT_ID: u32 = 0xC0A1;
+/// The names the PNG format goes by: Windows apps register "PNG", others
+/// the MIME type.
+const PNG_NAMES: [&str; 2] = ["PNG", "image/png"];
+
+/// What we last put on the remote clipboard.
+#[derive(Default)]
+enum Ours {
+    #[default]
+    Nothing,
+    Text(String),
+    Picture { png: Vec<u8>, dib: Option<Vec<u8>>, dibv5: Option<Vec<u8>> },
+}
+
+impl Ours {
+    /// A local picture in the forms it is offered in: PNG always, the DIBs
+    /// when it converts.
+    fn picture(png: Vec<u8>) -> Self {
+        let dib = ironrdp_cliprdr_format::bitmap::png_to_cf_dib(&png).ok();
+        let dibv5 = ironrdp_cliprdr_format::bitmap::png_to_cf_dibv5(&png).ok();
+        Self::Picture { png, dib, dibv5 }
+    }
+
+    fn formats(&self) -> Vec<ClipboardFormat> {
+        match self {
+            Self::Nothing => Vec::new(),
+            Self::Text(_) => vec![ClipboardFormat::new(ClipboardFormatId::CF_UNICODETEXT)],
+            Self::Picture { dib, dibv5, .. } => {
+                let mut formats = Vec::new();
+                if dibv5.is_some() {
+                    formats.push(ClipboardFormat::new(ClipboardFormatId::CF_DIBV5));
+                }
+                if dib.is_some() {
+                    formats.push(ClipboardFormat::new(ClipboardFormatId::CF_DIB));
+                }
+                formats.push(ClipboardFormat::new(ClipboardFormatId::new(PNG_FORMAT_ID)).with_name(ClipboardFormatName::new_static("PNG")));
+                formats
+            }
+        }
+    }
+
+    /// Our data in the format asked for, or nothing (an error reply).
+    fn data(&self, format: ClipboardFormatId) -> Option<OwnedFormatDataResponse> {
+        match self {
+            Self::Text(text) if format == ClipboardFormatId::CF_UNICODETEXT => Some(OwnedFormatDataResponse::new_unicode_string(text)),
+            Self::Picture { png, dib, dibv5 } => {
+                let bytes = if format == ClipboardFormatId::new(PNG_FORMAT_ID) {
+                    Some(png)
+                } else if format == ClipboardFormatId::CF_DIBV5 {
+                    dibv5.as_ref()
+                } else if format == ClipboardFormatId::CF_DIB {
+                    dib.as_ref()
+                } else {
+                    None
+                };
+                bytes.map(|b| OwnedFormatDataResponse::new_data(b.clone()))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// The picture to ask the remote for, if it copied one: PNG keeps alpha,
+/// a DIBV5 may, a plain DIB does not.
+fn pick_picture(formats: &[ClipboardFormat]) -> Option<(ClipboardFormatId, Picture)> {
+    let named_png = formats.iter().find(|f| f.name().is_some_and(|n| PNG_NAMES.iter().any(|p| n.value().eq_ignore_ascii_case(p))));
+    if let Some(f) = named_png {
+        return Some((f.id(), Picture::Png));
+    }
+    let has = |id| formats.iter().any(|f| f.id() == id);
+    if has(ClipboardFormatId::CF_DIBV5) {
+        return Some((ClipboardFormatId::CF_DIBV5, Picture::DibV5));
+    }
+    has(ClipboardFormatId::CF_DIB).then_some((ClipboardFormatId::CF_DIB, Picture::Dib))
+}
+
+/// A remote picture as PNG.
+fn to_png(kind: Picture, data: &[u8]) -> Option<Vec<u8>> {
+    match kind {
+        Picture::Png => Some(data.to_vec()),
+        Picture::DibV5 => ironrdp_cliprdr_format::bitmap::dibv5_to_png(data).ok(),
+        Picture::Dib => ironrdp_cliprdr_format::bitmap::dib_to_png(data).ok(),
+    }
 }
 
 #[wasm_bindgen]
@@ -92,7 +212,10 @@ impl WebRdp {
     /// as the session names it (CredSSP checks it); the login is sent only
     /// by `RdpStart.finish`, once the page has accepted the certificate.
     /// `options` is the session's saved `rdp` settings as JSON (or empty);
-    /// `stop` ends the attempt (see `stop.rs`).
+    /// `stop` ends the attempt (see `stop.rs`). `display` is
+    /// `{ gfx, thinClient, h264 }`: the graphics pipeline (the app's
+    /// setting), announced as a thin client (older picture formats only),
+    /// and the page's H.264 decoder (`web/src/lib/h264.ts`) or null.
     #[allow(clippy::too_many_arguments)]
     pub fn begin(
         tcp: WebTcp,
@@ -104,6 +227,7 @@ impl WebRdp {
         height: u16,
         options: String,
         stop: Option<Promise>,
+        display: JsValue,
     ) -> Promise {
         let mut tcp = tcp;
         let io = tcp.io.take();
@@ -115,7 +239,24 @@ impl WebRdp {
             } else {
                 serde_json::from_str(&options).map_err(|e| js_err(format!("rdp settings: {e}")))?
             };
-            let config = options.apply(config(username, password, domain, width, height));
+            let mut config = options.apply(config(username, password, domain, width, height));
+            let flag = |name: &str| js_sys::Reflect::get(&display, &name.into()).ok().and_then(|v| v.as_bool()).unwrap_or(false);
+            let remote_app = options.remote_app();
+            // A RemoteApp's windows come as surfaces of their own over the
+            // graphics pipeline; the app keeps it off for one, and so here.
+            let gfx = (flag("gfx") && remote_app.is_none()).then(|| {
+                let decoder = js_sys::Reflect::get(&display, &"h264".into())
+                    .ok()
+                    .and_then(|v| gfx::PageDecoder::from_js(&v))
+                    .map(|d| Box::new(d) as Box<dyn gfx::Decoder>);
+                gfx::Gfx::new(decoder, flag("thinClient"))
+            });
+            config.support_dyn_vc_gfx_protocol = gfx.is_some();
+            config.remote_application_mode = remote_app.is_some();
+            let plays_sound = options.sound.as_deref() != Some("off");
+            config.enable_audio_playback = plays_sound;
+            let client_name = config.client_name.clone();
+            let (desktop_w, desktop_h) = (config.desktop_size.width, config.desktop_size.height);
             // The browser has no local address to tell; the server only logs it.
             let client_addr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 33899));
             let mut connector = ClientConnector::new(config, client_addr);
@@ -123,10 +264,27 @@ impl WebRdp {
                 connector = connector.with_cluster_data(cluster);
             }
             let (clip_tx, clipboard) = mpsc::unbounded_channel();
-            connector.attach_static_channel(CliprdrClient::new(Box::new(ClipBackend { tx: clip_tx })));
-            connector.attach_static_channel(
-                DrdynvcClient::new().with_dynamic_channel(DisplayControlClient::new(|_| Ok(Vec::new()))),
-            );
+            let asked = Asked::default();
+            connector.attach_static_channel(CliprdrClient::new(Box::new(ClipBackend { tx: clip_tx, asked: asked.clone() })));
+            let (sound_tx, sound) = mpsc::unbounded_channel();
+            if plays_sound {
+                connector.attach_static_channel(sound::channel(sound_tx, options.audio_quality.as_deref()));
+                // Windows sends sound only to a client that also announces
+                // device redirection (MS-RDPEA Appendix A<1>): one with no devices.
+                connector.attach_static_channel(ironrdp_rdpdr::Rdpdr::new(Box::new(ironrdp_rdpdr::NoopRdpdrBackend), client_name));
+            }
+            if remote_app.is_some() {
+                connector.attach_static_channel(rail::RailClient::new(0, desktop_w, desktop_h));
+            }
+            let mut drdynvc = DrdynvcClient::new().with_dynamic_channel(DisplayControlClient::new(|_| Ok(Vec::new())));
+            let gfx = match gfx {
+                Some((gfx, gate)) => {
+                    drdynvc = drdynvc.with_dynamic_channel(gate);
+                    Some(gfx)
+                }
+                None => None,
+            };
+            connector.attach_static_channel(drdynvc);
 
             let negotiated = async {
                 let mut framed = LocalTokioFramed::new(io);
@@ -139,7 +297,19 @@ impl WebRdp {
                 Ok((upgrade, tls, certificate))
             };
             let (upgrade, tls, certificate) = crate::stop::guarded(negotiated, stop).await?;
-            let started = Started { tls, connector, upgrade, server_name, certificate, clipboard, keep };
+            let started = Started {
+                tls,
+                connector,
+                upgrade,
+                server_name,
+                certificate,
+                clipboard,
+                asked,
+                sound,
+                gfx,
+                remote_app,
+                keep,
+            };
             Ok(RdpStart { inner: RefCell::new(Some(started)) }.into())
         })
     }
@@ -173,19 +343,23 @@ impl RdpStart {
     /// Log in and start showing the desktop. `onResize(width, height)` comes
     /// first, then `onDraw(x, y, w, h, rgba)` for each change, `onCursor(w,
     /// h, hotX, hotY, rgba)` (w 0: hidden, w -1: the default arrow),
-    /// `onClipboard(text)` and `onClose(error or null)`.
+    /// `onClipboard(text, or a PNG as Uint8Array)`, `onEvent(kind, value)`
+    /// (`sound` with `{ type: wave | volume | close, ... }`, `windows` with
+    /// the RemoteApp window row as JSON, `remote_app_error` with why its
+    /// launch failed) and `onClose(error or null)`.
     pub fn finish(
         &self,
         on_resize: Function,
         on_draw: Function,
         on_cursor: Function,
         on_clipboard: Function,
+        on_event: Function,
         on_close: Function,
         stop: Option<Promise>,
     ) -> Promise {
         let started = self.inner.borrow_mut().take();
         future_to_promise(async move {
-            let Started { tls, mut connector, upgrade, server_name, certificate, clipboard, keep } =
+            let Started { tls, mut connector, upgrade, server_name, certificate, clipboard, asked, sound, gfx, remote_app, keep } =
                 started.ok_or_else(|| js_err("already started"))?;
             let public_key = server_public_key(&certificate).map_err(js_err)?;
             // The login: `stop` ends it (see `stop.rs`), dropping the connection.
@@ -210,9 +384,10 @@ impl RdpStart {
             let (framed, result) = crate::stop::guarded(login, stop).await?;
 
             let (input, commands) = mpsc::unbounded_channel::<Input>();
-            let page = Page { on_resize, on_draw, on_cursor, on_clipboard };
+            let page = Page { on_resize, on_draw, on_cursor, on_clipboard, on_event };
+            let channels = Channels { commands, clipboard, asked, sound, gfx, remote_app };
             spawn_local(async move {
-                let reason = run(framed, result, commands, clipboard, &page).await;
+                let reason = run(framed, result, channels, &page).await;
                 let reason = reason.map(JsValue::from).unwrap_or(JsValue::NULL);
                 let _ = on_close.call1(&JsValue::NULL, &reason);
             });
@@ -278,6 +453,19 @@ impl WebRdp {
         let _ = self.input.send(Input::Clipboard(text));
     }
 
+    /// A picture (PNG) for the remote clipboard.
+    #[wasm_bindgen(js_name = clipboardPicture)]
+    pub fn clipboard_picture(&self, png: Vec<u8>) {
+        let _ = self.input.send(Input::Picture(png));
+    }
+
+    /// A RemoteApp window's command: `activate`, `minimize`, `maximize`,
+    /// `restore` or `close`.
+    #[wasm_bindgen(js_name = windowCommand)]
+    pub fn window_command(&self, window_id: u32, command: String) {
+        let _ = self.input.send(Input::Window(window_id, command));
+    }
+
     /// Ask the server to change the desktop to this size (when it can).
     pub fn resize(&self, width: u32, height: u32) {
         let _ = self.input.send(Input::Resize(width, height));
@@ -295,6 +483,7 @@ struct Page {
     on_draw: Function,
     on_cursor: Function,
     on_clipboard: Function,
+    on_event: Function,
 }
 
 impl Page {
@@ -329,23 +518,60 @@ impl Page {
         let _ = self.on_draw.apply(&JsValue::NULL, &args);
     }
 
+    fn event(&self, kind: &str, value: JsValue) {
+        let _ = self.on_event.call2(&JsValue::NULL, &kind.into(), &value);
+    }
+
+    fn sound(&self, sound: sound::Sound) {
+        let out = js_sys::Object::new();
+        let set = |k: &str, v: JsValue| {
+            let _ = js_sys::Reflect::set(&out, &k.into(), &v);
+        };
+        match sound {
+            sound::Sound::Wave { rate, channels, data } => {
+                set("type", "wave".into());
+                set("rate", rate.into());
+                set("channels", channels.into());
+                set("data", js_sys::Uint8Array::from(&data[..]).into());
+            }
+            sound::Sound::Volume { left, right } => {
+                set("type", "volume".into());
+                set("left", (f64::from(left) / f64::from(u16::MAX)).into());
+                set("right", (f64::from(right) / f64::from(u16::MAX)).into());
+            }
+            sound::Sound::Close => set("type", "close".into()),
+        }
+        self.event("sound", out.into());
+    }
+
     fn cursor(&self, w: i32, h: u16, hot_x: u16, hot_y: u16, rgba: &[u8]) {
         let args = js_sys::Array::of5(&w.into(), &h.into(), &hot_x.into(), &hot_y.into(), &Uint8ClampedArray::from(rgba));
         let _ = self.on_cursor.apply(&JsValue::NULL, &args);
     }
 }
 
+/// What the session loop reads besides the connection.
+struct Channels {
+    commands: mpsc::UnboundedReceiver<Input>,
+    clipboard: mpsc::UnboundedReceiver<Clip>,
+    asked: Asked,
+    sound: mpsc::UnboundedReceiver<sound::Sound>,
+    gfx: Option<gfx::Gfx>,
+    remote_app: Option<ironrdp_rail::pdu::ExecutePdu>,
+}
+
 /// The session until it ends; the reason when it was not asked to.
 async fn run(
     mut framed: LocalTokioFramed<Tls>,
     result: ironrdp_connector::ConnectionResult,
-    mut commands: mpsc::UnboundedReceiver<Input>,
-    mut clip_rx: mpsc::UnboundedReceiver<Clip>,
+    channels: Channels,
     page: &Page,
 ) -> Option<String> {
+    let Channels { mut commands, clipboard: mut clip_rx, asked, sound: mut sound_rx, mut gfx, remote_app } = channels;
     let mut image = DecodedImage::new(PixelFormat::RgbA32, result.desktop_size.width, result.desktop_size.height);
     page.resized(&image);
     let activation_factory = result.activation_factory;
+    let window_support_level = result.window_support_level;
     let mut stage: ActiveStage = ActiveStageBuilder {
         static_channels: result.static_channels,
         user_channel_id: result.user_channel_id,
@@ -357,12 +583,33 @@ async fn run(
         pointer_software_rendering: result.pointer_software_rendering,
     }
     .build();
+    stage.set_window_support_level(window_support_level);
+
+    // A RemoteApp: its launch waits on the channel for the server's
+    // handshake; the window row is built from the windowing orders.
+    let mut windows = rail::Windows::default();
+    let mut rail_release: Option<f64> = None;
+    if let Some(execute) = remote_app {
+        match rail_messages(&mut stage, |r| r.queue_execute(execute)) {
+            Ok(outputs) => {
+                if let Err(e) = write_outputs(&mut framed, outputs).await {
+                    return Some(e.to_string());
+                }
+            }
+            Err(e) => return Some(e),
+        }
+    }
 
     // What we last put on the remote clipboard.
-    let mut ours = String::new();
+    let mut ours = Ours::default();
     let mut closing = false;
+    // A session without sound has no sender: its receiver would answer None
+    // at once, forever.
+    let mut sound_open = true;
+    let mut clip_open = true;
 
     loop {
+        let rail_wait = rail_release.map(|at| (at - js_sys::Date::now()).max(0.0) as i32);
         let outputs: Result<Vec<ActiveStageOutput>, String> = tokio::select! {
             frame = framed.read_pdu() => match frame {
                 Ok((action, payload)) => stage
@@ -385,37 +632,80 @@ async fn run(
                 Some(Input::Fast(events)) => stage.process_fastpath_input(&mut image, &events).map_err(|e| format!("{e}")),
                 Some(Input::Resize(w, h)) => {
                     let (w, h) = clamp(w, h);
-                    match stage.encode_resize(u32::from(w), u32::from(h), None, None) {
+                    let mut out = match stage.encode_resize(u32::from(w), u32::from(h), None, None) {
                         Some(Ok(frame)) => Ok(vec![ActiveStageOutput::ResponseFrame(frame)]),
                         Some(Err(e)) => Err(format!("{e}")),
                         None => Ok(Vec::new()),
+                    };
+                    if let Ok(list) = out.as_mut() {
+                        if let Ok(more) = rail_messages(&mut stage, |r| Ok(r.update_desktop_size(w, h))) {
+                            list.extend(more);
+                        }
                     }
+                    out
                 }
                 Some(Input::Clipboard(text)) => {
-                    ours = text;
-                    clip_messages(&mut stage, |c| c.initiate_copy(&[ClipboardFormat::new(ClipboardFormatId::CF_UNICODETEXT)]))
+                    ours = Ours::Text(text);
+                    let formats = ours.formats();
+                    clip_messages(&mut stage, |c| c.initiate_copy(&formats))
                 }
+                Some(Input::Picture(png)) => {
+                    ours = Ours::picture(png);
+                    let formats = ours.formats();
+                    clip_messages(&mut stage, |c| c.initiate_copy(&formats))
+                }
+                Some(Input::Window(id, command)) => match rail::command(id, &command) {
+                    Some(event) => rail_messages(&mut stage, |r| r.queue_input(event)),
+                    None => Ok(Vec::new()),
+                },
             },
             // The server has a few seconds to end the connection itself.
             _ = sleep(3000), if closing => return None,
-            clip = clip_rx.recv(), if !closing => match clip {
-                None => Ok(Vec::new()),
-                Some(Clip::RemoteHasText) => clip_messages(&mut stage, |c| c.initiate_paste(ClipboardFormatId::CF_UNICODETEXT)),
-                Some(Clip::WantsOurText) => {
-                    let text = ours.clone();
-                    clip_messages(&mut stage, move |c| c.submit_format_data(OwnedFormatDataResponse::new_unicode_string(&text)))
+            // RemoteApp: the queued launch goes out shortly after the
+            // handshake, as the app sends it.
+            _ = sleep(rail_wait.unwrap_or(0)), if rail_wait.is_some() && !closing => {
+                rail_release = None;
+                rail_messages(&mut stage, |r| r.release_queued_after_handshake())
+            }
+            clip = clip_rx.recv(), if clip_open && !closing => match clip {
+                None => {
+                    clip_open = false;
+                    Ok(Vec::new())
+                }
+                Some(Clip::RemoteHasText) => {
+                    *asked.lock().unwrap() = None;
+                    clip_messages(&mut stage, |c| c.initiate_paste(ClipboardFormatId::CF_UNICODETEXT))
+                }
+                Some(Clip::RemoteHasPicture(format, kind)) => {
+                    *asked.lock().unwrap() = Some(kind);
+                    clip_messages(&mut stage, |c| c.initiate_paste(format))
+                }
+                Some(Clip::Wants(format)) => {
+                    let response = ours.data(format).unwrap_or_else(OwnedFormatDataResponse::new_error);
+                    clip_messages(&mut stage, move |c| c.submit_format_data(response))
                 }
                 Some(Clip::Text(text)) => {
                     let _ = page.on_clipboard.call1(&JsValue::NULL, &text.into());
                     Ok(Vec::new())
                 }
+                Some(Clip::Png(png)) => {
+                    let _ = page.on_clipboard.call1(&JsValue::NULL, &js_sys::Uint8Array::from(&png[..]).into());
+                    Ok(Vec::new())
+                }
                 // The server waits for our list, empty or not, before its
                 // clipboard reaches us.
                 Some(Clip::Ready) => {
-                    let formats = if ours.is_empty() { Vec::new() } else { vec![ClipboardFormat::new(ClipboardFormatId::CF_UNICODETEXT)] };
+                    let formats = ours.formats();
                     clip_messages(&mut stage, |c| c.initiate_copy(&formats))
                 }
             },
+            sound = sound_rx.recv(), if sound_open && !closing => {
+                match sound {
+                    Some(sound) => page.sound(sound),
+                    None => sound_open = false,
+                }
+                Ok(Vec::new())
+            }
         };
         let outputs = match outputs {
             Ok(o) => o,
@@ -435,14 +725,19 @@ async fn run(
                 ActiveStageOutput::PointerBitmap(p) => {
                     page.cursor(i32::from(p.width), p.height, p.hotspot_x, p.hotspot_y, &p.bitmap_data)
                 }
+                ActiveStageOutput::WindowingOrders(orders) => {
+                    if windows.apply(&orders) {
+                        page.event("windows", serde_json::to_string(&windows.list()).unwrap_or_default().into());
+                    }
+                }
                 ActiveStageOutput::DeactivateAll => {
                     // Deactivation-Reactivation: the server changes the desktop (a resize).
                     let mut activation = activation_factory.create();
                     let mut buf = ironrdp_core::WriteBuf::new();
                     loop {
-                        let written = match single_sequence_step_read(&mut framed, &mut activation, &mut buf).await {
+                        let written = match reactivation_step(&mut framed, &mut activation, &mut buf, &mut stage, &mut image).await {
                             Ok(w) => w,
-                            Err(e) => return Some(format!("{e}")),
+                            Err(e) => return Some(e),
                         };
                         if written.size().is_some() {
                             if let Err(e) = write(&mut framed, buf.filled()).await {
@@ -472,6 +767,13 @@ async fn run(
                                 return Some("invalid static channel chunk size".into());
                             }
                             stage.set_window_support_level(window_support_level);
+                            if let Ok(more) =
+                                rail_messages(&mut stage, |r| Ok(r.update_desktop_size(desktop_size.width, desktop_size.height)))
+                            {
+                                if let Err(e) = write_outputs(&mut framed, more).await {
+                                    return Some(e.to_string());
+                                }
+                            }
                             break;
                         }
                     }
@@ -485,7 +787,110 @@ async fn run(
                 _ => {}
             }
         }
+
+        // The graphics pipeline, beside the session (see `gfx`).
+        if let Some(gfx) = gfx.as_mut() {
+            while let Some(event) = gfx.next() {
+                let (channel_id, replies) = match gfx.handle(event).await {
+                    Ok(r) => r,
+                    Err(e) => return Some(format!("graphics: {e}")),
+                };
+                if replies.is_empty() {
+                    continue;
+                }
+                let frame = ironrdp_dvc::encode_dvc_messages(channel_id, replies, ironrdp_svc::ChannelFlags::empty())
+                    .map_err(|e| format!("{e}"))
+                    .and_then(|messages| stage.encode_dvc_messages(messages).map_err(|e| format!("{e}")));
+                match frame {
+                    Ok(frame) => {
+                        if let Err(e) = write(&mut framed, &frame).await {
+                            return (!closing).then(|| e.to_string());
+                        }
+                    }
+                    Err(e) => return Some(e),
+                }
+            }
+            match composite_graphics_pipeline(&mut gfx.client, &mut image) {
+                Ok(done) => {
+                    if done.reset {
+                        page.resized(&image);
+                    }
+                    for region in &done.regions {
+                        page.draw(&image, region);
+                    }
+                }
+                Err(e) => return Some(format!("graphics: {e}")),
+            }
+        }
+
+        // RemoteApp: the handshake, and a launch that failed.
+        if let Some(rail) = stage.get_svc_processor_mut::<rail::RailClient>() {
+            for event in rail.take_events() {
+                match event {
+                    rail::RailEvent::Handshake { .. } => rail_release = Some(js_sys::Date::now() + 250.0),
+                    rail::RailEvent::DesktopSynchronized { .. } | rail::RailEvent::PostHandshakeQueueReleased { .. } => {
+                        rail_release = None;
+                    }
+                    rail::RailEvent::ExecuteResult(result) => {
+                        if let Some(message) = rail::launch_error(&result) {
+                            page.event("remote_app_error", message.into());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
     }
+}
+
+/// One step of a Deactivation-Reactivation. A channel's data (sound, the
+/// clipboard) may come in between the server's activation messages: it goes
+/// to its channel, as during the session, instead of ending the session.
+async fn reactivation_step(
+    framed: &mut LocalTokioFramed<Tls>,
+    activation: &mut ironrdp_connector::connection_activation::ConnectionActivationSequence,
+    buf: &mut ironrdp_core::WriteBuf,
+    stage: &mut ActiveStage,
+    image: &mut DecodedImage,
+) -> Result<ironrdp_connector::Written, String> {
+    use ironrdp_connector::Sequence as _;
+    loop {
+        buf.clear();
+        let Some(hint) = activation.next_pdu_hint() else {
+            return activation.step_no_input(buf).map_err(|e| format!("{e}"));
+        };
+        let pdu = framed.read_by_hint(hint).await.map_err(|e| e.to_string())?;
+        if let Ok(data) = ironrdp_pdu::mcs::decode_send_data_indication(&pdu) {
+            if data.channel_id != activation.io_channel_id() {
+                // A hiccup on a side channel is not worth the session.
+                if let Ok(outputs) = stage.process(image, ironrdp_pdu::Action::X224, &pdu, None) {
+                    write_outputs(framed, outputs).await.map_err(|e| e.to_string())?;
+                }
+                continue;
+            }
+        }
+        return activation.step(&pdu, framed.last_read_at(), buf).map_err(|e| format!("{e}"));
+    }
+}
+
+/// Run `f` on the RemoteApp channel; its messages as frames to send.
+fn rail_messages(
+    stage: &mut ActiveStage,
+    f: impl FnOnce(&mut rail::RailClient) -> ironrdp_pdu::PduResult<ironrdp_svc::SvcProcessorMessages<rail::RailClient>>,
+) -> Result<Vec<ActiveStageOutput>, String> {
+    let Some(rail) = stage.get_svc_processor_mut::<rail::RailClient>() else { return Ok(Vec::new()) };
+    let messages = f(rail).map_err(|e| format!("{e}"))?;
+    let frame = stage.process_svc_processor_messages(messages).map_err(|e| format!("{e}"))?;
+    Ok(if frame.is_empty() { Vec::new() } else { vec![ActiveStageOutput::ResponseFrame(frame)] })
+}
+
+async fn write_outputs(framed: &mut LocalTokioFramed<Tls>, outputs: Vec<ActiveStageOutput>) -> std::io::Result<()> {
+    for out in outputs {
+        if let ActiveStageOutput::ResponseFrame(frame) = out {
+            write(framed, &frame).await?;
+        }
+    }
+    Ok(())
 }
 
 /// A timer from the page.
@@ -600,7 +1005,7 @@ fn config(username: String, password: String, domain: String, width: u16, height
 }
 
 /// The session's own settings the browser follows, as the app saves them
-/// (`RdpOptions`); the rest (sound, drives, gateway...) are the app's.
+/// (`RdpOptions`); the rest (drives, gateway...) are the app's.
 #[derive(Debug, Default, serde::Deserialize)]
 #[serde(default)]
 struct Options {
@@ -610,10 +1015,22 @@ struct Options {
     program: Option<String>,
     work_dir: Option<String>,
     remote_app: Option<bool>,
+    app_args: Option<String>,
     admin: Option<bool>,
+    /// `off`: no remote sound. Else played here.
+    sound: Option<String>,
+    audio_quality: Option<String>,
 }
 
 impl Options {
+    /// The launch request when the session is a RemoteApp.
+    fn remote_app(&self) -> Option<ironrdp_rail::pdu::ExecutePdu> {
+        if self.remote_app != Some(true) {
+            return None;
+        }
+        rail::execute(self.program.as_deref(), self.work_dir.as_deref(), self.app_args.as_deref())
+    }
+
     /// The console (administrative) session, as the app asks for it: GCC
     /// Client Cluster Data naming session 0 ([MS-RDPBCGR] 2.2.1.3.5).
     fn cluster_data(&self) -> Option<ironrdp_pdu::gcc::ClientClusterData> {
@@ -648,8 +1065,8 @@ impl Options {
             }
             _ => {}
         }
-        // A program instead of the desktop; a RemoteApp needs the app's
-        // window handling, so the browser shows the desktop for one.
+        // A program instead of the desktop (a RemoteApp's is started on its
+        // own channel instead, see `rail`).
         if let Some(program) = self.program.as_deref().map(str::trim).filter(|p| !p.is_empty() && self.remote_app != Some(true)) {
             config.alternate_shell = program.to_string();
             if let Some(dir) = self.work_dir.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
@@ -694,10 +1111,11 @@ impl NetworkClient for NoNetwork {
     }
 }
 
-/// Text only, to and from the page.
+/// Text and pictures, to and from the page.
 #[derive(Debug)]
 struct ClipBackend {
     tx: mpsc::UnboundedSender<Clip>,
+    asked: Asked,
 }
 
 impl ClipBackend {
@@ -733,23 +1151,34 @@ impl CliprdrBackend for ClipBackend {
     fn on_process_negotiated_capabilities(&mut self, _: ClipboardGeneralCapabilityFlags) {}
 
     fn on_remote_copy(&mut self, formats: &[ClipboardFormat]) {
+        // Text wins over a picture, as in the app.
         if formats.iter().any(|f| f.id() == ClipboardFormatId::CF_UNICODETEXT) {
             self.tell(Clip::RemoteHasText);
+        } else if let Some((format, kind)) = pick_picture(formats) {
+            self.tell(Clip::RemoteHasPicture(format, kind));
         }
     }
 
     fn on_format_data_request(&mut self, request: FormatDataRequest) {
-        if request.format == ClipboardFormatId::CF_UNICODETEXT {
-            self.tell(Clip::WantsOurText);
-        }
+        self.tell(Clip::Wants(request.format));
     }
 
     fn on_format_data_response(&mut self, response: FormatDataResponse<'_>) {
         if response.is_error() {
             return;
         }
-        if let Ok(text) = response.to_unicode_string() {
-            self.tell(Clip::Text(text.replace("\r\n", "\n")));
+        let asked = self.asked.lock().unwrap().take();
+        match asked {
+            Some(kind) => {
+                if let Some(png) = to_png(kind, response.data()) {
+                    self.tell(Clip::Png(png));
+                }
+            }
+            None => {
+                if let Ok(text) = response.to_unicode_string() {
+                    self.tell(Clip::Text(text.replace("\r\n", "\n")));
+                }
+            }
         }
     }
 

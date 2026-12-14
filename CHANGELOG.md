@@ -4,6 +4,10 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+### Unreleased
+
+- **Web app: better RDP** — Remote desktops in the web app now use the graphics pipeline when *Settings > Remote desktop > Graphics pipeline* is on (the app's synced setting, also in the web app's *Preferences*), always for GNOME Remote Desktop, and again with it when a server hangs up on a client without it. Its H.264 pictures are decoded by the browser (WebCodecs, where the browser has it), the other formats as in the app; *Newer picture formats* off asks for the older ones only. Remote sound plays in the browser (from the first click or key press, as browsers ask) with a mute button in the bar; the session's *Sound* and *Audio quality* are followed. Copied pictures now go both ways on the clipboard (PNG, or the bitmaps Windows uses), text still wins when both are copied. A session with a RemoteApp program opens it in the tab, with the app's window row to switch, minimise, maximise and close its windows. Kerberos and RD Gateway stay in the app.
+
 ### v26.12.1-dev.10 · 2026-12-14
 
 - **Joining your vaults after Sync sign-in, simpler** — Signing in to Reacher CM Sync on any device (not only phones) now goes straight on to its vaults: if the account already has a personal vault, the request for access starts at once. The waiting screen shows the QR code right away (no extra button), three short steps, and when the QR renews; once the other device picks the request up, the six-digit code to compare replaces the QR. On the device that approves, *Review* in the notice opens the request directly with its code, the device's name and *Approve* / *Deny*. *Settings > Sync* starts with a *Your vaults* card (join, start a new personal vault, shared vaults); *Device approvals* now only lists other devices' requests, so a device that already syncs no longer offers *Join your synced vaults*. While signed in to Sync, the start screen no longer offers a local-only vault (*Initialize*), which could not be moved off Sync later; it is back once signed out. In all 10 languages.
