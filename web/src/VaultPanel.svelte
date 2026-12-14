@@ -4,6 +4,7 @@
 	through `onwrite` (lib/edit.ts), which seals them in the browser.
 -->
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { t } from '../../src/lib/i18n';
 	import TagMarker from '#lib/components/tags/TagMarker.svelte';
 	import { folderColors } from '#lib/data/palette.js';
@@ -30,7 +31,8 @@
 		onvault?: (id: string) => void;
 		/** Open straight on a credential's form: its id, or null for a new one. */
 		edit?: string | null;
-		onwrite: (changes: Change[]) => Promise<void>;
+		/** `base`: the vault as read when the change was started. */
+		onwrite: (changes: Change[], base: VaultView) => Promise<void>;
 		onclose: () => void;
 	}
 	let { vault, tab = $bindable(), vaults = [], onvault, edit, onwrite, onclose }: Props = $props();
@@ -42,14 +44,21 @@
 	let busy = $state(false);
 	let error = $state('');
 
-	async function run(changes: Change[]) {
+	async function run(changes: Change[], base: VaultView = vault) {
 		error = '';
 		busy = true;
 		try {
-			await onwrite(changes);
+			await onwrite(changes, base);
 			return true;
 		} catch (e) {
 			error = t(e instanceof EditError ? e.key : 'web.edit_failed');
+			if (e instanceof EditError && e.key === 'web.edit_conflict') {
+				// Another device changed it: start again from the copy read now.
+				editing = null;
+				looks = currentLooks();
+				looksBase = vault;
+				looksChanged = false;
+			}
 			return false;
 		} finally {
 			busy = false;
@@ -63,6 +72,8 @@
 	);
 	/** The credential being edited: its stored form, or {} for a new one. */
 	let editing = $state<Record<string, any> | null>(null);
+	/** The vault as read when the credential editor opened. */
+	let editingBase: VaultView = untrack(() => vault);
 	let cName = $state('');
 	let cUser = $state('');
 	let cDomain = $state('');
@@ -72,6 +83,7 @@
 
 	function editCredential(c: Record<string, any> | null) {
 		editing = c ? $state.snapshot(c) : {};
+		editingBase = vault;
 		cName = c?.name ?? '';
 		cUser = c?.username ?? '';
 		cDomain = c?.domain ?? '';
@@ -117,7 +129,7 @@
 			out = withPassword(out, cPassword, fresh, true);
 		}
 		const recordId = fresh ? out.id : (vault.credentialRecords?.get(out.id) ?? out.id);
-		if (await run([credentialChange(out, recordId)])) editing = null;
+		if (await run([credentialChange(out, recordId)], editingBase)) editing = null;
 	}
 
 	async function deleteCredential(c: Record<string, any>) {
@@ -209,6 +221,8 @@
 	}
 
 	let looks = $state<Look[]>(currentLooks());
+	/** The vault as read when `looks` were taken from it. */
+	let looksBase: VaultView = untrack(() => vault);
 	let looksChanged = $state(false);
 
 	function setLook(i: number, change: Partial<Look>) {
@@ -220,7 +234,10 @@
 	async function saveLooks() {
 		// Unstyled tags are not stored, as in the app.
 		const styles = looks.filter((l) => l.shape !== 'none' || l.color).map((l) => ({ name: l.name, shape: l.shape, color: l.color }));
-		if (await run([tagStylesChange(vault, styles)])) looksChanged = false;
+		if (await run([tagStylesChange(looksBase, styles)], looksBase)) {
+			looksChanged = false;
+			looksBase = vault;
+		}
 	}
 
 	$effect(() => {

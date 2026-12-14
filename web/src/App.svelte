@@ -236,8 +236,18 @@
 		busy = true;
 		error = '';
 		try {
-			vaults = await load(identity, transfer);
+			const before = vaults;
+			let kept = false;
+			// A vault that opened before but could not be downloaded now (a
+			// proxy or network fault) stays as it was, with a notice, instead
+			// of disappearing or turning empty.
+			vaults = (await load(identity, transfer)).map((v) => {
+				const old = v.error === 'web.vault_download_failed' ? before.find((o) => o.id === v.id && !o.error) : undefined;
+				if (old) kept = true;
+				return old ?? v;
+			});
 			keepKeys();
+			if (kept) error = t('web.vault_refresh_failed');
 		} catch (e) {
 			error = authMessage(e);
 		} finally {
@@ -322,7 +332,8 @@
 		} catch (e) {
 			// The vault's key may have changed since the page read it: read the
 			// vaults again so the next try uses the new one.
-			if (e instanceof EditError && e.key === 'web.edit_rotation') await reload();
+			// Another device changed the same record: show it as it is now.
+			if (e instanceof EditError && (e.key === 'web.edit_rotation' || e.key === 'web.edit_conflict')) await reload();
 			throw e;
 		}
 		await reload();
@@ -371,32 +382,42 @@
 		}
 	}
 
-	async function saveSession(vault: VaultView, raw: Record<string, any>, recordId: string, mine?: MyLogin) {
-		const personal = vaults.find((v) => v.personal);
-		if (mine && personal && personal.id !== vault.id) {
-			// The reader's own login goes in their own vault, never the shared one.
-			// The shared session first: if it fails, nothing has changed.
-			await change(vault, [sessionChange(raw, recordId)]);
-			try {
-				await change(personal, [personalLoginChange(mine.target, mine.credentialId)]);
-			} catch {
-				// The session is saved; say plainly that the login is not.
-				dialog = null;
-				error = t('web.edit_login_not_saved');
-				return;
-			}
-		} else {
-			await change(vault, [sessionChange(raw, recordId), ...(mine ? [personalLoginChange(mine.target, mine.credentialId)] : [])]);
+	/** A clash with another device's change closes the editor, which shows
+	 *  an old copy, and says so above the list read again. */
+	async function closingOnConflict(save: () => Promise<void>) {
+		try {
+			await save();
+		} catch (e) {
+			if (!(e instanceof EditError && e.key === 'web.edit_conflict')) throw e;
+			error = t(e.key);
 		}
 		dialog = null;
+	}
+
+	async function saveSession(vault: VaultView, raw: Record<string, any>, recordId: string, mine?: MyLogin) {
+		await closingOnConflict(async () => {
+			const personal = vaults.find((v) => v.personal);
+			if (mine && personal && personal.id !== vault.id) {
+				// The reader's own login goes in their own vault, never the shared one.
+				// The shared session first: if it fails, nothing has changed.
+				await change(vault, [sessionChange(raw, recordId)]);
+				try {
+					await change(personal, [personalLoginChange(mine.target, mine.credentialId)]);
+				} catch {
+					// The session is saved; say plainly that the login is not.
+					error = t('web.edit_login_not_saved');
+				}
+			} else {
+				await change(vault, [sessionChange(raw, recordId), ...(mine ? [personalLoginChange(mine.target, mine.credentialId)] : [])]);
+			}
+		});
 	}
 
 	async function saveFolder(vault: VaultView, folder: Folder | null, name: string, parentId: string | null) {
 		const next: Folder = folder
 			? { ...folder, raw: $state.snapshot(folder.raw), name, parent_id: parentId }
 			: { id: newId(), name, parent_id: parentId, raw: vault.personal ? {} : { vault_id: vault.id } };
-		await change(vault, [folderChange(next)]);
-		dialog = null;
+		await closingOnConflict(() => change(vault, [folderChange(next)]));
 	}
 
 	const CONNECTABLE = new Set(['ssh', 'telnet', 'vnc', 'rdp']);
@@ -565,7 +586,7 @@
 									bind:tab={d.tab}
 									edit={d.edit}
 									onvault={(id) => (dialog = { kind: 'vault', vaultId: id, tab: d.tab })}
-									onwrite={(changes) => change(vault, changes)}
+									onwrite={(changes, base) => change(base, changes)}
 									onclose={() => (dialog = null)}
 								/>
 							{/key}

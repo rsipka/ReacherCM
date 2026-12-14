@@ -50,6 +50,8 @@ pub struct SftpProtocol {
     pub read_len: u32,
     /// Bytes per write request.
     pub write_len: u32,
+    /// The server has `posix-rename@openssh.com` (a rename that replaces).
+    pub posix_rename: bool,
 }
 
 impl SftpProtocol {
@@ -223,7 +225,8 @@ async fn open_sftp(handle: &SharedHandle) -> Result<SftpProtocol, String> {
         }
     }
 
-    Ok(SftpProtocol { session: Arc::new(session), read_len, write_len })
+    let posix_rename = version.extensions.get(extensions::POSIX_RENAME).is_some_and(|v| v == "1");
+    Ok(SftpProtocol { session: Arc::new(session), read_len, write_len, posix_rename })
 }
 
 /// The request size to use given what the server says it takes.
