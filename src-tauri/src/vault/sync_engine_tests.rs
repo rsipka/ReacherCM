@@ -713,3 +713,31 @@ async fn identical_conflict_copies_are_removed_and_different_ones_kept() {
     assert!(sync_local::dirty(&a.local).await.unwrap().iter().any(|d| d.id == "c1" && d.deleted), "the removal is sent");
     assert_eq!(remove_identical_conflict_copies(&a.local, &a.target.master).await.unwrap(), 0);
 }
+
+/// A copy that holds a saved host key (or a key's removal) the original
+/// lacks still goes, but only after its keys are merged into the original,
+/// which is then sent as a change.
+#[tokio::test]
+async fn removing_a_conflict_copy_keeps_its_saved_host_keys() {
+    let w = world(false).await;
+    let a = device(&w, "a").await;
+    let key = |host: &str, fp: &str| serde_json::json!({ "host": host, "key_type": "ssh-ed25519", "fingerprint": fp, "saved_at": 5 });
+    a.put_json("s1", serde_json::json!({ "id": "s1", "name": "web", "host": "10.0.0.1",
+        "host_keys": [key("10.0.0.1:22", "SHA256:orig")] })).await;
+    a.put_json("c1", serde_json::json!({ "id": "c1", "name": "web (conflict copy 2026-12-13 23:47)", "host": "10.0.0.1",
+        "host_keys": [key("10.0.0.2:22", "SHA256:only-in-copy")] })).await;
+    a.put_json("c2", serde_json::json!({ "id": "c2", "name": "web (conflict copy 2026-12-13 23:48)", "host": "10.0.0.1",
+        "host_keys": [key("10.0.0.3:22", "SHA256:only-in-second-copy")] })).await;
+    for (id, name) in [("s1", "web"), ("c1", "web (conflict copy 2026-12-13 23:47)"), ("c2", "web (conflict copy 2026-12-13 23:48)")] {
+        a.local.execute("UPDATE secrets SET name = ? WHERE id = ?", (name, id)).await.unwrap();
+    }
+    a.sync(&w).await;
+    assert_eq!(remove_identical_conflict_copies(&a.local, &a.target.master).await.unwrap(), 2);
+    assert_eq!(a.names().await, vec!["web"]);
+    let hosts: Vec<String> = a.payload("s1").await["host_keys"].as_array().unwrap().iter()
+        .map(|k| k["host"].as_str().unwrap().to_string()).collect();
+    for host in ["10.0.0.1:22", "10.0.0.2:22", "10.0.0.3:22"] {
+        assert!(hosts.iter().any(|h| h == host), "{host} kept: {hosts:?}");
+    }
+    assert!(sync_local::dirty(&a.local).await.unwrap().iter().any(|d| d.id == "s1" && !d.deleted), "the merged keys are sent");
+}

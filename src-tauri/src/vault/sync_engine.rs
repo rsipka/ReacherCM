@@ -695,7 +695,10 @@ pub(super) async fn remove_identical_conflict_copies(local: &Connection, master:
             obj.remove(crate::ssh::session_hostkeys::KEYS_FIELD);
             obj.remove(crate::ssh::session_hostkeys::REMOVED_FIELD);
         }
-        let mut same = false;
+        // The copy's own saved host keys (and key removals): carried over to
+        // the original before the copy goes, so no saved key is lost.
+        let copy_full = open_row(master, copy);
+        let mut matched: Option<&Row> = None;
         for original in rows.iter().filter(|r| r.id != copy.id && r.category == copy.category && r.name == base) {
             let Some(mut mine) = open_row(master, original) else { continue };
             if let Some(obj) = mine.as_object_mut() {
@@ -707,15 +710,38 @@ pub(super) async fn remove_identical_conflict_copies(local: &Connection, master:
                 obj.insert("id".into(), serde_json::Value::String(original.id.clone()));
             }
             if mine == theirs {
-                same = true;
+                matched = Some(original);
                 break;
             }
         }
-        if same {
-            local.execute("DELETE FROM secrets WHERE id = ?", [copy.id.as_str()]).await?;
-            tracing::info!(copy = %copy.id, "Removed a conflict copy identical to its original");
-            removed += 1;
+        let Some(original) = matched else { continue };
+        // Read again: an earlier copy of the same item may have just added its keys.
+        let current = sync_local::read_row(local, &original.id).await?;
+        if let (Some(mut kept), Some(copy_full)) = (current.as_ref().and_then(|r| open_row(master, r)), copy_full) {
+            if crate::ssh::session_hostkeys::merge_into(&mut kept, &copy_full) {
+                let bytes = zeroize::Zeroizing::new(serde_json::to_vec(&kept)?);
+                let sealed = encrypt_secret(master, &bytes)?;
+                local
+                    .execute(
+                        "UPDATE secrets SET nonce = ?, ciphertext = ?, wrapped_dek = ?, updated_at = ? WHERE id = ?",
+                        (
+                            sealed.nonce.as_slice(),
+                            sealed.ciphertext.as_slice(),
+                            serde_json::to_string(&sealed.wrapped_dek)?,
+                            now_ms() / 1000,
+                            original.id.as_str(),
+                        ),
+                    )
+                    .await?;
+                tracing::info!(record = %original.id, "Kept the saved host keys of a conflict copy before removing it");
+            }
+        } else {
+            // Either version does not open whole: keep the copy.
+            continue;
         }
+        local.execute("DELETE FROM secrets WHERE id = ?", [copy.id.as_str()]).await?;
+        tracing::info!(copy = %copy.id, "Removed a conflict copy identical to its original");
+        removed += 1;
     }
     Ok(removed)
 }
