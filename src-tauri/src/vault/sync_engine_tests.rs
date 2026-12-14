@@ -801,19 +801,24 @@ async fn a_key_removal_held_only_by_a_conflict_copy_reaches_other_devices() {
 /// end up on the session that stays.
 #[tokio::test]
 async fn keys_of_a_copy_of_a_conflict_copy_reach_the_session() {
+    // The inner copy's id sorts first, then the outer one's: either way.
+    for (inner_id, outer_id) in [("a-inner", "z-outer"), ("z-inner", "a-outer")] {
+        nested_copies_clean_up(inner_id, outer_id).await;
+    }
+}
+
+async fn nested_copies_clean_up(inner_id: &str, outer_id: &str) {
     let w = world(false).await;
     let a = device(&w, "a").await;
     let key = |host: &str, fp: &str| serde_json::json!({ "host": host, "key_type": "ssh-ed25519", "fingerprint": fp, "saved_at": 5 });
     let outer = "web (conflict copy 2026-12-13 23:47)";
     let inner = "web (conflict copy 2026-12-13 23:47) (conflict copy 2026-12-13 23:48)";
-    // Ids sort the inner copy first, so it merges into the outer one before
-    // the outer one goes.
     a.put_json("s1", serde_json::json!({ "id": "s1", "name": "web", "host": "10.0.0.1" })).await;
-    a.put_json("z-outer", serde_json::json!({ "id": "z-outer", "name": outer, "host": "10.0.0.1",
+    a.put_json(outer_id, serde_json::json!({ "id": outer_id, "name": outer, "host": "10.0.0.1",
         "host_keys": [key("10.0.0.2:22", "SHA256:outer")] })).await;
-    a.put_json("a-inner", serde_json::json!({ "id": "a-inner", "name": inner, "host": "10.0.0.1",
+    a.put_json(inner_id, serde_json::json!({ "id": inner_id, "name": inner, "host": "10.0.0.1",
         "host_keys": [key("10.0.0.3:22", "SHA256:inner")] })).await;
-    for (id, name) in [("s1", "web"), ("z-outer", outer), ("a-inner", inner)] {
+    for (id, name) in [("s1", "web"), (outer_id, outer), (inner_id, inner)] {
         a.local.execute("UPDATE secrets SET name = ? WHERE id = ?", (name, id)).await.unwrap();
     }
     a.sync(&w).await;

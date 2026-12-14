@@ -705,7 +705,12 @@ async fn remove_identical_copies_in(conn: &Connection, master: &Dek) -> Result<u
     let mut current: std::collections::HashMap<String, serde_json::Value> = std::collections::HashMap::new();
     let mut gone: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut removed = 0;
-    for copy in &rows {
+    // Deepest copies first: a copy of a copy goes into its parent copy
+    // before that one is matched against the original, whatever the ids.
+    let depth = |name: &str| name.matches(" (conflict copy ").count();
+    let mut copies: Vec<&Row> = rows.iter().filter(|r| suffix.is_match(&r.name)).collect();
+    copies.sort_by_key(|r| std::cmp::Reverse(depth(&r.name)));
+    for copy in copies {
         let Some(m) = suffix.find(&copy.name) else { continue };
         let base = &copy.name[..m.start()];
         // As it is now: a copy of this copy may have merged its keys in.
