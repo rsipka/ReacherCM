@@ -14,7 +14,7 @@ const sync = process.env.SYNC_URL ?? 'http://127.0.0.1:8080';
 // The app's locale files hold every string of the app; the web app ships
 // its own, the device approval's, and the app's own labels for what the
 // session editor and terminal share with it (so they read the same).
-const KEEP = ['web.', 'sync_account.link_', 'session.', 'credential.', 'tabcolor.', 'cursor.', 'snippets.'];
+const KEEP = ['web.', 'sync_account.link_', 'session.', 'credential.', 'tabcolor.', 'cursor.', 'snippets.', 'proxmox.', 'bmc.', 'common.'];
 function webStrings(): Plugin {
 	return {
 		name: 'reachercm-web-strings',
@@ -32,6 +32,21 @@ function webStrings(): Plugin {
 		}
 	};
 }
+
+// The app's Proxmox and server management pages run here unchanged; the app
+// modules they use are swapped for the web app's (see src/desk/).
+const desk = (file: string) => fileURLToPath(new URL(`./src/desk/${file}`, import.meta.url));
+const APP_MODULES = [
+	{ find: /^@tauri-apps\/api\/core$/, replacement: desk('core.ts') },
+	{ find: /^@tauri-apps\/plugin-opener$/, replacement: desk('opener.ts') },
+	{ find: /^#lib\/state\/i18n\.svelte\.js$/, replacement: desk('i18n.ts') },
+	{ find: /^#lib\/state\/toasts\.svelte\.js$/, replacement: desk('toasts.svelte.ts') },
+	{ find: /^#lib\/state\/tabs\.svelte\.js$/, replacement: desk('tabs.ts') },
+	{ find: /^#lib\/state\/palette\.svelte\.js$/, replacement: desk('palette.ts') },
+	{ find: /^#lib\/state\/wireguard\.svelte\.js$/, replacement: desk('wireguard.ts') },
+	{ find: /^#lib\/sessions\/proxmox-console\.js$/, replacement: desk('proxmox-console.ts') },
+	{ find: /^#lib\/ipc\/sessions\.js$/, replacement: desk('sessions.ts') }
+];
 
 // version.json tells the Sync server's web service and support which build
 // is served. Releases attach the build as reachercm-web.tar.gz.
@@ -54,6 +69,7 @@ export default defineConfig({
 	base: '/web/',
 	publicDir: false,
 	plugins: [webStrings(), svelte(), buildInfo()],
+	resolve: { alias: APP_MODULES },
 	define: { APP_VERSION: JSON.stringify(pkg.version) },
 	build: {
 		outDir: fileURLToPath(new URL('../build/web', import.meta.url)),

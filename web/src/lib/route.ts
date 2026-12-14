@@ -50,7 +50,7 @@ export interface Plan {
 	port: number;
 }
 
-const DEFAULT_PORTS: Record<string, number> = { ssh: 22, telnet: 23, vnc: 5900, rdp: 3389 };
+const DEFAULT_PORTS: Record<string, number> = { ssh: 22, telnet: 23, vnc: 5900, rdp: 3389, proxmox: 8006, bmc: 443 };
 
 function unsupported(): never {
 	throw new SshError('web.ssh_route_unsupported');
@@ -204,14 +204,16 @@ export interface LoginMessages {
 /**
  * Connect, logged in, to every SSH server on the way; for an SSH session
  * the last is the server itself (`target` true). Returns the chain, and
- * for a Telnet session a byte connection to its server.
+ * for a Telnet session a byte connection to its server (unless `tcp` is
+ * false: HTTPS sessions open their own, as many as they need).
  */
 export async function open(
 	p: Plan,
 	agent: string,
 	target: Hop | null,
 	prompts: Prompts,
-	messages: LoginMessages
+	messages: LoginMessages,
+	tcp_ = true
 ): Promise<{ chain: Chain; tcp: WebTcp | null }> {
 	const chain = new Chain();
 	const hops = target ? [...p.hops, target] : p.hops;
@@ -230,7 +232,7 @@ export async function open(
 			await logIn(ssh, hop, prompts, messages.unreadable, messages.failed);
 		}
 		let tcp: WebTcp | null = null;
-		if (!target) {
+		if (!target && tcp_) {
 			prompts.progress(hostPort(p.host, p.port));
 			const via = chain.last;
 			try {

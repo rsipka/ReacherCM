@@ -22,6 +22,11 @@
 	import SessionEditor from './SessionEditor.svelte';
 	import FolderEditor from './FolderEditor.svelte';
 	import PrefsPanel from './PrefsPanel.svelte';
+	import Toasts from './Toasts.svelte';
+	import { onTabRequest, type TabRequest } from './lib/open-tab';
+	import { addToast } from './desk/toasts.svelte';
+	import { BMC_VNC_PORT, bmcConsoleSession, bmcVncSession } from '#lib/sessions/bmc-console.js';
+	import type { ProxmoxConsole } from '#lib/ipc/proxmox.js';
 
 	type Stage = 'loading' | 'signed-out' | 'approve' | 'locked' | 'open';
 
@@ -51,6 +56,10 @@
 		found: Found;
 		/** The tab's colour (the app's tab colours), if any. */
 		color: string | null;
+		/** A Proxmox console of the session (its own tab holds the login). */
+		consoleOf?: { kind: 'vnc' | 'term'; target: ProxmoxConsole };
+		/** Typed once logged in (a BMC's serial console command). */
+		afterLogin?: string;
 	}
 	let tabs = $state<Tab[]>([]);
 	/** The tab showing; null: the session list. */
@@ -104,7 +113,9 @@
 		};
 		addEventListener('dragover', keepPage);
 		addEventListener('drop', keepPage);
+		onTabRequest(openRequested);
 		return () => {
+			onTabRequest(null);
 			for (const name of ['pointerdown', 'keydown']) removeEventListener(name, activity, true);
 			removeEventListener('dragover', keepPage);
 			removeEventListener('drop', keepPage);
@@ -317,6 +328,32 @@
 		active = key;
 	}
 
+	/** A tab a session's page asked for: a Proxmox console, or a server
+	 *  management session's text console, SSH or VNC (to its controller). */
+	function openRequested(r: TabRequest) {
+		const base = lookup(r.sessionId);
+		if (!base) return;
+		const name: string = base.raw.name || base.raw.host || '';
+		const key = nextKey++;
+		if (r.kind === 'proxmox-console') {
+			tabs.push({ key, session: r.sessionId, title: r.title, found: base, color: null, consoleOf: r.console });
+		} else if (r.kind === 'bmc-console') {
+			const raw = bmcConsoleSession(base.raw as any, r.port) as unknown as Record<string, any>;
+			const title = `${name} · ${r.command ? t('bmc.text_console') : t('bmc.ssh')}`;
+			tabs.push({ key, session: r.sessionId, title, found: { ...base, raw }, color: null, afterLogin: r.command });
+		} else {
+			const vnc = base.raw.bmc?.vnc ?? {};
+			if (vnc.tls) {
+				// A TLS-wrapped VNC server (an iDRAC's SSL encryption) needs the app.
+				addToast(t('web.https_vnc_tls'), 'error');
+				return;
+			}
+			const raw = bmcVncSession(base.raw as any, Number(vnc.port) || BMC_VNC_PORT, vnc.password ?? '') as unknown as Record<string, any>;
+			tabs.push({ key, session: r.sessionId, title: `${name} · VNC`, found: { ...base, raw }, color: null });
+		}
+		active = key;
+	}
+
 	function closeTab(key: number) {
 		const at = tabs.findIndex((tab) => tab.key === key);
 		if (at < 0) return;
@@ -420,7 +457,7 @@
 		await closingOnConflict(() => change(vault, [folderChange(next)]));
 	}
 
-	const CONNECTABLE = new Set(['ssh', 'telnet', 'vnc', 'rdp']);
+	const CONNECTABLE = new Set(['ssh', 'telnet', 'vnc', 'rdp', 'proxmox', 'bmc']);
 
 	/** The person's snippets (their own vault). */
 	const snippetList = $derived(vaults.find((v) => v.personal)?.snippets ?? []);
@@ -543,7 +580,15 @@
 			<section class="work">
 				{#each tabs as tab (tab.key)}
 					<div class="pane" hidden={active !== tab.key}>
-						<SessionView found={tab.found} {lookup} active={active === tab.key} snippets={snippetList} onclose={() => closeTab(tab.key)} />
+						<SessionView
+							found={tab.found}
+							{lookup}
+							active={active === tab.key}
+							snippets={snippetList}
+							consoleOf={tab.consoleOf}
+							afterLogin={tab.afterLogin}
+							onclose={() => closeTab(tab.key)}
+						/>
 					</div>
 				{/each}
 				{#if active === null}
@@ -600,6 +645,7 @@
 	{:else if stage === 'loading'}
 		<p class="muted">{t('web.loading')}</p>
 	{/if}
+	<Toasts />
 </main>
 
 <style>

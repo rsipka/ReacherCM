@@ -4,7 +4,7 @@
 	import { FitAddon } from '@xterm/addon-fit';
 	import '@xterm/xterm/css/xterm.css';
 	import { t } from '../../src/lib/i18n';
-	import { agents as listAgents, checkHostKey, hostPort, savedLogin, SshError, trustHostKey, WebTelnet, type Agent, type Login, type RdpStart, type WebSftp } from './lib/ssh';
+	import { agents as listAgents, checkHostKey, connectTcp, hostPort, savedLogin, SshError, trustHostKey, wasmError, WebTcp, WebTelnet, type Agent, type Login, type RdpStart, type WebSftp } from './lib/ssh';
 	import { Cancelled, Chain, open as openRoute, plan as planRoute, type Found, type Hop, type Lookup, type Plan } from './lib/route';
 	import FilesView from './FilesView.svelte';
 	import DesktopView from './DesktopView.svelte';
@@ -15,6 +15,10 @@
 	import SnippetsMenu from './SnippetsMenu.svelte';
 	import { withModifiers, type Held } from './lib/keybar';
 	import type { Snippet } from './lib/vault';
+	import HttpsPanel from './HttpsPanel.svelte';
+	import { proxmoxFor, type HttpsSession } from './lib/https';
+	import { proxmoxError } from '#lib/components/proxmox/proxmox-format.js';
+	import type { ProxmoxConsole } from '#lib/ipc/proxmox.js';
 
 	interface Props {
 		found: Found;
@@ -23,11 +27,15 @@
 		active: boolean;
 		/** The person's snippets. */
 		snippets?: Snippet[];
+		/** A Proxmox console of `found` (a Proxmox session whose tab is open). */
+		consoleOf?: { kind: 'vnc' | 'term'; target: ProxmoxConsole } | null;
+		/** Typed once the SSH shell is quiet after logging in (a BMC's serial console command). */
+		afterLogin?: string;
 		onclose: () => void;
 	}
-	let { found, lookup, active, snippets = [], onclose }: Props = $props();
+	let { found, lookup, active, snippets = [], consoleOf = null, afterLogin = '', onclose }: Props = $props();
 
-	type Step = 'agents' | 'connecting' | 'hostkey' | 'login' | 'terminal' | 'closed' | 'desktop' | 'error';
+	type Step = 'agents' | 'connecting' | 'hostkey' | 'login' | 'terminal' | 'closed' | 'desktop' | 'https' | 'error';
 	let step = $state<Step>('connecting');
 	let message = $state('');
 	let progress = $state('');
@@ -87,10 +95,16 @@
 	let gone = false;
 
 	const session = $derived(found.raw);
-	const kind: string = $derived(session.kind ?? 'ssh');
+	/** A Proxmox console runs as VNC or a terminal (termproxy, by the Telnet code). */
+	const kind: string = $derived(consoleOf ? (consoleOf.kind === 'term' ? 'telnet' : 'vnc') : (session.kind ?? 'ssh'));
 	const DESKTOPS = new Set(['vnc', 'rdp']);
 	const desktop = $derived(DESKTOPS.has(kind));
-	const DEFAULT_PORT: Record<string, number> = { telnet: 23, vnc: 5900, rdp: 3389 };
+	/** Sessions over HTTPS: the app's own pages for them (HttpsPanel). */
+	const HTTPS = new Set(['proxmox', 'bmc']);
+	let httpsSession = $state<HttpsSession | null>(null);
+	/** A Proxmox console's VNC password (from its ticket). */
+	let consolePassword = '';
+	const DEFAULT_PORT: Record<string, number> = { telnet: 23, vnc: 5900, rdp: 3389, proxmox: 8006, bmc: 443 };
 	const port: number = $derived(Number(session.port) || DEFAULT_PORT[kind] || 22);
 	const target = $derived(hostPort(session.host ?? '', port));
 
@@ -104,7 +118,11 @@
 	}
 
 	onMount(async () => {
-		if (kind !== 'ssh' && kind !== 'telnet' && !DESKTOPS.has(kind)) {
+		if (consoleOf) {
+			await startConsole();
+			return;
+		}
+		if (kind !== 'ssh' && kind !== 'telnet' && !DESKTOPS.has(kind) && !HTTPS.has(kind)) {
 			message = t('web.ssh_only_ssh');
 			step = 'error';
 			return;
@@ -150,6 +168,7 @@
 				? { label: session.name || target, host: session.host, port, login: savedLogin(session, found.credentials, found.folders), session }
 				: null;
 		try {
+			const https = HTTPS.has(kind);
 			const opened = await openRoute(
 				routePlan,
 				agent,
@@ -169,7 +188,8 @@
 						return ask<Login | null>('login');
 					}
 				},
-				{ unreadable: t('web.ssh_key_unreadable'), failed: t('web.ssh_auth_failed') }
+				{ unreadable: t('web.ssh_key_unreadable'), failed: t('web.ssh_auth_failed') },
+				!https
 			);
 			chain = opened.chain;
 			if (gone) {
@@ -179,6 +199,10 @@
 				return;
 			}
 			if (kind === 'ssh' && targetHop) login = { username: targetHop.login.username };
+			if (https) {
+				startHttps(agent);
+				return;
+			}
 			if (desktop) {
 				if (kind === 'vnc' && session.vnc?.encryption) throw new SshError('web.desktop_vnc_encryption');
 				desktopTcp = opened.tcp;
@@ -190,6 +214,57 @@
 			await startTerminal(opened.tcp);
 		} catch (e) {
 			fail(e);
+		}
+	}
+
+	/** An HTTPS session: the app's pages, each request on a connection
+	 *  through the route (the SSH hops stay open; the agent gives a new pass
+	 *  for each connection). */
+	function startHttps(agent: string) {
+		const p = routePlan;
+		const opened = chain;
+		if (!p || !opened) return;
+		login = { username: savedLogin(session, found.credentials, found.folders).username };
+		httpsSession = {
+			kind: kind as 'proxmox' | 'bmc',
+			found,
+			opener: async () => {
+				const via = opened.last;
+				try {
+					return via ? await WebTcp.through(via, p.host, p.port) : await connectTcp(agent, p.host, p.port);
+				} catch (e) {
+					const err = wasmError(e);
+					throw new Error(t(err.key, err.params));
+				}
+			}
+		};
+		step = 'https';
+	}
+
+	/** A Proxmox console, through its session's open login. */
+	async function startConsole() {
+		const target = consoleOf?.target;
+		const pve = proxmoxFor(session.id);
+		if (!target || !pve) {
+			message = t('web.https_console_closed');
+			step = 'error';
+			return;
+		}
+		step = 'connecting';
+		desktopEnded = '';
+		try {
+			if (consoleOf?.kind === 'vnc') {
+				const opened = (await pve.vnc(target)) as { tcp: WebTcp; password: string };
+				desktopTcp = opened.tcp;
+				consolePassword = opened.password;
+				desktopKey++;
+				step = 'desktop';
+			} else {
+				await startTerminal((await pve.term(target)) as WebTcp);
+			}
+		} catch (e) {
+			message = proxmoxError(e instanceof Error ? e.message : e);
+			step = 'error';
 		}
 	}
 
@@ -227,11 +302,12 @@
 		});
 		observer.observe(termEl!);
 		if (kind === 'telnet' && tcp) {
-			const saved = savedLogin(session, found.credentials, found.folders);
+			// A Proxmox console is logged in already: nothing typed for it.
+			const saved = consoleOf ? { username: '', password: '' } : savedLogin(session, found.credentials, found.folders);
 			login = { username: saved.username };
 			telnet = WebTelnet.start(
 				tcp,
-				session.telnet ? JSON.stringify(session.telnet) : '',
+				session.telnet && !consoleOf ? JSON.stringify(session.telnet) : '',
 				term.cols,
 				term.rows,
 				saved.username || undefined,
@@ -246,12 +322,27 @@
 			if (!ssh) return;
 			term.onData((data) => send(data));
 			term.onResize(({ cols, rows }) => void ssh.resize(cols, rows));
-			await ssh.openShell(termType(), term.cols, term.rows, onData, onClose);
+			let last = Date.now();
+			await ssh.openShell(termType(), term.cols, term.rows, (data: Uint8Array) => ((last = Date.now()), onData(data)), onClose);
+			if (afterLogin) typeWhenQuiet(afterLogin, () => last);
 		}
 		if (active) term.focus();
 	}
 
 	const encoder = new TextEncoder();
+
+	/** Type `command` once the shell has been quiet for a moment (its
+	 *  prompt is up), at the latest after five seconds, as the app does. */
+	function typeWhenQuiet(command: string, lastOutput: () => number) {
+		const started = Date.now();
+		const timer = setInterval(() => {
+			if (step !== 'terminal') return clearInterval(timer);
+			if (Date.now() - lastOutput() >= 600 || Date.now() - started >= 5000) {
+				clearInterval(timer);
+				send(`${command}\r`);
+			}
+		}, 150);
+	}
 
 	/** The terminal type the session announces (TERM), as the app does. */
 	function termType(): string {
@@ -336,6 +427,10 @@
 		const tcp = desktopTcp;
 		desktopTcp = null;
 		if (!tcp) return Promise.reject(new Error('no connection'));
+		if (consoleOf) {
+			// Proxmox's own console: its ticket's password, never the session's.
+			return startVnc(tcp, { username: '', password: consolePassword, privatePath: true }, screen, keysymForEvent);
+		}
 		const saved = desktopLogin ?? savedLogin(session, found.credentials, found.folders);
 		login = { username: saved.username };
 		return startVnc(
@@ -347,7 +442,7 @@
 	}
 
 	async function desktopFailed(e: unknown) {
-		if (e instanceof DesktopLoginError) {
+		if (e instanceof DesktopLoginError && !consoleOf) {
 			const saved = desktopLogin ?? savedLogin(session, found.credentials, found.folders);
 			promptHop = { label: session.name || target, host: session.host, port, login: saved, session } as Hop;
 			login = { username: saved.username ?? '', password: '' };
@@ -438,7 +533,7 @@
 		{#if kind === 'ssh' && (step === 'terminal' || step === 'closed')}
 			<button class:on={showFiles} onclick={toggleFiles} aria-pressed={showFiles}>{t('web.files')}</button>
 		{/if}
-		{#if step === 'terminal' || (step === 'desktop' && !desktopEnded)}<button onclick={disconnect}>{t('web.disconnect')}</button>{/if}
+		{#if step === 'terminal' || step === 'https' || (step === 'desktop' && !desktopEnded)}<button onclick={disconnect}>{t('web.disconnect')}</button>{/if}
 	</header>
 
 	{#if step === 'agents'}
@@ -496,6 +591,9 @@
 			<p class="error">{message}</p>
 			<button onclick={onclose}>{t('web.close_tab')}</button>
 		</div>
+	{/if}
+	{#if step === 'https' && httpsSession}
+		<HttpsPanel session={httpsSession} title={session.name || target} {active} />
 	{/if}
 	{#if step === 'desktop'}
 		{#key desktopKey}

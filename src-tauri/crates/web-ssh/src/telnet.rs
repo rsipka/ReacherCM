@@ -67,8 +67,11 @@ impl WebTelnet {
         } else {
             serde_json::from_str(&options).map_err(|e| js_err(format!("telnet settings: {e}")))?
         };
-        // The Proxmox console framing is only for the app's own console tabs.
-        if options.mode == protocol::TelnetMode::Proxmox {
+        // The Proxmox console framing is only for a Proxmox console's own
+        // stream, never from a session's saved settings.
+        if tcp.proxmox_console {
+            options.mode = protocol::TelnetMode::Proxmox;
+        } else if options.mode == protocol::TelnetMode::Proxmox {
             options.mode = protocol::TelnetMode::Active;
         }
         let codec = Rc::new(RefCell::new(TelnetCodec::new(options, cols, rows)));
