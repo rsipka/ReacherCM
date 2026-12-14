@@ -2,7 +2,7 @@
 // Sync API; the connection itself (hub WebSocket, TLS pinned to the agent,
 // SSH) runs in WebAssembly: src-tauri/crates/web-ssh.
 
-import init, { RdpStart, WebRdp, WebSftp, WebSsh, WebTcp, WebTelnet, WebVnc } from '../wasm/reachercm_web_ssh.js';
+import init, { RdpStart, VncStart, WebRdp, WebSftp, WebSsh, WebTcp, WebTelnet, WebVnc } from '../wasm/reachercm_web_ssh.js';
 import { api, server } from './auth';
 import * as store from './store';
 
@@ -12,8 +12,8 @@ export async function wasm() {
 	await ready;
 }
 
-export { RdpStart, WebRdp, WebTcp, WebTelnet, WebVnc };
-export type { WebSftp, WebSsh };
+export { RdpStart, VncStart, WebRdp, WebSsh, WebTcp, WebTelnet, WebVnc };
+export type { WebSftp };
 
 export interface Agent {
 	id: string;
@@ -86,17 +86,7 @@ export function wasmError(error: unknown): SshError {
 	return new SshError(AGENT_ERRORS[code] ?? 'web.ssh_error_connect', { reason: message });
 }
 
-/** SSH to host:port through the agent: the connection and SSH handshake. */
-export async function connect(agent: string, host: string, port: number): Promise<WebSsh> {
-	const g = await grant(agent, host, port);
-	try {
-		return await WebSsh.connect(g.hub_url, g.pass, g.agent_public_key);
-	} catch (error) {
-		throw wasmError(error);
-	}
-}
-
-/** A plain byte connection to host:port through the agent (for Telnet). */
+/** A plain byte connection to host:port through the agent. */
 export async function connectTcp(agent: string, host: string, port: number): Promise<WebTcp> {
 	const g = await grant(agent, host, port);
 	try {

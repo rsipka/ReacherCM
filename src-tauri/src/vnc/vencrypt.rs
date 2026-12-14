@@ -17,19 +17,17 @@
 //! that offers only those is told to have a certificate. The SASL ones (263,
 //! 264) are not supported either.
 //!
-//! The certificate is checked as for FTPS and web sessions: one the system
-//! trusts, or one whose fingerprint the session trusts (see
-//! `crate::ftp::tls`). Everything up to the desktop happens here, as for a
-//! Mac's login (see [`super::apple`]): vnc-rs is then shown a server that
-//! wants no login, or for X509Vnc one that wants a VNC password.
+//! Everything up to the desktop happens here, as for a Mac's login (see
+//! [`super::apple`]): vnc-rs is then shown a server that wants no login, or
+//! for X509Vnc one that wants a VNC password. The TLS itself is the
+//! caller's: the app checks the certificate as for FTPS and web sessions
+//! (`vencrypt_tls.rs`), the web app asks the person (its `vnc.rs`, which
+//! shares this file).
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::net::TcpStream;
-use tokio_rustls::client::TlsStream;
 use zeroize::Zeroizing;
 
 use super::apple::{self, io, read_reason, Prelude, RFB_38, VNC_AUTH};
-use super::Security;
 
 pub(super) const VENCRYPT: u8 = 19;
 
@@ -39,44 +37,6 @@ pub(super) const TLS_PLAIN: u32 = 259;
 pub(super) const X509_NONE: u32 = 260;
 pub(super) const X509_VNC: u32 = 261;
 pub(super) const X509_PLAIN: u32 = 262;
-
-/// Why VeNCrypt failed: a certificate nobody trusts yet (its fingerprint),
-/// or anything else (the message).
-#[derive(Debug)]
-pub(super) enum Error {
-    Untrusted(String),
-    Other(String),
-}
-
-impl From<String> for Error {
-    fn from(m: String) -> Self {
-        Self::Other(m)
-    }
-}
-
-/// Do the RFB handshake as far as the desktop over `tcp`, inside TLS from
-/// VeNCrypt on. Returns the TLS stream, what vnc-rs is to be shown first
-/// (see [`apple::Shim`]) and how the connection is protected.
-pub(super) async fn negotiate(
-    mut tcp: TcpStream,
-    tls: &crate::ftp::tls::Tls,
-    username: &str,
-    password: &str,
-) -> Result<(TlsStream<TcpStream>, Prelude, Security), Error> {
-    let subtype = before_tls(&mut tcp, !username.is_empty()).await?;
-    let mut stream = match tls.connector.connect(tls.name.clone(), tcp).await {
-        Ok(s) => s,
-        Err(e) => {
-            return Err(match tls.refused() {
-                Some(fp) => Error::Untrusted(fp),
-                None => Error::Other(format!("TLS with the VNC server failed: {e}")),
-            });
-        }
-    };
-    let protected = Security::vencrypt(stream.get_ref().1);
-    let prelude = after_tls(&mut stream, subtype, username, password).await?;
-    Ok((stream, prelude, protected))
-}
 
 /// The RFB version, security type 19 and the VeNCrypt version and subtype:
 /// everything before TLS starts. Returns the subtype agreed on.
@@ -217,4 +177,4 @@ async fn security_result<S: AsyncRead + Unpin>(stream: &mut S, refused: &str) ->
 
 #[cfg(test)]
 #[path = "vencrypt_tests.rs"]
-mod tests;
+pub(super) mod tests;

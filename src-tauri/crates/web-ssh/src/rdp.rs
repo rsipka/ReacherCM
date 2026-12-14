@@ -8,7 +8,6 @@
 
 use std::cell::RefCell;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
-use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
 use ironrdp_cliprdr::backend::CliprdrBackend;
@@ -29,20 +28,15 @@ use ironrdp_session::image::DecodedImage;
 use ironrdp_session::{ActiveStage, ActiveStageBuilder, ActiveStageOutput};
 use ironrdp_tokio::{single_sequence_step_read, LocalTokioFramed, NetworkClient};
 use js_sys::{Function, Promise, Uint8ClampedArray};
-use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::pki_types::{CertificateDer, UnixTime};
-use rustls::{DigitallySignedStruct, SignatureScheme};
 use sha2::Digest as _;
 use tokio::io::AsyncWriteExt as _;
 use tokio::sync::mpsc;
-use tokio_rustls::client::TlsStream;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{future_to_promise, spawn_local};
 
+use crate::cert::{tls, Tls};
 use crate::js_err;
-use crate::tcp::{BoxIo, Keep, WebTcp};
-
-type Tls = TlsStream<BoxIo>;
+use crate::tcp::{Keep, WebTcp};
 
 /// Biggest desktop asked for; bigger is clamped (as in the app).
 const MAX_SIDE: u16 = 8192;
@@ -138,7 +132,7 @@ impl WebRdp {
             if !leftover.is_empty() {
                 return Err(js_err("unexpected data before TLS"));
             }
-            let (tls, certificate) = tls(io, &server_name).await.map_err(js_err)?;
+            let (tls, certificate) = tls(io, &server_name, "rdp-server").await.map_err(js_err)?;
             let started = Started { tls, connector, upgrade, server_name, certificate, clipboard, keep };
             Ok(RdpStart { inner: RefCell::new(Some(started)) }.into())
         })
@@ -668,32 +662,6 @@ fn connect_error(e: ironrdp_connector::ConnectorError) -> JsValue {
     js_err(e.to_string())
 }
 
-/// TLS to the server, accepting any certificate (the page decides about
-/// it, as the app does); the certificate comes back.
-async fn tls(io: BoxIo, server_name: &str) -> std::io::Result<(Tls, Vec<u8>)> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let mut config = rustls::ClientConfig::builder_with_provider(provider.clone())
-        .with_safe_default_protocol_versions()
-        .map_err(std::io::Error::other)?
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(AnyCertificate { seen: seen.clone(), provider }))
-        .with_no_client_auth();
-    // CredSSP binds to this TLS session; resumption would break it.
-    config.resumption = rustls::client::Resumption::disabled();
-    let name = rustls::pki_types::ServerName::try_from(server_name.to_string())
-        .unwrap_or_else(|_| rustls::pki_types::ServerName::try_from("rdp-server").expect("static name"));
-    let stream = tokio_rustls::TlsConnector::from(Arc::new(config))
-        .connect(name, io)
-        .await
-        .map_err(|e| std::io::Error::other(format!("TLS: {e}")))?;
-    let certificate = std::mem::take(&mut *seen.lock().unwrap());
-    if certificate.is_empty() {
-        return Err(std::io::Error::other("the server sent no certificate"));
-    }
-    Ok((stream, certificate))
-}
-
 fn server_public_key(der: &[u8]) -> Result<Vec<u8>, String> {
     use x509_cert::der::Decode as _;
     let cert = x509_cert::Certificate::from_der(der).map_err(|e| format!("certificate: {e}"))?;
@@ -703,40 +671,6 @@ fn server_public_key(der: &[u8]) -> Result<Vec<u8>, String> {
         .as_bytes()
         .map(<[u8]>::to_vec)
         .ok_or_else(|| "certificate: no public key".to_string())
-}
-
-/// Takes any certificate and keeps it for the page to decide on; the
-/// handshake must still be signed by that certificate's key.
-#[derive(Debug)]
-struct AnyCertificate {
-    seen: Arc<Mutex<Vec<u8>>>,
-    provider: Arc<rustls::crypto::CryptoProvider>,
-}
-
-impl ServerCertVerifier for AnyCertificate {
-    fn verify_server_cert(
-        &self,
-        end_entity: &CertificateDer<'_>,
-        _: &[CertificateDer<'_>],
-        _: &rustls::pki_types::ServerName<'_>,
-        _: &[u8],
-        _: UnixTime,
-    ) -> Result<ServerCertVerified, rustls::Error> {
-        *self.seen.lock().unwrap() = end_entity.to_vec();
-        Ok(ServerCertVerified::assertion())
-    }
-
-    fn verify_tls12_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
-    }
-
-    fn verify_tls13_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.provider.signature_verification_algorithms.supported_schemes()
-    }
 }
 
 /// Kerberos would need the network; NTLM does not.

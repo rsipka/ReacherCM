@@ -3,7 +3,7 @@
 // a canvas by DesktopView.svelte; this is what it talks to.
 
 import { SCANCODES } from '#lib/data/rdp-scancodes.js';
-import { RdpStart, WebRdp, WebVnc, type WebTcp } from './ssh';
+import { RdpStart, VncStart, WebRdp, WebVnc, type WebTcp } from './ssh';
 
 /** What a protocol tells the page. */
 export interface Screen {
@@ -49,28 +49,40 @@ const XK_CONTROL_L = 0xffe3;
 const XK_ALT_L = 0xffe9;
 const XK_DELETE = 0xffff;
 
-/** VNC over `tcp` (used up). */
+/**
+ * VNC with encryption, first step over `tcp` (used up): `vencrypt` (TLS
+ * inside RFB) or `tls` (from the first byte). The result's `certificate()`
+ * is for the page to check before `startVnc` logs in.
+ */
+export async function beginVnc(tcp: WebTcp, encryption: 'vencrypt' | 'tls', host: string, hasUsername: boolean): Promise<VncStart> {
+	return (await WebVnc.begin(tcp, encryption, host, hasUsername)) as VncStart;
+}
+
+/** VNC over `conn` (used up): a plain connection, or an encrypted one from `beginVnc`. */
 export async function startVnc(
-	tcp: WebTcp,
+	conn: WebTcp | VncStart,
 	login: { username: string; password: string; privatePath: boolean },
 	screen: Screen,
 	keysym: (e: KeyboardEvent) => number | null
 ): Promise<Remote> {
 	let vnc: WebVnc;
+	const callbacks = [
+		(w: number, h: number) => screen.resize(w, h),
+		(x: number, y: number, w: number, h: number, rgba: Uint8ClampedArray) => screen.draw(x, y, w, h, rgba),
+		(w: number, h: number, hx: number, hy: number, rgba: Uint8ClampedArray) => screen.cursor(w, h, hx, hy, rgba),
+		(text: string) => screen.clipboard(text),
+		(error: string | null) => screen.closed(error)
+	] as const;
 	try {
-		vnc = (await WebVnc.start(
-			tcp,
-			login.username,
-			login.password,
-			login.privatePath,
-			(w: number, h: number) => screen.resize(w, h),
-			(x: number, y: number, w: number, h: number, rgba: Uint8ClampedArray) => screen.draw(x, y, w, h, rgba),
-			(w: number, h: number, hx: number, hy: number, rgba: Uint8ClampedArray) => screen.cursor(w, h, hx, hy, rgba),
-			(text: string) => screen.clipboard(text),
-			(error: string | null) => screen.closed(error)
-		)) as WebVnc;
+		vnc = (
+			conn instanceof VncStart
+				? await conn.finish(login.username, login.password, login.privatePath, ...callbacks)
+				: await WebVnc.start(conn, login.username, login.password, login.privatePath, ...callbacks)
+		) as WebVnc;
 	} catch (e) {
 		throw loginError(e, login.password, 'vnc');
+	} finally {
+		if (conn instanceof VncStart) conn.free();
 	}
 	// The keysym each held key went down as, so it comes up as the same one
 	// even if Shift was let go in between.

@@ -76,7 +76,14 @@
 	let route = $state<Record<string, any>[]>(Array.isArray(raw.route) ? structuredClone(raw.route) : []);
 	let agentList = $state<Agent[] | null>(null);
 	let agentError = $state('');
-	let adding = $state<'' | 'link' | 'ssh'>('');
+	let adding = $state<'' | 'link' | 'ssh' | 'proxy'>('');
+	/** A proxy step being typed in. */
+	let proxyForm = $state({ type: 'socks5', host: '', port: 1080, username: '', password: '' });
+	const PROXY_TYPES: [string, string][] = [
+		['socks5', 'SOCKS5'],
+		['socks4', 'SOCKS4'],
+		['http', 'HTTP']
+	];
 	let busy = $state(false);
 	let error = $state('');
 
@@ -210,7 +217,10 @@
 			case 'jump':
 				return t('web.route_jump', { host: `${step.username ? `${step.username}@` : ''}${step.host}:${step.port ?? 22}` });
 			case 'proxy':
-				return t('web.route_proxy', { host: `${step.host ?? ''}:${step.port ?? ''}` });
+				return t('web.route_proxy', {
+					type: PROXY_TYPES.find(([v]) => v === String(step.proxy_type ?? '').toLowerCase())?.[1] ?? String(step.proxy_type ?? ''),
+					host: `${step.host ?? ''}:${step.port ?? ''}`
+				});
 			case 'wireguard':
 				return t('web.route_wireguard');
 			default:
@@ -218,8 +228,9 @@
 		}
 	}
 
-	async function startAdd(what: 'link' | 'ssh') {
+	async function startAdd(what: 'link' | 'ssh' | 'proxy') {
 		adding = what;
+		if (what === 'proxy') proxyForm = { type: 'socks5', host: '', port: 1080, username: '', password: '' };
 		if (what === 'link' && !agentList) {
 			agentError = '';
 			try {
@@ -241,6 +252,23 @@
 		if (!id) return;
 		route = [...route, { type: 'ssh', session_id: id }];
 		adding = '';
+	}
+
+	/** The typed-in proxy as the app saves a proxy step. */
+	function addProxy() {
+		const host = proxyForm.host.trim();
+		const port = Number(proxyForm.port);
+		if (!host || !Number.isInteger(port) || port < 1 || port > 65535) return;
+		const step: Record<string, any> = { type: 'proxy', proxy_type: proxyForm.type, host, port };
+		if (proxyForm.username.trim()) step.username = proxyForm.username.trim();
+		if (proxyForm.password) step.password = proxyForm.password;
+		route = [...route, step];
+		adding = '';
+	}
+
+	function proxyTypeChanged() {
+		// The usual port of the type, unless one was typed.
+		if ([1080, 3128, 8080].includes(Number(proxyForm.port))) proxyForm.port = proxyForm.type === 'http' ? 8080 : 1080;
 	}
 
 	function moveStep(i: number, by: number) {
@@ -499,10 +527,44 @@
 					{#each sshSessions as s (s.id)}<option value={s.id}>{s.name}</option>{/each}
 				</select>
 				<button type="button" class="link" onclick={() => (adding = '')}>{t('web.cancel')}</button>
+			{:else if adding === 'proxy'}
+				<!-- Enter in a field adds the proxy rather than saving the session. -->
+				<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+				<div class="proxy-form" role="group" aria-label={t('web.route_add_proxy')} onkeydown={(e) => e.key === 'Enter' && (e.preventDefault(), addProxy())}>
+					<label>
+						<span>{t('web.route_proxy_type')}</span>
+						<select bind:value={proxyForm.type} onchange={proxyTypeChanged}>
+							{#each PROXY_TYPES as [value, label] (value)}<option {value}>{label}</option>{/each}
+						</select>
+					</label>
+					<label class="grow">
+						<span>{t('web.edit_host')}</span>
+						<input bind:value={proxyForm.host} autocomplete="off" spellcheck="false" />
+					</label>
+					<label class="port">
+						<span>{t('web.edit_port')}</span>
+						<input type="number" min="1" max="65535" bind:value={proxyForm.port} />
+					</label>
+					<label class="grow">
+						<span>{t('web.edit_username')}</span>
+						<input bind:value={proxyForm.username} autocomplete="off" spellcheck="false" />
+					</label>
+					{#if proxyForm.type !== 'socks4'}
+						<label class="grow">
+							<span>{t('web.edit_password')}</span>
+							<input type="password" bind:value={proxyForm.password} autocomplete="new-password" />
+						</label>
+					{/if}
+				</div>
+				<div class="row">
+					<button type="button" onclick={addProxy} disabled={!proxyForm.host.trim()}>{t('web.route_proxy_add')}</button>
+					<button type="button" class="link" onclick={() => (adding = '')}>{t('web.cancel')}</button>
+				</div>
 			{:else}
 				<div class="row">
 					<button type="button" onclick={() => startAdd('link')}>{t('web.route_add_link')}</button>
 					<button type="button" onclick={() => startAdd('ssh')}>{t('web.route_add_ssh')}</button>
+					<button type="button" onclick={() => startAdd('proxy')}>{t('web.route_add_proxy')}</button>
 				</div>
 			{/if}
 		</div>
@@ -768,6 +830,28 @@
 	}
 	.pick {
 		text-align: left;
+	}
+	.proxy-form {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.proxy-form label {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		font-size: 12px;
+		color: var(--text-2);
+	}
+	.proxy-form .grow {
+		flex: 1 1 140px;
+		min-width: 0;
+	}
+	.proxy-form .port {
+		width: 90px;
+	}
+	.row {
+		flex-wrap: wrap;
 	}
 	.small {
 		font-size: 12px;
