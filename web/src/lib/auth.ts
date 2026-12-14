@@ -74,6 +74,9 @@ function browserLabel(): string {
 export async function signIn(): Promise<void> {
 	const verifier = random();
 	const state = random(16);
+	// Only the latest sign-in may finish. Forget clears this state across
+	// tabs, while the verifier stays private to the tab that started it.
+	await navigator.locks.request(SIGN_IN_LOCK, () => store.put(PENDING, state));
 	const challenge = encode(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
 	sessionStorage.setItem(PENDING, JSON.stringify({ verifier, state }));
 	const url = new URL('/oauth/authorize', location.origin);
@@ -126,16 +129,25 @@ export async function finishSignIn(): Promise<void> {
 	history.replaceState(null, '', import.meta.env.BASE_URL);
 	if (params.get('error')) throw new AuthError(params.get('error') === 'access_denied' ? 'denied' : 'server');
 	if (!pending || params.get('state') !== pending.state || !params.get('code')) throw new AuthError('expired');
+	if ((await store.get<string>(PENDING)) !== pending.state) throw new AuthError('expired');
 	const value = await token({
 		grant_type: 'authorization_code',
 		code: params.get('code')!,
 		redirect_uri: callbackUrl(),
 		code_verifier: pending.verifier
 	});
-	await navigator.locks.request(SIGN_IN_LOCK, async () => {
+	const accepted = await navigator.locks.request(SIGN_IN_LOCK, async () => {
+		// Forget may have run while the token exchange was in flight.
+		if ((await store.get<string>(PENDING)) !== pending.state) return false;
+		await store.remove(PENDING);
 		await store.put(SIGN_IN, { refresh: value.refresh_token, deviceId: value.device_id } satisfies SignIn);
 		keep(value);
+		return true;
 	});
+	if (!accepted) {
+		await revoke(value.refresh_token);
+		throw new AuthError('expired');
+	}
 }
 
 export async function signedIn(): Promise<boolean> {
@@ -194,13 +206,15 @@ export async function signOut(): Promise<void> {
 async function revokeAndForget(): Promise<void> {
 	const saved = await store.get<SignIn>(SIGN_IN);
 	access = null;
-	if (saved) {
-		await fetch('/oauth/revoke', {
-			signal: AbortSignal.timeout(30_000),
-			method: 'POST',
-			headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-			body: new URLSearchParams({ client_id: CLIENT_ID, token: saved.refresh })
-		}).catch(() => undefined);
-	}
+	if (saved) await revoke(saved.refresh);
 	await store.clear();
+}
+
+async function revoke(refreshToken: string): Promise<void> {
+	await fetch('/oauth/revoke', {
+		signal: AbortSignal.timeout(30_000),
+		method: 'POST',
+		headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+		body: new URLSearchParams({ client_id: CLIENT_ID, token: refreshToken })
+	}).catch(() => undefined);
 }

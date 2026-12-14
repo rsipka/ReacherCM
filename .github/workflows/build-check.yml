@@ -109,6 +109,7 @@ jobs:
               - 'src-tauri/src/telnet/protocol.rs'
               - 'src/lib/i18n/**'
               - 'scripts/web-wasm.mjs'
+              - 'scripts/web-auth-test.mjs'
               - 'package.json'
               - 'package-lock.json'
               - '!**/*.md'
@@ -236,6 +237,7 @@ jobs:
         run: |
           npm run web-rdp-size:test
           npm run web-bulk:test
+          npm run web-auth:test
 
       - name: Check and build the web app
         run: |

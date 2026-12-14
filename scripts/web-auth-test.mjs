@@ -10,6 +10,12 @@ globalThis.testStore = {
 	clear: async () => saved.clear()
 };
 registerHooks({
+	// Supply the same base path Vite sets on the callback page.
+	load(url, context, next) {
+		const loaded = next(url, context);
+		if (!url.includes('/web/src/lib/auth.ts?')) return loaded;
+		return { ...loaded, source: loaded.source.toString().replaceAll('import.meta.env.BASE_URL', "'/web/'") };
+	},
 	resolve(specifier, context, next) {
 		if (specifier === './store') {
 			return { shortCircuit: true, url: 'data:text/javascript,export const {get,put,remove,clear}=globalThis.testStore' };
@@ -61,4 +67,50 @@ await Promise.all([d.api('/test'), c.signOut()]);
 assert.deepEqual(requests[3], requests[2], 'another tab recovers the same rotation');
 assert.equal(revoked, 'next-4', 'forget waits for the current refresh');
 assert.equal(await c.signedIn(), false);
-console.log('Browser refresh, retry and forget passed');
+
+// Forget must win even if the server responds after storage has been cleared.
+const callback = await tab(5);
+const session = new Map();
+globalThis.sessionStorage = {
+	setItem: (key, value) => session.set(key, value),
+	getItem: (key) => session.get(key),
+	removeItem: (key) => session.delete(key)
+};
+globalThis.history = { replaceState() {} };
+globalThis.location = {
+	origin: 'https://example.test',
+	assign(url) {
+		const state = new URL(url).searchParams.get('state');
+		this.search = '?code=test&state=' + state;
+	}
+};
+const started = Promise.withResolvers();
+const reply = Promise.withResolvers();
+const revocations = [];
+globalThis.fetch = async (path, init) => {
+	if (path === '/oauth/token') {
+		started.resolve();
+		await reply.promise;
+		return Response.json({ device_id: 'new', access_token: 'access', expires_in: 600, refresh_token: 'late' });
+	}
+	assert.equal(path, '/oauth/revoke');
+	revocations.push(init.body.get('token'));
+	return new Response();
+};
+saved.set('sign-in', { refresh: 'old', deviceId: 'old' });
+await callback.signIn();
+const finishing = callback.finishSignIn();
+await started.promise;
+await c.signOut();
+assert.equal(await c.signedIn(), false);
+reply.resolve();
+await assert.rejects(finishing, { code: 'expired' });
+assert.deepEqual(revocations, ['old', 'late']);
+assert.equal(await callback.signedIn(), false);
+await assert.rejects(callback.api('/test'), { code: 'signed_out' });
+
+// A new sign-in started after forget still works.
+await callback.signIn();
+await callback.finishSignIn();
+assert.equal(await callback.signedIn(), true);
+console.log('Browser refresh, retry, callback and forget passed');
