@@ -38,20 +38,22 @@ pub struct WebTcp {
 
 #[wasm_bindgen]
 impl WebTcp {
-    /// The pass's target, straight through the agent (no SSH).
-    pub fn connect(hub_url: String, pass: String, agent_key: String) -> Promise {
+    /// The pass's target, straight through the agent (no SSH). `stop`
+    /// ends the attempt (see `stop.rs`).
+    pub fn connect(hub_url: String, pass: String, agent_key: String, stop: Option<Promise>) -> Promise {
         future_to_promise(async move {
             let key = self::agent_key(&agent_key)?;
-            let stream = agent::connect(&hub_url, &pass, &key).await.map_err(js_err)?;
+            let stream = crate::stop::guarded(async { agent::connect(&hub_url, &pass, &key).await.map_err(js_err) }, stop).await?;
             Ok(WebTcp { io: Some(Box::new(stream)), keep: None }.into())
         })
     }
 
     /// `host:port` as seen from the SSH server `via` (like `ssh -W`).
-    pub fn through(via: &WebSsh, host: String, port: u16) -> Promise {
+    /// `stop` ends the attempt (see `stop.rs`).
+    pub fn through(via: &WebSsh, host: String, port: u16, stop: Option<Promise>) -> Promise {
         let via = via.clone_inner();
         future_to_promise(async move {
-            let stream = crate::open_direct(&via, &host, port).await?;
+            let stream = crate::stop::guarded(crate::open_direct(&via, &host, port), stop).await?;
             let keep: Rc<dyn std::any::Any> = via;
             Ok(WebTcp { io: Some(Box::new(stream)), keep: Some(keep) }.into())
         })

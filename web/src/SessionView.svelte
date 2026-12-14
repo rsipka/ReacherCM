@@ -4,11 +4,11 @@
 	import { FitAddon } from '@xterm/addon-fit';
 	import '@xterm/xterm/css/xterm.css';
 	import { t } from '../../src/lib/i18n';
-	import { agents as listAgents, checkHostKey, hostPort, savedLogin, SshError, trustHostKey, WebTelnet, type Agent, type Login, type RdpStart, type WebSftp } from './lib/ssh';
-	import { Cancelled, Chain, open as openRoute, plan as planRoute, type Found, type Hop, type Lookup, type Plan } from './lib/route';
+	import { agents as listAgents, checkHostKey, hostPort, savedLogin, SshError, trustHostKey, WebTelnet, type Agent, type Login, type RdpStart, type VncStart, type WebSftp } from './lib/ssh';
+	import { Cancelled, Chain, isProxy, open as openRoute, plan as planRoute, step as routeStep, type Found, type Hop, type Lookup, type Plan } from './lib/route';
 	import FilesView from './FilesView.svelte';
 	import DesktopView from './DesktopView.svelte';
-	import { beginRdp, DesktopLoginError, fixedSize, startRdp, startVnc, type Remote, type Screen } from './lib/remote';
+	import { beginRdp, beginVnc, DesktopLoginError, fixedSize, startRdp, startVnc, type Remote, type Screen } from './lib/remote';
 	import { keysymForEvent } from '#lib/vnc/keysym.js';
 	import { prefs, terminalOptions } from './lib/prefs.svelte';
 	import KeyBar from './KeyBar.svelte';
@@ -47,6 +47,8 @@
 	let desktopTcp: import('./lib/ssh').WebTcp | null = null;
 	/** RDP: negotiated and encrypted, its certificate accepted; not logged in yet. */
 	let rdpStart: RdpStart | null = null;
+	/** VNC with encryption: TLS running, its certificate accepted; not logged in yet. */
+	let vncStart: VncStart | null = null;
 	let rdpPassword = '';
 	let root: HTMLElement | undefined = $state();
 	let desktopKey = $state(0);
@@ -56,6 +58,10 @@
 	let lastAgent = '';
 
 	let answer: ((value: any) => void) | null = null;
+	/** Ends the connecting in progress (the tab closed). */
+	let connecting: AbortController | null = null;
+	/** The login asks for a user name (a VNC server that wants one). */
+	let needUser = $state(false);
 	let chain: Chain | null = null;
 	let telnet: WebTelnet | null = null;
 	let term: Terminal | null = null;
@@ -95,6 +101,8 @@
 	const target = $derived(hostPort(session.host ?? '', port));
 
 	function fail(e: unknown) {
+		// A tab closed while connecting has nothing left to show.
+		if (gone) return;
 		if (e instanceof Cancelled) {
 			onclose();
 			return;
@@ -141,8 +149,11 @@
 	}
 
 	async function connect(agent: string) {
-		if (!routePlan) return;
+		if (!routePlan || gone) return;
 		lastAgent = agent;
+		connecting?.abort();
+		const abort = new AbortController();
+		connecting = abort;
 		step = 'connecting';
 		desktopEnded = '';
 		const targetHop: Hop | null =
@@ -169,7 +180,8 @@
 						return ask<Login | null>('login');
 					}
 				},
-				{ unreadable: t('web.ssh_key_unreadable'), failed: t('web.ssh_auth_failed') }
+				{ unreadable: t('web.ssh_key_unreadable'), failed: t('web.ssh_auth_failed') },
+				abort.signal
 			);
 			chain = opened.chain;
 			if (gone) {
@@ -180,16 +192,24 @@
 			}
 			if (kind === 'ssh' && targetHop) login = { username: targetHop.login.username };
 			if (desktop) {
-				if (kind === 'vnc' && session.vnc?.encryption) throw new SshError('web.desktop_vnc_encryption');
 				desktopTcp = opened.tcp;
-				if (kind === 'rdp') await beginDesktopRdp();
+				if (kind === 'rdp') await beginDesktopRdp(abort.signal);
+				if (kind === 'vnc' && vncEncryption()) await beginDesktopVnc(abort.signal);
+				if (gone) return;
 				desktopKey++;
 				step = 'desktop';
 				return;
 			}
 			await startTerminal(opened.tcp);
 		} catch (e) {
+			// A refused or missing desktop login asks, then connects again.
+			if (e instanceof DesktopLoginError && !gone) {
+				await desktopFailed(e);
+				return;
+			}
 			fail(e);
+		} finally {
+			if (connecting === abort) connecting = null;
 		}
 	}
 
@@ -288,7 +308,7 @@
 	}
 
 	/** RDP: TLS to the server, then its certificate checked like an SSH host key. */
-	async function beginDesktopRdp() {
+	async function beginDesktopRdp(signal: AbortSignal) {
 		const tcp = desktopTcp;
 		desktopTcp = null;
 		if (!tcp) throw new Error('no connection');
@@ -300,18 +320,25 @@
 		const fixed = fixedSize(session.rdp?.resolution);
 		const width = fixed?.width ?? Math.max(640, Math.round(root?.clientWidth ?? 1024));
 		const height = fixed?.height ?? Math.max(480, Math.round((root?.clientHeight ?? 800) - 90));
-		const start = await beginRdp(
-			tcp,
-			session.host ?? '',
-			{ username: saved.username ?? '', password: rdpPassword, domain: saved.domain ?? session.domain ?? '' },
-			width,
-			height,
-			session.rdp && typeof session.rdp === 'object' ? session.rdp : undefined
+		const start = await routeStep(signal, target, (stop) =>
+			beginRdp(
+				tcp,
+				session.host ?? '',
+				{ username: saved.username ?? '', password: rdpPassword, domain: saved.domain ?? session.domain ?? '' },
+				width,
+				height,
+				session.rdp && typeof session.rdp === 'object' ? session.rdp : undefined,
+				stop
+			)
 		);
 		const cert = start.certificate() as { algorithm: string; fingerprint: string };
 		// Kept apart from SSH keys of the same host, as the app does.
 		const certTarget = `rdp:${session.host}:${port}`;
 		const check = await checkHostKey(session, certTarget, cert);
+		if (gone) {
+			start.free();
+			throw new Cancelled();
+		}
 		if (check !== 'known') {
 			promptHop = { label: session.name || target, host: session.host, port, login: saved, session } as Hop;
 			hostKey = cert;
@@ -325,25 +352,81 @@
 		rdpStart = start;
 	}
 
-	/** Starts the remote desktop on DesktopView's screen. */
-	function startDesktop(screen: Screen): Promise<Remote> {
+	/** The VNC session's encryption, as the app reads it. */
+	function vncEncryption(): 'vencrypt' | 'tls' | null {
+		const e = session.vnc?.encryption;
+		return e === 'vencrypt' || e === 'tls' ? e : null;
+	}
+
+	/** VNC with encryption: TLS to the server, then its certificate checked
+	 *  against the session's trusted ones (as the app saves them) and the
+	 *  ones this browser trusted before. */
+	async function beginDesktopVnc(signal: AbortSignal) {
+		const tcp = desktopTcp;
+		desktopTcp = null;
+		const encryption = vncEncryption();
+		if (!tcp || !encryption) throw new Error('no connection');
+		const saved = desktopLogin ?? savedLogin(session, found.credentials, found.folders);
+		// The connection is the step's from here: closing the tab drops it.
+		const start = await routeStep(signal, target, (stop) => beginVnc(tcp, encryption, session.host ?? '', !!saved.username, stop));
+		const cert = start.certificate() as { algorithm: string; fingerprint: string };
+		const trusted: string[] = Array.isArray(session.vnc?.certs) ? session.vnc.certs : [];
+		const certTarget = `vnc:${session.host}:${port}`;
+		let check = trusted.includes(cert.fingerprint) ? 'known' : await checkHostKey(null, certTarget, cert);
+		if (gone) {
+			start.free();
+			throw new Cancelled();
+		}
+		// The session trusts another certificate: this one is a change.
+		if (check === 'new' && trusted.length > 0) check = 'changed';
+		if (check !== 'known') {
+			promptHop = { label: session.name || target, host: session.host, port, login: saved, session } as Hop;
+			hostKey = cert;
+			hostCheck = check;
+			if (!(await ask<boolean>('hostkey'))) {
+				start.free();
+				throw new Cancelled();
+			}
+			if (check === 'new') await trustHostKey(certTarget, cert.fingerprint);
+		}
+		vncStart = start;
+	}
+
+	/** Nobody can read the way to the server: its last step is an SSH server. */
+	function privateWay(): boolean {
+		const last = routePlan?.hops.at(-1);
+		return !!last && !isProxy(last);
+	}
+
+	/** How long a remote desktop's login may take once its connection is open. */
+	const DESKTOP_LOGIN_SECONDS = 60;
+
+	/** Starts the remote desktop on DesktopView's screen; `signal` (the
+	 *  view going away) ends the login and drops its connection. */
+	function startDesktop(screen: Screen, signal: AbortSignal): Promise<Remote> {
 		if (kind === 'rdp') {
 			const start = rdpStart;
 			rdpStart = null;
 			if (!start) return Promise.reject(new Error('no connection'));
-			return startRdp(start, rdpPassword, screen, { fixed: !!fixedSize(session.rdp?.resolution), clipboard: session.rdp_clipboard !== 'off' });
+			if (signal.aborted) {
+				start.free();
+				return Promise.reject(new Cancelled());
+			}
+			const look = { fixed: !!fixedSize(session.rdp?.resolution), clipboard: session.rdp_clipboard !== 'off' };
+			return routeStep(signal, target, (stop) => startRdp(start, rdpPassword, screen, look, stop), DESKTOP_LOGIN_SECONDS);
 		}
-		const tcp = desktopTcp;
+		const conn = vncStart ?? desktopTcp;
+		vncStart = null;
 		desktopTcp = null;
-		if (!tcp) return Promise.reject(new Error('no connection'));
+		if (!conn) return Promise.reject(new Error('no connection'));
+		if (signal.aborted) {
+			conn.free();
+			return Promise.reject(new Cancelled());
+		}
 		const saved = desktopLogin ?? savedLogin(session, found.credentials, found.folders);
 		login = { username: saved.username };
-		return startVnc(
-			tcp,
-			{ username: saved.username ?? '', password: saved.password ?? '', privatePath: (routePlan?.hops.length ?? 0) > 0 },
-			screen,
-			keysymForEvent
-		);
+		const vncLogin = { username: saved.username ?? '', password: saved.password ?? '', privatePath: privateWay() };
+		return routeStep(signal, target, (stop) => startVnc(conn, vncLogin, screen, keysymForEvent, stop), DESKTOP_LOGIN_SECONDS);
 	}
 
 	async function desktopFailed(e: unknown) {
@@ -351,10 +434,12 @@
 			const saved = desktopLogin ?? savedLogin(session, found.credentials, found.folders);
 			promptHop = { label: session.name || target, host: session.host, port, login: saved, session } as Hop;
 			login = { username: saved.username ?? '', password: '' };
-			loginError = e.reason === 'wrong_password' ? t('web.ssh_auth_failed') : '';
+			needUser = e.reason === 'needs_username';
+			loginError = e.reason === 'wrong_password' ? t('web.ssh_auth_failed') : needUser ? t('web.desktop_needs_username') : '';
 			const next = await ask<Login | null>('login');
-			if (!next) {
-				onclose();
+			needUser = false;
+			if (!next || gone) {
+				if (!gone) onclose();
 				return;
 			}
 			desktopLogin = next;
@@ -387,6 +472,9 @@
 
 	async function shutdown() {
 		gone = true;
+		// Ends a step still waiting on the network; it drops its connection.
+		connecting?.abort();
+		connecting = null;
 		if (answer) {
 			const done = answer;
 			answer = null;
@@ -394,6 +482,8 @@
 		}
 		rdpStart?.free();
 		rdpStart = null;
+		vncStart?.free();
+		vncStart = null;
 		await sftp?.close().catch(() => undefined);
 		sftp?.free();
 		sftp = null;
@@ -487,7 +577,7 @@
 			{/if}
 			{#if loginError}<p class="error">{loginError}</p>{/if}
 			<div class="row">
-				<button class="primary" type="submit" disabled={!login.username && !desktop}>{t('web.ssh_login')}</button>
+				<button class="primary" type="submit" disabled={!login.username && (!desktop || needUser)}>{t('web.ssh_login')}</button>
 				<button type="button" onclick={() => reply(null)}>{t('web.cancel')}</button>
 			</div>
 		</form>

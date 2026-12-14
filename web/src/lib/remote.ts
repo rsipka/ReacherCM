@@ -3,7 +3,7 @@
 // a canvas by DesktopView.svelte; this is what it talks to.
 
 import { SCANCODES } from '#lib/data/rdp-scancodes.js';
-import { RdpStart, WebRdp, WebVnc, type WebTcp } from './ssh';
+import { RdpStart, VncStart, WebRdp, WebVnc, type WebTcp } from './ssh';
 
 /** What a protocol tells the page. */
 export interface Screen {
@@ -38,7 +38,7 @@ export interface Remote {
 /** A failed login, with what to ask for. */
 export class DesktopLoginError extends Error {
 	constructor(
-		readonly reason: 'wrong_password' | 'needs_password',
+		readonly reason: 'wrong_password' | 'needs_password' | 'needs_username',
 		message: string
 	) {
 		super(message);
@@ -49,28 +49,45 @@ const XK_CONTROL_L = 0xffe3;
 const XK_ALT_L = 0xffe9;
 const XK_DELETE = 0xffff;
 
-/** VNC over `tcp` (used up). */
+/**
+ * VNC with encryption, first step over `tcp` (used up): `vencrypt` (TLS
+ * inside RFB) or `tls` (from the first byte). The result's `certificate()`
+ * is for the page to check before `startVnc` logs in.
+ */
+export async function beginVnc(tcp: WebTcp, encryption: 'vencrypt' | 'tls', host: string, hasUsername: boolean, stop?: Promise<string>): Promise<VncStart> {
+	try {
+		return (await WebVnc.begin(tcp, encryption, host, hasUsername, stop)) as VncStart;
+	} catch (e) {
+		throw loginError(e, '', 'vnc');
+	}
+}
+
+/** VNC over `conn` (used up): a plain connection, or an encrypted one from `beginVnc`. */
 export async function startVnc(
-	tcp: WebTcp,
+	conn: WebTcp | VncStart,
 	login: { username: string; password: string; privatePath: boolean },
 	screen: Screen,
-	keysym: (e: KeyboardEvent) => number | null
+	keysym: (e: KeyboardEvent) => number | null,
+	stop?: Promise<string>
 ): Promise<Remote> {
 	let vnc: WebVnc;
+	const callbacks = [
+		(w: number, h: number) => screen.resize(w, h),
+		(x: number, y: number, w: number, h: number, rgba: Uint8ClampedArray) => screen.draw(x, y, w, h, rgba),
+		(w: number, h: number, hx: number, hy: number, rgba: Uint8ClampedArray) => screen.cursor(w, h, hx, hy, rgba),
+		(text: string) => screen.clipboard(text),
+		(error: string | null) => screen.closed(error)
+	] as const;
 	try {
-		vnc = (await WebVnc.start(
-			tcp,
-			login.username,
-			login.password,
-			login.privatePath,
-			(w: number, h: number) => screen.resize(w, h),
-			(x: number, y: number, w: number, h: number, rgba: Uint8ClampedArray) => screen.draw(x, y, w, h, rgba),
-			(w: number, h: number, hx: number, hy: number, rgba: Uint8ClampedArray) => screen.cursor(w, h, hx, hy, rgba),
-			(text: string) => screen.clipboard(text),
-			(error: string | null) => screen.closed(error)
-		)) as WebVnc;
+		vnc = (
+			conn instanceof VncStart
+				? await conn.finish(login.username, login.password, login.privatePath, ...callbacks, stop)
+				: await WebVnc.start(conn, login.username, login.password, login.privatePath, ...callbacks, stop)
+		) as WebVnc;
 	} catch (e) {
 		throw loginError(e, login.password, 'vnc');
+	} finally {
+		if (conn instanceof VncStart) conn.free();
 	}
 	// The keysym each held key went down as, so it comes up as the same one
 	// even if Shift was let go in between.
@@ -117,6 +134,7 @@ function loginError(e: unknown, password: string, prefix: 'vnc' | 'rdp'): unknow
 		return new DesktopLoginError(password ? 'wrong_password' : 'needs_password', message);
 	}
 	if (message === `${prefix}_needs_password`) return new DesktopLoginError('needs_password', message);
+	if (message === `${prefix}_needs_username`) return new DesktopLoginError('needs_username', message);
 	return e;
 }
 
@@ -130,10 +148,11 @@ export async function beginRdp(
 	login: { username: string; password: string; domain: string },
 	width: number,
 	height: number,
-	options: Record<string, unknown> | undefined
+	options: Record<string, unknown> | undefined,
+	stop?: Promise<string>
 ): Promise<RdpStart> {
 	try {
-		return (await WebRdp.begin(tcp, host, login.username, login.password, login.domain, width, height, options ? JSON.stringify(options) : '')) as RdpStart;
+		return (await WebRdp.begin(tcp, host, login.username, login.password, login.domain, width, height, options ? JSON.stringify(options) : '', stop)) as RdpStart;
 	} catch (e) {
 		throw loginError(e, login.password, 'rdp');
 	}
@@ -148,7 +167,13 @@ export interface RdpLook {
 }
 
 /** RDP, second step: log in and show the desktop. */
-export async function startRdp(start: RdpStart, password: string, screen: Screen, look: RdpLook = { fixed: false, clipboard: true }): Promise<Remote> {
+export async function startRdp(
+	start: RdpStart,
+	password: string,
+	screen: Screen,
+	look: RdpLook = { fixed: false, clipboard: true },
+	stop?: Promise<string>
+): Promise<Remote> {
 	let rdp: WebRdp;
 	try {
 		rdp = (await start.finish(
@@ -156,7 +181,8 @@ export async function startRdp(start: RdpStart, password: string, screen: Screen
 			(x: number, y: number, w: number, h: number, rgba: Uint8ClampedArray) => screen.draw(x, y, w, h, rgba),
 			(w: number, h: number, hx: number, hy: number, rgba: Uint8ClampedArray) => screen.cursor(w, h, hx, hy, rgba),
 			(text: string) => look.clipboard && screen.clipboard(text),
-			(error: string | null) => screen.closed(error)
+			(error: string | null) => screen.closed(error),
+			stop
 		)) as WebRdp;
 	} catch (e) {
 		throw loginError(e, password, 'rdp');
