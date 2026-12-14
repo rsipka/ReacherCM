@@ -42,20 +42,39 @@
 		return (e instanceof Error ? e.message : String(e)).replace(/^sftp: /, '');
 	}
 
+	/** `work`, with `busy` on while it runs. A failure is shown unless an
+	 *  earlier one of the same action already is: each action the person
+	 *  starts clears the message first (see `start`), so the listing read
+	 *  again after a failed upload or rename keeps that failure visible. */
 	async function run<T>(work: () => Promise<T>): Promise<T | undefined> {
 		busy = true;
-		error = '';
 		try {
 			return await work();
 		} catch (e) {
-			error = t('web.files_error', { reason: reason(e) });
+			error ||= t('web.files_error', { reason: reason(e) });
 			return undefined;
 		} finally {
 			busy = false;
 		}
 	}
 
+	/** A new action: the last one's message goes. */
+	function start() {
+		error = '';
+	}
+
+	/** Open a folder (the person's own navigation). */
 	async function go(to: string) {
+		start();
+		await list(to);
+	}
+
+	/** The current folder read again after an action, keeping its message. */
+	function refresh() {
+		return list(path);
+	}
+
+	async function list(to: string) {
 		await run(async () => {
 			const list = (await sftp.list(to)) as Entry[];
 			list.sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
@@ -102,6 +121,7 @@
 	}
 
 	async function download(entry: Entry) {
+		start();
 		if (entry.size > MAX_TRANSFER) {
 			error = t('web.files_too_big', { name: entry.name, max: size(MAX_TRANSFER) });
 			return;
@@ -118,6 +138,7 @@
 	}
 
 	async function upload(files: FileList | File[]) {
+		start();
 		for (const file of Array.from(files)) {
 			if (file.size > MAX_TRANSFER) {
 				error = t('web.files_too_big', { name: file.name, max: size(MAX_TRANSFER) });
@@ -133,27 +154,30 @@
 			if (!ok) break;
 		}
 		status = '';
-		await go(path);
+		await refresh();
 	}
 
 	async function mkdir() {
 		const name = prompt(t('web.files_folder_name'))?.trim();
 		if (!name) return;
+		start();
 		await run(() => sftp.mkdir(join(path, name)));
-		await go(path);
+		await refresh();
 	}
 
 	async function rename(entry: Entry) {
 		const name = prompt(t('web.files_rename_to'), entry.name)?.trim();
 		if (!name || name === entry.name) return;
+		start();
 		await run(() => sftp.rename(join(path, entry.name), join(path, name)));
-		await go(path);
+		await refresh();
 	}
 
 	async function remove(entry: Entry) {
 		if (!confirm(t(entry.dir ? 'web.files_delete_folder_confirm' : 'web.files_delete_confirm', { name: entry.name }))) return;
+		start();
 		await run(() => sftp.remove(join(path, entry.name), entry.dir));
-		await go(path);
+		await refresh();
 	}
 
 	function drop(event: DragEvent) {

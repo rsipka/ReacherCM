@@ -2,19 +2,16 @@
 // read, the changed items are sealed into it in the browser (the vault
 // reader's editVault), and it goes back only if nobody wrote it meanwhile
 // (If-Match). If someone did, it is read again and the change applied to
-// the newer copy, as the app does.
+// the newer copy, as the app does. Each change is put onto the copy that
+// is there now field by field (lib/merge.ts), so saving one field never
+// undoes another device's change to another field of the same record.
 
 import { api } from './auth';
 import type { WebIdentity } from './wasm';
-import type { Folder, VaultView } from './vault';
+import { fetchBundle, type Folder, type Opened, type VaultView } from './vault';
+import { ConflictError, rebase, type Change, type RecordState } from './merge';
 
-/** One item to write; `data` null deletes it for good. */
-export interface Change {
-	id: string;
-	name: string;
-	category: string;
-	data: string | null;
-}
+export type { Change } from './merge';
 
 export class EditError extends Error {
 	/** A translation key. */
@@ -43,7 +40,7 @@ export async function write(identity: WebIdentity, vault: VaultView, changes: Ch
 	if (!source) throw new EditError('web.edit_unavailable');
 	if (vault.readOnly) throw new EditError('web.edit_read_only');
 	for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
-		const current = await api(source.path, { headers: { 'X-Reacher-Vault-History': '1' } });
+		const current = await fetchBundle(source.path);
 		if (!current.ok) throw new EditError('web.edit_failed');
 		const etag = current.headers.get('ETag');
 		if (!etag) throw new EditError('web.edit_failed');
@@ -51,10 +48,18 @@ export async function write(identity: WebIdentity, vault: VaultView, changes: Ch
 		let next: Uint8Array;
 		try {
 			const org = source.organization;
+			const opened = (
+				org
+					? identity.openOrganizationVault(bundle, org.id, vault.id, org.role, org.key_epoch, org.wrapped_key, org.owner)
+					: identity.openVault(bundle)
+			) as Opened;
+			const now = new Map<string, RecordState>(opened.items.map((i) => [i.id, { category: i.category, data: i.data }]));
+			const rebased = vault.records ? rebase(changes, vault.records, now) : changes;
 			next = org
-				? identity.editOrganizationVault(bundle, org.id, vault.id, org.role, org.key_epoch, org.wrapped_key, org.owner, changes, device(), Date.now())
-				: identity.editVault(bundle, changes, device(), Date.now());
+				? identity.editOrganizationVault(bundle, org.id, vault.id, org.role, org.key_epoch, org.wrapped_key, org.owner, rebased, device(), Date.now())
+				: identity.editVault(bundle, rebased, device(), Date.now());
 		} catch (e) {
+			if (e instanceof ConflictError) throw new EditError('web.edit_conflict');
 			const code = e instanceof Error ? e.message : String(e);
 			throw new EditError(code === 'read_only' ? 'web.edit_read_only' : 'web.edit_failed');
 		}
