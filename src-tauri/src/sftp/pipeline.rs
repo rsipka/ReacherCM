@@ -186,8 +186,19 @@ pub(crate) async fn write_file(
         Err(e) if is_status(&e, StatusCode::NoSuchFile) => None,
         Err(e) => return Err(failure(path, e)),
     };
-    if existing.as_ref().is_some_and(|a| a.is_symlink()) {
-        return write_in_place(proto, path, &mut next_chunk, &mut progress).await;
+    if let Some(attrs) = &existing {
+        if file_kind(attrs) == Some(S_IFLNK) {
+            // Written through, so the link stays; only onto a file.
+            let target = proto.session.stat(path).await.map_err(|e| failure(path, e))?.attrs;
+            if file_kind(&target).is_some_and(|k| k != S_IFREG) {
+                return Err(not_a_file(path));
+            }
+            return write_in_place(proto, path, &mut next_chunk, &mut progress).await;
+        }
+        if file_kind(attrs).is_some_and(|k| k != S_IFREG) {
+            // A folder (or a device...) of that name is never moved aside.
+            return Err(not_a_file(path));
+        }
     }
 
     let staged = staging_path(path, "part");
@@ -223,6 +234,19 @@ pub(crate) async fn write_file(
     Ok(done)
 }
 
+const S_IFMT: u32 = 0o170000;
+const S_IFREG: u32 = 0o100000;
+const S_IFLNK: u32 = 0o120000;
+
+/// The type bits of an entry's mode, when the server sent them.
+fn file_kind(attrs: &FileAttributes) -> Option<u32> {
+    attrs.permissions.map(|p| p & S_IFMT).filter(|&k| k != 0)
+}
+
+fn not_a_file(path: &str) -> TransferError {
+    TransferError::Remote(format!("{path}: a folder or other non-file is already there; nothing was changed"))
+}
+
 /// Put the written file `staged` in the place of `path`.
 async fn publish(proto: &SftpProtocol, staged: &str, path: &str, replaces: bool) -> Result<(), TransferError> {
     if !replaces {
@@ -240,22 +264,26 @@ async fn publish(proto: &SftpProtocol, staged: &str, path: &str, replaces: bool)
     let aside = staging_path(path, "old");
     proto.session.rename(path, aside.as_str()).await.map_err(|e| failure(path, e))?;
     if let Err(e) = proto.session.rename(staged, path).await {
-        let _ = proto.session.rename(aside.as_str(), path).await;
+        if let Err(back) = proto.session.rename(aside.as_str(), path).await {
+            return Err(TransferError::Remote(format!(
+                "{}; the original file is now at {aside} and could not be moved back ({}): rename it to {path} to restore it",
+                describe(path, &e),
+                describe(&aside, &back)
+            )));
+        }
         return Err(failure(path, e));
     }
     let _ = proto.session.remove(aside.as_str()).await;
     Ok(())
 }
 
-/// A hidden name beside `path` for a file on its way in (or out):
-/// `/dir/.name.reachercm-1a2b3c4d.part`.
+/// A short hidden name in `path`'s folder for a file on its way in (or
+/// out): `/dir/.reachercm-1a2b3c4d5e6f7a8b.part`. Independent of the file's
+/// own name, so a name already at the server's length limit still works.
 pub(crate) fn staging_path(path: &str, ending: &str) -> String {
-    let (dir, name) = match path.rfind('/') {
-        Some(at) => (&path[..=at], &path[at + 1..]),
-        None => ("", path),
-    };
-    let tag = &uuid::Uuid::new_v4().simple().to_string()[..8];
-    format!("{dir}.{name}.reachercm-{tag}.{ending}")
+    let dir = path.rfind('/').map_or("", |at| &path[..=at]);
+    let tag = &uuid::Uuid::new_v4().simple().to_string()[..16];
+    format!("{dir}.reachercm-{tag}.{ending}")
 }
 
 /// Write through `path` itself (a link to a file elsewhere).
@@ -359,6 +387,9 @@ mod tests {
         posix_rename: bool,
         fail_write_after: Option<usize>,
         fail_rename_onto: Option<String>,
+        /// Moving the old file back fails too.
+        fail_restore: bool,
+        dirs: Vec<String>,
     }
 
     fn ok(id: u32) -> Status {
@@ -376,7 +407,7 @@ mod tests {
         }
 
         fn rename(&mut self, from: &str, to: &str, replace: bool) -> Result<(), StatusCode> {
-            if self.fail_rename_onto.as_deref() == Some(to) && from.ends_with(".part") {
+            if self.fail_rename_onto.as_deref() == Some(to) && (from.ends_with(".part") || self.fail_restore) {
                 return Err(StatusCode::PermissionDenied);
             }
             let mut files = self.files.lock().unwrap();
@@ -429,6 +460,11 @@ mod tests {
         }
 
         async fn lstat(&mut self, id: u32, path: String) -> Result<Attrs, Self::Error> {
+            if self.dirs.contains(&path) {
+                let mut attrs = FileAttributes::empty();
+                attrs.permissions = Some(0o040755);
+                return Ok(Attrs { id, attrs });
+            }
             let files = self.files.lock().unwrap();
             let file = files.get(&path).ok_or(StatusCode::NoSuchFile)?;
             let mut attrs = FileAttributes::empty();
@@ -630,11 +666,40 @@ mod tests {
         }
     }
 
+    /// A folder with the upload's name is left alone, also where the old
+    /// file would be moved aside.
+    #[tokio::test]
+    async fn a_folder_of_that_name_stays() {
+        for posix_rename in [true, false] {
+            let (proto, stored) = start(Server { posix_rename, dirs: vec!["/d".into()], ..Default::default() }).await;
+            let err = write_file(&proto, "/d", chunks(&pattern(1000)), |_| {}).await.unwrap_err();
+            assert!(err.to_string().contains("nothing was changed"), "{err}");
+            assert!(listing(&stored).is_empty(), "nothing staged or moved");
+        }
+    }
+
+    /// When the old file cannot be put back either, the error says where it is.
+    #[tokio::test]
+    async fn a_failed_restore_says_where_the_original_is() {
+        let files: Files = Arc::new(Mutex::new(HashMap::from([("/f".to_string(), b"original".to_vec())])));
+        let server = Server { files, fail_rename_onto: Some("/f".into()), fail_restore: true, ..Default::default() };
+        let (proto, stored) = start(server).await;
+        let err = write_file(&proto, "/f", chunks(&pattern(5000)), |_| {}).await.unwrap_err().to_string();
+        let names = listing(&stored);
+        assert_eq!(names.len(), 1, "{names:?}");
+        assert!(names[0].starts_with("/.reachercm-") && names[0].ends_with(".old"));
+        assert_eq!(stored.lock().unwrap()[&names[0]], b"original");
+        assert!(err.contains(&names[0]) && err.contains("rename it to /f"), "{err}");
+    }
+
     #[test]
     fn staged_files_sit_hidden_beside_the_target() {
         let p = staging_path("/srv/www/index.html", "part");
-        assert!(p.starts_with("/srv/www/.index.html.reachercm-") && p.ends_with(".part"), "{p}");
-        assert!(staging_path("f", "old").starts_with(".f.reachercm-"));
+        assert!(p.starts_with("/srv/www/.reachercm-") && p.ends_with(".part"), "{p}");
+        assert_eq!(p.len(), "/srv/www/.reachercm-0123456789abcdef.part".len());
+        let long = format!("/d/{}", "x".repeat(255));
+        assert_eq!(staging_path(&long, "part").len(), "/d/.reachercm-0123456789abcdef.part".len());
+        assert!(staging_path("f", "old").starts_with(".reachercm-"));
     }
 
     #[tokio::test]
