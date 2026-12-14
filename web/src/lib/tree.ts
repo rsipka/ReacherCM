@@ -2,7 +2,16 @@
 // nested, with the sessions inside in the folder's order.
 
 import { byHost, byName, bySavedOrder } from '#lib/sessions/folder-tree.js';
-import type { Folder, Session } from './vault';
+import type { Folder, Session, VaultView } from './vault';
+
+/** What the session list's menu can ask for. */
+export type Action = 'connect' | 'edit' | 'duplicate' | 'trash' | 'new-session' | 'new-folder' | 'rename' | 'delete-folder';
+
+export interface Target {
+	vault: VaultView;
+	session?: Session;
+	folder?: Folder;
+}
 
 export interface Node {
 	folder: Folder;
@@ -24,8 +33,8 @@ function ordered(list: Session[], sort: Folder['session_sort']): Session[] {
 	return bySavedOrder(list);
 }
 
-/** The tree of one vault: only folders with a session somewhere inside.
- *  With `keep`, only the sessions it accepts. */
+/** The tree of one vault, every folder as the app shows it. With `keep`
+ *  (a search), only the sessions it accepts and the folders holding them. */
 export function buildTree(folders: Folder[], sessions: Session[], keep?: (s: Session) => boolean): Tree {
 	const nodes = new Map<string, Node>(folders.map((folder) => [folder.id, { folder, sessions: [], children: [], total: 0 }]));
 	const loose: Session[] = [];
@@ -45,8 +54,8 @@ export function buildTree(folders: Folder[], sessions: Session[], keep?: (s: Ses
 	function finish(node: Node): Node | null {
 		const children = node.children.map(finish).filter((c): c is Node => c !== null);
 		const total = node.sessions.length + children.reduce((sum, c) => sum + c.total, 0);
-		// Nothing to open in it: the list is read-only, so it would only be noise.
-		if (total === 0) return null;
+		// A search shows only where its matches are.
+		if (total === 0 && keep) return null;
 		return { ...node, sessions: ordered(node.sessions, node.folder.session_sort), children, total };
 	}
 	return {

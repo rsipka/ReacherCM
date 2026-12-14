@@ -10,7 +10,13 @@
 	import SessionView from './SessionView.svelte';
 	import SessionTree from './SessionTree.svelte';
 	import type { Found } from './lib/route';
-	import type { Session } from './lib/vault';
+	import type { Folder, Session } from './lib/vault';
+	import type { Action, Target } from './lib/tree';
+	import { EditError, deleteChange, folderChange, newId, sessionChange, trashChange, write } from './lib/edit';
+	import { loadPrefs, resetPrefs } from './lib/prefs.svelte';
+	import SessionEditor from './SessionEditor.svelte';
+	import FolderEditor from './FolderEditor.svelte';
+	import PrefsPanel from './PrefsPanel.svelte';
 
 	type Stage = 'loading' | 'signed-out' | 'approve' | 'locked' | 'open';
 
@@ -42,6 +48,13 @@
 	let active = $state<number | null>(null);
 	let nextKey = 1;
 	let idle: ReturnType<typeof setTimeout> | undefined;
+
+	/** The dialog over the page: a session or folder being edited, or the preferences. */
+	type Dialog =
+		| { kind: 'session'; vault: VaultView; session: Session | null; folderId: string | null; duplicate: boolean }
+		| { kind: 'folder'; vault: VaultView; folder: Folder | null; parentId: string | null }
+		| { kind: 'prefs' };
+	let dialog = $state<Dialog | null>(null);
 
 	function authMessage(e: unknown): string {
 		if (e instanceof ApprovalError) return t(e.key);
@@ -177,6 +190,7 @@
 			vaults = await load(identity, transfer);
 			stage = 'open';
 			armIdle();
+			void loadPrefs();
 		} catch (e) {
 			const code = readerError(e);
 			error = code === 'wrong_password' ? t('web.wrong_password') : authMessage(e);
@@ -208,6 +222,8 @@
 		identity = null;
 		vaults = [];
 		search = '';
+		dialog = null;
+		resetPrefs();
 		if (stage === 'open') stage = 'locked';
 	}
 
@@ -240,11 +256,68 @@
 		if (active === key) active = tabs[Math.min(at, tabs.length - 1)]?.key ?? null;
 	}
 
+	/** Write changes to a vault, then show the vaults as they now are. */
+	async function change(vault: VaultView, changes: Parameters<typeof write>[2]) {
+		if (!identity) throw new EditError('web.edit_unavailable');
+		await write(identity, vault, changes);
+		await reload();
+	}
+
+	async function onaction(action: Action, target: Target) {
+		const { vault, session, folder } = target;
+		error = '';
+		try {
+			switch (action) {
+				case 'connect':
+					if (session) openTab(session, vault);
+					return;
+				case 'edit':
+				case 'duplicate':
+					if (session) dialog = { kind: 'session', vault, session, folderId: session.folderId, duplicate: action === 'duplicate' };
+					return;
+				case 'new-session':
+					dialog = { kind: 'session', vault, session: null, folderId: folder?.id ?? null, duplicate: false };
+					return;
+				case 'new-folder':
+					dialog = { kind: 'folder', vault, folder: null, parentId: folder?.id ?? null };
+					return;
+				case 'rename':
+					if (folder) dialog = { kind: 'folder', vault, folder, parentId: folder.parent_id };
+					return;
+				case 'trash':
+					if (!session || !confirm(t('web.edit_trash_confirm', { name: session.name }))) return;
+					await change(vault, [trashChange($state.snapshot(session.raw), session.recordId, session.folder)]);
+					return;
+				case 'delete-folder':
+					if (!folder || !confirm(t('web.edit_delete_folder_confirm', { name: folder.name }))) return;
+					await change(vault, [deleteChange(folder.recordId ?? folder.id)]);
+					return;
+			}
+		} catch (e) {
+			error = t(e instanceof EditError ? e.key : 'web.edit_failed');
+		}
+	}
+
+	async function saveSession(vault: VaultView, raw: Record<string, any>, recordId: string) {
+		await change(vault, [sessionChange(raw, recordId)]);
+		dialog = null;
+	}
+
+	async function saveFolder(vault: VaultView, folder: Folder | null, name: string, parentId: string | null) {
+		const next: Folder = folder
+			? { ...folder, raw: $state.snapshot(folder.raw), name, parent_id: parentId }
+			: { id: newId(), name, parent_id: parentId, raw: vault.personal ? {} : { vault_id: vault.id } };
+		await change(vault, [folderChange(next)]);
+		dialog = null;
+	}
+
 	const CONNECTABLE = new Set(['ssh', 'telnet', 'vnc', 'rdp']);
 
 	const openIds = $derived(new Set(tabs.map((tab) => tab.session)));
 	const currentId = $derived(tabs.find((tab) => tab.key === active)?.session ?? null);
 </script>
+
+<svelte:window onkeydown={(e) => e.key === 'Escape' && dialog && (dialog = null)} />
 
 <main class:full={stage === 'open'}>
 	<header>
@@ -254,6 +327,7 @@
 		<span class="spacer"></span>
 		{#if stage === 'open'}
 			<button onclick={reload} disabled={busy}>{t('web.refresh')}</button>
+			<button onclick={() => (dialog = { kind: 'prefs' })}>{t('web.prefs_title')}</button>
 			<!-- Closes the vaults and sessions; the browser stays approved, so
 			     the master password opens them again. -->
 			<button onclick={lock} title={t('web.sign_out_title')}>{t('web.sign_out')}</button>
@@ -330,6 +404,7 @@
 					open={openIds}
 					current={currentId}
 					onopen={openTab}
+					{onaction}
 				/>
 				<p class="muted note">{t('web.read_only_note')}</p>
 			</aside>
@@ -344,6 +419,35 @@
 				{/if}
 			</section>
 		</div>
+		{#if dialog}
+			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+			<div class="overlay" onclick={(e) => e.target === e.currentTarget && (dialog = null)}>
+				<div class="dialog" role="dialog" aria-modal="true">
+					{#if dialog.kind === 'session'}
+						{@const d = dialog}
+						<SessionEditor
+							vault={d.vault}
+							session={d.session}
+							folderId={d.folderId}
+							duplicate={d.duplicate}
+							onsave={(raw, recordId) => saveSession(d.vault, raw, recordId)}
+							oncancel={() => (dialog = null)}
+						/>
+					{:else if dialog.kind === 'folder'}
+						{@const d = dialog}
+						<FolderEditor
+							vault={d.vault}
+							folder={d.folder}
+							parentId={d.parentId}
+							onsave={(name, parentId) => saveFolder(d.vault, d.folder, name, parentId)}
+							oncancel={() => (dialog = null)}
+						/>
+					{:else}
+						<PrefsPanel onclose={() => (dialog = null)} />
+					{/if}
+				</div>
+			</div>
+		{/if}
 	{:else if stage === 'loading'}
 		<p class="muted">{t('web.loading')}</p>
 	{/if}
@@ -532,6 +636,20 @@
 	.tab-close {
 		padding: 6px 10px 6px 2px;
 		color: var(--text-2);
+	}
+	.overlay {
+		position: fixed;
+		inset: 0;
+		z-index: 30;
+		background: rgba(0, 0, 0, 0.45);
+		display: flex;
+		align-items: flex-start;
+		justify-content: center;
+		padding: 6vh 12px 12px;
+		overflow-y: auto;
+	}
+	.dialog {
+		width: min(640px, 100%);
 	}
 	.pane[hidden] {
 		display: none;

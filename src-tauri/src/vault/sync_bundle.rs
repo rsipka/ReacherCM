@@ -659,6 +659,84 @@ mod tests {
         assert!(reader::open(&serde_json::to_vec(&file).unwrap(), &reader::Identity::new("owner-uuid", owner_salt, owner_secret)).is_err());
     }
 
+    /// The web app writes changes with its reader (crates/vault-reader):
+    /// this app must read them back as ordinary records, newer than what
+    /// was there, with every untouched record kept as it was.
+    #[test]
+    fn this_app_reads_what_the_web_app_writes() {
+        use crate::vault::crypto::{decrypt_secret, encrypt_secret, generate_dek, wrap_dek};
+        use crate::vault::types::{EncryptedPayload, WrappedDek};
+        use reachercm_vault_reader as reader;
+        use secrecy::ExposeSecret;
+
+        let random = rand::random::<[u8; 32]>;
+        let (secret, salt) = (random(), random());
+        let master = generate_dek();
+        let kek = crate::vault::manager::derive_kek_from_secret_key(&secret, &salt).unwrap();
+        let vault = "22222222-3333-4444-5555-666666666666";
+        let rows: HeaderRows = (
+            vec![
+                Value::Text(vault.into()),
+                Value::Text("Mine".into()),
+                Value::Blob(vec![1; 32]),
+                Value::Text("me".into()),
+                Value::Integer(5),
+                Value::Text("\"Private\"".into()),
+                Value::Text(serde_json::to_string(&wrap_dek(&kek, &master).unwrap()).unwrap()),
+            ],
+            vec![],
+        );
+        let key = RecordKey::derive(&master, vault).unwrap();
+        let record = |id: &str, version: i64, data: &[u8]| {
+            let payload = encrypt_secret(&master, data).unwrap();
+            Record {
+                id: id.into(), version, device: "laptop".into(),
+                row: Some(sync_local::Row {
+                    id: id.into(), name: id.into(), category: "session".into(),
+                    nonce: payload.nonce.to_vec(), ciphertext: payload.ciphertext,
+                    wrapped_dek: serde_json::to_string(&payload.wrapped_dek).unwrap(), created_at: 7, updated_at: 8,
+                }),
+            }
+        };
+        let kept = record("kept", 5, b"{}");
+        let changed = record("changed", 2_000_000_000_000, b"{}");
+        let records = [&kept, &changed].iter().map(|r| (key.remote_id(&r.id), BASE64.encode(key.seal(r).unwrap()))).collect();
+        let data = seal(&key, &rows, &Body { counter: 9, restore_counter: Some(3), records }).unwrap();
+
+        let session = br#"{"id":"changed","name":"from the web"}"#;
+        let edited = reader::edit::edit(
+            &data,
+            &reader::Identity::new("me", salt, secret),
+            &[
+                reader::edit::Change { id: "changed", name: "from the web", category: "session", data: Some(session) },
+                reader::edit::Change { id: "new", name: "new", category: "folder", data: Some(b"{}") },
+            ],
+            "web-1",
+            1_000,
+        )
+        .unwrap();
+        let (back, body) = open(&key, &edited).unwrap();
+        assert_eq!(back, rows);
+        assert_eq!((body.counter, body.restore_counter), (10, Some(3)));
+        let records: BTreeMap<String, Record> = body.records.iter()
+            .map(|(id, sealed)| (id.clone(), key.open(id, &BASE64.decode(sealed).unwrap()).unwrap()))
+            .collect();
+        assert_eq!(records.len(), 3);
+        assert_eq!(records[&key.remote_id("kept")], kept, "untouched");
+        let got = &records[&key.remote_id("changed")];
+        assert!(got.newer_than(changed.version, &changed.device), "a clock behind the record still wins");
+        assert_eq!(got.device, "web-1");
+        let row = got.row.as_ref().unwrap();
+        assert_eq!((row.name.as_str(), row.created_at), ("from the web", 7));
+        let payload = EncryptedPayload {
+            nonce: row.nonce.as_slice().try_into().unwrap(),
+            ciphertext: row.ciphertext.clone(),
+            wrapped_dek: serde_json::from_str::<WrappedDek>(&row.wrapped_dek).unwrap(),
+        };
+        assert_eq!(decrypt_secret(&master, &payload).unwrap().expose_secret().as_slice(), session);
+        assert_eq!(records[&key.remote_id("new")].row.as_ref().unwrap().category, "folder");
+    }
+
     #[test]
     fn a_file_opens_with_its_key_and_header_only() {
         let k = key("v1");

@@ -26,6 +26,7 @@ use sha2::{Digest, Sha256};
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroizing;
 
+pub mod edit;
 pub mod enrollment;
 #[cfg(feature = "wasm")]
 mod wasm;
@@ -49,6 +50,8 @@ pub enum Error {
     WrongPassword,
     /// A shared vault's key was not issued by the owner this identity trusts.
     UntrustedKey,
+    /// The account may only read this vault.
+    ReadOnly,
 }
 
 impl Error {
@@ -61,6 +64,7 @@ impl Error {
             Error::Decrypt(_) => "decrypt",
             Error::WrongPassword => "wrong_password",
             Error::UntrustedKey => "untrusted_key",
+            Error::ReadOnly => "read_only",
         }
     }
 }
@@ -74,6 +78,7 @@ impl std::fmt::Display for Error {
             Error::Decrypt(m) => write!(f, "the vault does not open with this identity ({m})"),
             Error::WrongPassword => f.write_str("the master password is not correct"),
             Error::UntrustedKey => f.write_str("the shared vault key was not issued by its owner"),
+            Error::ReadOnly => f.write_str("this account may only read the vault"),
         }
     }
 }
@@ -202,7 +207,7 @@ fn unwrap_wrapped(key: &[u8; 32], wrapped: &Wrapped) -> Result<Zeroizing<[u8; 32
 }
 
 /// The bundle file as stored: header and members in the clear, sealed body.
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct File {
     format: u8,
     header: Vec<serde_json::Value>,
@@ -406,16 +411,26 @@ pub fn open_organization(
 ) -> Result<Vault> {
     let file = parse(data)?;
     let vault = info(&file)?;
+    let master = organization_master(&file, &vault, identity, access, owner)?;
+    open_with(&file, vault, &master)
+}
+
+/// An organization vault's master key for `identity` (see `open_organization`).
+fn organization_master(
+    file: &File,
+    vault: &VaultInfo,
+    identity: &Identity,
+    access: &OrganizationAccess<'_>,
+    owner: &str,
+) -> Result<Zeroizing<[u8; 32]>> {
     let owner = decode32(owner).ok_or_else(|| format("owner key"))?;
     let Some(encoded) = access.wrapped_key else {
         if access.role != "owner" || access.key_epoch != 0 || owner != identity.public_key() {
             return Err(Error::NotMember);
         }
-        let master = master_key(&file, &vault, identity)?;
-        return open_with(&file, vault, &master);
+        return master_key(file, vault, identity);
     };
-    let master = organization_key(identity, access, encoded, &owner)?;
-    open_with(&file, vault, &master)
+    organization_key(identity, access, encoded, &owner)
 }
 
 /// The master key an organization envelope wraps for `identity`.
