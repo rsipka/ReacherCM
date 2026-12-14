@@ -8,8 +8,8 @@
 	import type { Remote, Screen } from './lib/remote';
 
 	interface Props {
-		/** Starts the protocol, drawing on this view. */
-		start: (screen: Screen) => Promise<Remote>;
+		/** Logs in and starts the desktop; `signal` ends a login still running when the view goes away. */
+		start: (screen: Screen, signal: AbortSignal) => Promise<Remote>;
 		/** The tab is showing. */
 		active: boolean;
 		/** Login failed or the connection ended. */
@@ -74,13 +74,24 @@
 		}
 	};
 
+	/** Ends a login still in progress when the view goes away. */
+	const starting = new AbortController();
+	let destroyed = false;
+
 	onMount(async () => {
+		let started: Remote;
 		try {
-			remote = await start(screen);
+			started = await start(screen, starting.signal);
 		} catch (e) {
-			onfailed(e);
+			if (!destroyed) onfailed(e);
 			return;
 		}
+		// The view went away while logging in: nothing is left open.
+		if (destroyed) {
+			started.close();
+			return;
+		}
+		remote = started;
 		if (ended) return;
 		const tick = () => {
 			if (active && document.visibilityState === 'visible') remote?.refresh();
@@ -186,6 +197,8 @@
 	}
 
 	onDestroy(() => {
+		destroyed = true;
+		starting.abort();
 		observer?.disconnect();
 		cancelAnimationFrame(raf);
 		remote?.close();

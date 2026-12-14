@@ -119,6 +119,44 @@ export interface Trashed {
 	raw: Record<string, any>;
 }
 
+/** A folder of the Credentials list (the app's `custom:credential_folder`
+ *  records): only keeps credentials in order, in its own vault. */
+export interface CredentialFolder {
+	id: string;
+	recordId: string;
+	name: string;
+	parent_id: string | null;
+	icon: string | null;
+	color: string | null;
+	/** The folder as saved, so a change keeps what the page does not show. */
+	raw: Record<string, any>;
+}
+
+function credentialFolders(opened: Opened): CredentialFolder[] {
+	const out: CredentialFolder[] = [];
+	for (const item of opened.items) {
+		if (item.category !== 'custom:credential_folder' || !item.data) continue;
+		try {
+			const f = JSON.parse(item.data);
+			if (typeof f?.name !== 'string') continue;
+			const id = typeof f.id === 'string' ? f.id : plainId(item.id);
+			if (out.some((o) => o.id === id)) continue;
+			out.push({
+				id,
+				recordId: item.id,
+				name: f.name,
+				parent_id: typeof f.parent_id === 'string' && f.parent_id ? f.parent_id : null,
+				icon: typeof f.icon === 'string' ? f.icon : null,
+				color: typeof f.color === 'string' ? f.color : null,
+				raw: f
+			});
+		} catch {
+			/* skip a damaged record */
+		}
+	}
+	return out.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+}
+
 /** Where a vault is stored and how to write it (see lib/edit.ts). */
 export interface VaultSource {
 	path: string;
@@ -148,6 +186,8 @@ export interface VaultView {
 	credentialRecords?: Map<string, string>;
 	/** Sessions in its Trash, newest first. */
 	trash?: Trashed[];
+	/** The Credentials list's folders. */
+	credentialFolders?: CredentialFolder[];
 	/** Imported SSH keys kept for every device, by key id (personal vault). */
 	sshKeys?: SshKey[];
 	/** The reader's own login for sessions and folders that ask for each
@@ -405,6 +445,7 @@ function view(id: string, opened: Opened, extra: Partial<VaultView> = {}): Vault
 		credentials: credentials(opened),
 		credentialRecords: credentialRecords(opened),
 		trash: trash(opened),
+		credentialFolders: credentialFolders(opened),
 		tagStylesRecord: tagStylesRecord(opened),
 		sshKeys: sshKeys(opened),
 		defaultKey: defaultKey(opened),

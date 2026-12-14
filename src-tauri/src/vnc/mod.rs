@@ -33,6 +33,7 @@ use crate::rdp::{Cursor, Flow, RdpStatus, Screen};
 
 mod apple;
 mod vencrypt;
+mod vencrypt_tls;
 
 /// What the webview sends to open a desktop.
 #[derive(Debug, Clone, Deserialize)]
@@ -371,11 +372,11 @@ async fn session(
             None if params.vencrypt => {
                 let tcp = connect_tcp(&host, port).await?;
                 let tls = crate::ftp::tls::Tls::new(&params.host, &params.tls_trusted)?;
-                let (stream, prelude, protected) = vencrypt::negotiate(tcp, &tls, &params.username, &params.password)
+                let (stream, prelude, protected) = vencrypt_tls::negotiate(tcp, &tls, &params.username, &params.password)
                     .await
                     .map_err(|e| match e {
-                        vencrypt::Error::Untrusted(fp) => refused(&fp, params.own_certs),
-                        vencrypt::Error::Other(m) => m,
+                        vencrypt_tls::Error::Untrusted(fp) => refused(&fp, params.own_certs),
+                        vencrypt_tls::Error::Other(m) => m,
                     })?;
                 Ok((start(apple::Shim::new(stream, prelude), &params.password).await?, protected))
             }
