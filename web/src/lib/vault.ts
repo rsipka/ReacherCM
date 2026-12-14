@@ -81,14 +81,18 @@ function sshKeys(opened: Opened): SshKey[] {
 		if (item.category !== 'ssh_key' || !item.data) continue;
 		try {
 			const k = JSON.parse(item.data);
-			if (typeof k?.private_key !== 'string') continue;
+			// The app stores keys in camelCase (privateKey, publicKey);
+			// snake_case is read too.
+			const text = (a: unknown, b: unknown) => (typeof a === 'string' ? a : typeof b === 'string' ? b : undefined);
+			const privateKey = text(k?.privateKey, k?.private_key);
+			if (!privateKey) continue;
 			out.push({
 				id: plainId(item.id),
 				recordId: item.id,
 				name: item.name,
-				private_key: k.private_key,
-				passphrase: typeof k.passphrase === 'string' ? k.passphrase : undefined,
-				public_key: typeof k.public_key === 'string' ? k.public_key : undefined
+				private_key: privateKey,
+				passphrase: text(k.passphrase, undefined),
+				public_key: text(k.publicKey, k.public_key)
 			});
 		} catch {
 			/* skip a damaged record */
@@ -146,6 +150,9 @@ export interface VaultView {
 	trash?: Trashed[];
 	/** Imported SSH keys kept for every device, by key id (personal vault). */
 	sshKeys?: SshKey[];
+	/** The reader's own login for sessions and folders that ask for each
+	 *  person's own, by session or folder id (personal vault). */
+	loginChoices?: Map<string, string>;
 	/** The key "My default key" means, when picked (personal vault). */
 	defaultKey?: string | null;
 	/** The record holding the tag looks, when there is one. */
@@ -265,6 +272,21 @@ function credentials(opened: Opened): Map<string, Record<string, any>> {
 	return out;
 }
 
+/** The person's own login choices (the app's `custom:personal_login`). */
+function loginChoices(opened: Opened): Map<string, string> {
+	const out = new Map<string, string>();
+	for (const item of opened.items) {
+		if (item.category !== 'custom:personal_login' || !item.data) continue;
+		try {
+			const c = JSON.parse(item.data);
+			if (typeof c?.target === 'string' && typeof c?.credential_id === 'string') out.set(c.target, c.credential_id);
+		} catch {
+			/* skip */
+		}
+	}
+	return out;
+}
+
 function credentialRecords(opened: Opened): Map<string, string> {
 	const out = new Map<string, string>();
 	for (const item of opened.items) {
@@ -332,6 +354,7 @@ function view(id: string, opened: Opened, extra: Partial<VaultView> = {}): Vault
 		tagStylesRecord: tagStylesRecord(opened),
 		sshKeys: sshKeys(opened),
 		defaultKey: defaultKey(opened),
+		loginChoices: loginChoices(opened),
 		...extra
 	};
 }

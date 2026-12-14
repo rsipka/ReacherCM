@@ -25,6 +25,8 @@ const MAX_DEPTH = 6;
 export interface Found {
 	raw: Record<string, any>;
 	credentials: Map<string, Record<string, any>>;
+	/** Its vault's folders by id (as saved), for a folder's credential. */
+	folders?: Map<string, Record<string, any>>;
 }
 
 export type Lookup = (id: string) => Found | undefined;
@@ -68,7 +70,7 @@ function sessionHops(found: Found): Hop[] {
 		if (j?.host) out.push(jumpHop(j, found.credentials));
 	}
 	const port = Number(s.port) || 22;
-	out.push({ label: s.name || hostPort(s.host, port), host: s.host, port, login: savedLogin(s, found.credentials), session: s });
+	out.push({ label: s.name || hostPort(s.host, port), host: s.host, port, login: savedLogin(s, found.credentials, found.folders), session: s });
 	return out;
 }
 
