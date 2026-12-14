@@ -797,6 +797,15 @@ impl LoginFlow {
         self.done
     }
 
+    /// Never append a setup line (including its newline) to input already
+    /// sent to the shell. Once setup was sent, still consume its marker.
+    fn on_input(&mut self) {
+        if self.init.take().is_some() {
+            self.done = true;
+            self.captured.clear();
+        }
+    }
+
     /// Output from the server; returns what to show now.
     fn output(&mut self, text: &str, now: std::time::Instant) -> String {
         if self.done {
@@ -3224,6 +3233,9 @@ async fn ssh_session_task(
                         if data.is_empty() {
                             continue;
                         }
+                        if let Some(f) = flow.as_mut() {
+                            f.on_input();
+                        }
                         let data = input.encode(data);
                         if let Some(o) = obscure.as_mut() {
                             o.keystroke(&data);
@@ -3549,6 +3561,18 @@ mod shell_tests {
     }
 
     #[test]
+    fn typing_at_the_first_prompt_cancels_pending_setup() {
+        let start = std::time::Instant::now();
+        let mut flow = LoginFlow::new("init\n".into(), start);
+        assert_eq!(flow.output("$ ", start), "$ ");
+        flow.on_input();
+        assert_eq!(flow.output("partial", start), "partial");
+        assert_eq!(flow.tick(start + LoginFlow::QUIET), (None, None));
+        assert_eq!(flow.tick(start + LoginFlow::MAX_WAIT), (None, None));
+        assert!(flow.done());
+    }
+
+    #[test]
     fn the_login_message_is_drawn_again_after_the_init_clears() {
         let t0 = std::time::Instant::now();
         let ms = |n| t0 + std::time::Duration::from_millis(n);
@@ -3562,6 +3586,8 @@ mod shell_tests {
         // Quiet: the init is typed.
         assert_eq!(flow.tick(ms(400)).0.as_deref(), Some("init\n"));
 
+        // Typing after setup was sent must not disable marker handling.
+        flow.on_input();
         // The init's echo, then its clear and marker split across two chunks.
         let first = flow.output("echo of the init\x1b[H\x1b[2J\x1b]7776;rea", ms(450));
         assert_eq!(first, "echo of the init\x1b[H\x1b[2J");

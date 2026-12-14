@@ -6,6 +6,11 @@ import * as store from './store';
 
 const CLIENT_ID = 'reachercm-web';
 const SIGN_IN = 'sign-in';
+
+// Tabs share one rotating refresh token in IndexedDB. Hold the origin-wide
+// lock from the first read through saving the successor, including retries.
+// A different retry secret for a spent token revokes the browser in Sync.
+const SIGN_IN_LOCK = 'reachercm-web-sign-in';
 const PENDING = 'reachercm-web-pending';
 
 interface SignIn {
@@ -69,6 +74,9 @@ function browserLabel(): string {
 export async function signIn(): Promise<void> {
 	const verifier = random();
 	const state = random(16);
+	// Only the latest sign-in may finish. Forget clears this state across
+	// tabs, while the verifier stays private to the tab that started it.
+	await navigator.locks.request(SIGN_IN_LOCK, () => store.put(PENDING, state));
 	const challenge = encode(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
 	sessionStorage.setItem(PENDING, JSON.stringify({ verifier, state }));
 	const url = new URL('/oauth/authorize', location.origin);
@@ -91,6 +99,7 @@ async function token(fields: Record<string, string>): Promise<Tokens> {
 	let response: Response;
 	try {
 		response = await fetch('/oauth/token', {
+			signal: AbortSignal.timeout(30_000),
 			method: 'POST',
 			headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
 			body: new URLSearchParams({ client_id: CLIENT_ID, ...fields })
@@ -120,14 +129,25 @@ export async function finishSignIn(): Promise<void> {
 	history.replaceState(null, '', import.meta.env.BASE_URL);
 	if (params.get('error')) throw new AuthError(params.get('error') === 'access_denied' ? 'denied' : 'server');
 	if (!pending || params.get('state') !== pending.state || !params.get('code')) throw new AuthError('expired');
+	if ((await store.get<string>(PENDING)) !== pending.state) throw new AuthError('expired');
 	const value = await token({
 		grant_type: 'authorization_code',
 		code: params.get('code')!,
 		redirect_uri: callbackUrl(),
 		code_verifier: pending.verifier
 	});
-	await store.put(SIGN_IN, { refresh: value.refresh_token, deviceId: value.device_id } satisfies SignIn);
-	keep(value);
+	const accepted = await navigator.locks.request(SIGN_IN_LOCK, async () => {
+		// Forget may have run while the token exchange was in flight.
+		if ((await store.get<string>(PENDING)) !== pending.state) return false;
+		await store.remove(PENDING);
+		await store.put(SIGN_IN, { refresh: value.refresh_token, deviceId: value.device_id } satisfies SignIn);
+		keep(value);
+		return true;
+	});
+	if (!accepted) {
+		await revoke(value.refresh_token);
+		throw new AuthError('expired');
+	}
 }
 
 export async function signedIn(): Promise<boolean> {
@@ -154,7 +174,7 @@ async function refresh(): Promise<string> {
 
 async function accessToken(): Promise<string> {
 	if (access && access.until > Date.now()) return access.token;
-	refreshing ??= refresh().finally(() => (refreshing = null));
+	refreshing ??= navigator.locks.request(SIGN_IN_LOCK, refresh).finally(() => (refreshing = null));
 	return refreshing;
 }
 
@@ -169,9 +189,10 @@ export async function api(path: string, init: RequestInit = {}): Promise<Respons
 			throw new AuthError('offline');
 		}
 	};
-	let response = await send(await accessToken());
+	const bearer = await accessToken();
+	let response = await send(bearer);
 	if (response.status === 401) {
-		access = null;
+		if (access?.token === bearer) access = null;
 		response = await send(await accessToken());
 	}
 	return response;
@@ -179,14 +200,21 @@ export async function api(path: string, init: RequestInit = {}): Promise<Respons
 
 /** Sign out: revoke this browser's device and forget everything it kept. */
 export async function signOut(): Promise<void> {
+	await navigator.locks.request(SIGN_IN_LOCK, revokeAndForget);
+}
+
+async function revokeAndForget(): Promise<void> {
 	const saved = await store.get<SignIn>(SIGN_IN);
 	access = null;
-	if (saved) {
-		await fetch('/oauth/revoke', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-			body: new URLSearchParams({ client_id: CLIENT_ID, token: saved.refresh })
-		}).catch(() => undefined);
-	}
+	if (saved) await revoke(saved.refresh);
 	await store.clear();
+}
+
+async function revoke(refreshToken: string): Promise<void> {
+	await fetch('/oauth/revoke', {
+		signal: AbortSignal.timeout(30_000),
+		method: 'POST',
+		headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+		body: new URLSearchParams({ client_id: CLIENT_ID, token: refreshToken })
+	}).catch(() => undefined);
 }

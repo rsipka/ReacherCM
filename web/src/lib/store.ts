@@ -18,9 +18,12 @@ async function run<T>(mode: IDBTransactionMode, use: (store: IDBObjectStore) => 
 	const db = await open();
 	try {
 		return await new Promise<T>((resolve, reject) => {
-			const request = use(db.transaction(STORE, mode).objectStore(STORE));
-			request.onsuccess = () => resolve(request.result as T);
-			request.onerror = () => reject(request.error);
+			// A request can succeed and still be rolled back. In particular,
+			// a retry secret must commit before we send the refresh request.
+			const transaction = db.transaction(STORE, mode);
+			const request = use(transaction.objectStore(STORE));
+			transaction.oncomplete = () => resolve(request.result as T);
+			transaction.onabort = () => reject(transaction.error);
 		});
 	} finally {
 		db.close();
