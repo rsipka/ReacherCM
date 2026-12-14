@@ -6,12 +6,14 @@
 	import * as store from './lib/store';
 	import { load, unlock, type VaultView } from './lib/vault';
 	import { readerError, type WebIdentity } from './lib/wasm';
+	import { setSavedKeys } from './lib/ssh';
 	import icon from '../../static/app-icon.png';
 	import SessionView from './SessionView.svelte';
 	import SessionTree from './SessionTree.svelte';
 	import type { Found } from './lib/route';
 	import type { Folder, Session } from './lib/vault';
-	import type { Action, Target } from './lib/tree';
+	import type { Action, Target, VaultTab } from './lib/tree';
+	import VaultPanel from './VaultPanel.svelte';
 	import { EditError, deleteChange, folderChange, newId, sessionChange, trashChange, write } from './lib/edit';
 	import { loadPrefs, resetPrefs } from './lib/prefs.svelte';
 	import SessionEditor from './SessionEditor.svelte';
@@ -53,7 +55,8 @@
 	type Dialog =
 		| { kind: 'session'; vault: VaultView; session: Session | null; folderId: string | null; duplicate: boolean }
 		| { kind: 'folder'; vault: VaultView; folder: Folder | null; parentId: string | null }
-		| { kind: 'prefs' };
+		| { kind: 'prefs' }
+		| { kind: 'vault'; vaultId: string; tab: VaultTab };
 	let dialog = $state<Dialog | null>(null);
 
 	function authMessage(e: unknown): string {
@@ -188,6 +191,7 @@
 			identity = await unlock(transfer, password);
 			password = '';
 			vaults = await load(identity, transfer);
+			keepKeys();
 			stage = 'open';
 			armIdle();
 			void loadPrefs();
@@ -201,12 +205,19 @@
 		}
 	}
 
+	/** The imported SSH keys sessions name by id (the personal vault's). */
+	function keepKeys() {
+		const personal = vaults.find((v) => v.personal);
+		setSavedKeys(new Map((personal?.sshKeys ?? []).map((k) => [k.id, k])), personal?.defaultKey ?? null);
+	}
+
 	async function reload() {
 		if (!identity || !transfer) return;
 		busy = true;
 		error = '';
 		try {
 			vaults = await load(identity, transfer);
+			keepKeys();
 		} catch (e) {
 			error = authMessage(e);
 		} finally {
@@ -221,6 +232,7 @@
 		identity?.free();
 		identity = null;
 		vaults = [];
+		setSavedKeys(new Map(), null);
 		search = '';
 		dialog = null;
 		resetPrefs();
@@ -290,6 +302,14 @@
 					return;
 				case 'rename':
 					if (folder) dialog = { kind: 'folder', vault, folder, parentId: folder.parent_id };
+					return;
+				case 'credentials':
+				case 'keys':
+				case 'tags':
+					dialog = { kind: 'vault', vaultId: vault.id, tab: action };
+					return;
+				case 'vault-trash':
+					dialog = { kind: 'vault', vaultId: vault.id, tab: 'trash' };
 					return;
 				case 'trash':
 					if (!session || !confirm(t('web.edit_trash_confirm', { name: session.name }))) return;
@@ -449,6 +469,12 @@
 							onsave={(name, parentId) => saveFolder(d.vault, d.folder, name, parentId)}
 							oncancel={() => (dialog = null)}
 						/>
+					{:else if dialog.kind === 'vault'}
+						{@const d = dialog}
+						{@const vault = vaults.find((v) => v.id === d.vaultId)}
+						{#if vault}
+							<VaultPanel {vault} bind:tab={d.tab} onwrite={(changes) => change(vault, changes)} onclose={() => (dialog = null)} />
+						{/if}
 					{:else}
 						<PrefsPanel onclose={() => (dialog = null)} />
 					{/if}

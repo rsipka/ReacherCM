@@ -117,3 +117,88 @@ export function trashChange(session: Record<string, any>, recordId: string, fold
 export function deleteChange(id: string): Change {
 	return { id, name: '', category: '', data: null };
 }
+
+/** How many replaced passwords an item keeps (the app's default). */
+const HISTORY = 10;
+
+/**
+ * The login after a password is typed, as the app keeps it: a new password
+ * replaces the saved one, which goes in front of the item's history (each
+ * password once). An empty `typed` keeps the login as it is (also a
+ * password kept elsewhere, password_ref), unless `toPassword` turns a key
+ * login into a password one.
+ */
+export function withPassword(raw: Record<string, any>, typed: string, fresh: boolean, toPassword = false): Record<string, any> {
+	const out = { ...raw };
+	const auth = raw.auth_method ?? { type: 'Password' };
+	const before = auth.type === 'Password' ? (auth.password as string | undefined) : undefined;
+	if (typed && typed !== before) {
+		out.auth_method = { type: 'Password', password: typed };
+		if (before && !fresh) {
+			const list = [{ password: before, replaced_at: Math.floor(Date.now() / 1000) }, ...(raw.password_history ?? [])];
+			const seen = new Set<string>();
+			const kept = list.filter((x: { password: string }) => x.password !== typed && !seen.has(x.password) && seen.add(x.password)).slice(0, HISTORY);
+			if (kept.length) out.password_history = kept;
+			else delete out.password_history;
+		}
+	} else if (auth.type !== 'Password' && toPassword) {
+		// A key login switched to a password left empty: asked on connect.
+		out.auth_method = { type: 'Password' };
+	} else if (!raw.auth_method) {
+		out.auth_method = { type: 'Password' };
+	}
+	return out;
+}
+
+/** A saved credential written under its record. */
+export function credentialChange(credential: Record<string, any>, recordId: string = credential.id): Change {
+	return { id: recordId, name: credential.name ?? '', category: 'credential', data: JSON.stringify(credential) };
+}
+
+/**
+ * Out of the Trash, as the app restores: the record is a session again,
+ * without the mark, in `folderId` (null: no folder); its place in another
+ * folder means nothing, so a moved one loses it.
+ */
+export function restoreChange(raw: Record<string, any>, recordId: string, folderId: string | null): Change {
+	const out = { ...raw };
+	delete out.trash;
+	if ((out.folder_id ?? null) !== folderId) delete out.order;
+	out.folder_id = folderId;
+	return { id: recordId, name: out.name ?? '', category: 'session', data: JSON.stringify(out) };
+}
+
+/** A vault's tag looks, in the one record the app keeps them in. */
+export function tagStylesChange(vault: VaultView, styles: { name: string; shape: string; color?: string | null }[]): Change {
+	const raw = { ...(vault.tagStylesRecord?.raw ?? {}), styles: styles.map((s) => (s.color ? s : { name: s.name, shape: s.shape })) };
+	return { id: vault.tagStylesRecord?.recordId ?? 'tag-styles', name: 'tag-styles', category: 'custom:tag_styles', data: JSON.stringify(raw) };
+}
+
+/**
+ * A credential deleted, as the app does it: the sessions, folders and
+ * Trash entries of its vault that log in with it stop naming it and go
+ * back to their own login.
+ */
+export function deleteCredentialChanges(vault: VaultView, id: string): Change[] {
+	const changes: Change[] = [];
+	const unlink = (raw: Record<string, any> | undefined) => {
+		if (!raw || raw.credential_id !== id) return null;
+		const out = { ...raw };
+		delete out.credential_id;
+		return out;
+	};
+	for (const s of vault.sessions) {
+		const out = unlink(s.raw);
+		if (out) changes.push(sessionChange(out, s.recordId));
+	}
+	for (const f of vault.folders) {
+		const out = unlink(f.raw);
+		if (out) changes.push({ id: f.recordId ?? f.id, name: f.name, category: 'folder', data: JSON.stringify(out) });
+	}
+	for (const x of vault.trash ?? []) {
+		const out = unlink(x.raw);
+		if (out) changes.push({ id: x.recordId, name: x.name, category: 'trash', data: JSON.stringify(out) });
+	}
+	changes.push(deleteChange(vault.credentialRecords?.get(id) ?? id));
+	return changes;
+}

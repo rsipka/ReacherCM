@@ -139,33 +139,43 @@
 		remote.wheel(p.x, p.y, buttons, e.deltaY < 0);
 	}
 
+	/** A Ctrl+V (Cmd+V) held back until the browser's paste event has put
+	 *  the local clipboard on the remote, so the remote pastes that text. */
+	let pendingPaste: { event: KeyboardEvent; timer: ReturnType<typeof setTimeout> } | null = null;
+
 	function onKey(e: KeyboardEvent) {
 		if (!remote) return;
-		// Let the browser's own paste happen; its text goes to the remote clipboard.
-		if (e.type === 'keydown' && (e.ctrlKey || e.metaKey) && e.code === 'KeyV') void syncClipboard();
+		if (e.type === 'keydown' && (e.ctrlKey || e.metaKey) && e.code === 'KeyV' && !e.repeat) {
+			// Not prevented, so the browser sends its paste event (asking for
+			// the clipboard here would make some browsers show a Paste button).
+			flushPaste();
+			pendingPaste = { event: e, timer: setTimeout(flushPaste, 150) };
+			return;
+		}
 		e.preventDefault();
 		if (e.type === 'keydown') remote.keyDown(e);
-		else remote.keyUp(e);
-	}
-
-	async function syncClipboard() {
-		try {
-			const text = await navigator.clipboard?.readText();
-			if (text && text !== lastClip) {
-				lastClip = text;
-				remote?.clipboard(text);
-			}
-		} catch {
-			/* no permission: the remote keeps its own clipboard */
+		else {
+			flushPaste();
+			remote.keyUp(e);
 		}
 	}
 
+	function flushPaste() {
+		if (!pendingPaste) return;
+		clearTimeout(pendingPaste.timer);
+		const { event } = pendingPaste;
+		pendingPaste = null;
+		remote?.keyDown(event);
+	}
+
 	function onPaste(e: ClipboardEvent) {
+		e.preventDefault();
 		const text = e.clipboardData?.getData('text/plain');
 		if (text && text !== lastClip) {
 			lastClip = text;
 			remote?.clipboard(text);
 		}
+		flushPaste();
 	}
 
 	function onBlur() {
@@ -197,7 +207,6 @@
 		bind:this={frame}
 		onkeydown={onKey}
 		onkeyup={onKey}
-		onfocus={syncClipboard}
 		onblur={onBlur}
 		onpaste={onPaste}
 	>

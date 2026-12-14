@@ -5,7 +5,22 @@ import { byHost, byName, bySavedOrder } from '#lib/sessions/folder-tree.js';
 import type { Folder, Session, VaultView } from './vault';
 
 /** What the session list's menu can ask for. */
-export type Action = 'connect' | 'edit' | 'duplicate' | 'trash' | 'new-session' | 'new-folder' | 'rename' | 'delete-folder';
+export type Action =
+	| 'connect'
+	| 'edit'
+	| 'duplicate'
+	| 'trash'
+	| 'new-session'
+	| 'new-folder'
+	| 'rename'
+	| 'delete-folder'
+	| 'credentials'
+	| 'keys'
+	| 'vault-trash'
+	| 'tags';
+
+/** The parts of a vault's own page (VaultPanel). */
+export type VaultTab = 'credentials' | 'keys' | 'trash' | 'tags';
 
 export interface Target {
 	vault: VaultView;
