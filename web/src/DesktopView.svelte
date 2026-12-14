@@ -190,9 +190,18 @@
 	 *  the local clipboard on the remote, so the remote pastes that text. */
 	let pendingPaste: { event: KeyboardEvent; timer: ReturnType<typeof setTimeout> } | null = null;
 
+	/** Keys pressed or released while a pasted picture is still being
+	 *  converted: sent after it, so Ctrl+V's release can't come first. */
+	let heldKeys: KeyboardEvent[] | null = null;
+
 	function onKey(e: KeyboardEvent) {
 		if (!remote) return;
 		if (e.type === 'keydown') player.unlock();
+		if (heldKeys) {
+			e.preventDefault();
+			heldKeys.push(e);
+			return;
+		}
 		if (e.type === 'keydown' && (e.ctrlKey || e.metaKey) && e.code === 'KeyV' && !e.repeat) {
 			// Not prevented, so the browser sends its paste event (asking for
 			// the clipboard here would make some browsers show a Paste button).
@@ -233,9 +242,11 @@
 			flushPaste();
 			return;
 		}
-		// The picture first, then the held Ctrl+V, so the remote pastes it.
+		// The picture first, then the held Ctrl+V and any keys since (its
+		// release among them), so the remote pastes the picture.
 		const timer = pendingPaste?.timer;
 		if (timer) clearTimeout(timer);
+		heldKeys ??= [];
 		void asPng(file)
 			.then((png) => {
 				const key = png && pictureKey(png);
@@ -244,7 +255,17 @@
 					remote?.clipboardPicture?.(png);
 				}
 			})
-			.finally(flushPaste);
+			.finally(releaseKeys);
+	}
+
+	function releaseKeys() {
+		flushPaste();
+		const keys = heldKeys ?? [];
+		heldKeys = null;
+		for (const k of keys) {
+			if (k.type === 'keydown') remote?.keyDown(k);
+			else remote?.keyUp(k);
+		}
 	}
 
 	/** A pasted picture as PNG (other formats drawn and saved as PNG). */
