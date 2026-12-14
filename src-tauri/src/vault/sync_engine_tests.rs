@@ -741,3 +741,58 @@ async fn removing_a_conflict_copy_keeps_its_saved_host_keys() {
     }
     assert!(sync_local::dirty(&a.local).await.unwrap().iter().any(|d| d.id == "s1" && !d.deleted), "the merged keys are sent");
 }
+
+/// Two same-named sessions with the same settings but their own saved keys:
+/// a copy that matches both cannot say whose trust it holds, so it stays and
+/// neither original takes its keys.
+#[tokio::test]
+async fn a_conflict_copy_matching_two_sessions_is_kept() {
+    let w = world(false).await;
+    let a = device(&w, "a").await;
+    let key = |host: &str, fp: &str| serde_json::json!({ "host": host, "key_type": "ssh-ed25519", "fingerprint": fp, "saved_at": 5 });
+    a.put_json("s1", serde_json::json!({ "name": "web", "host": "10.0.0.1", "host_keys": [key("10.0.0.1:22", "SHA256:one")] })).await;
+    a.put_json("s2", serde_json::json!({ "name": "web", "host": "10.0.0.1", "host_keys": [key("10.0.0.1:22", "SHA256:two")] })).await;
+    a.put_json("c1", serde_json::json!({ "name": "web (conflict copy 2026-12-13 23:47)", "host": "10.0.0.1",
+        "host_keys": [key("10.0.0.1:22", "SHA256:copy")], "host_keys_removed": [{ "host": "10.0.0.5:22", "removed_at": 9 }] })).await;
+    for (id, name) in [("s1", "web"), ("s2", "web"), ("c1", "web (conflict copy 2026-12-13 23:47)")] {
+        a.local.execute("UPDATE secrets SET name = ? WHERE id = ?", (name, id)).await.unwrap();
+    }
+    a.sync(&w).await;
+    assert_eq!(remove_identical_conflict_copies(&a.local, &a.target.master).await.unwrap(), 0);
+    assert_eq!(a.names().await, vec!["web", "web", "web (conflict copy 2026-12-13 23:47)"]);
+    for (id, fp) in [("s1", "SHA256:one"), ("s2", "SHA256:two")] {
+        let p = a.payload(id).await;
+        assert_eq!(p["host_keys"][0]["fingerprint"], fp, "{id} keeps its own key");
+        assert!(p.get("host_keys_removed").is_none(), "{id} takes no removal");
+    }
+}
+
+/// A key removed only in the copy (the original still holds it) stays
+/// removed once the copy goes, also on the other devices.
+#[tokio::test]
+async fn a_key_removal_held_only_by_a_conflict_copy_reaches_other_devices() {
+    let w = world(false).await;
+    let a = device(&w, "a").await;
+    let b = device(&w, "b").await;
+    let key = serde_json::json!({ "host": "10.0.0.1:22", "key_type": "ssh-ed25519", "fingerprint": "SHA256:old", "saved_at": 5 });
+    a.put_json("s1", serde_json::json!({ "id": "s1", "name": "web", "host": "10.0.0.1", "host_keys": [key] })).await;
+    a.put_json("c1", serde_json::json!({ "id": "c1", "name": "web (conflict copy 2026-12-13 23:47)", "host": "10.0.0.1",
+        "host_keys_removed": [{ "host": "10.0.0.1:22", "removed_at": 50 }] })).await;
+    for (id, name) in [("s1", "web"), ("c1", "web (conflict copy 2026-12-13 23:47)")] {
+        a.local.execute("UPDATE secrets SET name = ? WHERE id = ?", (name, id)).await.unwrap();
+    }
+    a.sync(&w).await;
+    b.sync(&w).await;
+    assert_eq!(b.names().await, vec!["web", "web (conflict copy 2026-12-13 23:47)"]);
+
+    assert_eq!(remove_identical_conflict_copies(&a.local, &a.target.master).await.unwrap(), 1);
+    a.later(5_000).await;
+    a.sync(&w).await;
+    b.sync(&w).await;
+    for d in [&a, &b] {
+        assert_eq!(d.names().await, vec!["web"]);
+        let p = d.payload("s1").await;
+        assert!(hosts(&p, "host_keys").is_empty(), "the removed key stays removed");
+        assert_eq!(hosts(&p, "host_keys_removed"), vec!["10.0.0.1:22"]);
+    }
+}
