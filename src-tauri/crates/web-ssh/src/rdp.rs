@@ -830,7 +830,7 @@ mod tests {
             "sound":"off","performance":"fast","admin":true,"program":" notepad.exe ","work_dir":"C:\\Temp",
             "drives":["/home/me"],"gateway":"gw.example.com"}"#;
         let options: Options = serde_json::from_str(saved).unwrap();
-        let applied = options.apply(config("user".into(), "pw".into(), String::new(), 1280, 720));
+        let applied = options.apply(config("user".into(), String::new(), String::new(), 1280, 720));
         assert_eq!(applied.bitmap.as_ref().unwrap().color_depth, 16);
         assert_eq!(applied.keyboard_layout, 0x0405);
         assert!(applied.performance_flags.contains(ironrdp_pdu::rdp::client_info::PerformanceFlags::DISABLE_WALLPAPER));
