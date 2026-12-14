@@ -22,7 +22,7 @@
 	import type { Snippet } from './lib/vault';
 	import type { Direction } from '#lib/terminal/split.js';
 	import { BROADCAST_ICON, isTerminalReply, TYPED_WINDOW_MS } from '#lib/terminal/broadcast.js';
-	import { broadcastKey, broadcastTargets, broadcastTyped, registerTerminal, toggleBroadcast } from './lib/broadcast.svelte';
+	import { broadcastKey, broadcastPaste, broadcastTargets, broadcastTyped, registerTerminal, toggleBroadcast } from './lib/broadcast.svelte';
 
 	interface Props {
 		found: Found;
@@ -494,6 +494,8 @@
 	// the person typed or pasted it, never a mouse report or an answer to
 	// the program.
 	let pasting = false;
+	/** Paste text already went to the others as text: hold back its encoded form. */
+	let pasteShared = false;
 	let userInputAt = -Infinity;
 	const markUserInput = () => (userInputAt = performance.now());
 
@@ -502,9 +504,34 @@
 	}
 
 	function typedIn(data: string) {
-		const typed = isTyped(data);
+		const typed = !pasteShared && isTyped(data);
 		send(data);
 		if (typed && tabId) broadcastTyped(tabId, data);
+	}
+
+	/**
+	 * Pasted text goes to the others as text, so each terminal encodes it
+	 * for its own paste mode (bracketed or not), not as this one did.
+	 * xterm hands the paste on synchronously, inside the same event.
+	 */
+	function sharePaste(text: string, local: () => void) {
+		if (tabId && text) broadcastPaste(tabId, text);
+		pasteShared = true;
+		try {
+			local();
+		} finally {
+			pasteShared = false;
+		}
+	}
+
+	function onPasteEvent(e: ClipboardEvent) {
+		markUserInput();
+		const text = e.clipboardData?.getData('text/plain') ?? '';
+		if (!tabId || !text) return;
+		broadcastPaste(tabId, text);
+		// xterm's own paste listener (on its textarea) runs after this one.
+		pasteShared = true;
+		queueMicrotask(() => (pasteShared = false));
 	}
 
 	function writeKey(seq: string) {
@@ -515,10 +542,15 @@
 
 	function joinBroadcast() {
 		if (!tabId || !termEl) return;
-		for (const type of ['keydown', 'keypress', 'beforeinput', 'input', 'compositionend', 'paste']) {
+		for (const type of ['keydown', 'keypress', 'beforeinput', 'input', 'compositionend']) {
 			termEl.addEventListener(type, markUserInput, { capture: true });
 		}
-		registerTerminal(tabId, { typed: send, key: writeKey });
+		termEl.addEventListener('paste', onPasteEvent, { capture: true });
+		registerTerminal(tabId, {
+			typed: send,
+			key: writeKey,
+			paste: (text) => sharePaste('', () => term?.paste(text)),
+		});
 	}
 
 	/** Others in the broadcast with this tab (0: not in it, or alone). */
@@ -531,12 +563,14 @@
 	/** A snippet into the terminal; `run` presses Enter after it. */
 	function pickSnippet(command: string, run: boolean) {
 		showSnippets = false;
-		pasting = true;
-		try {
-			term?.paste(command);
-			if (run) typedIn('\r');
-		} finally {
-			pasting = false;
+		sharePaste(command, () => term?.paste(command));
+		if (run) {
+			pasting = true;
+			try {
+				typedIn('\r');
+			} finally {
+				pasting = false;
+			}
 		}
 		term?.focus();
 	}

@@ -11,6 +11,8 @@ export interface BroadcastInput {
 	typed(data: string): void;
 	/** Bytes from the key row, as they are. */
 	key(seq: string): void;
+	/** Pasted text, for the terminal to encode for its own paste mode. */
+	paste(text: string): void;
 }
 
 const state = $state<{ chosen: string[]; terminals: string[] }>({ chosen: [], terminals: [] });
@@ -62,6 +64,11 @@ export function broadcastTyped(source: string, data: string): void {
 
 export function broadcastKey(source: string, seq: string): void {
 	for (const id of rules.recipients(state.chosen, source, state.terminals)) inputs.get(id)?.key(seq);
+}
+
+/** Text pasted into `source` (not its encoded form: paste modes differ). */
+export function broadcastPaste(source: string, text: string): void {
+	for (const id of rules.recipients(state.chosen, source, state.terminals)) inputs.get(id)?.paste(text);
 }
 
 /** How many terminals are open (for "Broadcast to all"). */

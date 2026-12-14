@@ -977,6 +977,7 @@
 							hidden={!rect && active !== tab.key}
 							style={rect ? split.paneStyle(rect) : undefined}
 							onpointerdowncapture={() => rect && (active = tab.key)}
+							onfocusincapture={() => rect && (active = tab.key)}
 						>
 							<SessionView
 								found={tab.found}
