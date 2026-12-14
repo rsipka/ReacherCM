@@ -4,12 +4,14 @@
 	through `onwrite` (lib/edit.ts), which seals them in the browser.
 -->
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { t } from '../../src/lib/i18n';
 	import TagMarker from '#lib/components/tags/TagMarker.svelte';
 	import { folderColors } from '#lib/data/palette.js';
 	import { TAG_SHAPES, tagKey, type TagShape } from '#lib/sessions/tags.js';
 	import {
 		EditError,
+		baseWithout,
 		credentialChange,
 		deleteChange,
 		deleteCredentialChanges,
@@ -21,6 +23,7 @@
 	} from './lib/edit';
 	import type { Trashed, VaultView } from './lib/vault';
 	import { vaultLabel, type VaultTab as Tab } from './lib/tree';
+	import PasswordHistory from './PasswordHistory.svelte';
 
 	interface Props {
 		vault: VaultView;
@@ -30,10 +33,13 @@
 		onvault?: (id: string) => void;
 		/** Open straight on a credential's form: its id, or null for a new one. */
 		edit?: string | null;
-		onwrite: (changes: Change[]) => Promise<void>;
+		/** A new credential's folder (the Credentials list's). */
+		folderId?: string | null;
+		/** `base`: the vault as read when the change was started. */
+		onwrite: (changes: Change[], base: VaultView) => Promise<void>;
 		onclose: () => void;
 	}
-	let { vault, tab = $bindable(), vaults = [], onvault, edit, onwrite, onclose }: Props = $props();
+	let { vault, tab = $bindable(), vaults = [], onvault, edit, folderId = null, onwrite, onclose }: Props = $props();
 
 	/** The vaults the heading can switch to (SSH keys: the personal one only). */
 	const choices = $derived(vaults.filter((v) => !v.error && (tab !== 'keys' || v.personal)));
@@ -42,14 +48,21 @@
 	let busy = $state(false);
 	let error = $state('');
 
-	async function run(changes: Change[]) {
+	async function run(changes: Change[], base: VaultView = vault) {
 		error = '';
 		busy = true;
 		try {
-			await onwrite(changes);
+			await onwrite(changes, base);
 			return true;
 		} catch (e) {
 			error = t(e instanceof EditError ? e.key : 'web.edit_failed');
+			if (e instanceof EditError && e.key === 'web.edit_conflict') {
+				// Another device changed it: start again from the copy read now.
+				editing = null;
+				looks = currentLooks();
+				looksBase = vault;
+				looksChanged = false;
+			}
 			return false;
 		} finally {
 			busy = false;
@@ -63,20 +76,44 @@
 	);
 	/** The credential being edited: its stored form, or {} for a new one. */
 	let editing = $state<Record<string, any> | null>(null);
+	/** The vault as read when the credential editor opened. */
+	let editingBase: VaultView = untrack(() => vault);
 	let cName = $state('');
 	let cUser = $state('');
 	let cDomain = $state('');
 	let cPassword = $state('');
 	/** '' a password; else an imported key's id. */
 	let cKey = $state('');
+	/** The Credentials list folder it is filed in ('' the top). */
+	let cFolder = $state('');
+	const folderChoices = $derived.by(() => {
+		const all = vault.credentialFolders ?? [];
+		const byId = new Map(all.map((f) => [f.id, f]));
+		return all
+			.map((f) => {
+				const names: string[] = [];
+				const seen = new Set<string>();
+				let c: typeof f | undefined = f;
+				while (c && !seen.has(c.id)) {
+					seen.add(c.id);
+					names.unshift(c.name);
+					c = c.parent_id ? byId.get(c.parent_id) : undefined;
+				}
+				return { id: f.id, path: names.join(' / ') };
+			})
+			.sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }));
+	});
 
 	function editCredential(c: Record<string, any> | null) {
 		editing = c ? $state.snapshot(c) : {};
+		editingBase = vault;
 		cName = c?.name ?? '';
 		cUser = c?.username ?? '';
 		cDomain = c?.domain ?? '';
 		cPassword = '';
 		cKey = c?.auth_method?.type === 'Key' ? (c.auth_method.key_id ?? '@kept') : '';
+		const known = (id: unknown) => typeof id === 'string' && (vault.credentialFolders ?? []).some((f) => f.id === id);
+		cFolder = c ? (known(c.folder_id) ? c.folder_id : '') : known(folderId) ? (folderId as string) : '';
 	}
 
 	// Opened from the Credentials list: straight to that credential's form.
@@ -107,6 +144,8 @@
 		}
 		if (cDomain.trim()) out.domain = cDomain.trim();
 		else delete out.domain;
+		if (cFolder) out.folder_id = cFolder;
+		else if (!editing.folder_id || (vault.credentialFolders ?? []).some((f) => f.id === editing!.folder_id)) delete out.folder_id;
 		if (cKey === '@kept') {
 			// A key the browser can't show (a file or a passphrase kept
 			// elsewhere): left as it is.
@@ -117,7 +156,23 @@
 			out = withPassword(out, cPassword, fresh, true);
 		}
 		const recordId = fresh ? out.id : (vault.credentialRecords?.get(out.id) ?? out.id);
-		if (await run([credentialChange(out, recordId)])) editing = null;
+		if (await run([credentialChange(out, recordId)], editingBase)) editing = null;
+	}
+
+	/** Clear history: written straight away, as in the app; the form keeps
+	 *  what was typed. */
+	async function clearCredentialHistory() {
+		if (!editing?.id) return;
+		const stored = vault.credentials.get(editing.id);
+		if (stored) {
+			const out = $state.snapshot(stored) as Record<string, any>;
+			delete out.password_history;
+			const recordId = vault.credentialRecords?.get(out.id) ?? out.id;
+			if (!(await run([credentialChange(out, recordId)]))) throw new Error(error);
+			// The form's later Save merges from a copy without the history.
+			editingBase = baseWithout(editingBase, recordId, 'password_history');
+		}
+		if (editing) delete editing.password_history;
 	}
 
 	async function deleteCredential(c: Record<string, any>) {
@@ -209,6 +264,8 @@
 	}
 
 	let looks = $state<Look[]>(currentLooks());
+	/** The vault as read when `looks` were taken from it. */
+	let looksBase: VaultView = untrack(() => vault);
 	let looksChanged = $state(false);
 
 	function setLook(i: number, change: Partial<Look>) {
@@ -220,7 +277,10 @@
 	async function saveLooks() {
 		// Unstyled tags are not stored, as in the app.
 		const styles = looks.filter((l) => l.shape !== 'none' || l.color).map((l) => ({ name: l.name, shape: l.shape, color: l.color }));
-		if (await run([tagStylesChange(vault, styles)])) looksChanged = false;
+		if (await run([tagStylesChange(looksBase, styles)], looksBase)) {
+			looksChanged = false;
+			looksBase = vault;
+		}
 	}
 
 	$effect(() => {
@@ -259,6 +319,15 @@
 				<label><span>{t('web.edit_name')}</span><input bind:value={cName} /></label>
 				<label><span>{t('web.edit_username')}</span><input bind:value={cUser} autocomplete="off" spellcheck="false" /></label>
 				<label><span>{t('web.edit_domain')}</span><input bind:value={cDomain} autocomplete="off" spellcheck="false" /></label>
+				{#if folderChoices.length}
+					<label>
+						<span>{t('credential.folder')}</span>
+						<select bind:value={cFolder}>
+							<option value="">{t('credential.folder_top')}</option>
+							{#each folderChoices as f (f.id)}<option value={f.id}>{f.path}</option>{/each}
+						</select>
+					</label>
+				{/if}
 				<label>
 					<span>{t('web.cred_login')}</span>
 					<select bind:value={cKey}>
@@ -281,6 +350,9 @@
 							placeholder={editing.auth_method?.type === 'Password' && editing.auth_method.password ? t('web.edit_password_keep') : ''}
 						/>
 					</label>
+					{#if editing.id && Array.isArray(editing.password_history) && editing.password_history.length}
+						<PasswordHistory entries={editing.password_history} onuse={(p) => (cPassword = p)} onclear={clearCredentialHistory} disabled={busy} />
+					{/if}
 				{/if}
 				<div class="row">
 					<button class="primary" type="submit" disabled={busy}>{busy ? t('web.edit_saving') : t('web.edit_save')}</button>

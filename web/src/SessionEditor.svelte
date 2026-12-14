@@ -12,10 +12,11 @@
 	import { server } from './lib/auth';
 	import { prefs } from './lib/prefs.svelte';
 	import type { Folder, Session, VaultView } from './lib/vault';
-	import { folderColors } from '#lib/data/palette.js';
-	import { inheritedTabColor, NO_TAB_COLOR, type TabColorFolder } from '#lib/sessions/tab-colors.js';
+	import { inheritedTabColor, type TabColorFolder } from '#lib/sessions/tab-colors.js';
 	import { RDP_KEYBOARDS, RDP_RESOLUTIONS } from '#lib/sessions/rdp-lists.js';
 	import { savedResolution } from './lib/rdp-size';
+	import TabColors from './TabColors.svelte';
+	import PasswordHistory, { type PastPassword } from './PasswordHistory.svelte';
 
 	interface Props {
 		vault: VaultView;
@@ -29,9 +30,11 @@
 		personalVault?: VaultView;
 		/** `myLogin` is set when the reader's own login changed. */
 		onsave: (raw: Record<string, any>, recordId: string, myLogin?: MyLogin) => Promise<void>;
+		/** Forget the saved session's previous passwords (Clear history). */
+		onclearhistory?: () => Promise<void>;
 		oncancel: () => void;
 	}
-	let { vault, session, folderId = null, duplicate = false, personalVault, onsave, oncancel }: Props = $props();
+	let { vault, session, folderId = null, duplicate = false, personalVault, onsave, onclearhistory, oncancel }: Props = $props();
 
 	const KINDS = ['ssh', 'telnet', 'rdp', 'vnc'];
 	const PORTS: Record<string, number> = { ssh: 22, telnet: 23, rdp: 3389, vnc: 5900 };
@@ -88,6 +91,20 @@
 	let error = $state('');
 
 	const otherKind = !KINDS.includes(raw.kind ?? 'ssh');
+	/** The passwords it had before (a saved session's own). */
+	// svelte-ignore state_referenced_locally
+	let history = $state<PastPassword[]>(session && !duplicate && Array.isArray(raw.password_history) ? raw.password_history : []);
+	async function clearHistory() {
+		error = '';
+		try {
+			await onclearhistory?.();
+			delete raw.password_history;
+			history = [];
+		} catch (e) {
+			error = t(e instanceof EditError ? e.key : 'web.edit_failed');
+			throw e;
+		}
+	}
 	const hasPassword = auth.type === 'Password' && !!auth.password;
 
 	/** The credential the nearest folder names, for the folder picked here. */
@@ -501,6 +518,7 @@
 					<span>{t('web.edit_password')}</span>
 					<input type="password" bind:value={password} autocomplete="new-password" placeholder={hasPassword ? t('web.edit_password_keep') : ''} />
 				</label>
+				{#if onclearhistory && history.length}<div class="wide"><PasswordHistory entries={history} onuse={(p) => (password = p)} onclear={clearHistory} disabled={busy} /></div>{/if}
 			{/if}
 		{/if}
 		<div class="wide route">
@@ -579,16 +597,7 @@
 			<span>{t('web.edit_tags')}</span>
 			<input bind:value={tags} placeholder={t('web.edit_tags_hint')} />
 		</label>
-		<div class="wide colors-field">
-			<span class="label">{t('tabcolor.label')}</span>
-			<div class="colors" role="radiogroup" aria-label={t('tabcolor.label')}>
-				<button type="button" class="swatch inherit" class:current={!tabColor} role="radio" aria-checked={!tabColor} title={t('tabcolor.inherit')} aria-label={t('tabcolor.inherit')} style:--inherited={inheritedColor ?? 'transparent'} onclick={() => (tabColor = null)}>↑</button>
-				<button type="button" class="swatch none" class:current={tabColor === NO_TAB_COLOR} role="radio" aria-checked={tabColor === NO_TAB_COLOR} title={t('tabcolor.none')} aria-label={t('tabcolor.none')} onclick={() => (tabColor = NO_TAB_COLOR)}>⁄</button>
-				{#each folderColors as c (c.key)}
-					<button type="button" class="swatch" class:current={tabColor === c.key} role="radio" aria-checked={tabColor === c.key} title={c.key} aria-label={c.key} style:background={c.hex} onclick={() => (tabColor = c.key)}></button>
-				{/each}
-			</div>
-		</div>
+		<div class="wide"><TabColors bind:value={tabColor} inherited={inheritedColor} /></div>
 		{#if shownKind === 'ssh' || shownKind === 'telnet'}
 			<details class="wide more">
 				<summary>{t('web.edit_terminal')}</summary>
@@ -860,40 +869,6 @@
 		font-size: 11.5px;
 		color: var(--text-2);
 		line-height: 1.35;
-	}
-	.colors-field {
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-	}
-	.colors-field .label {
-		font-size: 12px;
-		color: var(--text-2);
-	}
-	.colors {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 6px;
-	}
-	.swatch {
-		width: 22px;
-		height: 22px;
-		padding: 0;
-		border-radius: 50%;
-		border: 1px solid var(--border);
-		font-size: 11px;
-		line-height: 1;
-		display: grid;
-		place-items: center;
-		color: var(--text-2);
-		background: transparent;
-	}
-	.swatch.inherit {
-		box-shadow: inset 0 -6px 0 var(--inherited);
-	}
-	.swatch.current {
-		outline: 2px solid var(--accent, #4c8bf5);
-		outline-offset: 1px;
 	}
 	.more {
 		border: 1px solid var(--border);

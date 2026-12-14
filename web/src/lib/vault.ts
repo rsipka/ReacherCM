@@ -119,6 +119,44 @@ export interface Trashed {
 	raw: Record<string, any>;
 }
 
+/** A folder of the Credentials list (the app's `custom:credential_folder`
+ *  records): only keeps credentials in order, in its own vault. */
+export interface CredentialFolder {
+	id: string;
+	recordId: string;
+	name: string;
+	parent_id: string | null;
+	icon: string | null;
+	color: string | null;
+	/** The folder as saved, so a change keeps what the page does not show. */
+	raw: Record<string, any>;
+}
+
+function credentialFolders(opened: Opened): CredentialFolder[] {
+	const out: CredentialFolder[] = [];
+	for (const item of opened.items) {
+		if (item.category !== 'custom:credential_folder' || !item.data) continue;
+		try {
+			const f = JSON.parse(item.data);
+			if (typeof f?.name !== 'string') continue;
+			const id = typeof f.id === 'string' ? f.id : plainId(item.id);
+			if (out.some((o) => o.id === id)) continue;
+			out.push({
+				id,
+				recordId: item.id,
+				name: f.name,
+				parent_id: typeof f.parent_id === 'string' && f.parent_id ? f.parent_id : null,
+				icon: typeof f.icon === 'string' ? f.icon : null,
+				color: typeof f.color === 'string' ? f.color : null,
+				raw: f
+			});
+		} catch {
+			/* skip a damaged record */
+		}
+	}
+	return out.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+}
+
 /** Where a vault is stored and how to write it (see lib/edit.ts). */
 export interface VaultSource {
 	path: string;
@@ -148,6 +186,8 @@ export interface VaultView {
 	credentialRecords?: Map<string, string>;
 	/** Sessions in its Trash, newest first. */
 	trash?: Trashed[];
+	/** The Credentials list's folders. */
+	credentialFolders?: CredentialFolder[];
 	/** Imported SSH keys kept for every device, by key id (personal vault). */
 	sshKeys?: SshKey[];
 	/** The reader's own login for sessions and folders that ask for each
@@ -159,6 +199,9 @@ export interface VaultView {
 	defaultKey?: string | null;
 	/** The record holding the tag looks, when there is one. */
 	tagStylesRecord?: { recordId: string; raw: Record<string, any> };
+	/** Every record as read, by record id: what edits started from, so a
+	 *  save can tell another device's change from its own (lib/merge.ts). */
+	records?: Map<string, { category: string; data: string | null }>;
 	/** Translation key when the vault did not open. */
 	error?: string;
 	/** Set when the vault opened: where it is written. */
@@ -173,9 +216,27 @@ export async function unlock(transfer: Transfer, password: string): Promise<WebI
 	return WebIdentity.unlock(id.user_uuid, id.salt, id.encrypted_key, id.nonce, id.public_key, password);
 }
 
+/**
+ * Read a vault bundle, as every read of one goes (lib/edit.ts too): with
+ * the header that says this browser can open a restored vault, which Sync
+ * otherwise refuses (426). Null only for a vault that Sync says has no
+ * bundle yet; any other 404 (a proxy, another service at the address) is
+ * a failure, not an empty vault.
+ */
+export async function fetchBundle(path: string, init: RequestInit = {}): Promise<Response> {
+	const headers = new Headers(init.headers);
+	headers.set('X-Reacher-Vault-History', '1');
+	return api(path, { ...init, headers });
+}
+
+/** Whether a 404 is Sync's own "this vault has no bundle yet". */
+export function bundleMissing(response: Response): boolean {
+	return response.status === 404 && response.headers.get('X-Reacher-Vault-Missing') === '1';
+}
+
 async function bundle(path: string): Promise<Uint8Array | null> {
-	const response = await api(path);
-	if (response.status === 404) return null;
+	const response = await fetchBundle(path);
+	if (bundleMissing(response)) return null;
 	if (!response.ok) throw new Error('web.vault_download_failed');
 	return new Uint8Array(await response.arrayBuffer());
 }
@@ -384,10 +445,12 @@ function view(id: string, opened: Opened, extra: Partial<VaultView> = {}): Vault
 		credentials: credentials(opened),
 		credentialRecords: credentialRecords(opened),
 		trash: trash(opened),
+		credentialFolders: credentialFolders(opened),
 		tagStylesRecord: tagStylesRecord(opened),
 		sshKeys: sshKeys(opened),
 		defaultKey: defaultKey(opened),
 		loginChoices: loginChoices(opened),
+		records: new Map(opened.items.map((i) => [i.id, { category: i.category, data: i.data }])),
 		snippets: snippets(opened),
 		...extra
 	};

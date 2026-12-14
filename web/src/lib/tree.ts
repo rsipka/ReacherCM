@@ -24,7 +24,18 @@ export type Action =
 	| 'credentials'
 	| 'keys'
 	| 'vault-trash'
-	| 'tags';
+	| 'tags'
+	| 'vault-move'
+	| 'edit-inside';
+
+/** What the bar over selected sessions can ask for. */
+export type BulkAction = 'edit' | 'move' | 'vault' | 'trash';
+
+/** A session picked with the vault it is in. */
+export interface Picked {
+	vault: VaultView;
+	session: Session;
+}
 
 /** The parts of a vault's own page (VaultPanel). */
 export type VaultTab = 'credentials' | 'keys' | 'trash' | 'tags';

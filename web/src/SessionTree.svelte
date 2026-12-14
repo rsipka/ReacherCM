@@ -10,7 +10,8 @@
 	import TagMarker from '#lib/components/tags/TagMarker.svelte';
 	import { getDistroIcon } from '#lib/data/distro-icons.js';
 	import { MAX_MARKERS, markersFor, type VaultTagStyles } from '#lib/sessions/tags.js';
-	import { buildTree, matcher, vaultLabel, type Action, type Node, type Target } from './lib/tree';
+	import { buildTree, matcher, vaultLabel, type Action, type BulkAction, type Node, type Picked, type Target } from './lib/tree';
+	import { canMoveFolder, placeAt } from './lib/bulk';
 	import type { Folder, Session, VaultView } from './lib/vault';
 
 	interface Props {
@@ -24,9 +25,238 @@
 		onopen: (session: Session, vault: VaultView) => void;
 		/** A menu action on a session, folder or vault (only offered when it can be written). */
 		onaction?: (action: Action, target: Target) => void;
+		/** The selected sessions: edit them, move them to a folder (`folderId`) or another vault, or trash them. */
+		onbulk?: (action: BulkAction, picked: Picked[], folderId?: string | null) => void;
+		/** Sessions dropped on a folder (null: the vault's top), or between
+		 *  two sessions: `order` is then the folder's whole new order. */
+		ondropsessions?: (vault: VaultView, sessions: Session[], folderId: string | null, order?: string[]) => void;
+		/** A folder dropped on another (null: the top). */
+		ondropfolder?: (vault: VaultView, folder: Folder, parentId: string | null) => void;
 	}
 
-	let { vaults, search = $bindable(), connectable, open, current, onopen, onaction }: Props = $props();
+	let { vaults, search = $bindable(), connectable, open, current, onopen, onaction, onbulk, ondropsessions, ondropfolder }: Props = $props();
+
+	// ---- Selecting several (Ctrl/Cmd+click, Shift+click, or Select sessions) ----
+
+	let selected = $state<Set<string>>(new Set());
+	/** Select mode: a click picks instead of connecting (phones, touch). */
+	let selecting = $state(false);
+	let anchor: string | null = null;
+	const keyOf = (vault: VaultView, s: Session) => `${vault.id}\n${s.id}`;
+
+	/** The selection, as the vaults are now (a session gone since drops out). */
+	const picked = $derived.by(() => {
+		const out: Picked[] = [];
+		for (const vault of vaults) for (const session of vault.sessions) if (selected.has(keyOf(vault, session))) out.push({ vault, session });
+		return out;
+	});
+	const pickedVaults = $derived(new Set(picked.map((p) => p.vault.id)));
+	/** A folder holds sessions of one vault only. */
+	const oneVault = $derived(pickedVaults.size === 1 ? picked[0].vault : null);
+
+	/** The sessions in the order the list shows them, for Shift ranges. */
+	const shownOrder = $derived.by(() => {
+		const out: string[] = [];
+		for (const { vault, tree } of shown) {
+			if (!tree || !writable(vault) || !isOpen(`vault:${vault.id}`)) continue;
+			const walk = (node: Node) => {
+				if (!isOpen(`${vault.id}/${node.folder.id}`)) return;
+				node.children.forEach(walk);
+				for (const s of node.sessions) out.push(keyOf(vault, s));
+			};
+			tree.roots.forEach(walk);
+			for (const s of tree.loose) out.push(keyOf(vault, s));
+		}
+		return out;
+	});
+
+	function toggleOne(key: string) {
+		const next = new Set(selected);
+		if (next.has(key)) next.delete(key);
+		else next.add(key);
+		selected = next;
+		anchor = key;
+	}
+
+	function selectRange(to: string) {
+		const a = shownOrder.indexOf(anchor ?? '');
+		const b = shownOrder.indexOf(to);
+		if (a < 0 || b < 0) return toggleOne(to);
+		const next = new Set(selected);
+		for (const key of shownOrder.slice(Math.min(a, b), Math.max(a, b) + 1)) next.add(key);
+		selected = next;
+	}
+
+	function selectAll() {
+		selected = new Set(shownOrder);
+	}
+
+	function stopSelecting() {
+		selecting = false;
+		selected = new Set();
+		anchor = null;
+	}
+
+	/** Every session in a folder and the folders inside it. */
+	function inside(vault: VaultView, folderId: string): Session[] {
+		const ids = new Set([folderId]);
+		let grew = true;
+		while (grew) {
+			grew = false;
+			for (const f of vault.folders) if (f.parent_id && ids.has(f.parent_id) && !ids.has(f.id)) ids.add(f.id), (grew = true);
+		}
+		return vault.sessions.filter((s) => s.folderId && ids.has(s.folderId));
+	}
+
+	function rowClick(event: MouseEvent, s: Session, vault: VaultView) {
+		if (afterHold()) return;
+		const key = keyOf(vault, s);
+		if (writable(vault) && (selecting || event.ctrlKey || event.metaKey)) {
+			event.preventDefault();
+			toggleOne(key);
+			return;
+		}
+		if (writable(vault) && event.shiftKey && anchor) {
+			event.preventDefault();
+			selectRange(key);
+			return;
+		}
+		if (selected.size) {
+			selected = new Set();
+			anchor = null;
+		}
+		if (connectable.has(s.kind)) onopen(s, vault);
+	}
+
+	/** What a menu on a selected session acts on: the selection, else the one. */
+	function pickedFor(target: Target): Picked[] {
+		if (target.session && selected.has(keyOf(target.vault, target.session)) && picked.length > 1) return picked;
+		return target.session ? [{ vault: target.vault, session: target.session }] : [];
+	}
+
+	function bulk(action: BulkAction, list: Picked[], folderId?: string | null) {
+		menu = null;
+		onbulk?.(action, list, folderId);
+	}
+
+	/** Folders of the selection's vault, by path, for Move to. */
+	function folderChoices(vault: VaultView): { id: string; path: string }[] {
+		const byId = new Map(vault.folders.map((f) => [f.id, f]));
+		const path = (f: Folder) => {
+			const names: string[] = [];
+			const seen = new Set<string>();
+			let c: Folder | undefined = f;
+			while (c && !seen.has(c.id)) {
+				seen.add(c.id);
+				names.unshift(c.name);
+				c = c.parent_id ? byId.get(c.parent_id) : undefined;
+			}
+			return names.join(' / ');
+		};
+		return vault.folders.map((f) => ({ id: f.id, path: path(f) })).sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }));
+	}
+
+	// ---- Drag and drop (mouse; touch uses the menus) ----
+
+	const fine = typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches;
+	let drag = $state<{ vault: VaultView; sessions?: Session[]; folder?: Folder } | null>(null);
+	/** Where it would land: 'f:<folder>', 'v:<vault>', or 's:<session>:b|a' (before, after). */
+	let over = $state<string | null>(null);
+
+	function draggable(vault: VaultView): boolean {
+		return fine && writable(vault) && (!!ondropsessions || !!ondropfolder);
+	}
+
+	function startSessions(event: DragEvent, s: Session, vault: VaultView) {
+		const key = keyOf(vault, s);
+		// A selected one takes the selection of its vault along.
+		const list = selected.has(key) ? picked.filter((p) => p.vault.id === vault.id).map((p) => p.session) : [s];
+		const order = shownOrder;
+		list.sort((a, b) => order.indexOf(keyOf(vault, a)) - order.indexOf(keyOf(vault, b)));
+		drag = { vault, sessions: list };
+		event.dataTransfer?.setData('text/plain', list.map((x) => x.name).join('\n'));
+		if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+	}
+
+	function startFolder(event: DragEvent, folder: Folder, vault: VaultView) {
+		drag = { vault, folder };
+		event.dataTransfer?.setData('text/plain', folder.name);
+		if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+	}
+
+	function endDrag() {
+		drag = null;
+		over = null;
+	}
+
+	/** Can the dragged ones go into `folderId` (null: the top) of `vault`? */
+	function takes(vault: VaultView, folderId: string | null): boolean {
+		if (!drag || drag.vault.id !== vault.id) return false;
+		if (drag.folder) return drag.folder.id !== folderId && (drag.folder.parent_id ?? null) !== folderId && canMoveFolder(vault.folders, drag.folder.id, folderId);
+		return !!drag.sessions?.some((s) => (s.folderId ?? null) !== folderId);
+	}
+
+	function overFolder(event: DragEvent, vault: VaultView, folderId: string | null) {
+		if (!takes(vault, folderId)) return;
+		event.preventDefault();
+		if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+		over = folderId ? `f:${folderId}` : `v:${vault.id}`;
+	}
+
+	function dropFolder(event: DragEvent, vault: VaultView, folderId: string | null) {
+		event.preventDefault();
+		const d = drag;
+		endDrag();
+		if (!d || !takes_(d, vault, folderId)) return;
+		if (d.folder) ondropfolder?.(vault, d.folder, folderId);
+		else if (d.sessions) ondropsessions?.(vault, d.sessions, folderId);
+	}
+
+	function takes_(d: NonNullable<typeof drag>, vault: VaultView, folderId: string | null): boolean {
+		const was = drag;
+		drag = d;
+		const ok = takes(vault, folderId);
+		drag = was;
+		return ok;
+	}
+
+	/** Sessions dropped beside a session: into its folder at that place,
+	 *  where the folder keeps its own order and no search is on. */
+	function reorderable(vault: VaultView, folderId: string | null): boolean {
+		if (!drag?.sessions || drag.vault.id !== vault.id || keep) return false;
+		const sort = folderId ? vault.folders.find((f) => f.id === folderId)?.session_sort : null;
+		return !sort || sort === 'manual';
+	}
+
+	function overRow(event: DragEvent, s: Session, vault: VaultView, folderId: string | null) {
+		if (!reorderable(vault, folderId)) return;
+		event.preventDefault();
+		event.stopPropagation();
+		const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+		over = `s:${s.id}:${event.clientY < rect.top + rect.height / 2 ? 'b' : 'a'}`;
+	}
+
+	function dropRow(event: DragEvent, s: Session, vault: VaultView, folderId: string | null, siblings: Session[]) {
+		event.preventDefault();
+		event.stopPropagation();
+		const d = drag;
+		const where = over;
+		endDrag();
+		if (!d?.sessions || !where || !reorderable_(d, vault, folderId)) return;
+		const ids = siblings.map((x) => x.id);
+		const moving = d.sessions.map((x) => x.id);
+		if (moving.length === 1 && moving[0] === s.id) return;
+		const index = ids.indexOf(s.id) + (where.endsWith(':b') ? 0 : 1);
+		ondropsessions?.(vault, d.sessions, folderId, placeAt(ids, moving, index));
+	}
+
+	function reorderable_(d: NonNullable<typeof drag>, vault: VaultView, folderId: string | null): boolean {
+		const was = drag;
+		drag = d;
+		const ok = reorderable(vault, folderId);
+		drag = was;
+		return ok;
+	}
 
 	/** The open menu: where, and for what. */
 	let menu = $state<{ x: number; y: number; target: Target } | null>(null);
@@ -52,6 +282,9 @@
 	// contextmenu event for one.
 	let press: { timer: ReturnType<typeof setTimeout>; x: number; y: number } | null = null;
 	let pressed = false;
+	/** When a long press opened the menu: the finger's release that follows
+	 *  must not close it again. */
+	let heldAt = 0;
 
 	function holdStart(event: PointerEvent, target: Target) {
 		pressed = false;
@@ -64,6 +297,7 @@
 			timer: setTimeout(() => {
 				press = null;
 				pressed = true;
+				heldAt = Date.now();
 				menu = { x: Math.min(x, innerWidth - 220), y: Math.min(y, innerHeight - 340), target };
 			}, 500)
 		};
@@ -144,24 +378,41 @@
 	}
 </script>
 
-{#snippet row(s: Session, vault: VaultView, depth: number)}
+{#snippet row(s: Session, vault: VaultView, depth: number, siblings?: Session[], folderId: string | null = null)}
 	{@const can = connectable.has(s.kind)}
 	{@const markers = markersFor(styles, s.tags, vault.personal ? null : vault.id)}
-	<button
-		class="session"
+	{@const key = keyOf(vault, s)}
+	{@const picking = selecting && writable(vault)}
+	<div
+		class="session row-btn"
+		role="button"
+		tabindex="0"
 		class:open={open.has(s.id)}
 		class:current={current === s.id}
-		class:unavailable={!can}
+		class:unavailable={!can && !picking}
+		class:selected={selected.has(key)}
+		class:drop-before={over === `s:${s.id}:b`}
+		class:drop-after={over === `s:${s.id}:a`}
 		style:padding-left="{10 + depth * 14}px"
 		title={can ? `${s.name}\n${address(s)}` : t('web.list_unavailable')}
-		aria-disabled={!can}
-		onclick={() => !afterHold() && can && onopen(s, vault)}
+		aria-disabled={!can && !picking}
+		aria-pressed={picking ? selected.has(key) : undefined}
+		draggable={siblings && draggable(vault) ? 'true' : undefined}
+		ondragstart={(e) => startSessions(e, s, vault)}
+		ondragend={endDrag}
+		ondragover={(e) => siblings && overRow(e, s, vault, folderId)}
+		ondrop={(e) => siblings && dropRow(e, s, vault, folderId, siblings)}
+		onclick={(e) => rowClick(e, s, vault)}
+		onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), rowClick(e as unknown as MouseEvent, s, vault))}
 		oncontextmenu={(e) => openMenu(e, { vault, session: s })}
 		onpointerdown={(e) => holdStart(e, { vault, session: s })}
 		onpointermove={holdMove}
 		onpointerup={holdEnd}
 		onpointercancel={holdEnd}
 	>
+		{#if picking}
+			<span class="check" aria-hidden="true">{selected.has(key) ? '☑' : '☐'}</span>
+		{/if}
 		<span class="os" aria-hidden="true">
 			{#if getDistroIcon(s.os)}
 				<DistroIcon osId={s.os} size={16} />
@@ -202,16 +453,26 @@
 		{#if s.kind !== 'ssh'}
 			<span class="kind">{s.kind.toUpperCase()}</span>
 		{/if}
-	</button>
+	</div>
 {/snippet}
 
 {#snippet folder(node: Node, vault: VaultView, depth: number)}
 	{@const id = `${vault.id}/${node.folder.id}`}
-	<button
-		class="folder"
+	<div
+		class="folder row-btn"
+		role="button"
+		tabindex="0"
+		class:drop-into={over === `f:${node.folder.id}`}
 		style:padding-left="{6 + depth * 14}px"
 		aria-expanded={isOpen(id)}
+		draggable={draggable(vault) ? 'true' : undefined}
+		ondragstart={(e) => startFolder(e, node.folder, vault)}
+		ondragend={endDrag}
+		ondragover={(e) => overFolder(e, vault, node.folder.id)}
+		ondragleave={() => over === `f:${node.folder.id}` && (over = null)}
+		ondrop={(e) => dropFolder(e, vault, node.folder.id)}
 		onclick={() => !afterHold() && toggle(id)}
+		onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), toggle(id))}
 		oncontextmenu={(e) => openMenu(e, { vault, folder: node.folder })}
 		onpointerdown={(e) => holdStart(e, { vault, folder: node.folder })}
 		onpointermove={holdMove}
@@ -222,19 +483,47 @@
 		<FolderIcon icon={node.folder.icon} color={node.folder.color} size={14} />
 		<span class="name">{node.folder.name}</span>
 		<span class="count">{node.total}</span>
-	</button>
+	</div>
 	{#if isOpen(id)}
 		{#each node.children as child (child.folder.id)}
 			{@render folder(child, vault, depth + 1)}
 		{/each}
 		{#each node.sessions as s (s.id)}
-			{@render row(s, vault, depth + 1)}
+			{@render row(s, vault, depth + 1, node.sessions, node.folder.id)}
 		{/each}
 	{/if}
 {/snippet}
 
 <div class="tree">
 	<input class="search" type="search" placeholder={t('web.search')} aria-label={t('web.search')} bind:value={search} />
+	{#if onbulk && (selecting || selected.size > 0)}
+		<div class="bulk-bar" role="toolbar" aria-label={t('session.selection')}>
+			<span class="bulk-count">{t('session.selected_n', { count: String(picked.length) })}</span>
+			<button class="small" onclick={selectAll}>{t('session.select_all')}</button>
+			<button class="small" onclick={stopSelecting}>{t('session.done_selecting')}</button>
+			<div class="bulk-actions">
+				<button class="small" disabled={!picked.length} onclick={() => bulk('edit', picked)}>{t('bulk.edit')}</button>
+				<select
+					class="small"
+					aria-label={t('session.move_to_folder')}
+					title={oneVault ? t('session.move_to_folder') : t('session.move_mixed_vaults')}
+					disabled={!picked.length || !oneVault}
+					value=""
+					onchange={(e) => {
+						const v = e.currentTarget.value;
+						e.currentTarget.value = '';
+						if (v) bulk('move', picked, v === '@top' ? null : v);
+					}}
+				>
+					<option value="">{t('session.move_to_folder')}</option>
+					<option value="@top">{t('web.edit_no_folder')}</option>
+					{#each oneVault ? folderChoices(oneVault) : [] as f (f.id)}<option value={f.id}>{f.path}</option>{/each}
+				</select>
+				<button class="small" disabled={!picked.length} onclick={() => bulk('vault', picked)}>{t('session.vault_move_menu')}</button>
+				<button class="small danger" disabled={!picked.length} onclick={() => bulk('trash', picked)}>{t('web.edit_trash')}</button>
+			</div>
+		</div>
+	{/if}
 	<div class="list">
 		{#if vaults.length === 0}
 			<p class="muted">{t('web.no_vaults')}</p>
@@ -254,7 +543,16 @@
 		{#each shown as { vault, tree } (vault.id)}
 			{@const id = `vault:${vault.id}`}
 			<div class="vault-row">
-				<button class="vault" aria-expanded={isOpen(id)} onclick={() => toggle(id)} oncontextmenu={(e) => openMenu(e, { vault })}>
+				<button
+					class="vault"
+					class:drop-into={over === `v:${vault.id}`}
+					aria-expanded={isOpen(id)}
+					onclick={() => toggle(id)}
+					oncontextmenu={(e) => openMenu(e, { vault })}
+					ondragover={(e) => overFolder(e, vault, null)}
+					ondragleave={() => over === `v:${vault.id}` && (over = null)}
+					ondrop={(e) => dropFolder(e, vault, null)}
+				>
 					<svg class="chevron" class:turned={isOpen(id)} width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
 					<span class="name">{vaultLabel(vault)}</span>
 					{#if vault.organization}<span class="org">{vault.organization}</span>{/if}
@@ -274,7 +572,7 @@
 						{@render folder(node, vault, 0)}
 					{/each}
 					{#each tree.loose as s (s.id)}
-						{@render row(s, vault, 0)}
+						{@render row(s, vault, 0, tree.loose, null)}
 					{/each}
 				{/if}
 			{/if}
@@ -290,16 +588,27 @@
 	{@const target = menu.target}
 	{@const canWrite = writable(target.vault)}
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-	<div class="backdrop" onclick={() => (menu = null)} oncontextmenu={(e) => { e.preventDefault(); menu = null; }}></div>
+	<div class="backdrop" onclick={() => Date.now() - heldAt > 600 && (menu = null)} oncontextmenu={(e) => { e.preventDefault(); menu = null; }}></div>
 	<div class="menu" role="menu" style:left="{menu.x}px" style:top="{menu.y}px">
 		{#if target.session}
 			{#if connectable.has(target.session.kind)}
 				<button role="menuitem" onclick={() => act('connect')}>{t('web.connect')}</button>
 			{/if}
 			{#if canWrite}
-				<button role="menuitem" onclick={() => act('edit')}>{t('web.edit_session')}</button>
-				<button role="menuitem" onclick={() => act('duplicate')}>{t('web.edit_duplicate')}</button>
-				<button role="menuitem" class="danger" onclick={() => act('trash')}>{t('web.edit_trash')}</button>
+				{@const many = pickedFor(target)}
+				{#if many.length > 1}
+					<button role="menuitem" onclick={() => bulk('edit', many)}>{t('bulk.edit_n', { count: String(many.length) })}</button>
+					<button role="menuitem" onclick={() => bulk('vault', many)}>{t('session.vault_move_menu')}</button>
+					<button role="menuitem" class="danger" onclick={() => bulk('trash', many)}>{t('web.edit_trash')} ({many.length})</button>
+				{:else}
+					<button role="menuitem" onclick={() => act('edit')}>{t('web.edit_session')}</button>
+					<button role="menuitem" onclick={() => act('duplicate')}>{t('web.edit_duplicate')}</button>
+					{#if onbulk}<button role="menuitem" onclick={() => bulk('vault', many)}>{t('session.vault_move_menu')}</button>{/if}
+					{#if onbulk}
+						<button role="menuitem" onclick={() => { const k = keyOf(target.vault, target.session!); menu = null; selecting = true; selected = new Set([k]); anchor = k; }}>{t('session.select_sessions')}</button>
+					{/if}
+					<button role="menuitem" class="danger" onclick={() => act('trash')}>{t('web.edit_trash')}</button>
+				{/if}
 			{/if}
 		{:else}
 			{#if canWrite}
@@ -307,12 +616,20 @@
 				<button role="menuitem" onclick={() => act('new-folder')}>{t('web.edit_new_folder')}</button>
 			{/if}
 			{#if target.folder && canWrite}
-				<button role="menuitem" onclick={() => act('rename')}>{t('web.edit_rename')}</button>
+				<button role="menuitem" onclick={() => act('rename')}>{t('web.edit_folder_menu')}</button>
+				{#if onbulk}
+					{@const all = inside(target.vault, target.folder.id)}
+					<button role="menuitem" disabled={!all.length} onclick={() => { const v = target.vault; menu = null; selecting = true; selected = new Set(all.map((x) => keyOf(v, x))); }}>{t('bulk.select_folder')}</button>
+					<button role="menuitem" disabled={!all.length} onclick={() => bulk('edit', all.map((session) => ({ vault: target.vault, session })))}>{t('folder.edit_inside')}</button>
+				{/if}
 				{#if folderEmpty(target.vault, target.folder.id)}
 					<button role="menuitem" class="danger" onclick={() => act('delete-folder')}>{t('web.edit_delete_folder')}</button>
 				{/if}
 			{/if}
 			{#if !target.folder}
+				{#if canWrite && onbulk}
+					<button role="menuitem" onclick={() => { menu = null; selecting = true; }}>{t('session.select_sessions')}</button>
+				{/if}
 				{#if canWrite}<hr />{/if}
 				<button role="menuitem" onclick={() => act('credentials')}>{t('web.vault_credentials')}…</button>
 				{#if target.vault.personal}<button role="menuitem" onclick={() => act('keys')}>{t('web.vault_keys')}…</button>{/if}
@@ -377,6 +694,10 @@
 		cursor: pointer;
 		color: inherit;
 	}
+	.menu button:disabled {
+		opacity: 0.5;
+		cursor: default;
+	}
 	.menu button:hover,
 	.menu button:focus-visible {
 		background: var(--bg-3, rgba(127, 127, 127, 0.15));
@@ -406,7 +727,8 @@
 		flex-direction: column;
 		gap: 1px;
 	}
-	button {
+	button,
+	.row-btn {
 		display: flex;
 		align-items: center;
 		gap: 7px;
@@ -419,9 +741,16 @@
 		color: var(--text);
 		min-width: 0;
 	}
-	button:hover {
+	button:hover,
+	.row-btn:hover {
 		background: var(--bg-3);
 	}
+	.row-btn {
+		cursor: pointer;
+		user-select: none;
+		box-sizing: border-box;
+	}
+	.row-btn:focus-visible,
 	button:focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: -2px;
@@ -469,6 +798,60 @@
 	}
 	.session.current {
 		background: color-mix(in srgb, var(--accent) 22%, transparent);
+	}
+	.session.selected {
+		background: color-mix(in srgb, var(--accent) 30%, transparent);
+	}
+	.drop-into {
+		outline: 2px dashed var(--accent);
+		outline-offset: -2px;
+	}
+	.drop-before {
+		box-shadow: inset 0 2px 0 var(--accent);
+	}
+	.drop-after {
+		box-shadow: inset 0 -2px 0 var(--accent);
+	}
+	.check {
+		flex-shrink: 0;
+		width: 14px;
+		color: var(--accent);
+	}
+	.bulk-bar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px;
+		padding: 6px;
+		margin-bottom: 6px;
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		background: var(--bg-2);
+	}
+	.bulk-count {
+		flex: 1;
+		font-size: 12px;
+		font-weight: 600;
+	}
+	.bulk-bar button.small {
+		width: auto;
+		border: 1px solid var(--border);
+		padding: 3px 8px;
+		font-size: 12px;
+	}
+	.bulk-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px;
+		width: 100%;
+	}
+	.bulk-bar select.small {
+		font-size: 12px;
+		padding: 3px 4px;
+		max-width: 150px;
+	}
+	.bulk-bar .danger {
+		color: var(--danger);
 	}
 	.session.unavailable {
 		opacity: 0.5;
