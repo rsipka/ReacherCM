@@ -202,3 +202,22 @@ export function deleteCredentialChanges(vault: VaultView, id: string): Change[] 
 	changes.push(deleteChange(vault.credentialRecords?.get(id) ?? id));
 	return changes;
 }
+
+/** The reader's own login for a session or folder that asks each person
+ *  for theirs: one of their own credentials, '@default', or null (none). */
+export interface MyLogin {
+	target: string;
+	credentialId: string | null;
+}
+
+/**
+ * The reader's own login for a session or folder that asks each person for
+ * theirs, as the app files it in their personal vault: one of their own
+ * saved credentials or "@default" (My default key); null forgets it, so the
+ * next connect asks again.
+ */
+export function personalLoginChange(target: string, credentialId: string | null): Change {
+	const id = `personal-login:${target}`;
+	if (!credentialId) return deleteChange(id);
+	return { id, name: id, category: 'custom:personal_login', data: JSON.stringify({ target, credential_id: credentialId }) };
+}

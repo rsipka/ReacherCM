@@ -153,6 +153,8 @@ export interface VaultView {
 	/** The reader's own login for sessions and folders that ask for each
 	 *  person's own, by session or folder id (personal vault). */
 	loginChoices?: Map<string, string>;
+	/** The person's command snippets (personal vault). */
+	snippets?: Snippet[];
 	/** The key "My default key" means, when picked (personal vault). */
 	defaultKey?: string | null;
 	/** The record holding the tag looks, when there is one. */
@@ -272,6 +274,37 @@ function credentials(opened: Opened): Map<string, Record<string, any>> {
 	return out;
 }
 
+/** A saved command (the app's Snippets). */
+export interface Snippet {
+	id: string;
+	name: string;
+	command: string;
+	description?: string;
+	tags: string[];
+}
+
+/** The person's snippets, by name. */
+function snippets(opened: Opened): Snippet[] {
+	const out: Snippet[] = [];
+	for (const item of opened.items) {
+		if (item.category !== 'custom:snippet' || !item.data) continue;
+		try {
+			const s = JSON.parse(item.data);
+			if (typeof s?.command !== 'string' || !s.command) continue;
+			out.push({
+				id: typeof s.id === 'string' ? s.id : item.id,
+				name: typeof s.name === 'string' && s.name ? s.name : s.command,
+				command: s.command,
+				description: typeof s.description === 'string' ? s.description : undefined,
+				tags: Array.isArray(s.tags) ? s.tags.filter((x: unknown): x is string => typeof x === 'string') : []
+			});
+		} catch {
+			/* skip */
+		}
+	}
+	return out.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+}
+
 /** The person's own login choices (the app's `custom:personal_login`). */
 function loginChoices(opened: Opened): Map<string, string> {
 	const out = new Map<string, string>();
@@ -355,6 +388,7 @@ function view(id: string, opened: Opened, extra: Partial<VaultView> = {}): Vault
 		sshKeys: sshKeys(opened),
 		defaultKey: defaultKey(opened),
 		loginChoices: loginChoices(opened),
+		snippets: snippets(opened),
 		...extra
 	};
 }

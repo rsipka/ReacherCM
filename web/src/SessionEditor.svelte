@@ -1,14 +1,20 @@
 <!--
-	A session's main settings, new or saved: name, type, address, login,
-	folder, tags, notes, favourite. Everything else a saved session has
-	(routes, keys, terminal options...) is kept as it is; the app edits it.
+	A session's settings, new or saved, with the app's own labels: name,
+	type, address, login (its own, a saved credential, its folder's or each
+	person's own), route, folder, tags, tab colour, notes, and the options
+	of its type (terminal, Telnet, RDP, VNC). Whatever else a saved session
+	has is kept as it is; the app edits it.
 -->
 <script lang="ts">
 	import { t } from '../../src/lib/i18n';
-	import { EditError, newId, withPassword } from './lib/edit';
+	import { EditError, newId, withPassword, type MyLogin } from './lib/edit';
 	import { agents as listAgents, SshError, type Agent } from './lib/ssh';
 	import { server } from './lib/auth';
+	import { prefs } from './lib/prefs.svelte';
 	import type { Folder, Session, VaultView } from './lib/vault';
+	import { folderColors } from '#lib/data/palette.js';
+	import { inheritedTabColor, NO_TAB_COLOR, type TabColorFolder } from '#lib/sessions/tab-colors.js';
+	import { RDP_KEYBOARDS, RDP_RESOLUTIONS } from '#lib/sessions/rdp-lists.js';
 
 	interface Props {
 		vault: VaultView;
@@ -18,10 +24,13 @@
 		folderId?: string | null;
 		/** Copy of `session` as a new one. */
 		duplicate?: boolean;
-		onsave: (raw: Record<string, any>, recordId: string) => Promise<void>;
+		/** The account's own vault: the reader's own logins. */
+		personalVault?: VaultView;
+		/** `myLogin` is set when the reader's own login changed. */
+		onsave: (raw: Record<string, any>, recordId: string, myLogin?: MyLogin) => Promise<void>;
 		oncancel: () => void;
 	}
-	let { vault, session, folderId = null, duplicate = false, onsave, oncancel }: Props = $props();
+	let { vault, session, folderId = null, duplicate = false, personalVault, onsave, oncancel }: Props = $props();
 
 	const KINDS = ['ssh', 'telnet', 'rdp', 'vnc'];
 	const PORTS: Record<string, number> = { ssh: 22, telnet: 23, rdp: 3389, vnc: 5900 };
@@ -33,7 +42,13 @@
 	const credentialChoices = [...vault.credentials.values()]
 		.filter((c) => typeof c.id === 'string')
 		.sort((a, b) => String(a.name).localeCompare(String(b.name), undefined, { numeric: true }));
+	/** '' the folder's saved credential if one applies, else its own;
+	 *  'own' its own even then; 'personal' each person's own; or a saved
+	 *  credential's id. */
 	let credentialId = $state<string>(typeof raw.credential_id === 'string' ? raw.credential_id : '');
+	const OWN = 'own';
+	const PERSONAL = 'personal';
+	const DEFAULT_KEY = '@default';
 
 	// svelte-ignore state_referenced_locally
 	let name = $state(duplicate ? `${raw.name ?? ''} (${t('web.edit_copy')})` : (raw.name ?? ''));
@@ -66,6 +81,93 @@
 
 	const otherKind = !KINDS.includes(raw.kind ?? 'ssh');
 	const hasPassword = auth.type === 'Password' && !!auth.password;
+
+	/** The credential the nearest folder names, for the folder picked here. */
+	const folderCredential = $derived.by(() => {
+		const byId = new Map(vault.folders.map((f) => [f.id, f]));
+		const seen = new Set<string>();
+		let id: string | null = folder || null;
+		while (id && !seen.has(id)) {
+			seen.add(id);
+			const f = byId.get(id);
+			if (!f) return null;
+			const linked = f.raw?.credential_id;
+			if (typeof linked === 'string' && linked) return { folder: f, id: linked, credential: vault.credentials.get(linked) ?? null };
+			id = f.parent_id;
+		}
+		return null;
+	});
+	const personalFromFolder = $derived(credentialId === '' && folderCredential?.id === PERSONAL);
+	const personal = $derived(credentialId === PERSONAL || personalFromFolder);
+	/** The saved credential the login comes from; null: the fields below. */
+	const usedCredential = $derived(
+		credentialId === OWN || personal ? null : credentialId ? (vault.credentials.get(credentialId) ?? null) : (folderCredential?.credential ?? null)
+	);
+	const missingCredential = $derived(!!credentialId && credentialId !== OWN && credentialId !== PERSONAL && !vault.credentials.has(credentialId));
+	/** The session's own fields sign in. */
+	const ownLogin = $derived(!personal && !usedCredential && !missingCredential && !(credentialId === '' && folderCredential));
+
+	// svelte-ignore state_referenced_locally
+	const sessionId: string = session && !duplicate ? String(raw.id ?? '') : newId();
+	/** Where the reader's own choice is filed: the folder that asks, else the session. */
+	const myTarget = $derived(personalFromFolder && folderCredential ? folderCredential.folder.id : sessionId);
+	// svelte-ignore state_referenced_locally
+	const myCredentials = [...(personalVault?.credentials.values() ?? [])]
+		.filter((c) => typeof c.id === 'string' && !c.vault_id)
+		.sort((a, b) => String(a.name).localeCompare(String(b.name), undefined, { numeric: true }));
+	// svelte-ignore state_referenced_locally
+	const myChoices = personalVault?.loginChoices ?? new Map<string, string>();
+	let myLogin = $state<Record<string, string>>({});
+	const myChoice = $derived(myTarget in myLogin ? myLogin[myTarget] : (myChoices.get(myTarget) ?? ''));
+	function pickMine(id: string) {
+		myLogin = { ...myLogin, [myTarget]: id };
+	}
+
+	/** Tab colour: a colour name, 'none', or null to follow the folder. */
+	let tabColor = $state<string | null>(typeof raw.tab_color === 'string' ? raw.tab_color : null);
+	const inheritedColor = $derived.by(() => {
+		const map = new Map<string, TabColorFolder>(
+			vault.folders.map((f) => [f.id, { id: f.id, parent_id: f.parent_id, tab_color: f.raw?.tab_color ?? null, color: f.color ?? null }])
+		);
+		const source = prefs.tabColors === 'off' ? 'set' : prefs.tabColors;
+		return inheritedTabColor(folder || null, map, source)?.css ?? null;
+	});
+
+	/** Terminal (SSH, Telnet): '' is the app's default. */
+	const TERMINAL_TYPES = ['xterm-256color', 'xterm', 'vt100', 'vt220', 'linux', 'screen-256color', 'tmux-256color', 'ansi', 'dumb'];
+	const terminal: Record<string, any> = raw.terminal && typeof raw.terminal === 'object' ? raw.terminal : {};
+	let termType = $state<string>(typeof terminal.term === 'string' ? terminal.term : '');
+	let backspace = $state<string>(terminal.backspace === 'ctrlh' ? 'ctrlh' : '');
+	let cursorStyle = $state<string>(['block', 'underline', 'bar'].includes(raw.cursor_style) ? raw.cursor_style : '');
+	let cursorBlink = $state<string>(raw.cursor_blink === true ? 'on' : raw.cursor_blink === false ? 'off' : '');
+
+	/** Telnet. */
+	const telnetRaw: Record<string, any> = raw.telnet && typeof raw.telnet === 'object' ? raw.telnet : {};
+	let telnetMode = $state<string>(['active', 'passive', 'raw'].includes(telnetRaw.mode) ? telnetRaw.mode : 'active');
+	let telnetNewline = $state<string>(['crlf', 'cr', 'lf'].includes(telnetRaw.newline) ? telnetRaw.newline : 'crlf');
+	let telnetBackspace = $state<string>(telnetRaw.backspace === 'ctrlh' ? 'ctrlh' : 'del');
+
+	/** RDP: '' is the default. */
+	const rdpRaw: Record<string, any> = raw.rdp && typeof raw.rdp === 'object' ? raw.rdp : {};
+	let rdpClipboard = $state<string>(typeof raw.rdp_clipboard === 'string' ? raw.rdp_clipboard : '');
+	let rdpResolution = $state<string>(typeof rdpRaw.resolution === 'string' ? rdpRaw.resolution : '');
+	let rdpColors = $state<string>(rdpRaw.color_depth ? String(rdpRaw.color_depth) : '');
+	let rdpKeyboard = $state<string>(rdpRaw.keyboard_layout ? Number(rdpRaw.keyboard_layout).toString(16).toUpperCase().padStart(4, '0') : '');
+	let rdpPerformance = $state<string>(typeof rdpRaw.performance === 'string' ? rdpRaw.performance : '');
+	let rdpSound = $state<string>(rdpRaw.sound === 'off' ? 'off' : '');
+	let rdpAdmin = $state<boolean>(rdpRaw.admin === true);
+	let rdpProgram = $state<string>(typeof rdpRaw.program === 'string' ? rdpRaw.program : '');
+	let rdpWorkDir = $state<string>(typeof rdpRaw.work_dir === 'string' ? rdpRaw.work_dir : '');
+	const rdpRemoteApp = rdpRaw.remote_app === true;
+	const resolutionChoices = $derived(rdpResolution && !RDP_RESOLUTIONS.includes(rdpResolution) ? [rdpResolution, ...RDP_RESOLUTIONS] : RDP_RESOLUTIONS);
+	const keyboardChoices = $derived(rdpKeyboard && !RDP_KEYBOARDS.some(([id]) => id === rdpKeyboard) ? [...RDP_KEYBOARDS, [rdpKeyboard, rdpKeyboard] as [string, string]] : RDP_KEYBOARDS);
+
+	/** The type whose options show. */
+	const shownKind = $derived(otherKind ? String(raw.kind) : kind);
+
+	/** VNC. */
+	const vncRaw: Record<string, any> = raw.vnc && typeof raw.vnc === 'object' ? raw.vnc : {};
+	let vncEncryption = $state<string>(['vencrypt', 'tls'].includes(vncRaw.encryption) ? vncRaw.encryption : '');
 
 	/** Folders as "Parent / Child", sorted. */
 	const folderChoices = $derived.by(() => {
@@ -161,7 +263,7 @@
 		let out: Record<string, any> = { ...raw };
 		const fresh = !session || duplicate;
 		if (fresh) {
-			out.id = newId();
+			out.id = sessionId;
 			delete out.host_keys;
 			delete out.host_keys_removed;
 			delete out.password_history;
@@ -188,10 +290,9 @@
 		if (favorite) out.favorite = true;
 		else delete out.favorite;
 
-		if (credentialId) {
-			out.credential_id = credentialId;
-		} else {
-			delete out.credential_id;
+		if (credentialId) out.credential_id = credentialId;
+		else delete out.credential_id;
+		if (ownLogin) {
 			if (signIn === '') out = withPassword(out, password, fresh, true);
 			else if (signIn !== '@kept') {
 				const keep = auth.type === 'Key' && auth.key_id === signIn && auth.passphrase ? { passphrase: auth.passphrase } : {};
@@ -201,10 +302,70 @@
 		if (route.length) out.route = $state.snapshot(route);
 		else delete out.route;
 		if (!Array.isArray(out.tags)) out.tags = [];
+		if (tabColor) out.tab_color = tabColor;
+		else delete out.tab_color;
+		const kindNow = otherKind ? String(raw.kind) : kind;
+		if (kindNow === 'ssh' || kindNow === 'telnet') {
+			const term = termType.trim();
+			if (kindNow === 'ssh' && term && (term.length > 64 || !/^[\x21-\x7e]+$/.test(term))) {
+				error = t('session.term_type_invalid');
+				return;
+			}
+			const next: Record<string, any> = { ...terminal };
+			if (term && term !== 'xterm-256color') next.term = term;
+			else delete next.term;
+			if (backspace === 'ctrlh') next.backspace = 'ctrlh';
+			else delete next.backspace;
+			for (const key of Object.keys(next)) if (next[key] === null || next[key] === undefined) delete next[key];
+			if (kindNow === 'ssh' && Object.keys(next).length) out.terminal = next;
+			else if (kindNow === 'ssh') delete out.terminal;
+			if (cursorStyle) out.cursor_style = cursorStyle;
+			else delete out.cursor_style;
+			if (cursorBlink) out.cursor_blink = cursorBlink === 'on';
+			else delete out.cursor_blink;
+		}
+		if (kindNow === 'telnet') {
+			const next = { ...telnetRaw, mode: telnetMode, newline: telnetNewline, backspace: telnetBackspace };
+			if (next.mode === 'active' && next.newline === 'crlf' && next.backspace === 'del' && Object.keys(next).length === 3) delete out.telnet;
+			else out.telnet = next;
+		}
+		if (kindNow === 'rdp') {
+			if (rdpClipboard) out.rdp_clipboard = rdpClipboard;
+			else delete out.rdp_clipboard;
+			const next: Record<string, any> = { ...rdpRaw };
+			const set = (key: string, value: unknown) => {
+				if (value === '' || value === null || value === undefined || value === false) delete next[key];
+				else next[key] = value;
+			};
+			set('resolution', /^\d{3,5}x\d{3,5}$/.test(rdpResolution) ? rdpResolution : null);
+			set('color_depth', rdpColors ? Number(rdpColors) : null);
+			set('keyboard_layout', rdpKeyboard ? parseInt(rdpKeyboard, 16) : null);
+			set('performance', rdpPerformance);
+			set('sound', rdpSound);
+			set('admin', rdpAdmin);
+			if (!rdpRemoteApp) {
+				set('program', rdpProgram.trim());
+				set('work_dir', rdpProgram.trim() ? rdpWorkDir.trim() : '');
+			}
+			for (const key of Object.keys(next)) if (next[key] === null || next[key] === undefined) delete next[key];
+			if (Object.keys(next).length) out.rdp = next;
+			else delete out.rdp;
+		}
+		if (kindNow === 'vnc') {
+			const next: Record<string, any> = { ...vncRaw };
+			if (vncEncryption) next.encryption = vncEncryption;
+			else delete next.encryption;
+			if (next.encryption || (Array.isArray(next.certs) && next.certs.length)) out.vnc = next;
+			else delete out.vnc;
+		}
+		// The reader's own login, when they picked or changed it here.
+		const mine = personal && myTarget in myLogin && myLogin[myTarget] !== (myChoices.get(myTarget) ?? '')
+			? { target: myTarget, credentialId: myLogin[myTarget] || null }
+			: undefined;
 
 		busy = true;
 		try {
-			await onsave(out, fresh ? out.id : (session?.recordId ?? out.id));
+			await onsave(out, fresh ? out.id : (session?.recordId ?? out.id), mine);
 		} catch (e) {
 			error = t(e instanceof EditError ? e.key : 'web.edit_failed');
 		} finally {
@@ -240,7 +401,7 @@
 			<input bind:value={port} inputmode="numeric" placeholder={String(PORTS[kind] ?? '')} />
 		</label>
 		<label>
-			<span>{t('web.edit_username')}</span>
+			<span>{personal ? t('credential.personal_username') : t('web.edit_username')}</span>
 			<input bind:value={username} autocomplete="off" spellcheck="false" />
 		</label>
 		{#if kind === 'rdp'}
@@ -250,16 +411,50 @@
 			</label>
 		{/if}
 		<label class="wide">
-			<span>{t('web.edit_login')}</span>
+			<span>{t('credential.login')}</span>
 			<select bind:value={credentialId}>
-				<option value="">{t('web.edit_own_login')}</option>
+				{#if folderCredential}
+					<option value="">
+						{folderCredential.id === PERSONAL
+							? t('credential.from_folder_personal', { folder: folderCredential.folder.name })
+							: folderCredential.credential
+								? t('credential.from_folder', { name: String(folderCredential.credential.name ?? ''), folder: folderCredential.folder.name })
+								: t('credential.from_folder_missing', { folder: folderCredential.folder.name })}
+					</option>
+					<option value={OWN}>{t('credential.own_login')}</option>
+				{:else}
+					<option value="">{t('credential.own_login')}</option>
+				{/if}
+				{#if !vault.personal || credentialId === PERSONAL}
+					<option value={PERSONAL}>{t('credential.personal_login')}</option>
+				{/if}
 				{#each credentialChoices as c (c.id)}<option value={c.id}>{c.name}{c.username ? ` (${c.username})` : ''}</option>{/each}
-				{#if credentialId && !vault.credentials.has(credentialId)}<option value={credentialId}>{t('web.edit_credential_missing')}</option>{/if}
+				{#if missingCredential}<option value={credentialId}>{t('credential.missing')}</option>{/if}
 			</select>
+			{#if personal}
+				<small class="hint">{t('credential.personal_hint')}</small>
+			{:else if usedCredential}
+				<small class="hint">{t('credential.login_hint', { username: String(usedCredential.username ?? '') })}</small>
+			{:else if missingCredential}
+				<small class="hint">{t('credential.missing_hint')}</small>
+			{/if}
 		</label>
-		{#if credentialId}
-			<!-- The saved credential's own login is used. -->
-		{:else}
+		{#if personal}
+			<label class="wide">
+				<span>{t('credential.personal_pick_title')}</span>
+				<select value={myChoice} onchange={(e) => pickMine(e.currentTarget.value)} disabled={!personalVault}>
+					<option value="">{t('web.edit_personal_none')}</option>
+					{#each myCredentials as c (c.id)}<option value={c.id}>{c.name}{c.username ? ` (${c.username})` : ''}</option>{/each}
+					<option value={DEFAULT_KEY}>{t('credential.personal_default_key')}</option>
+					{#if myChoice && myChoice !== DEFAULT_KEY && !myCredentials.some((c) => c.id === myChoice)}
+						<option value={myChoice}>{t('credential.missing')}</option>
+					{/if}
+				</select>
+				{#if myChoice === DEFAULT_KEY}<small class="hint">{t('credential.personal_default_key_desc')}</small>{/if}
+				{#if myCredentials.length === 0}<small class="hint">{t('credential.personal_pick_none')}</small>{/if}
+			</label>
+		{/if}
+		{#if ownLogin}
 			<label class="wide">
 				<span>{t('web.cred_login')}</span>
 				<select bind:value={signIn}>
@@ -321,6 +516,159 @@
 			<span>{t('web.edit_tags')}</span>
 			<input bind:value={tags} placeholder={t('web.edit_tags_hint')} />
 		</label>
+		<div class="wide colors-field">
+			<span class="label">{t('tabcolor.label')}</span>
+			<div class="colors" role="radiogroup" aria-label={t('tabcolor.label')}>
+				<button type="button" class="swatch inherit" class:current={!tabColor} role="radio" aria-checked={!tabColor} title={t('tabcolor.inherit')} aria-label={t('tabcolor.inherit')} style:--inherited={inheritedColor ?? 'transparent'} onclick={() => (tabColor = null)}>↑</button>
+				<button type="button" class="swatch none" class:current={tabColor === NO_TAB_COLOR} role="radio" aria-checked={tabColor === NO_TAB_COLOR} title={t('tabcolor.none')} aria-label={t('tabcolor.none')} onclick={() => (tabColor = NO_TAB_COLOR)}>⁄</button>
+				{#each folderColors as c (c.key)}
+					<button type="button" class="swatch" class:current={tabColor === c.key} role="radio" aria-checked={tabColor === c.key} title={c.key} aria-label={c.key} style:background={c.hex} onclick={() => (tabColor = c.key)}></button>
+				{/each}
+			</div>
+		</div>
+		{#if shownKind === 'ssh' || shownKind === 'telnet'}
+			<details class="wide more">
+				<summary>{t('web.edit_terminal')}</summary>
+				<div class="grid">
+					{#if shownKind === 'ssh'}
+						<label>
+							<span>{t('session.term_type')}</span>
+							<input list="web-term-types" bind:value={termType} placeholder="xterm-256color" spellcheck="false" autocapitalize="off" autocomplete="off" />
+							<datalist id="web-term-types">{#each TERMINAL_TYPES as tt (tt)}<option value={tt}></option>{/each}</datalist>
+						</label>
+						<label>
+							<span>{t('session.telnet_backspace')}</span>
+							<select bind:value={backspace}>
+								<option value="">DEL (^?, ASCII 127)</option>
+								<option value="ctrlh">Ctrl+H (^H, ASCII 8)</option>
+							</select>
+						</label>
+						<small class="hint wide">{t('session.term_type_hint')}</small>
+					{:else}
+						<label class="wide">
+							<span>{t('session.telnet_mode')}</span>
+							<select bind:value={telnetMode}>
+								<option value="active">{t('session.telnet_mode_active')}</option>
+								<option value="passive">{t('session.telnet_mode_passive')}</option>
+								<option value="raw">{t('session.telnet_mode_raw')}</option>
+							</select>
+							<small class="hint">{t('session.telnet_mode_hint')}</small>
+						</label>
+						<label>
+							<span>{t('session.telnet_enter')}</span>
+							<select bind:value={telnetNewline}>
+								<option value="crlf">CR LF</option>
+								<option value="cr">CR</option>
+								<option value="lf">LF</option>
+							</select>
+						</label>
+						<label>
+							<span>{t('session.telnet_backspace')}</span>
+							<select bind:value={telnetBackspace}>
+								<option value="del">DEL (^?)</option>
+								<option value="ctrlh">Ctrl+H (^H)</option>
+							</select>
+						</label>
+						<small class="hint wide">{t('session.telnet_keys_hint')}</small>
+					{/if}
+					<label>
+						<span>{t('cursor.session_label')}</span>
+						<select bind:value={cursorStyle}>
+							<option value="">{t('cursor.session_default', { style: t(`cursor.style_${prefs.cursorStyle}`) })}</option>
+							<option value="block">{t('cursor.style_block')}</option>
+							<option value="underline">{t('cursor.style_underline')}</option>
+							<option value="bar">{t('cursor.style_bar')}</option>
+						</select>
+					</label>
+					<label>
+						<span>{t('cursor.blink')}</span>
+						<select bind:value={cursorBlink}>
+							<option value="">{prefs.cursorBlink ? t('cursor.blink_default_on') : t('cursor.blink_default_off')}</option>
+							<option value="on">{t('cursor.blink_on')}</option>
+							<option value="off">{t('cursor.blink_off')}</option>
+						</select>
+					</label>
+				</div>
+			</details>
+		{:else if shownKind === 'rdp'}
+			<details class="wide more">
+				<summary>{t('session.rdp_more')}</summary>
+				<div class="grid">
+					<label class="wide">
+						<span>{t('session.rdp_clipboard')}</span>
+						<select bind:value={rdpClipboard}>
+							<option value="">{t('session.rdp_clipboard_all')}</option>
+							<option value="text">{t('session.rdp_clipboard_text')}</option>
+							<option value="off">{t('session.rdp_clipboard_off')}</option>
+						</select>
+						<small class="hint">{t('session.rdp_clipboard_hint')}</small>
+					</label>
+					<label>
+						<span>{t('session.rdp_resolution')}</span>
+						<select bind:value={rdpResolution}>
+							<option value="">{t('session.rdp_resolution_fit')}</option>
+							{#each resolutionChoices as r (r)}<option value={r}>{r.replace('x', ' × ')}</option>{/each}
+						</select>
+					</label>
+					<label>
+						<span>{t('session.rdp_colors')}</span>
+						<select bind:value={rdpColors}>
+							<option value="">{t('session.rdp_colors_32')}</option>
+							<option value="16">{t('session.rdp_colors_16')}</option>
+						</select>
+					</label>
+					<label>
+						<span>{t('session.rdp_keyboard')}</span>
+						<select bind:value={rdpKeyboard}>
+							<option value="">{t('session.rdp_keyboard_default')}</option>
+							{#each keyboardChoices as [id, label] (id)}<option value={id}>{label}</option>{/each}
+						</select>
+					</label>
+					<label>
+						<span>{t('session.rdp_performance')}</span>
+						<select bind:value={rdpPerformance}>
+							<option value="">{t('session.rdp_performance_default')}</option>
+							<option value="fast">{t('session.rdp_performance_fast')}</option>
+							<option value="best">{t('session.rdp_performance_best')}</option>
+						</select>
+					</label>
+					<label>
+						<span>{t('session.rdp_sound')}</span>
+						<select bind:value={rdpSound}>
+							<option value="">{t('session.rdp_sound_here')}</option>
+							<option value="off">{t('session.rdp_sound_off')}</option>
+						</select>
+					</label>
+					<label class="check">
+						<input type="checkbox" bind:checked={rdpAdmin} />
+						<span>{t('session.rdp_admin')}</span>
+					</label>
+					{#if !rdpRemoteApp}
+						<label class="wide">
+							<span>{t('session.rdp_program')}</span>
+							<input bind:value={rdpProgram} spellcheck="false" autocomplete="off" />
+							<small class="hint">{t('session.rdp_program_hint')}</small>
+						</label>
+						{#if rdpProgram.trim()}
+							<label class="wide">
+								<span>{t('session.rdp_program_dir')}</span>
+								<input bind:value={rdpWorkDir} spellcheck="false" autocomplete="off" />
+							</label>
+						{/if}
+					{/if}
+				</div>
+			</details>
+		{:else if shownKind === 'vnc'}
+			<label class="wide">
+				<span>{t('session.vnc_encryption')}</span>
+				<select bind:value={vncEncryption}>
+					<option value="">{t('session.vnc_encryption_none')}</option>
+					<option value="vencrypt">{t('session.vnc_encryption_vencrypt')}</option>
+					<option value="tls">{t('session.vnc_encryption_tls')}</option>
+				</select>
+				<small class="hint">{vncEncryption ? t('web.edit_vnc_encryption_web') : t('session.vnc_encryption_none_hint')}</small>
+			</label>
+		{/if}
 		<label class="wide">
 			<span>{t('web.edit_notes')}</span>
 			<textarea rows="3" bind:value={notes}></textarea>
@@ -422,6 +770,58 @@
 	}
 	.small {
 		font-size: 12px;
+	}
+	.hint {
+		font-size: 11.5px;
+		color: var(--text-2);
+		line-height: 1.35;
+	}
+	.colors-field {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+	}
+	.colors-field .label {
+		font-size: 12px;
+		color: var(--text-2);
+	}
+	.colors {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.swatch {
+		width: 22px;
+		height: 22px;
+		padding: 0;
+		border-radius: 50%;
+		border: 1px solid var(--border);
+		font-size: 11px;
+		line-height: 1;
+		display: grid;
+		place-items: center;
+		color: var(--text-2);
+		background: transparent;
+	}
+	.swatch.inherit {
+		box-shadow: inset 0 -6px 0 var(--inherited);
+	}
+	.swatch.current {
+		outline: 2px solid var(--accent, #4c8bf5);
+		outline-offset: 1px;
+	}
+	.more {
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		padding: 6px 10px;
+	}
+	.more summary {
+		cursor: pointer;
+		font-size: 13px;
+		padding: 2px 0;
+	}
+	.more[open] summary {
+		margin-bottom: 8px;
 	}
 	@media (max-width: 560px) {
 		.grid {
