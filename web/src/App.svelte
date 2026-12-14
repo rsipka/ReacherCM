@@ -6,9 +6,22 @@
 	import * as store from './lib/store';
 	import { load, unlock, type VaultView } from './lib/vault';
 	import { readerError, type WebIdentity } from './lib/wasm';
+	import { setPersonalLogins, setSavedKeys } from './lib/ssh';
 	import icon from '../../static/app-icon.png';
-	import SshView from './SshView.svelte';
-	import type { Session } from './lib/vault';
+	import SessionView from './SessionView.svelte';
+	import SessionTree from './SessionTree.svelte';
+	import type { Found } from './lib/route';
+	import type { Folder, Session } from './lib/vault';
+	import type { Action, Target, VaultTab } from './lib/tree';
+	import VaultPanel from './VaultPanel.svelte';
+	import CredentialList from './CredentialList.svelte';
+	import { EditError, deleteChange, folderChange, newId, personalLoginChange, sessionChange, trashChange, write, type MyLogin } from './lib/edit';
+	import { loadPrefs, prefs, resetPrefs } from './lib/prefs.svelte';
+	import { folderColorCss } from '#lib/data/palette.js';
+	import { resolveTabColor, type TabColorFolder } from '#lib/sessions/tab-colors.js';
+	import SessionEditor from './SessionEditor.svelte';
+	import FolderEditor from './FolderEditor.svelte';
+	import PrefsPanel from './PrefsPanel.svelte';
 
 	type Stage = 'loading' | 'signed-out' | 'approve' | 'locked' | 'open';
 
@@ -28,8 +41,30 @@
 	let identity: WebIdentity | null = null;
 	let vaults = $state<VaultView[]>([]);
 	let search = $state('');
-	let open = $state<{ session: Session; vault: VaultView } | null>(null);
+	/** The sidebar's list: sessions or saved credentials (as the app's tabs). */
+	let listTab = $state<'sessions' | 'credentials'>('sessions');
+	interface Tab {
+		key: number;
+		/** The saved session's id, for the list's marks. */
+		session: string;
+		title: string;
+		found: Found;
+		/** The tab's colour (the app's tab colours), if any. */
+		color: string | null;
+	}
+	let tabs = $state<Tab[]>([]);
+	/** The tab showing; null: the session list. */
+	let active = $state<number | null>(null);
+	let nextKey = 1;
 	let idle: ReturnType<typeof setTimeout> | undefined;
+
+	/** The dialog over the page: a session or folder being edited, or the preferences. */
+	type Dialog =
+		| { kind: 'session'; vault: VaultView; session: Session | null; folderId: string | null; duplicate: boolean }
+		| { kind: 'folder'; vault: VaultView; folder: Folder | null; parentId: string | null }
+		| { kind: 'prefs' }
+		| { kind: 'vault'; vaultId: string; tab: VaultTab; edit?: string | null };
+	let dialog = $state<Dialog | null>(null);
 
 	function authMessage(e: unknown): string {
 		if (e instanceof ApprovalError) return t(e.key);
@@ -58,10 +93,21 @@
 			await route();
 			if (shown) error = shown;
 		})();
+		// Capture: the terminal stops keydown from bubbling, and typing in a
+		// session must keep the page from locking.
 		const activity = () => armIdle();
-		for (const name of ['pointerdown', 'keydown']) addEventListener(name, activity);
+		for (const name of ['pointerdown', 'keydown']) addEventListener(name, activity, true);
+		// A file dropped outside the file browser would make the browser
+		// open it in place of the page, ending every session.
+		const keepPage = (event: DragEvent) => {
+			if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
+		};
+		addEventListener('dragover', keepPage);
+		addEventListener('drop', keepPage);
 		return () => {
-			for (const name of ['pointerdown', 'keydown']) removeEventListener(name, activity);
+			for (const name of ['pointerdown', 'keydown']) removeEventListener(name, activity, true);
+			removeEventListener('dragover', keepPage);
+			removeEventListener('drop', keepPage);
 			clearTimeout(poll);
 			clearTimeout(idle);
 		};
@@ -75,7 +121,13 @@
 		});
 	}
 
-	async function onSignOut() {
+	/** Sign out of the account here for good: the device is revoked and
+	 *  everything the page kept is deleted, so the next sign-in needs a new
+	 *  approval. (Sign out in the header only locks.) */
+	async function forgetBrowser() {
+		if (stage === 'locked' || stage === 'open') {
+			if (!confirm(t('web.forget_browser_confirm'))) return;
+		}
 		lock();
 		await request?.cancel();
 		request = null;
@@ -146,8 +198,10 @@
 			identity = await unlock(transfer, password);
 			password = '';
 			vaults = await load(identity, transfer);
+			keepKeys();
 			stage = 'open';
 			armIdle();
+			void loadPrefs();
 		} catch (e) {
 			const code = readerError(e);
 			error = code === 'wrong_password' ? t('web.wrong_password') : authMessage(e);
@@ -158,12 +212,32 @@
 		}
 	}
 
+	/** The imported SSH keys sessions name by id (the personal vault's). */
+	function keepKeys() {
+		const personal = vaults.find((v) => v.personal);
+		setSavedKeys(new Map((personal?.sshKeys ?? []).map((k) => [k.id, k])), personal?.defaultKey ?? null);
+		setPersonalLogins(personal?.credentials ?? new Map(), personal?.loginChoices ?? new Map());
+	}
+
+	/** A vault's own page (credentials, SSH keys, Trash, tag looks). The
+	 *  personal vault by default, else the first that opened. */
+	function openVaultPage(tab: VaultTab, vault?: VaultView, edit?: string | null) {
+		const target = vault ?? vaults.find((v) => v.personal && !v.error) ?? vaults.find((v) => !v.error);
+		if (target) dialog = { kind: 'vault', vaultId: target.id, tab, edit };
+	}
+
+	/** A vault's folders as saved, by id: a session takes its folder's credential. */
+	function folderMap(vault: VaultView): Map<string, Record<string, any>> {
+		return new Map(vault.folders.map((f) => [f.id, f.raw ?? { id: f.id, parent_id: f.parent_id }]));
+	}
+
 	async function reload() {
 		if (!identity || !transfer) return;
 		busy = true;
 		error = '';
 		try {
 			vaults = await load(identity, transfer);
+			keepKeys();
 		} catch (e) {
 			error = authMessage(e);
 		} finally {
@@ -173,11 +247,16 @@
 
 	function lock() {
 		clearTimeout(idle);
-		open = null;
+		tabs = [];
+		active = null;
 		identity?.free();
 		identity = null;
 		vaults = [];
+		setSavedKeys(new Map(), null);
+		setPersonalLogins(new Map(), new Map());
 		search = '';
+		dialog = null;
+		resetPrefs();
 		if (stage === 'open') stage = 'locked';
 	}
 
@@ -186,38 +265,166 @@
 		if (identity) idle = setTimeout(lock, IDLE_LOCK_MS);
 	}
 
-	async function forgetVaults() {
-		lock();
-		await store.remove(TRANSFER);
-		transfer = null;
-		stage = 'approve';
+	/** A saved session by id in any open vault, with its vault's credentials. */
+	function lookup(id: string): Found | undefined {
+		for (const vault of vaults) {
+			const s = vault.sessions.find((x) => x.id === id);
+			if (s) return { raw: s.raw, credentials: vault.credentials, folders: folderMap(vault) };
+		}
+		return undefined;
 	}
 
-	const query = $derived(search.trim().toLowerCase());
-	const shown = $derived(
-		vaults.map((vault) => ({
-			...vault,
-			sessions: query
-				? vault.sessions.filter((s) =>
-						[s.name, s.host, s.username, s.folder, s.kind, ...s.tags].some((v) => v.toLowerCase().includes(query))
-					)
-				: vault.sessions
-		}))
-	);
+	/** A session's tab colour, as the app picks it: its own, its folders',
+	 *  then (as the Tab colours setting says) folder icons and tags. */
+	function tabColor(session: Session, vault: VaultView): string | null {
+		const folders = new Map<string, TabColorFolder>(
+			vault.folders.map((f) => [f.id, { id: f.id, parent_id: f.parent_id, tab_color: f.raw?.tab_color ?? null, color: f.color ?? null }])
+		);
+		// The vault's own tag looks first, then the account's.
+		const looks = [...vault.tagStyles, ...(vaults.find((v) => v.personal)?.tagStyles ?? [])];
+		const tagColor = (tags: readonly string[]) => {
+			for (const tag of tags) {
+				const look = looks.find((l) => l.name.toLowerCase() === tag.toLowerCase());
+				const css = look?.color ? (folderColorCss(look.color) ?? (/^#[0-9a-f]{6}$/i.test(look.color) ? look.color : undefined)) : undefined;
+				if (css) return { css, tag };
+			}
+			return null;
+		};
+		return resolveTabColor({ tab_color: session.raw.tab_color, folder_id: session.folderId, tags: session.tags }, folders, prefs.tabColors, tagColor)?.css ?? null;
+	}
+
+	function openTab(session: Session, vault: VaultView) {
+		// By id: the tab keeps a proxied copy, never the same object.
+		const same = tabs.filter((tab) => tab.session === session.id).length;
+		const key = nextKey++;
+		tabs.push({
+			key,
+			session: session.id,
+			title: same ? `${session.name} (${same + 1})` : session.name,
+			found: { raw: session.raw, credentials: vault.credentials, folders: folderMap(vault) },
+			color: tabColor(session, vault)
+		});
+		active = key;
+	}
+
+	function closeTab(key: number) {
+		const at = tabs.findIndex((tab) => tab.key === key);
+		if (at < 0) return;
+		tabs.splice(at, 1);
+		if (active === key) active = tabs[Math.min(at, tabs.length - 1)]?.key ?? null;
+	}
+
+	/** Write changes to a vault, then show the vaults as they now are. */
+	async function change(vault: VaultView, changes: Parameters<typeof write>[2]) {
+		if (!identity) throw new EditError('web.edit_unavailable');
+		try {
+			await write(identity, vault, changes);
+		} catch (e) {
+			// The vault's key may have changed since the page read it: read the
+			// vaults again so the next try uses the new one.
+			if (e instanceof EditError && e.key === 'web.edit_rotation') await reload();
+			throw e;
+		}
+		await reload();
+	}
+
+	async function onaction(action: Action, target: Target) {
+		const { vault, session, folder } = target;
+		error = '';
+		try {
+			switch (action) {
+				case 'connect':
+					if (session) openTab(session, vault);
+					return;
+				case 'edit':
+				case 'duplicate':
+					if (session) dialog = { kind: 'session', vault, session, folderId: session.folderId, duplicate: action === 'duplicate' };
+					return;
+				case 'new-session':
+					dialog = { kind: 'session', vault, session: null, folderId: folder?.id ?? null, duplicate: false };
+					return;
+				case 'new-folder':
+					dialog = { kind: 'folder', vault, folder: null, parentId: folder?.id ?? null };
+					return;
+				case 'rename':
+					if (folder) dialog = { kind: 'folder', vault, folder, parentId: folder.parent_id };
+					return;
+				case 'credentials':
+				case 'keys':
+				case 'tags':
+					dialog = { kind: 'vault', vaultId: vault.id, tab: action };
+					return;
+				case 'vault-trash':
+					dialog = { kind: 'vault', vaultId: vault.id, tab: 'trash' };
+					return;
+				case 'trash':
+					if (!session || !confirm(t('web.edit_trash_confirm', { name: session.name }))) return;
+					await change(vault, [trashChange($state.snapshot(session.raw), session.recordId, session.folder)]);
+					return;
+				case 'delete-folder':
+					if (!folder || !confirm(t('web.edit_delete_folder_confirm', { name: folder.name }))) return;
+					await change(vault, [deleteChange(folder.recordId ?? folder.id)]);
+					return;
+			}
+		} catch (e) {
+			error = t(e instanceof EditError ? e.key : 'web.edit_failed');
+		}
+	}
+
+	async function saveSession(vault: VaultView, raw: Record<string, any>, recordId: string, mine?: MyLogin) {
+		const personal = vaults.find((v) => v.personal);
+		if (mine && personal && personal.id !== vault.id) {
+			// The reader's own login goes in their own vault, never the shared one.
+			// The shared session first: if it fails, nothing has changed.
+			await change(vault, [sessionChange(raw, recordId)]);
+			try {
+				await change(personal, [personalLoginChange(mine.target, mine.credentialId)]);
+			} catch {
+				// The session is saved; say plainly that the login is not.
+				dialog = null;
+				error = t('web.edit_login_not_saved');
+				return;
+			}
+		} else {
+			await change(vault, [sessionChange(raw, recordId), ...(mine ? [personalLoginChange(mine.target, mine.credentialId)] : [])]);
+		}
+		dialog = null;
+	}
+
+	async function saveFolder(vault: VaultView, folder: Folder | null, name: string, parentId: string | null) {
+		const next: Folder = folder
+			? { ...folder, raw: $state.snapshot(folder.raw), name, parent_id: parentId }
+			: { id: newId(), name, parent_id: parentId, raw: vault.personal ? {} : { vault_id: vault.id } };
+		await change(vault, [folderChange(next)]);
+		dialog = null;
+	}
+
+	const CONNECTABLE = new Set(['ssh', 'telnet', 'vnc', 'rdp']);
+
+	/** The person's snippets (their own vault). */
+	const snippetList = $derived(vaults.find((v) => v.personal)?.snippets ?? []);
+
+	const trashCount = $derived(vaults.reduce((sum, v) => sum + (v.trash?.length ?? 0), 0));
+	const openIds = $derived(new Set(tabs.map((tab) => tab.session)));
+	const currentId = $derived(tabs.find((tab) => tab.key === active)?.session ?? null);
 </script>
 
-<main class:wide={stage === 'open'} class:full={!!open}>
+<svelte:window onkeydown={(e) => e.key === 'Escape' && dialog && (dialog = null)} />
+
+<main class:full={stage === 'open'}>
 	<header>
 		<img src={icon} alt="" width="28" height="28" />
 		<h1>Reacher CM</h1>
 		<span class="beta">{t('web.beta')}</span>
 		<span class="spacer"></span>
-		{#if stage === 'open' && !open}
+		{#if stage === 'open'}
 			<button onclick={reload} disabled={busy}>{t('web.refresh')}</button>
-			<button onclick={lock}>{t('web.lock')}</button>
-		{/if}
-		{#if stage !== 'signed-out' && stage !== 'loading'}
-			<button onclick={onSignOut}>{t('web.sign_out')}</button>
+			<button onclick={() => (dialog = { kind: 'prefs' })}>{t('web.prefs_title')}</button>
+			<!-- Closes the vaults and sessions; the browser stays approved, so
+			     the master password opens them again. -->
+			<button onclick={lock} title={t('web.sign_out_title')}>{t('web.sign_out')}</button>
+		{:else if stage === 'approve' || stage === 'locked'}
+			<button onclick={forgetBrowser} title={t('web.forget_browser_title')}>{t('web.forget_browser')}</button>
 		{/if}
 	</header>
 
@@ -263,62 +470,113 @@
 				<button class="primary" type="submit" disabled={busy || !password}>
 					{busy ? t('web.unlocking') : t('web.unlock')}
 				</button>
-				<button type="button" class="link" onclick={forgetVaults} disabled={busy}>{t('web.forget_vaults')}</button>
+				<button type="button" class="link" onclick={forgetBrowser} disabled={busy}>{t('web.forget_browser')}</button>
 			</div>
 		</form>
-	{:else if stage === 'open' && open}
-		{#key open.session.id}
-			<SshView session={open.session.raw} credentials={open.vault.credentials} onclose={() => (open = null)} />
-		{/key}
-	{:else if stage === 'open'}
-		<input class="search" type="search" placeholder={t('web.search')} aria-label={t('web.search')} bind:value={search} />
-		<p class="muted">{t('web.read_only_note')}</p>
-		{#if vaults.length === 0}
-			<p class="muted">{t('web.no_vaults')}</p>
-		{/if}
-		{#each shown as vault (vault.id)}
-			<section class="vault">
-				<h2>
-					{vault.name || t('web.vault_unnamed')}
-					{#if vault.organization}<span class="org">{vault.organization}</span>{/if}
-				</h2>
-				{#if vault.error}
-					<p class="error">{t(vault.error)}</p>
-				{:else if vault.sessions.length === 0}
-					<p class="muted">{query ? t('web.no_matches') : t('web.no_sessions')}</p>
+	{/if}
+
+	{#if stage === 'open'}
+		<div class="workspace" class:on-tab={active !== null} class:has-tabs={tabs.length > 0}>
+			{#if tabs.length > 0}
+				<nav class="tabs" aria-label={t('web.tabs')}>
+					<button class="tab list-tab" class:active={active === null} onclick={() => (active = null)}>{t('web.tab_sessions')}</button>
+					{#each tabs as tab (tab.key)}
+						<span class="tab" class:active={active === tab.key} class:colored={!!tab.color} style:--tab-color={tab.color}>
+							<button class="tab-name" onclick={() => (active = tab.key)}>{tab.title}</button>
+							<button class="tab-close" onclick={() => closeTab(tab.key)} title={t('web.close_tab')} aria-label={t('web.close_tab')}>×</button>
+						</span>
+					{/each}
+				</nav>
+			{/if}
+			<aside class="sidebar">
+				<div class="side-bar">
+					<div class="list-tabs" role="tablist">
+						<button role="tab" aria-selected={listTab === 'sessions'} class:on={listTab === 'sessions'} onclick={() => (listTab = 'sessions')}>{t('web.tab_sessions')}</button>
+						<button role="tab" aria-selected={listTab === 'credentials'} class:on={listTab === 'credentials'} onclick={() => (listTab = 'credentials')}>{t('web.list_tab_credentials')}</button>
+					</div>
+					{#if vaults.some((v) => v.personal && !v.error)}
+						<button class="icon" title={t('web.vault_keys')} aria-label={t('web.vault_keys')} onclick={() => openVaultPage('keys')}>
+							<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5" /><path d="M10.7 12.3 21 2M16 7l3 3M18 5l2 2" /></svg>
+						</button>
+					{/if}
+					<button class="icon" title={t('web.vault_trash')} aria-label={t('web.vault_trash')} onclick={() => openVaultPage('trash', vaults.find((v) => v.trash?.length && !v.error))}>
+						<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" /></svg>
+						{#if trashCount}<span class="count">{trashCount}</span>{/if}
+					</button>
+				</div>
+				{#if listTab === 'credentials'}
+					<CredentialList {vaults} bind:search onopen={(vault, id) => openVaultPage('credentials', vault, id)} />
 				{:else}
-					<table>
-						<thead>
-							<tr>
-								<th>{t('web.col_name')}</th>
-								<th>{t('web.col_type')}</th>
-								<th>{t('web.col_address')}</th>
-								<th>{t('web.col_user')}</th>
-								<th>{t('web.col_folder')}</th>
-								<th></th>
-							</tr>
-						</thead>
-						<tbody>
-							{#each vault.sessions as s (s.id)}
-								<tr>
-									<td>{s.name}</td>
-									<td class="kind">{s.kind.toUpperCase()}</td>
-									<td class="mono">{s.host}{s.port ? `:${s.port}` : ''}</td>
-									<td class="mono">{s.username}</td>
-									<td class="muted">{s.folder}</td>
-									<td class="actions">
-										{#if s.kind === 'ssh'}
-											<button onclick={() => (open = { session: s, vault: vaults.find((v) => v.id === vault.id)! })}>{t('web.connect')}</button>
-										{/if}
-									</td>
-								</tr>
-							{/each}
-						</tbody>
-					</table>
+					<SessionTree
+						{vaults}
+						bind:search
+						connectable={CONNECTABLE}
+						open={openIds}
+						current={currentId}
+						onopen={openTab}
+						{onaction}
+					/>
+				{/if}
+				<p class="muted note">{t('web.read_only_note')}</p>
+			</aside>
+			<section class="work">
+				{#each tabs as tab (tab.key)}
+					<div class="pane" hidden={active !== tab.key}>
+						<SessionView found={tab.found} {lookup} active={active === tab.key} snippets={snippetList} onclose={() => closeTab(tab.key)} />
+					</div>
+				{/each}
+				{#if active === null}
+					<p class="muted empty">{t('web.list_pick')}</p>
 				{/if}
 			</section>
-		{/each}
-	{:else}
+		</div>
+		{#if dialog}
+			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+			<div class="overlay" onclick={(e) => e.target === e.currentTarget && (dialog = null)}>
+				<div class="dialog" role="dialog" aria-modal="true">
+					{#if dialog.kind === 'session'}
+						{@const d = dialog}
+						<SessionEditor
+							vault={d.vault}
+							session={d.session}
+							folderId={d.folderId}
+							duplicate={d.duplicate}
+							personalVault={vaults.find((v) => v.personal && !v.error)}
+							onsave={(raw, recordId, mine) => saveSession(d.vault, raw, recordId, mine)}
+							oncancel={() => (dialog = null)}
+						/>
+					{:else if dialog.kind === 'folder'}
+						{@const d = dialog}
+						<FolderEditor
+							vault={d.vault}
+							folder={d.folder}
+							parentId={d.parentId}
+							onsave={(name, parentId) => saveFolder(d.vault, d.folder, name, parentId)}
+							oncancel={() => (dialog = null)}
+						/>
+					{:else if dialog.kind === 'vault'}
+						{@const d = dialog}
+						{@const vault = vaults.find((v) => v.id === d.vaultId)}
+						{#if vault}
+							{#key d.vaultId + (d.edit ?? '')}
+								<VaultPanel
+									{vault}
+									{vaults}
+									bind:tab={d.tab}
+									edit={d.edit}
+									onvault={(id) => (dialog = { kind: 'vault', vaultId: id, tab: d.tab })}
+									onwrite={(changes) => change(vault, changes)}
+									onclose={() => (dialog = null)}
+								/>
+							{/key}
+						{/if}
+					{:else}
+						<PrefsPanel onclose={() => (dialog = null)} ontags={() => openVaultPage('tags')} />
+					{/if}
+				</div>
+			</div>
+		{/if}
+	{:else if stage === 'loading'}
 		<p class="muted">{t('web.loading')}</p>
 	{/if}
 </main>
@@ -329,17 +587,21 @@
 		margin: 0 auto;
 		padding: 16px;
 	}
-	main.wide {
-		max-width: 1100px;
-	}
 	main.full {
 		max-width: none;
+		height: 100dvh;
+		display: flex;
+		flex-direction: column;
+		padding: 10px 12px 12px;
 	}
 	header {
 		display: flex;
 		align-items: center;
 		gap: 10px;
 		margin-bottom: 20px;
+	}
+	main.full header {
+		margin-bottom: 10px;
 	}
 	h1 {
 		font-size: 18px;
@@ -395,57 +657,174 @@
 	.error {
 		color: var(--danger);
 	}
-	.search {
+	/* Desktop-like: the session list on the left, tabs and the session on
+	   the right. On a phone one at a time, the tab bar switching. */
+	.workspace {
+		flex: 1;
+		min-height: 0;
+		display: grid;
+		grid-template-columns: 300px minmax(0, 1fr);
+		grid-template-rows: auto minmax(0, 1fr);
+		grid-template-areas: 'side tabs' 'side work';
+		column-gap: 12px;
+	}
+	.sidebar {
+		grid-area: side;
+		display: flex;
+		flex-direction: column;
+		min-height: 0;
+		border-right: 1px solid var(--border);
+		padding-right: 10px;
+	}
+	.side-bar {
+		display: flex;
+		align-items: center;
+		gap: 4px;
 		margin-bottom: 8px;
 	}
-	.vault {
-		margin-top: 20px;
-	}
-	.org {
-		font-size: 12px;
-		font-weight: normal;
-		color: var(--text-2);
-		margin-left: 8px;
-	}
-	table {
-		width: 100%;
-		border-collapse: collapse;
-		background: var(--bg-2);
-		border: 1px solid var(--border);
+	.list-tabs {
+		display: flex;
+		flex: 1;
+		gap: 2px;
+		background: var(--bg-2, rgba(127, 127, 127, 0.1));
 		border-radius: 8px;
+		padding: 2px;
 	}
-	th,
-	td {
-		text-align: left;
-		padding: 7px 10px;
-		border-bottom: 1px solid var(--border);
-	}
-	th {
-		font-weight: 600;
-		color: var(--text-2);
-		font-size: 12px;
-	}
-	.mono {
-		font-family: ui-monospace, monospace;
-		font-size: 13px;
-	}
-	.actions {
-		text-align: right;
+	.list-tabs button {
+		flex: 1;
+		border: none;
+		background: none;
+		border-radius: 6px;
 		padding: 4px 8px;
+		font-size: 13px;
+		color: var(--muted);
 	}
-	.actions button {
-		padding: 3px 12px;
+	.list-tabs button.on {
+		background: var(--bg, #fff);
+		color: inherit;
+		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
 	}
-	.kind {
+	.side-bar .icon {
+		position: relative;
+		border: none;
+		background: none;
+		padding: 5px 6px;
+		color: var(--muted);
+		display: inline-flex;
+		align-items: center;
+		gap: 3px;
 		font-size: 11px;
-		color: var(--text-2);
 	}
-	@media (max-width: 640px) {
-		th:nth-child(4),
-		td:nth-child(4),
-		th:nth-child(5),
-		td:nth-child(5) {
+	.side-bar .icon:hover {
+		color: inherit;
+	}
+	.note {
+		font-size: 12px;
+		margin: 8px 4px 0;
+		line-height: 1.4;
+	}
+	.work {
+		grid-area: work;
+		min-height: 0;
+		min-width: 0;
+	}
+	.pane {
+		height: 100%;
+	}
+	.empty {
+		margin-top: 40px;
+		text-align: center;
+	}
+	.tabs .list-tab {
+		display: none;
+	}
+	@media (max-width: 760px) {
+		.workspace {
+			grid-template-columns: minmax(0, 1fr);
+			grid-template-areas: 'tabs' 'side';
+		}
+		.workspace.on-tab {
+			grid-template-areas: 'tabs' 'work';
+		}
+		.workspace.on-tab .sidebar,
+		.workspace:not(.on-tab) .work {
 			display: none;
 		}
+		.sidebar {
+			border-right: none;
+			padding-right: 0;
+		}
+		.tabs .list-tab {
+			display: inline-flex;
+		}
+		main.full header h1,
+		main.full .beta {
+			display: none;
+		}
+		main.full header button {
+			padding: 5px 10px;
+			white-space: nowrap;
+		}
+	}
+	.tabs {
+		grid-area: tabs;
+		display: flex;
+		gap: 4px;
+		overflow-x: auto;
+		border-bottom: 1px solid var(--border);
+		margin-bottom: 12px;
+	}
+	.tab {
+		display: inline-flex;
+		align-items: center;
+		border: 1px solid var(--border);
+		border-bottom: none;
+		border-radius: 8px 8px 0 0;
+		background: var(--bg-2);
+		white-space: nowrap;
+	}
+	button.tab,
+	.tab button {
+		border: none;
+		background: none;
+		border-radius: 8px 8px 0 0;
+	}
+	button.tab {
+		border: 1px solid var(--border);
+		border-bottom: none;
+		background: var(--bg-2);
+	}
+	.tab.colored {
+		box-shadow: inset 0 3px 0 var(--tab-color);
+	}
+	.tab.active {
+		background: var(--bg-3);
+		border-color: var(--accent);
+	}
+	.tab-name {
+		max-width: 220px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.tab-close {
+		padding: 6px 10px 6px 2px;
+		color: var(--text-2);
+	}
+	.overlay {
+		position: fixed;
+		inset: 0;
+		z-index: 30;
+		background: rgba(0, 0, 0, 0.45);
+		display: flex;
+		align-items: flex-start;
+		justify-content: center;
+		padding: 6vh 12px 12px;
+		overflow-y: auto;
+	}
+	.dialog {
+		width: min(640px, 100%);
+	}
+	.pane[hidden] {
+		display: none;
 	}
 </style>

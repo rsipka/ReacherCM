@@ -1,0 +1,247 @@
+// A session's way to its server in the web app: a Reacher Link agent, then
+// any SSH jump hosts (saved SSH sessions or typed-in ones) from its
+// "Connect through" and its own jump hosts, then the server. Proxies and
+// WireGuard tunnels can't run in a browser.
+
+import { server } from './auth';
+import {
+	checkHostKey,
+	connect,
+	connectTcp,
+	hostPort,
+	savedLogin,
+	SshError,
+	trustHostKey,
+	wasmError,
+	WebTcp,
+	type Login,
+	type WebSsh
+} from './ssh';
+
+/** How deep saved SSH sessions may lead through each other (as in the app). */
+const MAX_DEPTH = 6;
+
+/** A saved session with the credentials of its vault. */
+export interface Found {
+	raw: Record<string, any>;
+	credentials: Map<string, Record<string, any>>;
+	/** Its vault's folders by id (as saved), for a folder's credential. */
+	folders?: Map<string, Record<string, any>>;
+}
+
+export type Lookup = (id: string) => Found | undefined;
+
+/** One SSH server on the way. */
+export interface Hop {
+	/** For the page: the session's name, or user@host:port. */
+	label: string;
+	host: string;
+	port: number;
+	login: Login;
+	/** The saved session, for its saved host keys. */
+	session: Record<string, any> | null;
+}
+
+export interface Plan {
+	/** The agent the route starts with; null: the person picks one. */
+	agent: { id: string; name: string } | null;
+	hops: Hop[];
+	host: string;
+	port: number;
+}
+
+const DEFAULT_PORTS: Record<string, number> = { ssh: 22, telnet: 23, vnc: 5900, rdp: 3389 };
+
+function unsupported(): never {
+	throw new SshError('web.ssh_route_unsupported');
+}
+
+function jumpHop(j: Record<string, any>, credentials: Map<string, Record<string, any>>): Hop {
+	const port = Number(j.port) || 22;
+	const login = savedLogin(j, credentials);
+	return { label: `${login.username ? `${login.username}@` : ''}${hostPort(j.host, port)}`, host: j.host, port, login, session: null };
+}
+
+/** The hops of a saved SSH session used as a step: its jump hosts, then itself. */
+function sessionHops(found: Found): Hop[] {
+	const s = found.raw;
+	const out: Hop[] = [];
+	for (const j of Array.isArray(s.jump_chain) ? s.jump_chain : []) {
+		if (j?.host) out.push(jumpHop(j, found.credentials));
+	}
+	const port = Number(s.port) || 22;
+	out.push({ label: s.name || hostPort(s.host, port), host: s.host, port, login: savedLogin(s, found.credentials, found.folders), session: s });
+	return out;
+}
+
+function expand(session: Record<string, any>, lookup: Lookup, depth: number, plan: Plan): void {
+	if (depth > MAX_DEPTH) throw new SshError('web.route_too_deep');
+	const steps: any[] = Array.isArray(session.route) ? session.route : [];
+	if (!Array.isArray(session.route) && (session.kind ?? 'ssh') !== 'ssh' && session.wireguard_id) unsupported();
+	steps.forEach((step, i) => {
+		switch (step?.type) {
+			case 'link': {
+				if (i !== 0 || plan.agent || plan.hops.length > 0) unsupported();
+				let origin = '';
+				try {
+					origin = new URL(step.server).origin;
+				} catch {
+					/* compared below */
+				}
+				if (origin !== new URL(server()).origin) throw new SshError('web.ssh_other_server');
+				plan.agent = { id: step.agent, name: step.name || '' };
+				break;
+			}
+			case 'ssh': {
+				const found = lookup(step.session_id);
+				if (!found) throw new SshError('web.route_missing_session');
+				const first = plan.hops.length === 0 && !plan.agent;
+				// The first saved session goes by its own route, the others
+				// through the steps before them (as in the app).
+				if (first && Array.isArray(found.raw.route) && found.raw.route.length > 0) expand({ ...found.raw, jump_chain: [] }, lookup, depth + 1, plan);
+				plan.hops.push(...sessionHops(found));
+				break;
+			}
+			case 'jump':
+				plan.hops.push(jumpHop(step, new Map()));
+				break;
+			default:
+				unsupported();
+		}
+	});
+}
+
+/** The way to a saved session's server. */
+export function plan(found: Found, lookup: Lookup): Plan {
+	const s = found.raw;
+	const kind = s.kind ?? 'ssh';
+	const out: Plan = { agent: null, hops: [], host: s.host ?? '', port: Number(s.port) || DEFAULT_PORTS[kind] || 22 };
+	expand(s, lookup, 0, out);
+	if (kind === 'ssh') {
+		for (const j of Array.isArray(s.jump_chain) ? s.jump_chain : []) {
+			if (j?.host) out.hops.push(jumpHop(j, found.credentials));
+		}
+	}
+	return out;
+}
+
+/** What the page asks the person on the way. */
+export interface Prompts {
+	/** Connecting to (or through) `label`. */
+	progress(label: string): void;
+	/** A new or changed host key: true to go on (a new key is then trusted). */
+	hostKey(hop: Hop, key: { algorithm: string; fingerprint: string }, check: 'new' | 'changed'): Promise<boolean>;
+	/** The login failed or is missing: what to try, or null to give up. */
+	login(hop: Hop, login: Login, failed: string): Promise<Login | null>;
+}
+
+export class Cancelled extends Error {
+	constructor() {
+		super('cancelled');
+	}
+}
+
+/** Open SSH connections, last first when closing. */
+export class Chain {
+	readonly hops: WebSsh[] = [];
+
+	get last(): WebSsh | null {
+		return this.hops[this.hops.length - 1] ?? null;
+	}
+
+	async close(): Promise<void> {
+		for (const ssh of [...this.hops].reverse()) {
+			await ssh.close().catch(() => undefined);
+		}
+		for (const ssh of this.hops.splice(0)) ssh.free();
+	}
+}
+
+async function verify(ssh: WebSsh, hop: Hop, prompts: Prompts): Promise<void> {
+	const key = ssh.hostKey();
+	if (!key) throw new SshError('web.ssh_error_connect', { reason: 'no host key' });
+	const target = hostPort(hop.host, hop.port);
+	const check = await checkHostKey(hop.session, target, key);
+	if (check === 'known') return;
+	if (!(await prompts.hostKey(hop, key, check))) throw new Cancelled();
+	if (check === 'new') await trustHostKey(target, key.fingerprint);
+}
+
+async function logIn(ssh: WebSsh, hop: Hop, prompts: Prompts, unreadable: string, failed: string): Promise<void> {
+	let login = hop.login;
+	let reason = '';
+	if (!login.username || !(login.password || login.key)) {
+		const asked = await prompts.login(hop, login, '');
+		if (!asked) throw new Cancelled();
+		login = asked;
+	}
+	for (;;) {
+		try {
+			const ok = login.key
+				? await ssh.authKey(login.username, login.key, login.passphrase)
+				: await ssh.authPassword(login.username, login.password ?? '');
+			if (ok) {
+				hop.login = { username: login.username };
+				return;
+			}
+			reason = failed;
+		} catch (e) {
+			const text = e instanceof Error ? e.message : String(e);
+			if (text !== 'key_unreadable') throw wasmError(e);
+			reason = unreadable;
+		}
+		const asked = await prompts.login(hop, login, reason);
+		if (!asked) throw new Cancelled();
+		login = asked;
+	}
+}
+
+export interface LoginMessages {
+	unreadable: string;
+	failed: string;
+}
+
+/**
+ * Connect, logged in, to every SSH server on the way; for an SSH session
+ * the last is the server itself (`target` true). Returns the chain, and
+ * for a Telnet session a byte connection to its server.
+ */
+export async function open(
+	p: Plan,
+	agent: string,
+	target: Hop | null,
+	prompts: Prompts,
+	messages: LoginMessages
+): Promise<{ chain: Chain; tcp: WebTcp | null }> {
+	const chain = new Chain();
+	const hops = target ? [...p.hops, target] : p.hops;
+	try {
+		for (const hop of hops) {
+			prompts.progress(hop.label);
+			const via = chain.last;
+			let ssh: WebSsh;
+			try {
+				ssh = via ? await via.through(hop.host, hop.port) : await connect(agent, hop.host, hop.port);
+			} catch (e) {
+				throw wasmError(e);
+			}
+			chain.hops.push(ssh);
+			await verify(ssh, hop, prompts);
+			await logIn(ssh, hop, prompts, messages.unreadable, messages.failed);
+		}
+		let tcp: WebTcp | null = null;
+		if (!target) {
+			prompts.progress(hostPort(p.host, p.port));
+			const via = chain.last;
+			try {
+				tcp = via ? await WebTcp.through(via, p.host, p.port) : await connectTcp(agent, p.host, p.port);
+			} catch (e) {
+				throw wasmError(e);
+			}
+		}
+		return { chain, tcp };
+	} catch (e) {
+		await chain.close();
+		throw e;
+	}
+}

@@ -5,18 +5,46 @@
 //! hub only sees ciphertext), and runs SSH (russh) over that. Everything
 //! from the agent on is end to end between the browser and the server.
 //!
+//! A connection can also run through another one (`WebSsh.through`, like
+//! `ssh -J`), so a route of a Link agent and SSH jump hosts works too. Raw
+//! byte connections (`WebTcp`) carry Telnet (`WebTelnet`); `openSftp` gives
+//! a file browser (`WebSftp`).
+//!
 //! The server's host key is only recorded during the handshake; nothing is
 //! sent to the server (no user name, no password) until the page has checked
 //! it and asks to log in.
 
 mod agent;
+mod sftp;
+mod tcp;
+mod telnet;
+mod rdp;
+mod vnc;
 mod ws;
+
+/// The Telnet code shared with the app expects the Proxmox console framing
+/// here; the web app never uses that mode, but the code must build.
+mod proxmox {
+    pub mod ws {
+        pub fn term_input(data: &[u8]) -> Vec<u8> {
+            let mut out = format!("0:{}:", data.len()).into_bytes();
+            out.extend_from_slice(data);
+            out
+        }
+        pub fn term_resize(cols: u16, rows: u16) -> Vec<u8> {
+            format!("1:{cols}:{rows}:").into_bytes()
+        }
+    }
+}
+
+pub use sftp::WebSftp;
+pub use tcp::WebTcp;
+pub use telnet::WebTelnet;
 
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-use base64::Engine;
 use js_sys::{Function, Promise, Uint8Array};
 use russh::client::{self, AuthResult, Handle, KeyboardInteractiveAuthResponse};
 use russh::keys::{HashAlg, PrivateKeyWithHashAlg};
@@ -24,9 +52,10 @@ use russh::{ChannelMsg, ChannelWriteHalf};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{future_to_promise, spawn_local};
 
+use crate::tcp::{BoxIo, Keep};
 use crate::ws::OneThread;
 
-fn js_err(message: impl std::fmt::Display) -> JsValue {
+pub(crate) fn js_err(message: impl std::fmt::Display) -> JsValue {
     JsError::new(&message.to_string()).into()
 }
 
@@ -58,18 +87,76 @@ impl client::Handler for Client {
 
 type Channel = ChannelWriteHalf<client::Msg>;
 
-struct State {
-    handle: Option<OneThread<Handle<Client>>>,
+pub(crate) struct State {
+    /// Shared once logged in: a shell, SFTP and hops to further hosts can
+    /// open channels side by side. Logging in needs it alone.
+    handle: Option<Rc<OneThread<Handle<Client>>>>,
     channel: Option<Rc<OneThread<Channel>>>,
     host_key: Option<HostKey>,
+    /// What this connection runs through (the previous SSH hop).
+    _keep: Keep,
 }
 
-/// One SSH connection through an agent.
-#[wasm_bindgen]
-pub struct WebSsh(Rc<RefCell<State>>);
+pub(crate) type Shared = Rc<RefCell<State>>;
 
-fn take_handle(state: &Rc<RefCell<State>>) -> Result<OneThread<Handle<Client>>, JsValue> {
-    state.borrow_mut().handle.take().ok_or_else(|| js_err("the connection is closed"))
+/// One SSH connection through an agent (and maybe through other SSH hosts).
+#[wasm_bindgen]
+pub struct WebSsh(Shared);
+
+impl WebSsh {
+    pub(crate) fn clone_inner(&self) -> Shared {
+        self.0.clone()
+    }
+}
+
+fn closed() -> JsValue {
+    js_err("the connection is closed")
+}
+
+/// The handle to use for opening a channel.
+pub(crate) fn shared_handle(state: &Shared) -> Result<Rc<OneThread<Handle<Client>>>, JsValue> {
+    state.borrow().handle.clone().ok_or_else(closed)
+}
+
+/// The handle alone, to log in with; put it back with `state.handle = Some(..)`.
+fn take_handle(state: &Shared) -> Result<Rc<OneThread<Handle<Client>>>, JsValue> {
+    let handle = state.borrow_mut().handle.take().ok_or_else(closed)?;
+    if Rc::strong_count(&handle) > 1 {
+        state.borrow_mut().handle = Some(handle);
+        return Err(js_err("the connection is busy"));
+    }
+    Ok(handle)
+}
+
+fn ssh_err(e: impl std::fmt::Display) -> JsValue {
+    js_err(format!("ssh: {e}"))
+}
+
+/// A direct-tcpip channel to `host:port` from the SSH server, as a stream.
+pub(crate) async fn open_direct(state: &Shared, host: &str, port: u16) -> Result<OneThread<russh::ChannelStream<client::Msg>>, JsValue> {
+    let handle = shared_handle(state)?;
+    let channel = handle
+        .0
+        .channel_open_direct_tcpip(host.to_string(), u32::from(port), "127.0.0.1", 0)
+        .await
+        .map_err(|e| js_err(format!("ssh: {host}:{port} could not be reached through the jump host ({e})")))?;
+    Ok(OneThread(channel.into_stream()))
+}
+
+/// The SSH handshake over `stream`; the host key is recorded, not judged.
+async fn handshake(stream: BoxIo, keep: Keep) -> Result<WebSsh, JsValue> {
+    let host_key = Arc::new(Mutex::new(None));
+    let config = Arc::new(client::Config {
+        inactivity_timeout: None,
+        keepalive_interval: None,
+        ..Default::default()
+    });
+    let handle = client::connect_stream(config, stream, Client { host_key: host_key.clone() })
+        .await
+        .map_err(ssh_err)?;
+    let host_key = host_key.lock().unwrap().clone();
+    let state = State { handle: Some(Rc::new(OneThread(handle))), channel: None, host_key, _keep: keep };
+    Ok(WebSsh(Rc::new(RefCell::new(state))))
 }
 
 #[wasm_bindgen]
@@ -79,24 +166,21 @@ impl WebSsh {
     /// Resolves to a `WebSsh`; check `hostKey()` before logging in.
     pub fn connect(hub_url: String, pass: String, agent_key: String) -> Promise {
         future_to_promise(async move {
-            let key: [u8; 32] = base64::engine::general_purpose::URL_SAFE_NO_PAD
-                .decode(agent_key.trim_end_matches('='))
-                .ok()
-                .and_then(|k| k.try_into().ok())
-                .ok_or_else(|| js_err("invalid agent key"))?;
+            let key = tcp::agent_key(&agent_key)?;
             let stream = agent::connect(&hub_url, &pass, &key).await.map_err(js_err)?;
-            let host_key = Arc::new(Mutex::new(None));
-            let config = Arc::new(client::Config {
-                inactivity_timeout: None,
-                keepalive_interval: None,
-                ..Default::default()
-            });
-            let handle = client::connect_stream(config, stream, Client { host_key: host_key.clone() })
-                .await
-                .map_err(|e| js_err(format!("ssh: {e}")))?;
-            let host_key = host_key.lock().unwrap().clone();
-            let state = State { handle: Some(OneThread(handle)), channel: None, host_key };
-            Ok(WebSsh(Rc::new(RefCell::new(state))).into())
+            Ok(handshake(Box::new(stream), None).await?.into())
+        })
+    }
+
+    /// Connect to the SSH server at `host:port` through this (logged in)
+    /// one, like `ssh -J`. Resolves to a new `WebSsh`; check its `hostKey()`.
+    /// The hop stays open while the new connection is in use.
+    pub fn through(&self, host: String, port: u16) -> Promise {
+        let via = self.0.clone();
+        future_to_promise(async move {
+            let stream = open_direct(&via, &host, port).await?;
+            let keep: Rc<dyn std::any::Any> = via;
+            Ok(handshake(Box::new(stream), Some(keep)).await?.into())
         })
     }
 
@@ -119,17 +203,18 @@ impl WebSsh {
         future_to_promise(async move {
             let mut handle = take_handle(&state)?;
             let result = async {
-                if let AuthResult::Success = handle.0.authenticate_password(user.clone(), password.clone()).await? {
+                let handle = &mut Rc::get_mut(&mut handle).expect("checked alone").0;
+                if let AuthResult::Success = handle.authenticate_password(user.clone(), password.clone()).await? {
                     return Ok::<bool, russh::Error>(true);
                 }
-                let mut reply = handle.0.authenticate_keyboard_interactive_start(user, None::<String>).await?;
+                let mut reply = handle.authenticate_keyboard_interactive_start(user, None::<String>).await?;
                 for _ in 0..3 {
                     match reply {
                         KeyboardInteractiveAuthResponse::Success => return Ok(true),
                         KeyboardInteractiveAuthResponse::Failure { .. } => return Ok(false),
                         KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } => {
                             let answers = prompts.iter().map(|_| password.clone()).collect();
-                            reply = handle.0.authenticate_keyboard_interactive_respond(answers).await?;
+                            reply = handle.authenticate_keyboard_interactive_respond(answers).await?;
                         }
                     }
                 }
@@ -150,13 +235,14 @@ impl WebSsh {
                 .map_err(|_| js_err("key_unreadable"))?;
             let mut handle = take_handle(&state)?;
             let result = async {
+                let handle = &mut Rc::get_mut(&mut handle).expect("checked alone").0;
                 let hash = if private.algorithm().is_rsa() {
-                    handle.0.best_supported_rsa_hash().await?.flatten()
+                    handle.best_supported_rsa_hash().await?.flatten()
                 } else {
                     None
                 };
                 let key = PrivateKeyWithHashAlg::new(Arc::new(private), hash);
-                Ok::<bool, russh::Error>(matches!(handle.0.authenticate_publickey(user, key).await?, AuthResult::Success))
+                Ok::<bool, russh::Error>(matches!(handle.authenticate_publickey(user, key).await?, AuthResult::Success))
             }
             .await;
             state.borrow_mut().handle = Some(handle);
@@ -170,10 +256,9 @@ impl WebSsh {
     pub fn open_shell(&self, term: String, cols: u32, rows: u32, on_data: Function, on_close: Function) -> Promise {
         let state = self.0.clone();
         future_to_promise(async move {
-            let handle = take_handle(&state)?;
-            let opened = handle.0.channel_open_session().await;
-            state.borrow_mut().handle = Some(handle);
-            let channel = opened.map_err(|e| js_err(format!("ssh: {e}")))?;
+            let handle = shared_handle(&state)?;
+            let channel = handle.0.channel_open_session().await.map_err(ssh_err)?;
+            drop(handle);
             channel
                 .request_pty(false, &term, cols, rows, 0, 0, &[])
                 .await
@@ -220,6 +305,13 @@ impl WebSsh {
             }
             Ok(JsValue::UNDEFINED)
         })
+    }
+
+    /// Open an SFTP file browser on this (logged in) connection.
+    #[wasm_bindgen(js_name = openSftp)]
+    pub fn open_sftp(&self) -> Promise {
+        let state = self.0.clone();
+        future_to_promise(async move { Ok(sftp::open(state).await?.into()) })
     }
 
     /// End the connection.

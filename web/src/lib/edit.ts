@@ -1,0 +1,223 @@
+// Changes to a vault, written as the app's sync writes them: the bundle is
+// read, the changed items are sealed into it in the browser (the vault
+// reader's editVault), and it goes back only if nobody wrote it meanwhile
+// (If-Match). If someone did, it is read again and the change applied to
+// the newer copy, as the app does.
+
+import { api } from './auth';
+import type { WebIdentity } from './wasm';
+import type { Folder, VaultView } from './vault';
+
+/** One item to write; `data` null deletes it for good. */
+export interface Change {
+	id: string;
+	name: string;
+	category: string;
+	data: string | null;
+}
+
+export class EditError extends Error {
+	/** A translation key. */
+	constructor(readonly key: string) {
+		super(key);
+	}
+}
+
+const DEVICE_KEY = 'reachercm-web-device';
+
+/** Names this browser in the records it writes, as each app device does. */
+function device(): string {
+	let id = localStorage.getItem(DEVICE_KEY);
+	if (!id) {
+		id = `web-${crypto.randomUUID()}`;
+		localStorage.setItem(DEVICE_KEY, id);
+	}
+	return id;
+}
+
+const ATTEMPTS = 4;
+
+/** Write `changes` into `vault`. */
+export async function write(identity: WebIdentity, vault: VaultView, changes: Change[]): Promise<void> {
+	const source = vault.source;
+	if (!source) throw new EditError('web.edit_unavailable');
+	if (vault.readOnly) throw new EditError('web.edit_read_only');
+	for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+		const current = await api(source.path, { headers: { 'X-Reacher-Vault-History': '1' } });
+		if (!current.ok) throw new EditError('web.edit_failed');
+		const etag = current.headers.get('ETag');
+		if (!etag) throw new EditError('web.edit_failed');
+		const bundle = new Uint8Array(await current.arrayBuffer());
+		let next: Uint8Array;
+		try {
+			const org = source.organization;
+			next = org
+				? identity.editOrganizationVault(bundle, org.id, vault.id, org.role, org.key_epoch, org.wrapped_key, org.owner, changes, device(), Date.now())
+				: identity.editVault(bundle, changes, device(), Date.now());
+		} catch (e) {
+			const code = e instanceof Error ? e.message : String(e);
+			throw new EditError(code === 'read_only' ? 'web.edit_read_only' : 'web.edit_failed');
+		}
+		const headers: Record<string, string> = {
+			'Content-Type': 'application/octet-stream',
+			'If-Match': etag,
+			'X-Reacher-Vault-History': '1'
+		};
+		if (source.organization) headers['X-Reacher-Vault-Key-Epoch'] = String(source.organization.key_epoch);
+		const put = await api(source.path, { method: 'PUT', headers, body: next as BodyInit });
+		switch (put.status) {
+			case 204:
+				return;
+			case 412:
+				continue; // written meanwhile: once more on the newer copy
+			case 403:
+				throw new EditError('web.edit_read_only');
+			case 409:
+				throw new EditError('web.edit_rotation');
+			case 423:
+				throw new EditError('web.edit_restore_pending');
+			case 413:
+			case 507:
+				throw new EditError('web.edit_too_big');
+			default:
+				throw new EditError('web.edit_failed');
+		}
+	}
+	throw new EditError('web.edit_busy');
+}
+
+/** A new id, as the app makes them. */
+export function newId(): string {
+	return crypto.randomUUID();
+}
+
+/** A session saved under its record (`recordId`, the session id for a new one). */
+export function sessionChange(session: Record<string, any>, recordId: string = session.id): Change {
+	return { id: recordId, name: session.name ?? '', category: 'session', data: JSON.stringify(session) };
+}
+
+/** A folder saved: its record. */
+export function folderChange(folder: Folder): Change {
+	const raw = { ...(folder.raw ?? {}), id: folder.id, name: folder.name, parent_id: folder.parent_id ?? null };
+	return { id: folder.recordId ?? folder.id, name: folder.name, category: 'folder', data: JSON.stringify(raw) };
+}
+
+/**
+ * Into the Trash, as the app does it: the record stays (sealed like the
+ * rest) with category `trash` and a mark of when and from which folder, so
+ * every device lists it in its Trash for 30 days and can put it back.
+ */
+export function trashChange(session: Record<string, any>, recordId: string, folderPath: string): Change {
+	const mark: Record<string, unknown> = { at: Math.floor(Date.now() / 1000) };
+	if (folderPath) mark.folder_path = folderPath;
+	return { id: recordId, name: session.name ?? '', category: 'trash', data: JSON.stringify({ ...session, trash: mark }) };
+}
+
+/** A folder deleted for good (only an empty one is offered). */
+export function deleteChange(id: string): Change {
+	return { id, name: '', category: '', data: null };
+}
+
+/** How many replaced passwords an item keeps (the app's default). */
+const HISTORY = 10;
+
+/**
+ * The login after a password is typed, as the app keeps it: a new password
+ * replaces the saved one, which goes in front of the item's history (each
+ * password once). An empty `typed` keeps the login as it is (also a
+ * password kept elsewhere, password_ref), unless `toPassword` turns a key
+ * login into a password one.
+ */
+export function withPassword(raw: Record<string, any>, typed: string, fresh: boolean, toPassword = false): Record<string, any> {
+	const out = { ...raw };
+	const auth = raw.auth_method ?? { type: 'Password' };
+	const before = auth.type === 'Password' ? (auth.password as string | undefined) : undefined;
+	if (typed && typed !== before) {
+		out.auth_method = { type: 'Password', password: typed };
+		if (before && !fresh) {
+			const list = [{ password: before, replaced_at: Math.floor(Date.now() / 1000) }, ...(raw.password_history ?? [])];
+			const seen = new Set<string>();
+			const kept = list.filter((x: { password: string }) => x.password !== typed && !seen.has(x.password) && seen.add(x.password)).slice(0, HISTORY);
+			if (kept.length) out.password_history = kept;
+			else delete out.password_history;
+		}
+	} else if (auth.type !== 'Password' && toPassword) {
+		// A key login switched to a password left empty: asked on connect.
+		out.auth_method = { type: 'Password' };
+	} else if (!raw.auth_method) {
+		out.auth_method = { type: 'Password' };
+	}
+	return out;
+}
+
+/** A saved credential written under its record. */
+export function credentialChange(credential: Record<string, any>, recordId: string = credential.id): Change {
+	return { id: recordId, name: credential.name ?? '', category: 'credential', data: JSON.stringify(credential) };
+}
+
+/**
+ * Out of the Trash, as the app restores: the record is a session again,
+ * without the mark, in `folderId` (null: no folder); its place in another
+ * folder means nothing, so a moved one loses it.
+ */
+export function restoreChange(raw: Record<string, any>, recordId: string, folderId: string | null): Change {
+	const out = { ...raw };
+	delete out.trash;
+	if ((out.folder_id ?? null) !== folderId) delete out.order;
+	out.folder_id = folderId;
+	return { id: recordId, name: out.name ?? '', category: 'session', data: JSON.stringify(out) };
+}
+
+/** A vault's tag looks, in the one record the app keeps them in. */
+export function tagStylesChange(vault: VaultView, styles: { name: string; shape: string; color?: string | null }[]): Change {
+	const raw = { ...(vault.tagStylesRecord?.raw ?? {}), styles: styles.map((s) => (s.color ? s : { name: s.name, shape: s.shape })) };
+	return { id: vault.tagStylesRecord?.recordId ?? 'tag-styles', name: 'tag-styles', category: 'custom:tag_styles', data: JSON.stringify(raw) };
+}
+
+/**
+ * A credential deleted, as the app does it: the sessions, folders and
+ * Trash entries of its vault that log in with it stop naming it and go
+ * back to their own login.
+ */
+export function deleteCredentialChanges(vault: VaultView, id: string): Change[] {
+	const changes: Change[] = [];
+	const unlink = (raw: Record<string, any> | undefined) => {
+		if (!raw || raw.credential_id !== id) return null;
+		const out = { ...raw };
+		delete out.credential_id;
+		return out;
+	};
+	for (const s of vault.sessions) {
+		const out = unlink(s.raw);
+		if (out) changes.push(sessionChange(out, s.recordId));
+	}
+	for (const f of vault.folders) {
+		const out = unlink(f.raw);
+		if (out) changes.push({ id: f.recordId ?? f.id, name: f.name, category: 'folder', data: JSON.stringify(out) });
+	}
+	for (const x of vault.trash ?? []) {
+		const out = unlink(x.raw);
+		if (out) changes.push({ id: x.recordId, name: x.name, category: 'trash', data: JSON.stringify(out) });
+	}
+	changes.push(deleteChange(vault.credentialRecords?.get(id) ?? id));
+	return changes;
+}
+
+/** The reader's own login for a session or folder that asks each person
+ *  for theirs: one of their own credentials, '@default', or null (none). */
+export interface MyLogin {
+	target: string;
+	credentialId: string | null;
+}
+
+/**
+ * The reader's own login for a session or folder that asks each person for
+ * theirs, as the app files it in their personal vault: one of their own
+ * saved credentials or "@default" (My default key); null forgets it, so the
+ * next connect asks again.
+ */
+export function personalLoginChange(target: string, credentialId: string | null): Change {
+	const id = `personal-login:${target}`;
+	if (!credentialId) return deleteChange(id);
+	return { id, name: id, category: 'custom:personal_login', data: JSON.stringify({ target, credential_id: credentialId }) };
+}

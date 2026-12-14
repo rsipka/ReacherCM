@@ -1,9 +1,10 @@
 // The account's vaults, opened in the browser with the identity the master
-// password unlocks. Read-only: nothing is written back.
+// password unlocks. Changes are written back by lib/edit.ts.
 
 import { api } from './auth';
 import type { Transfer } from './approval';
 import { reader, readerError, type WebIdentity } from './wasm';
+import type { TagStyle } from '#lib/sessions/tags.js';
 
 export interface Item {
 	id: string;
@@ -21,26 +22,149 @@ export interface Opened {
 
 export interface Session {
 	id: string;
+	/** The vault record holding it: the session id, or `__sessions___<id>`
+	 *  for one copied into the personal vault under another name. */
+	recordId: string;
 	name: string;
 	kind: string;
 	host: string;
 	port: number;
 	username: string;
+	/** The folder's path, for search ("Servers / Lab"). */
 	folder: string;
+	folderId: string | null;
 	tags: string[];
+	/** The detected or picked OS, for its logo. */
+	os: string | null;
+	favorite: boolean;
+	/** Its place in its folder (the desktop app's manual order). */
+	order: number | null;
 	/** The whole saved session, for connecting. Kept only while unlocked. */
 	raw: Record<string, any>;
+}
+
+/** A session folder, as the desktop app saves it. */
+export interface Folder {
+	id: string;
+	/** The vault record holding it (see Session.recordId). */
+	recordId?: string;
+	name: string;
+	parent_id: string | null;
+	icon?: string | null;
+	color?: string | null;
+	session_sort?: 'manual' | 'name' | 'host' | null;
+	/** The folder as saved, so a change keeps what the page does not show. */
+	raw?: Record<string, any>;
+}
+
+/** An imported SSH key (the app's `ssh_key` records; keys kept for
+ *  selected devices only are sealed for those and not readable here). */
+export interface SshKey {
+	id: string;
+	recordId: string;
+	name: string;
+	private_key: string;
+	passphrase?: string;
+	public_key?: string;
+}
+
+/** The id an item had in the app's internal vault it was copied from
+ *  (`__ssh_keys___<id>` in the personal vault), else the record's own. */
+function plainId(recordId: string): string {
+	const m = /^__[a-z_]+?__(?:_)(.+)$/.exec(recordId);
+	return m ? m[1] : recordId;
+}
+
+function sshKeys(opened: Opened): SshKey[] {
+	const out: SshKey[] = [];
+	for (const item of opened.items) {
+		if (item.category !== 'ssh_key' || !item.data) continue;
+		try {
+			const k = JSON.parse(item.data);
+			// The app stores keys in camelCase (privateKey, publicKey);
+			// snake_case is read too.
+			const text = (a: unknown, b: unknown) => (typeof a === 'string' ? a : typeof b === 'string' ? b : undefined);
+			const privateKey = text(k?.privateKey, k?.private_key);
+			if (!privateKey) continue;
+			out.push({
+				id: plainId(item.id),
+				recordId: item.id,
+				name: item.name,
+				private_key: privateKey,
+				passphrase: text(k.passphrase, undefined),
+				public_key: text(k.publicKey, k.public_key)
+			});
+		} catch {
+			/* skip a damaged record */
+		}
+	}
+	return out.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+}
+
+/** The person's pick for "My default key" (a setting record). */
+function defaultKey(opened: Opened): string | null {
+	const item = opened.items.find((i) => plainId(i.id) === 'ssh_default_key' && i.data);
+	return item?.data?.trim() || null;
+}
+
+/** A session in a vault's Trash (the app's `trash` records). */
+export interface Trashed {
+	recordId: string;
+	name: string;
+	host: string;
+	/** When it was deleted, in seconds since the epoch. */
+	at: number;
+	folderPath: string | null;
+	/** The session as stored, with its `trash` mark. */
+	raw: Record<string, any>;
+}
+
+/** Where a vault is stored and how to write it (see lib/edit.ts). */
+export interface VaultSource {
+	path: string;
+	organization?: {
+		id: string;
+		role: string;
+		key_epoch: number;
+		wrapped_key?: string;
+		/** The owner key the approving device verified. */
+		owner: string;
+	};
 }
 
 export interface VaultView {
 	id: string;
 	name: string;
 	organization?: string;
+	/** The account's own vault: its tag looks apply everywhere. */
+	personal?: boolean;
 	sessions: Session[];
+	folders: Folder[];
+	/** How its tags look (the desktop app's Tag looks). */
+	tagStyles: TagStyle[];
 	/** Saved credentials by id, for sessions that log in with one. */
 	credentials: Map<string, Record<string, any>>;
+	/** The vault record of each saved credential, by credential id. */
+	credentialRecords?: Map<string, string>;
+	/** Sessions in its Trash, newest first. */
+	trash?: Trashed[];
+	/** Imported SSH keys kept for every device, by key id (personal vault). */
+	sshKeys?: SshKey[];
+	/** The reader's own login for sessions and folders that ask for each
+	 *  person's own, by session or folder id (personal vault). */
+	loginChoices?: Map<string, string>;
+	/** The person's command snippets (personal vault). */
+	snippets?: Snippet[];
+	/** The key "My default key" means, when picked (personal vault). */
+	defaultKey?: string | null;
+	/** The record holding the tag looks, when there is one. */
+	tagStylesRecord?: { recordId: string; raw: Record<string, any> };
 	/** Translation key when the vault did not open. */
 	error?: string;
+	/** Set when the vault opened: where it is written. */
+	source?: VaultSource;
+	/** The account may only read it (an organization viewer). */
+	readOnly?: boolean;
 }
 
 export async function unlock(transfer: Transfer, password: string): Promise<WebIdentity> {
@@ -56,17 +180,58 @@ async function bundle(path: string): Promise<Uint8Array | null> {
 	return new Uint8Array(await response.arrayBuffer());
 }
 
-function sessions(opened: Opened): Session[] {
-	const folders = new Map<string, string>();
+function folders(opened: Opened): Folder[] {
+	const out: Folder[] = [];
 	for (const item of opened.items) {
 		if (item.category !== 'folder' || !item.data) continue;
 		try {
-			const folder = JSON.parse(item.data);
-			if (folder?.id && folder?.name) folders.set(folder.id, folder.name);
+			const f = JSON.parse(item.data);
+			if (typeof f?.id !== 'string' || typeof f?.name !== 'string') continue;
+			out.push({
+				id: f.id,
+				recordId: item.id,
+				name: f.name,
+				parent_id: typeof f.parent_id === 'string' ? f.parent_id : null,
+				icon: typeof f.icon === 'string' ? f.icon : null,
+				color: typeof f.color === 'string' ? f.color : null,
+				session_sort: ['manual', 'name', 'host'].includes(f.session_sort) ? f.session_sort : null,
+				raw: f
+			});
 		} catch {
 			/* not a folder record */
 		}
 	}
+	return out.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+}
+
+function tagStyles(opened: Opened): TagStyle[] {
+	const item = opened.items.find((i) => i.category === 'custom:tag_styles' && i.data);
+	if (!item?.data) return [];
+	try {
+		const styles = JSON.parse(item.data)?.styles;
+		return Array.isArray(styles) ? styles.filter((s) => typeof s?.name === 'string' && typeof s?.shape === 'string') : [];
+	} catch {
+		return [];
+	}
+}
+
+/** A folder's path from the top, "Servers / Lab". */
+function folderPath(id: string, byId: Map<string, Folder>): string {
+	const names: string[] = [];
+	const seen = new Set<string>();
+	let current: string | null = id;
+	while (current && !seen.has(current)) {
+		seen.add(current);
+		const folder = byId.get(current);
+		if (!folder) break;
+		names.push(folder.name);
+		current = folder.parent_id;
+	}
+	return names.reverse().join(' / ');
+}
+
+function sessions(opened: Opened, list: Folder[]): Session[] {
+	const byId = new Map(list.map((f) => [f.id, f]));
 	const out: Session[] = [];
 	for (const item of opened.items) {
 		if (item.category !== 'session' || !item.data) continue;
@@ -74,20 +239,25 @@ function sessions(opened: Opened): Session[] {
 			const s = JSON.parse(item.data);
 			out.push({
 				id: s.id ?? item.id,
+				recordId: item.id,
 				name: s.name ?? item.name,
 				kind: s.kind ?? 'ssh',
 				host: s.host ?? '',
 				port: s.port ?? 0,
 				username: s.username ?? '',
-				folder: (s.folder_id && folders.get(s.folder_id)) ?? '',
+				folder: s.folder_id && byId.has(s.folder_id) ? folderPath(s.folder_id, byId) : '',
+				folderId: s.folder_id && byId.has(s.folder_id) ? s.folder_id : null,
 				tags: Array.isArray(s.tags) ? s.tags : [],
+				os: typeof s.detected_os === 'string' ? s.detected_os : null,
+				favorite: s.favorite === true,
+				order: typeof s.order === 'number' ? s.order : null,
 				raw: s
 			});
 		} catch {
 			/* skip a damaged record */
 		}
 	}
-	return out.sort((a, b) => a.folder.localeCompare(b.folder) || a.name.localeCompare(b.name));
+	return out;
 }
 
 function credentials(opened: Opened): Map<string, Record<string, any>> {
@@ -104,10 +274,127 @@ function credentials(opened: Opened): Map<string, Record<string, any>> {
 	return out;
 }
 
+/** A saved command (the app's Snippets). */
+export interface Snippet {
+	id: string;
+	name: string;
+	command: string;
+	description?: string;
+	tags: string[];
+}
+
+/** The person's snippets, by name. */
+function snippets(opened: Opened): Snippet[] {
+	const out: Snippet[] = [];
+	for (const item of opened.items) {
+		if (item.category !== 'custom:snippet' || !item.data) continue;
+		try {
+			const s = JSON.parse(item.data);
+			if (typeof s?.command !== 'string' || !s.command) continue;
+			out.push({
+				id: typeof s.id === 'string' ? s.id : item.id,
+				name: typeof s.name === 'string' && s.name ? s.name : s.command,
+				command: s.command,
+				description: typeof s.description === 'string' ? s.description : undefined,
+				tags: Array.isArray(s.tags) ? s.tags.filter((x: unknown): x is string => typeof x === 'string') : []
+			});
+		} catch {
+			/* skip */
+		}
+	}
+	return out.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+}
+
+/** The person's own login choices (the app's `custom:personal_login`). */
+function loginChoices(opened: Opened): Map<string, string> {
+	const out = new Map<string, string>();
+	for (const item of opened.items) {
+		if (item.category !== 'custom:personal_login' || !item.data) continue;
+		try {
+			const c = JSON.parse(item.data);
+			if (typeof c?.target === 'string' && typeof c?.credential_id === 'string') out.set(c.target, c.credential_id);
+		} catch {
+			/* skip */
+		}
+	}
+	return out;
+}
+
+function credentialRecords(opened: Opened): Map<string, string> {
+	const out = new Map<string, string>();
+	for (const item of opened.items) {
+		if (item.category !== 'credential' || !item.data) continue;
+		try {
+			const c = JSON.parse(item.data);
+			if (c?.id) out.set(c.id, item.id);
+		} catch {
+			/* skip */
+		}
+	}
+	return out;
+}
+
+function trash(opened: Opened): Trashed[] {
+	const out: Trashed[] = [];
+	for (const item of opened.items) {
+		if (item.category !== 'trash' || !item.data) continue;
+		try {
+			const s = JSON.parse(item.data);
+			const mark = s?.trash ?? {};
+			out.push({
+				recordId: item.id,
+				name: s.name ?? item.name,
+				host: s.host ?? '',
+				at: typeof mark.at === 'number' ? mark.at : item.updated_at,
+				folderPath: typeof mark.folder_path === 'string' ? mark.folder_path : null,
+				raw: s
+			});
+		} catch {
+			/* skip a damaged record */
+		}
+	}
+	return out.sort((a, b) => b.at - a.at);
+}
+
+function tagStylesRecord(opened: Opened): VaultView['tagStylesRecord'] {
+	const item = opened.items.find((i) => i.category === 'custom:tag_styles' && i.data);
+	if (!item?.data) return undefined;
+	try {
+		const raw = JSON.parse(item.data);
+		return raw && typeof raw === 'object' ? { recordId: item.id, raw } : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 function failure(error: unknown): string {
 	const code = readerError(error);
 	if (code.startsWith('web.')) return code;
 	return code === 'untrusted_key' ? 'web.vault_untrusted' : code === 'newer_format' ? 'web.vault_newer' : 'web.vault_failed';
+}
+
+function view(id: string, opened: Opened, extra: Partial<VaultView> = {}): VaultView {
+	const list = folders(opened);
+	return {
+		id,
+		name: opened.info.name,
+		sessions: sessions(opened, list),
+		folders: list,
+		tagStyles: tagStyles(opened),
+		credentials: credentials(opened),
+		credentialRecords: credentialRecords(opened),
+		trash: trash(opened),
+		tagStylesRecord: tagStylesRecord(opened),
+		sshKeys: sshKeys(opened),
+		defaultKey: defaultKey(opened),
+		loginChoices: loginChoices(opened),
+		snippets: snippets(opened),
+		...extra
+	};
+}
+
+function empty(id: string, extra: Partial<VaultView> = {}): VaultView {
+	return { id, name: '', sessions: [], folders: [], tagStyles: [], credentials: new Map(), ...extra };
 }
 
 /** Every vault this identity can open: the personal one and organization vaults. */
@@ -119,10 +406,10 @@ export async function load(identity: WebIdentity, transfer: Transfer): Promise<V
 			const data = await bundle(`/api/v1/vaults/${encodeURIComponent(personal)}/bundle`);
 			if (data) {
 				const opened = identity.openVault(data) as Opened;
-				views.push({ id: personal, name: opened.info.name, sessions: sessions(opened), credentials: credentials(opened) });
+				views.push(view(personal, opened, { personal: true, source: { path: `/api/v1/vaults/${encodeURIComponent(personal)}/bundle` } }));
 			}
 		} catch (error) {
-			views.push({ id: personal, name: '', sessions: [], credentials: new Map(), error: failure(error) });
+			views.push(empty(personal, { personal: true, error: failure(error) }));
 		}
 	}
 	const organizations = await api('/api/v1/organizations');
@@ -139,15 +426,16 @@ export async function load(identity: WebIdentity, transfer: Transfer): Promise<V
 			const trusted = transfer.organizations.find(
 				(o) => o.organization.toLowerCase() === org.id.toLowerCase() && o.vault.toLowerCase() === access.id.toLowerCase()
 			);
-			const view: VaultView = { id: access.id, name: '', organization: org.name, sessions: [], credentials: new Map() };
-			views.push(view);
 			if (!trusted) {
-				view.error = 'web.vault_not_approved';
+				views.push(empty(access.id, { organization: org.name, error: 'web.vault_not_approved' }));
 				continue;
 			}
 			try {
 				const data = await bundle(`/api/v1/organizations/${org.id}/vaults/${access.id}/bundle`);
-				if (!data) continue;
+				if (!data) {
+					views.push(empty(access.id, { organization: org.name }));
+					continue;
+				}
 				const opened = identity.openOrganizationVault(
 					data,
 					org.id,
@@ -157,11 +445,24 @@ export async function load(identity: WebIdentity, transfer: Transfer): Promise<V
 					access.wrapped_key,
 					trusted.owner
 				) as Opened;
-				view.name = opened.info.name;
-				view.sessions = sessions(opened);
-				view.credentials = credentials(opened);
+				views.push(
+					view(access.id, opened, {
+						organization: org.name,
+						readOnly: access.role === 'viewer',
+						source: {
+							path: `/api/v1/organizations/${org.id}/vaults/${access.id}/bundle`,
+							organization: {
+								id: org.id,
+								role: access.role,
+								key_epoch: access.key_epoch,
+								wrapped_key: access.wrapped_key,
+								owner: trusted.owner
+							}
+						}
+					})
+				);
 			} catch (error) {
-				view.error = failure(error);
+				views.push(empty(access.id, { organization: org.name, error: failure(error) }));
 			}
 		}
 	}

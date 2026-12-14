@@ -11,15 +11,44 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 russh = { path = "../../vendor/russh", default-features = false, features = ["ring", "rsa"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
-tokio = { version = "1", default-features = false, features = ["io-util", "sync"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tokio = { version = "1", default-features = false, features = ["io-util", "sync", "macros"] }
 futures = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+russh-sftp = "4"
+# VNC: the app's client and its Mac login (src/vnc/apple.rs).
+vnc-rs = "0.6"
+zune-jpeg = "0.5"
+num-bigint = "0.5"
+rsa = "0.9"
+sha2 = "0.11"
+subtle = "2"
+zeroize = "1"
+aes = "0.9"
+md-5 = "0.11"
+hmac = "0.13"
+rand = "0.10"
+tracing = "0.1"
+# RDP: IronRDP at the app's revision (and the app's two fixes, see [patch]).
+ironrdp-connector = { git = "https://github.com/Devolutions/IronRDP", rev = "a8da54ba4d849370bc92e1d5230cc18e99cf5ff1", default-features = false }
+ironrdp-session = { git = "https://github.com/Devolutions/IronRDP", rev = "a8da54ba4d849370bc92e1d5230cc18e99cf5ff1" }
+ironrdp-tokio = { git = "https://github.com/Devolutions/IronRDP", rev = "a8da54ba4d849370bc92e1d5230cc18e99cf5ff1" }
+ironrdp-input = { git = "https://github.com/Devolutions/IronRDP", rev = "a8da54ba4d849370bc92e1d5230cc18e99cf5ff1" }
+ironrdp-graphics = { git = "https://github.com/Devolutions/IronRDP", rev = "a8da54ba4d849370bc92e1d5230cc18e99cf5ff1" }
+ironrdp-pdu = { git = "https://github.com/Devolutions/IronRDP", rev = "a8da54ba4d849370bc92e1d5230cc18e99cf5ff1" }
+ironrdp-core = { git = "https://github.com/Devolutions/IronRDP", rev = "a8da54ba4d849370bc92e1d5230cc18e99cf5ff1" }
+ironrdp-cliprdr = { git = "https://github.com/Devolutions/IronRDP", rev = "a8da54ba4d849370bc92e1d5230cc18e99cf5ff1" }
+ironrdp-dvc = { git = "https://github.com/Devolutions/IronRDP", rev = "a8da54ba4d849370bc92e1d5230cc18e99cf5ff1" }
+ironrdp-displaycontrol = { git = "https://github.com/Devolutions/IronRDP", rev = "a8da54ba4d849370bc92e1d5230cc18e99cf5ff1" }
+x509-cert = { version = "0.3", default-features = false, features = ["std"] }
 base64 = "0.23"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
-web-sys = { version = "0.3", features = ["WebSocket", "BinaryType", "MessageEvent", "CloseEvent", "Event"] }
+web-sys = { version = "0.3", features = ["WebSocket", "BinaryType", "MessageEvent", "CloseEvent", "Event", "Window"] }
+
 
 # In the browser: random numbers from WebCrypto, time from Date.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -28,6 +57,12 @@ rustls-pki-types = { version = "1", features = ["web"] }
 getrandom = { version = "0.4", features = ["wasm_js"] }
 getrandom03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
 getrandom02 = { package = "getrandom", version = "0.2", features = ["js"] }
+
+# The app's IronRDP fixes (xrdp's share data before the Font Map, GNOME's
+# redirection header); see the headers of these copies.
+[patch."https://github.com/Devolutions/IronRDP"]
+ironrdp-connector = { path = "../../vendor/ironrdp-connector" }
+ironrdp-pdu = { path = "../../vendor/ironrdp-pdu" }
 
 [profile.release]
 opt-level = "s"

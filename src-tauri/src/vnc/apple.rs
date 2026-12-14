@@ -132,6 +132,13 @@ pub(super) fn logged_in() -> Result<Prelude, String> {
     Ok(Prelude { replay: [&RFB_38[..], &[1, NONE], &[0, 0, 0, 0]].concat(), swallow: 13 })
 }
 
+/// This machine itself: nobody can be in the middle of a connection to it,
+/// so the older login (type 30) may be used there.
+pub(super) fn is_loopback(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost")
+        || host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
 /// Which login, for a session with a user name.
 fn choose(offered: &[u8], private_path: bool) -> Result<u8, String> {
     let has = |t: u8| offered.contains(&t);

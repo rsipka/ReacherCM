@@ -5,14 +5,16 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig, type Plugin } from 'vite';
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
+import { brand } from '../src/lib/brand';
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf-8'));
 // `npm run web:dev` sends the Sync API to this server (default: a local one).
 const sync = process.env.SYNC_URL ?? 'http://127.0.0.1:8080';
 
 // The app's locale files hold every string of the app; the web app ships
-// only its own and the device approval's.
-const KEEP = ['web.', 'sync_account.link_'];
+// its own, the device approval's, and the app's own labels for what the
+// session editor and terminal share with it (so they read the same).
+const KEEP = ['web.', 'sync_account.link_', 'session.', 'credential.', 'tabcolor.', 'cursor.', 'snippets.'];
 function webStrings(): Plugin {
 	return {
 		name: 'reachercm-web-strings',
@@ -20,7 +22,12 @@ function webStrings(): Plugin {
 		transform(code, id) {
 			if (!/[\\/]i18n[\\/]locales[\\/][a-z]+\.json$/.test(id)) return null;
 			const all: Record<string, string> = JSON.parse(code);
-			const kept = Object.fromEntries(Object.entries(all).filter(([key]) => KEEP.some((p) => key.startsWith(p))));
+			const kept = Object.fromEntries(
+				Object.entries(all)
+					.filter(([key]) => KEEP.some((p) => key.startsWith(p)))
+					// The product name, as the app shows it.
+					.map(([key, value]) => [key, brand(key, value)])
+			);
 			return { code: JSON.stringify(kept), map: null };
 		}
 	};

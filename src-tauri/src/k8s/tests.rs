@@ -167,7 +167,7 @@ fn helm_kubeconfig_file_is_private_and_removed() {
 #[tokio::test]
 async fn an_unreachable_cluster_says_where() {
     // As the app does at start (lib.rs): rustls needs a provider chosen.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = crate::tls::ring_provider().install_default();
     let yaml = "apiVersion: v1\nkind: Config\ncurrent-context: c\nclusters:\n- name: c\n  cluster: {server: 'https://127.0.0.1:1', insecure-skip-tls-verify: true}\ncontexts:\n- name: c\n  context: {cluster: c, user: u}\nusers:\n- name: u\n  user: {token: x}\n";
     let config = credentials::Selection::new(yaml, "c").unwrap()
         .authorize(None, |_| async { panic!("a token needs no local prompt") }).await.unwrap();

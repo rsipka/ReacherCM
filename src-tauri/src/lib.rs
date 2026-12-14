@@ -45,6 +45,7 @@ pub mod ssh;
 pub mod state;
 pub mod text;
 pub mod theme;
+pub mod tls;
 pub mod telnet;
 pub mod tofu;
 #[cfg(desktop)]
@@ -396,7 +397,7 @@ pub fn run() {
     // TLS for HTTPS (reqwest) and every other rustls user: ring, which the
     // database drivers already build in. reqwest is compiled without a
     // provider of its own and asks for this one at its first request.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = crate::tls::ring_provider().install_default();
 
     // Before any secret is in memory: keep other programs out of it.
     hardening::protect_process();

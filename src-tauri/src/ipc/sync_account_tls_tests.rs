@@ -28,7 +28,7 @@ async fn exchange(
     Result<reqwest::Response, reqwest::Error>,
     io::Result<String>,
 ) {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = crate::tls::ring_provider().install_default();
     let config = ServerConfig::builder()
         .with_no_client_auth()
         .with_single_cert(

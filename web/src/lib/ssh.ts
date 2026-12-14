@@ -2,17 +2,18 @@
 // Sync API; the connection itself (hub WebSocket, TLS pinned to the agent,
 // SSH) runs in WebAssembly: src-tauri/crates/web-ssh.
 
-import init, { WebSsh } from '../wasm/reachercm_web_ssh.js';
+import init, { RdpStart, WebRdp, WebSftp, WebSsh, WebTcp, WebTelnet, WebVnc } from '../wasm/reachercm_web_ssh.js';
 import { api, server } from './auth';
 import * as store from './store';
 
 let ready: Promise<unknown> | null = null;
-async function wasm() {
+export async function wasm() {
 	ready ??= init();
 	await ready;
 }
 
-export type { WebSsh };
+export { RdpStart, WebRdp, WebTcp, WebTelnet, WebVnc };
+export type { WebSftp, WebSsh };
 
 export interface Agent {
 	id: string;
@@ -29,23 +30,6 @@ export class SshError extends Error {
 	) {
 		super(key);
 	}
-}
-
-/** The Link agent a session's Connect through names, if it can be used here. */
-export function routeAgent(session: Record<string, any>): { agent: string; name: string } | null {
-	const route: any[] = Array.isArray(session.route) ? session.route : [];
-	if (route.length === 0) return null;
-	const first = route[0];
-	if (first?.type !== 'link') throw new SshError('web.ssh_route_unsupported');
-	if (route.length > 1) throw new SshError('web.ssh_route_unsupported');
-	let origin = '';
-	try {
-		origin = new URL(first.server).origin;
-	} catch {
-		/* compared below */
-	}
-	if (origin !== new URL(server()).origin) throw new SshError('web.ssh_other_server');
-	return { agent: first.agent, name: first.name || '' };
 }
 
 /** Agents this account may use. */
@@ -71,8 +55,14 @@ const AGENT_ERRORS: Record<string, string> = {
 	pass_rejected: 'web.ssh_error_access'
 };
 
-/** A pass for host:port through the agent, then the connection and SSH handshake. */
-export async function connect(agent: string, host: string, port: number): Promise<WebSsh> {
+interface Grant {
+	hub_url: string;
+	pass: string;
+	agent_public_key: string;
+}
+
+/** A pass for host:port through the agent. */
+async function grant(agent: string, host: string, port: number): Promise<Grant> {
 	const response = await api('/api/v1/link/passes', {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
@@ -83,14 +73,36 @@ export async function connect(agent: string, host: string, port: number): Promis
 		const body = await response.json().catch(() => ({}));
 		throw new SshError(PASS_ERRORS[body.error] ?? 'web.ssh_error_connect', { reason: body.error ?? `HTTP ${response.status}` });
 	}
-	const grant = await response.json();
+	const body = await response.json();
 	await wasm();
+	return body as Grant;
+}
+
+/** A failure from the WebAssembly side, as an SshError. */
+export function wasmError(error: unknown): SshError {
+	if (error instanceof SshError) return error;
+	const message = error instanceof Error ? error.message : String(error);
+	const code = message.startsWith('agent:') ? message.slice(6) : '';
+	return new SshError(AGENT_ERRORS[code] ?? 'web.ssh_error_connect', { reason: message });
+}
+
+/** SSH to host:port through the agent: the connection and SSH handshake. */
+export async function connect(agent: string, host: string, port: number): Promise<WebSsh> {
+	const g = await grant(agent, host, port);
 	try {
-		return await WebSsh.connect(grant.hub_url, grant.pass, grant.agent_public_key);
+		return await WebSsh.connect(g.hub_url, g.pass, g.agent_public_key);
 	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
-		const code = message.startsWith('agent:') ? message.slice(6) : '';
-		throw new SshError(AGENT_ERRORS[code] ?? 'web.ssh_error_connect', { reason: message });
+		throw wasmError(error);
+	}
+}
+
+/** A plain byte connection to host:port through the agent (for Telnet). */
+export async function connectTcp(agent: string, host: string, port: number): Promise<WebTcp> {
+	const g = await grant(agent, host, port);
+	try {
+		return await WebTcp.connect(g.hub_url, g.pass, g.agent_public_key);
+	} catch (error) {
+		throw wasmError(error);
 	}
 }
 
@@ -103,11 +115,11 @@ export type HostCheck = 'known' | 'new' | 'changed';
  * keys this browser trusted before.
  */
 export async function checkHostKey(
-	session: Record<string, any>,
+	session: Record<string, any> | null,
 	target: string,
 	key: { algorithm: string; fingerprint: string }
 ): Promise<HostCheck> {
-	const saved: { host: string; fingerprint: string }[] = Array.isArray(session.host_keys) ? session.host_keys : [];
+	const saved: { host: string; fingerprint: string }[] = Array.isArray(session?.host_keys) ? session.host_keys : [];
 	const known = (await store.get<Record<string, string[]>>(KNOWN)) ?? {};
 	const fingerprints = [...saved.filter((k) => k.host === target).map((k) => k.fingerprint), ...(known[target] ?? [])];
 	if (fingerprints.length === 0) return 'new';
@@ -130,17 +142,114 @@ export interface Login {
 	password?: string;
 	key?: string;
 	passphrase?: string;
+	/** A saved credential's domain (RDP), when one applies. */
+	domain?: string;
 }
 
-/** What the session (or its saved credential) logs in with. */
-export function savedLogin(session: Record<string, any>, credentials: Map<string, Record<string, any>>): Login {
-	const credential = session.credential_id ? credentials.get(session.credential_id) : undefined;
-	const auth = credential?.auth_method ?? session.auth_method ?? {};
-	const login: Login = { username: session.username || credential?.username || '' };
+/** A session's or folder's `credential_id`: each person's own login. */
+const PERSONAL_LOGIN = 'personal';
+/** A session's `credential_id`: its own login, even in a folder with one. */
+const OWN_LOGIN = 'own';
+
+/**
+ * The saved credential that applies, as the app picks it: the one the
+ * session names, else the nearest folder's; "personal" means the reader's
+ * own choice (kept in their personal vault), "own" the session's own login.
+ */
+function appliedCredential(
+	session: Record<string, any>,
+	credentials: Map<string, Record<string, any>>,
+	folders?: Map<string, Record<string, any>>
+): { credential?: Record<string, any>; auth?: Record<string, any> } {
+	let id: string | null = null;
+	let folderId: string | null = null;
+	const linked = typeof session.credential_id === 'string' ? session.credential_id : '';
+	if (linked) {
+		if (linked === OWN_LOGIN) return {};
+		id = linked;
+	} else if (folders) {
+		const seen = new Set<string>();
+		let current: string | null = typeof session.folder_id === 'string' && session.folder_id ? session.folder_id : null;
+		while (current && !seen.has(current)) {
+			seen.add(current);
+			const folder = folders.get(current);
+			if (!folder) break;
+			if (typeof folder.credential_id === 'string' && folder.credential_id) {
+				id = folder.credential_id;
+				folderId = current;
+				break;
+			}
+			current = typeof folder.parent_id === 'string' ? folder.parent_id : null;
+		}
+	}
+	if (!id) return {};
+	if (id !== PERSONAL_LOGIN) return { credential: credentials.get(id) };
+	// Filed under the folder that asked, else the session, else (a jump
+	// host, which has no id) its host and port.
+	const target =
+		folderId ?? (typeof session.id === 'string' && session.id ? session.id : `jump:${String(session.host ?? '').trim().toLowerCase()}:${Number(session.port) || 22}`);
+	const choice = savedLogins.choices.get(target);
+	if (!choice) return {};
+	if (choice === DEFAULT_KEY) return { auth: { type: 'Key', key_id: DEFAULT_KEY } };
+	return { credential: savedLogins.personal.get(choice) };
+}
+
+/**
+ * What the session (or its saved credential, linked or from its folder)
+ * logs in with. Also takes a jump host of a session or of a route
+ * ({ host, port, username, auth_method, credential_id }).
+ */
+export function savedLogin(
+	session: Record<string, any>,
+	credentials: Map<string, Record<string, any>>,
+	folders?: Map<string, Record<string, any>>
+): Login {
+	const applied = appliedCredential(session, credentials, folders);
+	const credential = applied.credential;
+	const auth = applied.auth ?? credential?.auth_method ?? session.auth_method ?? {};
+	const login: Login = { username: credential?.username || session.username || '' };
+	if (credential?.domain) login.domain = credential.domain;
 	if (auth.type === 'Password' && auth.password) login.password = auth.password;
-	if (auth.type === 'Key' && auth.key_content) {
-		login.key = auth.key_content;
-		login.passphrase = auth.passphrase ?? '';
+	if (auth.type === 'Key') {
+		// A key kept in the session, or one imported into the vault by id
+		// ("My default key": the one the person picked as theirs).
+		const id = auth.key_id === DEFAULT_KEY ? savedKeys.defaultKey : auth.key_id;
+		const stored = id ? savedKeys.keys.get(id) : undefined;
+		if (auth.key_content) {
+			login.key = auth.key_content;
+			login.passphrase = auth.passphrase ?? '';
+		} else if (stored?.private_key) {
+			login.key = stored.private_key;
+			login.passphrase = auth.passphrase || stored.passphrase || '';
+		}
 	}
 	return login;
+}
+
+/** What `auth_method.key_id` names for "My default key". */
+const DEFAULT_KEY = '@default';
+
+/** The account's imported SSH keys (synced to all devices), by key id. */
+const savedKeys: { keys: Map<string, { private_key: string; passphrase?: string }>; defaultKey: string | null } = {
+	keys: new Map(),
+	defaultKey: null
+};
+
+/** Keep the keys the vaults hold while unlocked (empty on lock). */
+export function setSavedKeys(keys: Map<string, { private_key: string; passphrase?: string }>, defaultKey: string | null) {
+	savedKeys.keys = keys;
+	savedKeys.defaultKey = defaultKey;
+}
+
+/** The reader's own logins: their personal vault's credentials and their
+ *  choices for sessions and folders that ask for each person's own. */
+const savedLogins: { personal: Map<string, Record<string, any>>; choices: Map<string, string> } = {
+	personal: new Map(),
+	choices: new Map()
+};
+
+/** Keep the reader's own logins while unlocked (empty on lock). */
+export function setPersonalLogins(personal: Map<string, Record<string, any>>, choices: Map<string, string>) {
+	savedLogins.personal = personal;
+	savedLogins.choices = choices;
 }

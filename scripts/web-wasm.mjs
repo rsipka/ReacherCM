@@ -1,9 +1,11 @@
 // Builds the web app's WebAssembly: the vault reader (src-tauri/crates/
 // vault-reader) and SSH through Reacher Link (src-tauri/crates/web-ssh),
 // into web/src/wasm/. Needs the wasm32-unknown-unknown Rust target
-// and wasm-bindgen-cli of the version in the crate's Cargo.lock:
+// wasm-bindgen-cli of the version in the crate's Cargo.lock, and clang
+// (ring compiles C for wasm32, which gcc cannot):
 //   rustup target add wasm32-unknown-unknown
 //   cargo install wasm-bindgen-cli --version <version>
+//   sudo apt install clang   (Fedora: dnf install clang, macOS: Xcode tools)
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +27,15 @@ try {
 }
 if (wanted && installed !== wanted) {
 	console.error(`wasm-bindgen ${installed} does not match the crate's ${wanted}: cargo install wasm-bindgen-cli --version ${wanted}`);
+	process.exit(1);
+}
+
+// cc-rs looks for these before falling back to plain clang.
+const cc = process.env.CC_wasm32_unknown_unknown || process.env.CC_wasm32_unknown_unknown_js || process.env.TARGET_CC || 'clang';
+try {
+	execFileSync(cc, ['--version'], { stdio: 'ignore' });
+} catch {
+	console.error(`${cc} is not installed. ring needs clang to compile C for WebAssembly: sudo apt install clang (Fedora: sudo dnf install clang)`);
 	process.exit(1);
 }
 
