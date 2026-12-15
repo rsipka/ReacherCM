@@ -63,7 +63,7 @@ export interface Plan {
 	port: number;
 }
 
-const DEFAULT_PORTS: Record<string, number> = { ssh: 22, telnet: 23, vnc: 5900, rdp: 3389 };
+const DEFAULT_PORTS: Record<string, number> = { ssh: 22, telnet: 23, vnc: 5900, rdp: 3389, proxmox: 8006, bmc: 443 };
 
 function unsupported(): never {
 	throw new SshError('web.ssh_route_unsupported');
@@ -276,7 +276,8 @@ export interface LoginMessages {
  * Connect, logged in, to every SSH server on the way, through the proxies
  * between them; for an SSH session the last is the server itself (`target`
  * true). Returns the chain, and for any other session a byte connection to
- * its server.
+ * its server (or, with `tcp` false, a way to open as many as it needs:
+ * HTTPS sessions).
  */
 export async function open(
 	p: Plan,
@@ -284,15 +285,16 @@ export async function open(
 	target: Hop | null,
 	prompts: Prompts,
 	messages: LoginMessages,
-	signal: AbortSignal
-): Promise<{ chain: Chain; tcp: WebTcp | null }> {
+	signal: AbortSignal,
+	tcp_ = true
+): Promise<{ chain: Chain; tcp: WebTcp | null; dial: (() => Promise<WebTcp>) | null }> {
 	const chain = new Chain();
 	const ways: Way[] = target ? [...p.hops, target] : p.hops;
 	/** Proxies since the last SSH server (or the agent). */
 	let proxies: ProxyHop[] = [];
 
 	/** A byte connection to host:port from where the route has got to. */
-	async function reach(host: string, port: number): Promise<WebTcp> {
+	async function reach(host: string, port: number, proxies: ProxyHop[]): Promise<WebTcp> {
 		const first = proxies[0] ? { ...proxies[0].proxy, label: proxies[0].label } : { host, port, label: hostPort(host, port) };
 		const via = chain.last;
 		let tcp: WebTcp = await step(signal, first.label, async (stop) => {
@@ -317,7 +319,6 @@ export async function open(
 				}
 			});
 		}
-		proxies = [];
 		return tcp;
 	}
 
@@ -328,7 +329,8 @@ export async function open(
 				continue;
 			}
 			prompts.progress(way.label);
-			const tcp = await reach(way.host, way.port);
+			const tcp = await reach(way.host, way.port, proxies);
+			proxies = [];
 			if (signal.aborted) {
 				tcp.free();
 				throw new Cancelled();
@@ -348,15 +350,19 @@ export async function open(
 			if (signal.aborted) throw new Cancelled();
 		}
 		let tcp: WebTcp | null = null;
-		if (!target) {
+		let dial: (() => Promise<WebTcp>) | null = null;
+		if (!target && !tcp_) {
+			const last = proxies;
+			dial = () => reach(p.host, p.port, last);
+		} else if (!target) {
 			prompts.progress(hostPort(p.host, p.port));
-			tcp = await reach(p.host, p.port);
+			tcp = await reach(p.host, p.port, proxies);
 			if (signal.aborted) {
 				tcp.free();
 				throw new Cancelled();
 			}
 		}
-		return { chain, tcp };
+		return { chain, tcp, dial };
 	} catch (e) {
 		await chain.close();
 		throw e;

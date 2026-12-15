@@ -52,11 +52,21 @@ ironrdp-rail = { git = "https://github.com/Devolutions/IronRDP", rev = "a8da54ba
 ironrdp-cliprdr-format = { git = "https://github.com/Devolutions/IronRDP", rev = "a8da54ba4d849370bc92e1d5230cc18e99cf5ff1" }
 x509-cert = { version = "0.3", default-features = false, features = ["std"] }
 base64 = "0.23"
+# HTTPS sessions: HTTP/1.1, websockets (Proxmox consoles), the public roots
+# a server's certificate may chain to, and the app's date parsing (Redfish).
+httparse = "1"
+url = "2"
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+webpki-roots = "1"
+futures-util = "0.3"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = ["WebSocket", "BinaryType", "MessageEvent", "CloseEvent", "Event", "Window"] }
 
+[dev-dependencies]
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "rt"] }
 
 # In the browser: random numbers from WebCrypto, time from Date.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

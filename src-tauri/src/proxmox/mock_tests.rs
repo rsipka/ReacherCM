@@ -3,6 +3,7 @@
 //! log, and a text console over its websocket.
 
 use super::*;
+use serde_json::{json, Value};
 use std::pin::Pin;
 use std::task::{Context, Poll};
 

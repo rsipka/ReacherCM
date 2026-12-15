@@ -42,7 +42,10 @@ const KEEP = [
 	'split.',
 	'broadcast.',
 	'files.',
-	'explorer.'
+	'explorer.',
+	'proxmox.',
+	'bmc.',
+	'common.'
 ];
 function webStrings(): Plugin {
 	return {
@@ -61,6 +64,22 @@ function webStrings(): Plugin {
 		}
 	};
 }
+
+// The app's Proxmox and server management pages run here unchanged; the app
+// modules they use are swapped for the web app's (see src/desk/).
+const desk = (file: string) => fileURLToPath(new URL(`./src/desk/${file}`, import.meta.url));
+const APP_MODULES = [
+	{ find: /^@tauri-apps\/api\/core$/, replacement: desk('core.ts') },
+	{ find: /^@tauri-apps\/plugin-opener$/, replacement: desk('opener.ts') },
+	{ find: /^#lib\/state\/i18n\.svelte\.js$/, replacement: desk('i18n.ts') },
+	{ find: /^#lib\/state\/toasts\.svelte\.js$/, replacement: desk('toasts.svelte.ts') },
+	{ find: /^#lib\/state\/tabs\.svelte\.js$/, replacement: desk('tabs.ts') },
+	{ find: /^#lib\/state\/palette\.svelte\.js$/, replacement: desk('palette.ts') },
+	{ find: /^#lib\/state\/wireguard\.svelte\.js$/, replacement: desk('wireguard.ts') },
+	{ find: /^#lib\/sessions\/proxmox-console\.js$/, replacement: desk('proxmox-console.ts') },
+	{ find: /^#lib\/ipc\/sessions\.js$/, replacement: desk('sessions.ts') },
+	{ find: /^#lib\/sessions\/bmc-console\.js$/, replacement: desk('bmc-console.ts') }
+];
 
 // version.json tells the Sync server's web service and support which build
 // is served. Releases attach the build as reachercm-web.tar.gz.
@@ -83,6 +102,7 @@ export default defineConfig({
 	base: '/web/',
 	publicDir: false,
 	plugins: [webStrings(), svelte(), buildInfo()],
+	resolve: { alias: APP_MODULES },
 	define: { APP_VERSION: JSON.stringify(pkg.version) },
 	build: {
 		outDir: fileURLToPath(new URL('../build/web', import.meta.url)),
