@@ -965,7 +965,7 @@
 	{/if}
 	{#if step === 'desktop'}
 		{#key desktopKey}
-			<DesktopView start={startDesktop} {active} onclosed={desktopClosed} onfailed={desktopFailed} />
+			<DesktopView start={startDesktop} {active} {focusRequest} onclosed={desktopClosed} onfailed={desktopFailed} />
 		{/key}
 		{#if desktopEnded}
 			<p class="muted closed">{desktopEnded} <button onclick={onclose}>{t('web.close_tab')}</button></p>

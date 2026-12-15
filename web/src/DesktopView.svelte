@@ -3,7 +3,7 @@
 	keyboard and mouse sent while it has focus, the clipboard both ways.
 -->
 <script lang="ts">
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, untrack } from 'svelte';
 	import { t } from '../../src/lib/i18n';
 	import type { RailWindow, Remote, Screen } from './lib/remote';
 	import { SoundPlayer } from './lib/rdp-sound';
@@ -13,12 +13,15 @@
 		start: (screen: Screen, signal: AbortSignal) => Promise<Remote>;
 		/** The tab is showing. */
 		active: boolean;
+		/** Bumped when the tab is chosen on purpose: the remote screen takes
+		 *  the keyboard then (not when focus merely moves into the pane). */
+		focusRequest?: number;
 		/** Login failed or the connection ended. */
 		onclosed: (error: string | null) => void;
 		/** Starting failed (a login error the page may ask about). */
 		onfailed: (error: unknown) => void;
 	}
-	let { start, active, onclosed, onfailed }: Props = $props();
+	let { start, active, focusRequest = 0, onclosed, onfailed }: Props = $props();
 
 	let canvas: HTMLCanvasElement | undefined = $state();
 	let frame: HTMLDivElement | undefined = $state();
@@ -156,7 +159,9 @@
 	});
 
 	$effect(() => {
-		if (active && remote) frame?.focus();
+		// Not on `active` alone: a pane also turns active when focus moves
+		// into it, maybe onto one of its own buttons, which must keep it.
+		if (focusRequest && untrack(() => active && remote)) frame?.focus();
 	});
 
 	/** Page coordinates to the remote screen's. */
