@@ -6055,5 +6055,7 @@
   "web.broadcast_one": "Hay un terminal elegido para difundir. Añada otro con su botón de difusión.",
   "web.history_loading": "Leyendo el historial de comandos de tu cuenta…",
   "web.history_unavailable": "No se pudo leer el historial de comandos de tu cuenta.",
-  "web.history_empty": "Aún no hay comandos. Con el historial activado en la app (Ajustes > Sesiones > Historial) aparecen los comandos escritos aquí y los sincronizados; en pestañas SSH, también el historial propio del servidor."
+  "web.history_empty": "Aún no hay comandos. Con el historial activado en la app (Ajustes > Sesiones > Historial) aparecen los comandos escritos aquí y los sincronizados; en pestañas SSH, también el historial propio del servidor.",
+  "web.history_multiline": "Varias líneas",
+  "web.history_multiline_copied": "Copiado: este comando tiene varias líneas y la terminal las ejecutaría una a una al pegarlo. Pégalo donde lo necesites."
 }

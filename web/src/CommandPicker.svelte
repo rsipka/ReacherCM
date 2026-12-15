@@ -19,10 +19,14 @@
 		sessionName: string;
 		/** The server's own history, when the tab can read it. */
 		loadServer?: () => Promise<ServerCommand[]>;
+		/** Paste the command into this terminal only (never a broadcast); `run` presses Enter. */
 		onpick: (command: string, run: boolean) => void;
+		/** Whether the terminal takes a paste as one unit (bracketed paste):
+		 *  a command of several lines is only pasted then, else copied. */
+		wholePaste: () => boolean;
 		onclose: () => void;
 	}
-	let { sessionId, sessionName, loadServer, onpick, onclose }: Props = $props();
+	let { sessionId, sessionName, loadServer, onpick, wholePaste, onclose }: Props = $props();
 
 	interface Row {
 		id: string;
@@ -38,7 +42,16 @@
 	let text = $state('');
 	let scope = $state<'session' | 'all'>(untrack(() => (sessionId ? 'session' : 'all')));
 	let server = $state<ServerCommand[]>([]);
-	let selected = $state(0);
+	/**
+	 * The highlighted command, by its text (each command is listed once,
+	 * whichever source it came from): history arriving in the background
+	 * moves rows, never what Enter acts on. Null when nothing is chosen
+	 * (it went away): Enter then does nothing until another is.
+	 */
+	let selectedId = $state<string | null>(null);
+	/** A first row was chosen for this text and scope (or the user moved). */
+	let chosen = false;
+	let note = $state('');
 	let input = $state<HTMLInputElement>();
 	let list = $state<HTMLDivElement>();
 	const mac = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -78,10 +91,21 @@
 
 	const rows = $derived(prefixFirst([...appRows, ...serverRows], text));
 
+	const selected = $derived(selectedId === null ? -1 : rows.findIndex((r) => r.text.trim() === selectedId));
+
+	// New text or scope: the first row, once there is one.
 	$effect(() => {
 		void text;
 		void scope;
-		selected = 0;
+		chosen = false;
+		selectedId = null;
+	});
+	$effect(() => {
+		const first = rows[0]?.text.trim();
+		if (!chosen && first !== undefined) {
+			chosen = true;
+			selectedId = first;
+		} else if (selectedId !== null && !rows.some((r) => r.text.trim() === selectedId)) selectedId = null;
 	});
 
 	/** Commands that start with what is typed come first, as a shell completes them. */
@@ -98,18 +122,29 @@
 
 	function pick(row: Row | undefined, run = false) {
 		if (!row) return;
-		onpick(row.text.replace(/[\r\n]+/g, ' '), run);
+		const command = row.text.replace(/[\r\n]+$/, '');
+		// Lines after the first would run one by one as they arrive: copy it instead.
+		if (/[\r\n]/.test(command) && !wholePaste()) {
+			void copy(row, true);
+			return;
+		}
+		onpick(command, run);
 	}
 
-	async function copy(row: Row | undefined) {
+	async function copy(row: Row | undefined, multiline = false) {
 		if (!row) return;
 		await navigator.clipboard?.writeText(row.text).catch(() => undefined);
-		onclose();
+		if (multiline) {
+			note = t('web.history_multiline_copied');
+			input?.focus();
+		} else onclose();
 	}
 
 	async function move(by: number) {
 		if (!rows.length) return;
-		selected = (((selected + by) % rows.length) + rows.length) % rows.length;
+		chosen = true;
+		const at = selected < 0 ? (by < 0 ? rows.length - 1 : 0) : (((selected + by) % rows.length) + rows.length) % rows.length;
+		selectedId = rows[at].text.trim();
 		await tick();
 		list?.querySelector('.row.selected')?.scrollIntoView({ block: 'nearest' });
 	}
@@ -195,9 +230,10 @@
 				aria-selected={i === selected}
 				title={row.text}
 				onclick={(e) => pick(row, mac ? e.metaKey : e.ctrlKey)}
-				onmousemove={() => (selected = i)}
+				onmousemove={() => ((chosen = true), (selectedId = row.text.trim()))}
 			>
 				<code class="cmd">{row.text.replace(/[\r\n]+/g, ' ')}</code>
+				{#if /[\r\n]/.test(row.text.replace(/[\r\n]+$/, ''))}<span class="lines" title={t('web.history_multiline')}>↵</span>{/if}
 				{#if row.exit !== null && row.exit !== 0}<span class="exit" title={`exit ${row.exit}`}>✕</span>{/if}
 				{#if row.count > 1}<span class="count">×{row.count}</span>{/if}
 				{#if row.server}
@@ -221,7 +257,9 @@
 		{/each}
 	</div>
 	<div class="foot">
-		{#if historyState.error}
+		{#if note}
+			<span>{note}</span>
+		{:else if historyState.error}
 			<span class="error">{t(historyState.error)}</span>
 		{:else if historyState.loading && rows.length}
 			<span>{t('web.history_loading')}</span>
@@ -306,6 +344,10 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 		font-family: monospace;
+	}
+	.lines {
+		color: var(--text-2);
+		font-size: 11px;
 	}
 	.exit {
 		color: var(--danger);

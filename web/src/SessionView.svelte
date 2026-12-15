@@ -559,7 +559,18 @@
 		});
 	}
 
-	function closePicker() {
+	/**
+	 * A command from the picker into this terminal only: history is one
+	 * session's, so it never goes to the other broadcast terminals (a
+	 * snippet does). Pasted as it was; several lines only as one paste.
+	 */
+	function recallCommand(command: string, run: boolean) {
+		sharePaste('', () => term?.paste(command));
+		if (run) send('\r');
+		term?.focus();
+	}
+
+		function closePicker() {
 		showPicker = false;
 		term?.focus();
 	}
@@ -1071,7 +1082,8 @@
 		sessionId={session.id ?? null}
 		sessionName={session.name ?? ''}
 		loadServer={kind === 'ssh' && prefs.pickerServer ? loadServer : undefined}
-		onpick={(command, run) => ((showPicker = false), pickSnippet(command, run))}
+		onpick={(command, run) => ((showPicker = false), recallCommand(command, run))}
+		wholePaste={() => !!term?.modes.bracketedPasteMode}
 		onclose={closePicker}
 	/>
 {/if}

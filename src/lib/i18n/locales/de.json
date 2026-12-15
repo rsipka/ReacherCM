@@ -6055,5 +6055,7 @@
   "web.broadcast_one": "Ein Terminal ist für die Übertragung gewählt. Fügen Sie ein weiteres mit seiner Übertragen-Schaltfläche hinzu.",
   "web.history_loading": "Befehlsverlauf Ihres Kontos wird gelesen…",
   "web.history_unavailable": "Der Befehlsverlauf Ihres Kontos konnte nicht gelesen werden.",
-  "web.history_empty": "Noch keine Befehle. Mit eingeschaltetem Verlauf in der App (Einstellungen > Sitzungen > Verlauf) erscheinen hier eingegebene und synchronisierte Befehle; in SSH-Tabs auch der eigene Verlauf des Servers."
+  "web.history_empty": "Noch keine Befehle. Mit eingeschaltetem Verlauf in der App (Einstellungen > Sitzungen > Verlauf) erscheinen hier eingegebene und synchronisierte Befehle; in SSH-Tabs auch der eigene Verlauf des Servers.",
+  "web.history_multiline": "Mehrere Zeilen",
+  "web.history_multiline_copied": "Kopiert: Dieser Befehl hat mehrere Zeilen, und das Terminal würde sie beim Einfügen einzeln ausführen. Fügen Sie ihn dort ein, wo Sie ihn brauchen."
 }

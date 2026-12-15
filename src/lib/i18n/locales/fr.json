@@ -6055,5 +6055,7 @@
   "web.broadcast_one": "Un terminal est choisi pour la diffusion. Ajoutez-en un autre avec son bouton de diffusion.",
   "web.history_loading": "Lecture de l'historique des commandes de votre compte…",
   "web.history_unavailable": "Impossible de lire l'historique des commandes de votre compte.",
-  "web.history_empty": "Aucune commande pour l'instant. Avec l'historique activé dans l'app (Paramètres > Sessions > Historique), les commandes tapées ici et celles synchronisées apparaissent ; dans les onglets SSH, aussi l'historique propre du serveur."
+  "web.history_empty": "Aucune commande pour l'instant. Avec l'historique activé dans l'app (Paramètres > Sessions > Historique), les commandes tapées ici et celles synchronisées apparaissent ; dans les onglets SSH, aussi l'historique propre du serveur.",
+  "web.history_multiline": "Plusieurs lignes",
+  "web.history_multiline_copied": "Copiée : cette commande a plusieurs lignes, et le terminal les exécuterait une à une en la collant. Collez-la où vous voulez."
 }

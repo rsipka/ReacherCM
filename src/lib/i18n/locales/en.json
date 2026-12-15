@@ -6055,5 +6055,7 @@
   "web.broadcast_one": "One terminal is chosen for broadcast. Add another with its broadcast button.",
   "web.history_loading": "Reading your account's command history…",
   "web.history_unavailable": "Your account's command history could not be read.",
-  "web.history_empty": "No commands yet. With history on in the app (Settings > Sessions > History), commands typed here and synced ones show up; on SSH tabs, so does the server's own history."
+  "web.history_empty": "No commands yet. With history on in the app (Settings > Sessions > History), commands typed here and synced ones show up; on SSH tabs, so does the server's own history.",
+  "web.history_multiline": "Several lines",
+  "web.history_multiline_copied": "Copied: this command has several lines, and the terminal would run them one by one as pasted. Paste it where you want it."
 }

@@ -6055,5 +6055,7 @@
   "web.broadcast_one": "È scelto un terminale per la trasmissione. Aggiungine un altro con il suo pulsante di trasmissione.",
   "web.history_loading": "Lettura della cronologia dei comandi del tuo account…",
   "web.history_unavailable": "Impossibile leggere la cronologia dei comandi del tuo account.",
-  "web.history_empty": "Ancora nessun comando. Con la cronologia attiva nell'app (Impostazioni > Sessioni > Cronologia) compaiono i comandi digitati qui e quelli sincronizzati; nelle schede SSH anche la cronologia del server."
+  "web.history_empty": "Ancora nessun comando. Con la cronologia attiva nell'app (Impostazioni > Sessioni > Cronologia) compaiono i comandi digitati qui e quelli sincronizzati; nelle schede SSH anche la cronologia del server.",
+  "web.history_multiline": "Più righe",
+  "web.history_multiline_copied": "Copiato: questo comando ha più righe e il terminale le eseguirebbe una alla volta incollandolo. Incollalo dove ti serve."
 }
