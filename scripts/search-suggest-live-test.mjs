@@ -17,7 +17,7 @@
 
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { spawn } from 'node:child_process';
+import { startVite, stopVite } from './ci/vite.mjs';
 import net from 'node:net';
 import path from 'node:path';
 
@@ -60,16 +60,7 @@ const port = await new Promise((resolve) => {
 		s.close(() => resolve(p));
 	});
 });
-const vite = spawn('npx', ['vite', 'dev', '--port', String(port), '--strictPort'], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
-// npx starts vite as a child of its own: stop the whole group.
-const stopVite = () => {
-	try {
-		if (process.platform !== 'win32') process.kill(-vite.pid);
-		else vite.kill();
-	} catch {
-		vite.kill();
-	}
-};
+const vite = startVite(ROOT, port);
 let viteOut = '';
 vite.stdout.on('data', (d) => (viteOut += d));
 vite.stderr.on('data', (d) => (viteOut += d));
@@ -82,7 +73,7 @@ const up = await until(async () => {
 }, 60000, 250);
 if (!up) {
 	console.log('FAIL: vite did not start\n' + viteOut);
-	stopVite();
+	await stopVite(vite);
 	process.exit(1);
 }
 
@@ -352,7 +343,7 @@ try {
 	}
 } finally {
 	await browser.close();
-	stopVite();
+	await stopVite(vite);
 }
 
 console.log(failures ? `\n${failures} failed` : '\nAll passed');

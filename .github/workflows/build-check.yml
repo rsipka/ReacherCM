@@ -83,6 +83,8 @@ jobs:
             integration:
               - 'scripts/ci/native-sync.sh'
               - 'scripts/ci/browser.sh'
+              - 'scripts/ci/vite.mjs'
+              - 'scripts/{workspaces,tab-colors,search-suggest}-live-test.mjs'
               - '.github/workflows/build-check.yml'
             frontend:
               - '.github/workflows/build-check.yml'
