@@ -59,16 +59,18 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
-          cache: npm
+          # Keep npm's on-disk cache on persistent Macs. Uploading it can block the runner for minutes.
+          cache: ${{ runner.environment == 'github-hosted' && 'npm' || '' }}
+          package-manager-cache: false
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --prefer-offline
 
       # Not a project dependency: it is only needed here, and adding it would
       # put a browser download in front of every contributor.
       - name: Install Playwright WebKit
         run: |
-          npm install --no-save playwright
+          npm install --prefer-offline --no-save playwright
           npx playwright install --with-deps webkit
 
       - name: Adapter logic
