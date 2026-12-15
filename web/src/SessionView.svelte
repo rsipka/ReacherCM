@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy, onMount, tick } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { Terminal } from '@xterm/xterm';
 	import { FitAddon } from '@xterm/addon-fit';
 	import { SearchAddon } from '@xterm/addon-search';
@@ -21,7 +21,7 @@
 	import { withModifiers, type Held } from './lib/keybar';
 	import type { Snippet } from './lib/vault';
 	import HttpsPanel from './HttpsPanel.svelte';
-	import { proxmoxFor, type HttpsSession } from './lib/https';
+	import { proxmoxFor, tabKey, unregisterHttps, type HttpsSession } from './lib/https';
 	import { proxmoxError } from '#lib/components/proxmox/proxmox-format.js';
 	import type { ProxmoxConsole } from '#lib/ipc/proxmox.js';
 
@@ -269,6 +269,8 @@
 	const HTTPS = new Set(['proxmox', 'bmc']);
 	let httpsSession = $state<HttpsSession | null>(null);
 	let httpsAbort: AbortController | null = null;
+	/** This tab's key for its HTTPS logins (lib/https.ts). */
+	const httpsKey = tabKey(String(untrack(() => found.raw.id)), crypto.randomUUID());
 	/** A Proxmox console's VNC password (from its ticket). */
 	let consolePassword = '';
 	const DEFAULT_PORT: Record<string, number> = { telnet: 23, vnc: 5900, rdp: 3389, proxmox: 8006, bmc: 443 };
@@ -782,6 +784,9 @@
 		// Ends a step still waiting on the network; it drops its connection.
 		connecting?.abort();
 		connecting = null;
+		// HTTPS logins end while the route is still open: a controller's
+		// logout is a request of its own (bounded by a few seconds).
+		if (httpsSession) await unregisterHttps(httpsKey);
 		httpsAbort?.abort();
 		httpsAbort = null;
 		if (answer) {
@@ -940,7 +945,7 @@
 		</div>
 	{/if}
 	{#if step === 'https' && httpsSession}
-		<HttpsPanel session={httpsSession} title={session.name || target} {active} />
+		<HttpsPanel session={httpsSession} loginKey={httpsKey} title={session.name || target} {active} />
 	{/if}
 	{#if step === 'desktop'}
 		{#key desktopKey}

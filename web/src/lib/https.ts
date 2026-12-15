@@ -42,11 +42,26 @@ export function registerHttps(key: string, session: HttpsSession): void {
 	sessions.set(key, session);
 }
 
-/** The tab closed: its logins go too. */
-export function unregisterHttps(key: string): void {
+/** How long a closing tab waits for its logins to end (a controller's
+ *  logout) before its route closes under them. */
+const LOGOUT_MS = 4000;
+
+const closing = new Map<string, Promise<void>>();
+
+/** The tab closes: its logins end first (a BMC has only a few login slots,
+ *  and its logout needs the route still open), within a few seconds. Safe
+ *  to call more than once: later calls wait for the same logout. */
+export function unregisterHttps(key: string): Promise<void> {
+	const pending = closing.get(key);
+	if (pending) return pending;
 	sessions.delete(key);
+	const ends: Promise<void>[] = [];
 	for (const [id, c] of proxmox) if (c.tabKey === key) dropProxmox(id);
-	for (const [id, c] of bmc) if (c.tabKey === key) void dropBmc(id);
+	for (const [id, c] of bmc) if (c.tabKey === key) ends.push(dropBmc(id));
+	const done = Promise.race([Promise.all(ends).then(() => undefined), new Promise<void>((r) => setTimeout(r, LOGOUT_MS))]);
+	closing.set(key, done);
+	void done.then(() => closing.delete(key));
+	return done;
 }
 
 /** The open Proxmox login of the tab a console came from. */
