@@ -253,7 +253,8 @@
 			}
 			dialog = null;
 			for (const n of result.done) job.from.marks.delete(n);
-			if (result.kept) say(t('web.files_move_kept', { count: result.kept }), true);
+			if (result.aside?.length) say(t('web.files_move_aside', { paths: result.aside.join(', ') }), true);
+			else if (result.kept) say(t('web.files_move_kept', { count: result.kept }), true);
 			else say(job.move ? t('web.files_moved', { what: whatOf(job.items) }) : t('web.files_copied', { what: whatOf(job.items) }));
 			await refreshBoth(job.items.length === 1 && name ? name : undefined, toPane);
 		} catch (e) {
@@ -311,12 +312,15 @@
 			for (const file of files) {
 				if (stop) throw new Cancelled();
 				const data = new Uint8Array(await file.arrayBuffer());
-				await fs.write(join(to.path, file.name), data, (n, total) => (working = t('web.files_progress', { name: file.name, done: size(n), total: size(total ?? n) })));
+				// Only a name you agreed to replace is overwritten; any other is
+				// created, and one that appeared meanwhile stops the upload.
+				const write = clashes.includes(file.name) ? fs.write.bind(fs) : fs.create.bind(fs);
+				await write(join(to.path, file.name), data, (n, total) => (working = t('web.files_progress', { name: file.name, done: size(n), total: size(total ?? n) })));
 				done++;
 			}
 			say(t('web.files_uploaded', { count: done }));
 		} catch (e) {
-			say(e instanceof Cancelled ? t('web.files_cancelled') : t('web.files_error', { reason: sftpReason(e) }), true);
+			say(e instanceof Cancelled ? t('web.files_cancelled') : e instanceof Conflict ? t('web.files_conflict', { path: e.path }) : t('web.files_error', { reason: sftpReason(e) }), true);
 		} finally {
 			working = null;
 			await to.refresh(files.length === 1 ? files[0].name : undefined);
@@ -379,7 +383,9 @@
 		if (!name) return;
 		const path = join(pane.path, name);
 		try {
-			if (!(await pane.fs.stat(path))) await pane.fs.write(path, new Uint8Array());
+			await pane.fs.create(path, new Uint8Array()).catch((e) => {
+				if (!(e instanceof Conflict)) throw e;
+			});
 		} catch (e) {
 			say(t('web.files_error', { reason: sftpReason(e) }), true);
 			return;

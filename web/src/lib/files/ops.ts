@@ -59,8 +59,10 @@ export interface TransferResult {
 	/** Nothing happened: the person said no to overwriting. */
 	declined?: boolean;
 	/** A move: items that changed or appeared in the source while it ran,
-	 *  left there. */
+	 *  left there (so they are copied, not moved). */
 	kept?: number;
+	/** Changed files that something new pushed off their name: where they are. */
+	aside?: string[];
 }
 
 /** The largest file under `path`. */
@@ -117,7 +119,7 @@ async function probe(from: Fs, fromDir: string, to: Fs, dir: string): Promise<{ 
 	if (from.kind !== to.kind) return { sameTree: false, sameDir: false };
 	const marker = `.reachercm-probe-${Math.random().toString(36).slice(2, 12)}`;
 	const at = join(dir, marker);
-	await to.write(at, new Uint8Array());
+	await to.create(at, new Uint8Array());
 	try {
 		const sameTree = !!(await from.stat(at));
 		const sameDir = sameTree ? normalize(fromDir) === normalize(dir) : !!(await from.stat(join(fromDir, marker)));
@@ -194,6 +196,7 @@ export async function transfer(job: TransferJob): Promise<TransferResult> {
 	const done: string[] = [];
 	const allowed = new Set(replace);
 	let kept = 0;
+	const aside: string[] = [];
 	for (const item of job.items) {
 		if (job.cancelled?.()) throw new Cancelled();
 		const src = join(job.fromDir, item.name);
@@ -205,11 +208,15 @@ export async function transfer(job: TransferJob): Promise<TransferResult> {
 		} else {
 			const copied: Copied[] = [];
 			await copyTree(job.from, src, to, dst, { replace: allowed, progress: job.progress, cancelled: job.cancelled, copied });
-			if (job.move) kept += await removeCopied(job.from, copied);
+			if (job.move) {
+				const left = await removeCopied(job.from, copied);
+				kept += left.kept;
+				aside.push(...left.aside);
+			}
 		}
 		done.push(item.name);
 	}
-	return kept ? { done, kept } : { done };
+	return kept ? { done, kept, aside } : { done };
 }
 
 function baseNameOf(path: string): string {

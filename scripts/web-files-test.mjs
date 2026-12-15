@@ -80,6 +80,11 @@ class MemFs {
 		this.items.set(path, data);
 		this.times.set(path, clock++);
 	}
+	async create(path, data) {
+		this.onCreate?.(normalize(path));
+		if (this.items.has(normalize(path))) throw new Conflict(path);
+		await this.write(path, data);
+	}
 	async mkdir(path) {
 		path = normalize(path);
 		if (this.items.has(path)) throw new Error(`${path}: exists`);
@@ -206,6 +211,12 @@ console.log('nested files that would be replaced');
 	};
 	const c = await transfer({ from: a, fromDir: '/s', items: [entry(a, '/s/dir')], to: b, toDir: '/d', move: false, confirmOverwrite: yes }).catch((e) => e);
 	check('a file that appeared after the check stops the copy', c instanceof Conflict, String(c));
+	// One that appears while its source is being read is not overwritten either.
+	const src = new MemFs({ '/s/n.txt': 'mine' });
+	const dst = new MemFs({ '/d': null });
+	src.onRead = () => dst.put('/d/n.txt', 'theirs');
+	const during = await transfer({ from: src, fromDir: '/s', items: [entry(src, '/s/n.txt')], to: dst, toDir: '/d', move: true, confirmOverwrite: yes }).catch((e) => e);
+	check('a file that appeared during the read is not replaced', during instanceof Conflict && dst.text('/d/n.txt') === 'theirs' && src.text('/s/n.txt') === 'mine');
 	check('and is not overwritten', b.text('/d/dir/z.txt') === 'theirs');
 }
 
@@ -219,6 +230,23 @@ console.log('a move deletes only what it copied, unchanged');
 			a.put('/s/dir/x.txt', 'changed after copy');
 		}
 	};
+	// The same size and time as when copied, other bytes: still kept.
+	const sameTick = new MemFs({ '/s/f.txt': 'AAAA' });
+	sameTick.onRead = (p) => {
+		if (p === '/s/f.txt' && !sameTick.edited) {
+			sameTick.edited = true;
+			const time = sameTick.times.get(p);
+			sameTick.afterCopy = () => {
+				sameTick.items.set(p, new TextEncoder().encode('BBBB'));
+				sameTick.times.set(p, time);
+			};
+		}
+	};
+	const target = new MemFs({ '/d': null });
+	target.onCreate = () => sameTick.afterCopy?.();
+	const st = await transfer({ from: sameTick, fromDir: '/s', items: [entry(sameTick, '/s/f.txt')], to: target, toDir: '/d', move: true, confirmOverwrite: yes });
+	check('a same-size edit in the same time tick is kept, not deleted', sameTick.text('/s/f.txt') === 'BBBB' && st.kept === 1, `${sameTick.text('/s/f.txt')} kept=${st.kept}`);
+	check('no hidden move file is left', ![...sameTick.items.keys()].some((p) => p.includes('.moving')));
 	const r = await transfer({ from: a, fromDir: '/s', items: [entry(a, '/s/dir')], to: b, toDir: '/d', move: true, confirmOverwrite: yes });
 	check('copied what was there', b.text('/d/dir/x.txt') === 'X' && b.text('/d/dir/y.txt') === 'Y');
 	check('a file created meanwhile stays', a.text('/s/dir/late.txt') === 'new file');

@@ -256,6 +256,53 @@ impl WebSftp {
         })
     }
 
+    /// Write `data` to `path` only if nothing is there, also at the moment
+    /// it is put in place: the data goes to a hidden file beside it, which
+    /// is then renamed with SFTP's plain rename, which never replaces an
+    /// existing name. Fails with `exists` when something took the name.
+    pub fn create(&self, path: String, data: Vec<u8>, on_progress: Option<Function>) -> Promise {
+        let s = self.session.clone();
+        future_to_promise(async move {
+            match s.0.symlink_metadata(path.clone()).await {
+                Ok(_) => return Err(js_err("exists")),
+                Err(e) if is_status(&e, StatusCode::NoSuchFile) => {}
+                Err(e) => return Err(sftp_err(e)),
+            }
+            let staged = staging_path(&path, "part");
+            let mut file = s
+                .0
+                .open_with_flags_and_attributes(
+                    staged.clone(),
+                    OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE,
+                    FileAttributes::empty(),
+                )
+                .await
+                .map_err(sftp_err)?;
+            let written = match write_all(&mut file, &data, &on_progress).await {
+                Ok(()) => file.shutdown().await.map_err(sftp_err),
+                Err(e) => {
+                    let _ = file.shutdown().await;
+                    Err(e)
+                }
+            };
+            let result = match written {
+                Ok(()) => match s.0.rename(staged.clone(), path.clone()).await {
+                    Ok(()) => Ok(()),
+                    // Something took the name meanwhile: say so, untouched.
+                    Err(e) => match s.0.symlink_metadata(path).await {
+                        Ok(_) => Err(js_err("exists")),
+                        Err(_) => Err(sftp_err(e)),
+                    },
+                },
+                Err(e) => Err(e),
+            };
+            if result.is_err() {
+                let _ = s.0.remove_file(staged).await;
+            }
+            result.map(|()| JsValue::UNDEFINED)
+        })
+    }
+
     pub fn mkdir(&self, path: String) -> Promise {
         let s = self.session.clone();
         future_to_promise(async move {

@@ -6017,6 +6017,7 @@
   "web.files_cancelled": "Arrêté. Ce qui a déjà été fait reste.",
   "web.files_conflict": "{{path}} est apparu après la vérification : la copie s’est arrêtée sans l’écraser. Ce qui a été copié avant reste.",
   "web.files_move_kept": "Déplacé, mais {{count}} éléments ont changé ou sont apparus dans la source pendant le déplacement ; ils y sont restés.",
+  "web.files_move_aside": "Déplacé, mais ces fichiers ont changé pendant le déplacement et leurs noms ont été repris entre-temps ; ils sont conservés sous ces noms : {{paths}}",
   "web.files_copied": "Copié : {{what}}",
   "web.files_deleted": "Supprimé : {{what}}",
   "web.files_discard": "Fermer sans enregistrer",

@@ -6017,6 +6017,7 @@
   "web.files_cancelled": "Detenido. Lo que ya se hizo se mantiene.",
   "web.files_conflict": "{{path}} apareció después de la comprobación, así que la copia se detuvo sin sobrescribirlo. Lo copiado antes se mantiene.",
   "web.files_move_kept": "Movido, pero {{count}} elementos cambiaron o aparecieron en el origen durante el movimiento, así que se quedaron allí.",
+  "web.files_move_aside": "Movido, pero estos archivos cambiaron durante el movimiento y algo nuevo ocupó sus nombres, así que se conservaron con estos nombres: {{paths}}",
   "web.files_copied": "Copiado: {{what}}",
   "web.files_deleted": "Eliminado: {{what}}",
   "web.files_discard": "Cerrar sin guardar",

@@ -30,6 +30,8 @@ export interface Fs {
 	read(path: string, progress?: Progress): Promise<Uint8Array>;
 	/** Write a whole file, replacing one that is there. */
 	write(path: string, data: Uint8Array, progress?: Progress): Promise<void>;
+	/** Write a new file; throws Conflict if something has the name. */
+	create(path: string, data: Uint8Array, progress?: Progress): Promise<void>;
 	mkdir(path: string): Promise<void>;
 	/** A file, or an empty folder when `dir`. */
 	remove(path: string, dir: boolean): Promise<void>;
@@ -112,6 +114,14 @@ export class SftpFs implements Fs {
 	}
 	async write(path: string, data: Uint8Array, progress?: Progress) {
 		await this.sftp.upload(path, data, progress);
+	}
+	async create(path: string, data: Uint8Array, progress?: Progress) {
+		try {
+			await this.sftp.create(path, data, progress);
+		} catch (e) {
+			if (reason(e) === 'exists') throw new Conflict(path);
+			throw e;
+		}
 	}
 	async mkdir(path: string) {
 		await this.sftp.mkdir(path);
@@ -277,6 +287,13 @@ export class LocalFs implements Fs {
 		progress?.(data.length, data.length);
 	}
 
+	/** The browser has no create-only write: the name is checked just
+	 *  before the write, which is as close as File System Access gets. */
+	async create(path: string, data: Uint8Array, progress?: Progress) {
+		if (await this.entry(path)) throw new Conflict(path);
+		await this.write(path, data, progress);
+	}
+
 	async mkdir(path: string) {
 		const [folder, name] = await this.split(path);
 		if (await this.entry(path)) throw new Error(`${path}: already exists`);
@@ -302,7 +319,7 @@ export class LocalFs implements Fs {
 		// was copied and has not changed since.
 		const copied: Copied[] = [];
 		await copyTree(this, from, this, to, { replace: new Set(there ? [normalize(to)] : []), copied });
-		const kept = await removeCopied(this, copied);
+		const { kept } = await removeCopied(this, copied);
 		if (kept) throw new Error(`${from}: ${kept} items changed or appeared while moving and were left there`);
 	}
 }
@@ -342,6 +359,13 @@ export interface Copied {
 	link: boolean;
 	size: number;
 	mtime: number | null;
+	/** SHA-256 of what was copied (files). */
+	hash?: string;
+}
+
+async function digest(data: Uint8Array): Promise<string> {
+	const sum = new Uint8Array(await crypto.subtle.digest('SHA-256', data as Uint8Array<ArrayBuffer>));
+	return Array.from(sum, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 export interface CopyOptions {
@@ -374,34 +398,75 @@ export async function copyTree(from: Fs, src: string, to: Fs, dst: string, optio
 		for (const entry of await from.list(src)) await copyTree(from, join(src, entry.name), to, join(dst, entry.name), options, track && !self.link);
 		return;
 	}
-	if (there && !options.replace.has(normalize(dst))) throw new Conflict(dst);
+	const approved = options.replace.has(normalize(dst));
+	if (there && !approved) throw new Conflict(dst);
 	const data = await from.read(src, (n, total) => options.progress?.(src, n, total));
-	await to.write(dst, data, (n, total) => options.progress?.(dst, n, total));
-	if (track) options.copied?.push({ path: src, dir: false, link: self.link, size: data.length, mtime: self.mtime });
+	const report: Progress = (n, total) => options.progress?.(dst, n, total);
+	// A name nobody agreed to replace is only ever created, never
+	// overwritten, also if something took it while the source was read.
+	if (approved) await to.write(dst, data, report);
+	else await to.create(dst, data, report);
+	if (track) options.copied?.push({ path: src, dir: false, link: self.link, size: data.length, mtime: self.mtime, hash: self.link ? undefined : await digest(data) });
+}
+
+export interface Cleanup {
+	/** Items left in place: changed, or a folder that is not empty. */
+	kept: number;
+	/** A changed file that could not go back under its own name (something
+	 *  new took it): where it is now. */
+	aside: string[];
 }
 
 /**
  * The delete half of a move: what `copied` lists, deepest first. A file
- * goes only if it is still the size and time it was when copied; a folder
- * only once empty (something put in it meanwhile stays). Returns how many
- * items were left in place.
+ * goes only once it is proven to be what was copied: on a server it is
+ * first renamed aside (writers to its name no longer reach it), then read
+ * again and compared byte for byte (SHA-256); if it differs it goes back.
+ * A folder goes only once empty; a link as itself. Size and time alone
+ * never decide.
  */
-export async function removeCopied(from: Fs, copied: Copied[]): Promise<number> {
-	let kept = 0;
+export async function removeCopied(from: Fs, copied: Copied[]): Promise<Cleanup> {
+	const out: Cleanup = { kept: 0, aside: [] };
 	for (const item of [...copied].reverse()) {
 		const now = await from.stat(item.path);
 		if (!now) continue;
 		if (item.link) {
 			if (now.link) await from.remove(item.path, false);
-			else kept++;
-		} else if (item.dir) {
-			if (now.dir && (await from.list(item.path)).length === 0) await from.remove(item.path, true);
-			else kept++;
-		} else if (!now.dir && !now.link && now.size === item.size && now.mtime === item.mtime) {
-			await from.remove(item.path, false);
-		} else {
-			kept++;
+			else out.kept++;
+			continue;
 		}
+		if (item.dir) {
+			if (now.dir && (await from.list(item.path)).length === 0) await from.remove(item.path, true);
+			else out.kept++;
+			continue;
+		}
+		if (now.dir || now.link || now.size !== item.size || now.mtime !== item.mtime || !item.hash) {
+			out.kept++;
+			continue;
+		}
+		if (from.kind === 'remote') {
+			const dir = item.path.slice(0, item.path.lastIndexOf('/')) || '/';
+			const aside = join(dir, `.reachercm-${Math.random().toString(36).slice(2, 14)}.moving`);
+			try {
+				await from.rename(item.path, aside, false);
+			} catch {
+				out.kept++;
+				continue;
+			}
+			if ((await digest(await from.read(aside))) === item.hash) {
+				await from.remove(aside, false);
+				continue;
+			}
+			out.kept++;
+			try {
+				await from.rename(aside, item.path, false);
+			} catch {
+				out.aside.push(aside);
+			}
+			continue;
+		}
+		if ((await digest(await from.read(item.path))) === item.hash) await from.remove(item.path, false);
+		else out.kept++;
 	}
-	return kept;
+	return out;
 }
