@@ -6078,7 +6078,7 @@
   "web.run_no_exit": "the connection closed without an exit status",
   "web.run_unknown": "Outcome unknown, it may have run: {{reason}}",
   "web.run_retry_unknown": "Run again on {{count}} with unknown outcome…",
-  "web.run_retry_unknown_confirm": "The command may already have run on these {{count}} sessions. Run it on them again anyway?",
+  "web.run_retry_unknown_confirm": "This runs the command on {{total}} sessions, and on {{count}} of them it may already have run. Run it anyway?",
   "web.run_again_anyway": "Run again anyway",
   "web.broadcast_replaces": "This ends the broadcast that is on now: typing goes only to these new tabs.",
   "web.run_agent": "Through agent",

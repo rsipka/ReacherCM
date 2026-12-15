@@ -6078,7 +6078,7 @@
   "web.run_no_exit": "la connexion s’est fermée sans code de sortie",
   "web.run_unknown": "Résultat inconnu, la commande a peut-être été exécutée : {{reason}}",
   "web.run_retry_unknown": "Relancer sur {{count}} au résultat inconnu…",
-  "web.run_retry_unknown_confirm": "La commande a peut-être déjà été exécutée sur ces {{count}} sessions. La relancer quand même ?",
+  "web.run_retry_unknown_confirm": "La commande sera exécutée sur {{total}} sessions, et sur {{count}} d’entre elles elle l’a peut-être déjà été. L’exécuter quand même ?",
   "web.run_again_anyway": "Relancer quand même",
   "web.broadcast_replaces": "Cela arrête la diffusion en cours : la saisie ira seulement à ces nouveaux onglets.",
   "web.run_agent": "Via l'agent",

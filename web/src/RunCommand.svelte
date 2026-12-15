@@ -172,15 +172,17 @@
 	const unknown = $derived(rows.filter((r) => r.state === 'unknown'));
 	const done = $derived(rows.filter((r) => r.state === 'done').length);
 	/** A run that would resend to rows whose outcome is unknown, waiting for a second yes. */
-	let pending = $state<Row[] | null>(null);
-	const pendingUnknown = $derived(pending ? pending.filter((r) => r.state === 'unknown').length : 0);
+	let pending = $state<{ rows: Row[]; command: string; agent: string } | null>(null);
+	const pendingUnknown = $derived(pending ? pending.rows.filter((r) => r.state === 'unknown').length : 0);
+	/** While a run waits for its second yes, what it would run stays as shown. */
+	const locked = $derived(running || !!pending);
 
 	/** Every way of running (Run, Ctrl+Enter, the retry buttons) comes here:
 	 *  rows that may already have run it are only run again after asking. */
 	function request(which: Row[]) {
 		if (!ready || !which.length) return;
 		if (which.some((r) => r.state === 'unknown')) {
-			pending = which;
+			pending = { rows: which, command: command.trim(), agent };
 			return;
 		}
 		pending = null;
@@ -188,8 +190,10 @@
 	}
 
 	function runPending() {
-		const which = pending;
+		const p = pending;
 		pending = null;
+		// The fields are locked while asking; anything else is not what was confirmed.
+		const which = p && p.command === command.trim() && p.agent === agent ? p.rows : null;
 		if (which && ready) void run(which);
 	}
 
@@ -241,7 +245,7 @@
 		autofocus
 		placeholder="uptime"
 		bind:value={command}
-		disabled={running}
+		disabled={locked}
 		onkeydown={(e) => {
 			if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) request(rows);
 		}}
@@ -249,14 +253,14 @@
 	<div class="options">
 		<label>
 			{t('tags.run_parallel')}
-			<select bind:value={parallel} disabled={running}>
+			<select bind:value={parallel} disabled={locked}>
 				{#each [1, 2, 4, 8] as n (n)}<option value={n}>{n}</option>{/each}
 			</select>
 		</label>
 		{#if needAgent && agentList.length}
 			<label>
 				{t('web.run_agent')}
-				<select bind:value={agent} disabled={running}>
+				<select bind:value={agent} disabled={locked}>
 					{#each agentList as a (a.id)}<option value={a.id} disabled={!a.online}>{a.name}{a.online ? '' : ` · ${t('web.ssh_agent_offline')}`}</option>{/each}
 				</select>
 			</label>
@@ -264,14 +268,14 @@
 		{#if production}
 			<label class="type">
 				{t('confirm.type_to_confirm', { name: confirmName })}
-				<input bind:value={typed} spellcheck="false" autocomplete="off" disabled={running} />
+				<input bind:value={typed} spellcheck="false" autocomplete="off" disabled={locked} />
 			</label>
 		{/if}
 	</div>
 	{#if agentError}<p class="error" role="alert">{agentError}</p>{/if}
 	{#if pending && pendingUnknown && !running}
 		<div class="warn" role="alert">
-			<span>{t('web.run_retry_unknown_confirm', { count: String(pendingUnknown) })}</span>
+			<span>{t('web.run_retry_unknown_confirm', { total: String(pending.rows.length), count: String(pendingUnknown) })}</span>
 			<button class="danger" disabled={!ready} onclick={runPending}>{t('web.run_again_anyway')}</button>
 			<button onclick={() => (pending = null)}>{t('web.cancel')}</button>
 		</div>
@@ -302,13 +306,13 @@
 			<button onclick={stop}>{t('tags.run_stop')}</button>
 		{:else}
 			{#if failed.length > 0}
-				<button disabled={!ready} onclick={() => request(failed)}>{t('tags.run_retry', { count: String(failed.length) })}</button>
+				<button disabled={!ready || !!pending} onclick={() => request(failed)}>{t('tags.run_retry', { count: String(failed.length) })}</button>
 			{/if}
 			{#if unknown.length > 0}
-				<button disabled={!ready} onclick={() => request(unknown)}>{t('web.run_retry_unknown', { count: String(unknown.length) })}</button>
+				<button disabled={!ready || !!pending} onclick={() => request(unknown)}>{t('web.run_retry_unknown', { count: String(unknown.length) })}</button>
 			{/if}
 		{/if}
-		<button class="primary" disabled={!ready} onclick={() => request(rows)}>{t('tags.run_button', { count: String(rows.length) })}</button>
+		<button class="primary" disabled={!ready || !!pending} onclick={() => request(rows)}>{t('tags.run_button', { count: String(rows.length) })}</button>
 		<button onclick={close}>{t('web.close')}</button>
 	</div>
 </div>

@@ -6078,7 +6078,7 @@
   "web.run_no_exit": "连接关闭时没有返回退出状态",
   "web.run_unknown": "结果未知，命令可能已执行：{{reason}}",
   "web.run_retry_unknown": "在 {{count}} 个结果未知的会话上再次运行…",
-  "web.run_retry_unknown_confirm": "该命令可能已在这 {{count}} 个会话上执行。仍要再次运行吗？",
+  "web.run_retry_unknown_confirm": "该命令将在 {{total}} 个会话上运行，其中 {{count}} 个可能已经执行过。仍要运行吗？",
   "web.run_again_anyway": "仍然再次运行",
   "web.broadcast_replaces": "这会结束当前的广播：输入只发送到这些新标签页。",
   "web.run_agent": "通过代理",

@@ -6078,7 +6078,7 @@
   "web.run_no_exit": "spojení se zavřelo bez návratového kódu",
   "web.run_unknown": "Výsledek neznámý, příkaz možná proběhl: {{reason}}",
   "web.run_retry_unknown": "Spustit znovu na {{count}} s neznámým výsledkem…",
-  "web.run_retry_unknown_confirm": "Příkaz už na těchto {{count}} relacích možná proběhl. Přesto ho na nich spustit znovu?",
+  "web.run_retry_unknown_confirm": "Příkaz se spustí na {{total}} relacích a na {{count}} z nich už možná proběhl. Přesto spustit?",
   "web.run_again_anyway": "Přesto spustit znovu",
   "web.broadcast_replaces": "Tím skončí právě zapnuté vysílání: psaní půjde jen do těchto nových karet.",
   "web.run_agent": "Přes agenta",

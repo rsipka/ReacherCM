@@ -6078,7 +6078,7 @@
   "web.run_no_exit": "die Verbindung wurde ohne Exit-Status geschlossen",
   "web.run_unknown": "Ergebnis unbekannt, möglicherweise ausgeführt: {{reason}}",
   "web.run_retry_unknown": "Erneut auf {{count}} mit unbekanntem Ergebnis ausführen…",
-  "web.run_retry_unknown_confirm": "Der Befehl wurde auf diesen {{count}} Sitzungen möglicherweise schon ausgeführt. Trotzdem erneut ausführen?",
+  "web.run_retry_unknown_confirm": "Der Befehl läuft auf {{total}} Sitzungen, auf {{count}} davon wurde er möglicherweise schon ausgeführt. Trotzdem ausführen?",
   "web.run_again_anyway": "Trotzdem erneut ausführen",
   "web.broadcast_replaces": "Das beendet die laufende Übertragung: Eingaben gehen nur an diese neuen Tabs.",
   "web.run_agent": "Über Agent",
