@@ -50,11 +50,14 @@ export function canBroadcast(id: string): boolean {
 
 export function toggleBroadcast(id: string): void {
 	if (!canBroadcast(id)) return;
+	// A choice by hand ends what Open all had still waiting to join.
+	joining.clear();
 	state.chosen = rules.toggle(broadcastTargets(), id);
 }
 
 /** Every open terminal. */
 export function broadcastToAll(): void {
+	joining.clear();
 	state.chosen = rules.add(broadcastTargets(), state.terminals);
 }
 
@@ -63,12 +66,13 @@ export function stopBroadcast(): void {
 	joining.clear();
 }
 
-/** These tabs join the broadcast when their terminals open (or now, if open);
- *  one that has not opened within ten minutes is left out. */
+/** A broadcast of these tabs alone (Open all): any broadcast on before
+ *  ends, so typing never reaches unrelated terminals; each tab joins when its
+ *  terminal opens, or is left out if it hasn't within ten minutes. */
 export function broadcastWhenOpen(ids: string[]): void {
-	const open = ids.filter((id) => state.terminals.includes(id));
-	if (open.length) state.chosen = rules.add(broadcastTargets(), open);
-	const later = ids.filter((id) => !open.includes(id));
+	joining.clear();
+	state.chosen = ids.filter((id) => state.terminals.includes(id));
+	const later = ids.filter((id) => !state.chosen.includes(id));
 	for (const id of later) joining.add(id);
 	setTimeout(() => later.forEach((id) => joining.delete(id)), 10 * 60_000);
 }

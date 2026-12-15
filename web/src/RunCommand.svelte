@@ -2,28 +2,36 @@
 	Run one command on several SSH sessions without opening tabs, as the
 	app's "Run a command" on tagged sessions (RunOnTagged.svelte): each
 	session's own route and saved login, a few at a time, each answer shown
-	as it comes; failed ones can run again. A tag that reads as production
-	asks to type its name first. A host key this browser (or the session)
-	does not know yet is not accepted here: open the session once in a tab.
+	as it comes. Each row is the session picked in its own vault, and shows
+	where it runs. A tag that reads as production asks to type its name
+	first. A host key this browser (or the session) does not know yet is not
+	accepted here: open the session once in a tab. Sessions the command never
+	reached can simply run again; one whose answer was lost (stopped, timed
+	out, connection dropped) may have run it, so running it again is asked first.
 -->
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { t } from '../../src/lib/i18n';
 	import { hasTag } from '#lib/sessions/tags.js';
 	import { agents as listAgents, hostPort, savedLogin, SshError, type Agent } from './lib/ssh';
-	import { Cancelled, defaultPort, open as openRoute, plan as planRoute, type Hop, type Lookup } from './lib/route';
+	import { Cancelled, defaultPort, open as openRoute, plan as planRoute, type Found, type Hop, type Lookup } from './lib/route';
 	import type { Picked } from './lib/tree';
 
 	interface Props {
 		picked: Picked[];
 		/** The tag they share; '' for the selected sessions. */
 		tag: string;
-		lookup: Lookup;
+		/** The picked session as saved in its own vault. */
+		foundOf: (p: Picked) => Found;
+		/** Sessions a route names, its own vault's first. */
+		lookupFrom: (vault: Picked['vault']) => Lookup;
 		onclose: () => void;
 	}
-	let { picked, tag, lookup, onclose }: Props = $props();
+	let { picked, tag, foundOf, lookupFrom, onclose }: Props = $props();
 
-	type State = 'waiting' | 'running' | 'done' | 'failed';
+	/** failed: it ran and exited non-zero; notsent: the command never got to
+	 *  the server; unknown: it was sent, but no answer came back. */
+	type State = 'waiting' | 'running' | 'done' | 'failed' | 'notsent' | 'unknown';
 	interface Row {
 		p: Picked;
 		state: State;
@@ -45,9 +53,8 @@
 	/** Sessions whose route names no Reacher Link agent: one is picked here. */
 	// svelte-ignore state_referenced_locally
 	const needAgent = picked.some((p) => {
-		const found = lookup(p.session.id);
 		try {
-			return !found || !planRoute(found, lookup).agent;
+			return !planRoute(foundOf(p), lookupFrom(p.vault)).agent;
 		} catch {
 			return false;
 		}
@@ -76,16 +83,18 @@
 		const text = e instanceof Error ? e.message : String(e);
 		if (text === 'run_idle') return t('web.run_idle');
 		if (text.startsWith('stopped:')) return t('web.run_stopped');
-		return text;
+		return text.startsWith('not_sent:') ? text.slice(9).trim() : text;
 	}
 
 	async function runOne(row: Row, cmd: string, signal: AbortSignal): Promise<void> {
 		row.state = 'running';
 		const started = Date.now();
-		const found = lookup(row.p.session.id);
+		const found = foundOf(row.p);
+		const lookup = lookupFrom(row.p.vault);
 		let chain: Awaited<ReturnType<typeof openRoute>>['chain'] | null = null;
+		/** The command left for the server: from here a failure leaves its outcome unknown. */
+		let sent = false;
 		try {
-			if (!found) throw new SshError('web.route_missing_session');
 			const plan = planRoute(found, lookup);
 			const via = plan.agent?.id ?? agent;
 			if (!via) throw new SshError('web.ssh_no_agents');
@@ -109,14 +118,18 @@
 				if (signal.aborted) resolve('cancelled');
 				signal.addEventListener('abort', () => resolve('cancelled'), { once: true });
 			});
+			sent = true;
 			const out = JSON.parse(await chain.last!.exec(cmd, stop)) as { exitCode: number; stdout: string; stderr: string };
 			row.exitCode = out.exitCode;
 			row.output = [out.stdout, out.stderr].filter((x) => x.trim()).join(out.stdout && out.stderr ? '\n' : '');
 			row.error = undefined;
 			row.state = out.exitCode === 0 ? 'done' : 'failed';
 		} catch (e) {
-			row.error = e instanceof Cancelled ? t('web.run_stopped') : message(e);
-			row.state = 'failed';
+			const text = e instanceof Cancelled ? t('web.run_stopped') : message(e);
+			// The SSH channel never opened: the server got no command.
+			const unsent = !sent || (e instanceof Error && e.message.startsWith('not_sent:'));
+			row.state = unsent ? 'notsent' : 'unknown';
+			row.error = unsent ? text : t('web.run_unknown', { reason: text });
 		} finally {
 			row.millis = Date.now() - started;
 			await chain?.close();
@@ -143,8 +156,26 @@
 		if (abort === controller) abort = null;
 	}
 
-	const failed = $derived(rows.filter((r) => r.state === 'failed'));
+	/** Safe to run again: they never got it, or it ran and failed. */
+	const failed = $derived(rows.filter((r) => r.state === 'failed' || r.state === 'notsent'));
+	/** It may have run there: running again needs a second yes. */
+	const unknown = $derived(rows.filter((r) => r.state === 'unknown'));
 	const done = $derived(rows.filter((r) => r.state === 'done').length);
+	let confirmUnknown = $state(false);
+
+	function runUnknown() {
+		confirmUnknown = false;
+		void run(unknown);
+	}
+
+	/** Where a row runs: user@host:port, so the target is plain before running. */
+	function where(p: Picked): string {
+		const raw = foundOf(p).raw;
+		const login = savedLogin(raw, p.vault.credentials, foundOf(p).folders).username;
+		const port = defaultPort({ ...raw, kind: 'ssh' });
+		const at = hostPort(raw.host ?? '', port);
+		return login ? `${login}@${at}` : at;
+	}
 
 	function stop() {
 		abort?.abort();
@@ -160,7 +191,7 @@
 	let copied = $state(false);
 	async function copyAll() {
 		const text = rows
-			.filter((r) => r.state === 'done' || r.state === 'failed')
+			.filter((r) => r.state !== 'waiting' && r.state !== 'running')
 			.map((r) => `### ${r.p.session.name} (${r.error ? r.error : t('tags.run_exit', { code: String(r.exitCode ?? -1) })})\n${r.output ?? ''}`)
 			.join('\n\n');
 		try {
@@ -213,12 +244,20 @@
 		{/if}
 	</div>
 	{#if agentError}<p class="error" role="alert">{agentError}</p>{/if}
+	{#if confirmUnknown && !running && unknown.length}
+		<div class="warn" role="alert">
+			<span>{t('web.run_retry_unknown_confirm', { count: String(unknown.length) })}</span>
+			<button class="danger" disabled={!ready} onclick={runUnknown}>{t('web.run_again_anyway')}</button>
+			<button onclick={() => (confirmUnknown = false)}>{t('web.cancel')}</button>
+		</div>
+	{/if}
 	<ul class="results">
 		{#each rows as row (row.p.vault.id + row.p.session.id)}
 			<li class="result {row.state}">
 				<button type="button" class="line" disabled={!row.output && !row.error} onclick={() => (row.shown = !row.shown)}>
-					<span class="state" aria-hidden="true">{#if row.state === 'running'}⟳{:else if row.state === 'done'}✓{:else if row.state === 'failed'}✕{:else}·{/if}</span>
+					<span class="state" aria-hidden="true">{#if row.state === 'running'}⟳{:else if row.state === 'done'}✓{:else if row.state === 'unknown'}?{:else if row.state === 'failed' || row.state === 'notsent'}✕{:else}·{/if}</span>
 					<span class="name">{row.p.session.name}</span>
+					<span class="where">{where(row.p)}</span>
 					<span class="status">
 						{#if row.error}{row.error}{:else if row.exitCode !== undefined}{t('tags.run_exit', { code: String(row.exitCode) })} · {((row.millis ?? 0) / 1000).toFixed(1)} s{:else if row.state === 'running'}{t('tags.run_running')}{/if}
 					</span>
@@ -230,14 +269,19 @@
 		{/each}
 	</ul>
 	<div class="row">
-		{#if done + failed.length > 0}
-			<span class="summary">{t('tags.run_summary', { ok: String(done), failed: String(failed.length) })}</span>
+		{#if done + failed.length + unknown.length > 0}
+			<span class="summary">{t('tags.run_summary', { ok: String(done), failed: String(failed.length + unknown.length) })}</span>
 			<button onclick={() => void copyAll()}>{copied ? t('tags.run_copied') : t('tags.run_copy')}</button>
 		{/if}
 		{#if running}
 			<button onclick={stop}>{t('tags.run_stop')}</button>
-		{:else if failed.length > 0}
-			<button disabled={!ready} onclick={() => void run(failed)}>{t('tags.run_retry', { count: String(failed.length) })}</button>
+		{:else}
+			{#if failed.length > 0}
+				<button disabled={!ready} onclick={() => void run(failed)}>{t('tags.run_retry', { count: String(failed.length) })}</button>
+			{/if}
+			{#if unknown.length > 0 && !confirmUnknown}
+				<button disabled={!ready} onclick={() => (confirmUnknown = true)}>{t('web.run_retry_unknown', { count: String(unknown.length) })}</button>
+			{/if}
 		{/if}
 		<button class="primary" disabled={!ready} onclick={() => void run(rows)}>{t('tags.run_button', { count: String(rows.length) })}</button>
 		<button onclick={close}>{t('web.close')}</button>
@@ -310,7 +354,41 @@
 		color: var(--color-success, #2f855a);
 	}
 	.failed .state,
-	.failed .status {
+	.failed .status,
+	.notsent .state,
+	.notsent .status {
+		color: var(--danger);
+	}
+	.unknown .state,
+	.unknown .status {
+		color: var(--color-warning, #b7791f);
+	}
+	.where {
+		color: var(--text-2);
+		font-family: ui-monospace, monospace;
+		font-size: 11px;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		min-width: 0;
+	}
+	.warn {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+		padding: 8px;
+		border: 1px solid var(--color-warning, #b7791f);
+		border-radius: 6px;
+		font-size: 12px;
+	}
+	.warn span {
+		flex: 1 1 260px;
+	}
+	.warn button {
+		width: auto;
+	}
+	.warn .danger {
 		color: var(--danger);
 	}
 	.name {

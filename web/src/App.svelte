@@ -496,11 +496,24 @@
 
 	/** A saved session by id in any open vault, with its vault's credentials. */
 	function lookup(id: string): Found | undefined {
-		for (const vault of vaults) {
-			const s = vault.sessions.find((x) => x.id === id);
-			if (s) return { raw: s.raw, credentials: vault.credentials, folders: folderMap(vault) };
-		}
-		return undefined;
+		return lookupFrom(null)(id);
+	}
+
+	/** Saved sessions by id, those of `first` before other vaults' (a route
+	 *  step names a session of its own vault; ids may repeat across vaults). */
+	function lookupFrom(first: VaultView | null): (id: string) => Found | undefined {
+		return (id) => {
+			for (const vault of first ? [first, ...vaults.filter((v) => v.id !== first.id)] : vaults) {
+				const s = vault.sessions.find((x) => x.id === id);
+				if (s) return { raw: s.raw, credentials: vault.credentials, folders: folderMap(vault) };
+			}
+			return undefined;
+		};
+	}
+
+	/** The one saved session picked, in its own vault: what runs is what was shown. */
+	function foundOf(p: Picked): Found {
+		return { raw: p.session.raw, credentials: p.vault.credentials, folders: folderMap(p.vault) };
 	}
 
 	/** A session's tab colour, as the app picks it: its own, its folders',
@@ -1374,7 +1387,7 @@
 						/>
 					{:else if dialog.kind === 'run'}
 						{@const d = dialog}
-						<RunCommand picked={d.picked} tag={d.tag} {lookup} onclose={() => (dialog = null)} />
+						<RunCommand picked={d.picked} tag={d.tag} {foundOf} {lookupFrom} onclose={() => (dialog = null)} />
 					{:else if dialog.kind === 'quick'}
 						<QuickConnect onconnect={openQuick} oncancel={() => (dialog = null)} />
 					{:else if dialog.kind === 'open-all'}
@@ -1386,6 +1399,7 @@
 							<p>{'tag' in d.from ? t('tags.open_message', { tag: d.from.tag }) : t('folder.open_all_message', { name: d.from.folder })}</p>
 							{#if terminals > 1}
 								<label class="check"><input type="checkbox" bind:checked={d.broadcast} /> {t('tags.open_broadcast', { count: String(terminals) })}</label>
+								{#if d.broadcast && broadcastTargets().length}<p class="muted note-small">{t('web.broadcast_replaces')}</p>{/if}
 							{/if}
 							<div class="row">
 								<button class="primary" onclick={() => openAll(d.picked, d.broadcast)}>{t('folder.open_all_confirm', { count })}</button>
@@ -1741,6 +1755,9 @@
 	}
 	.dialog label.check input {
 		width: auto;
+	}
+	.note-small {
+		font-size: 12px;
 	}
 	.pane[hidden] {
 		display: none;

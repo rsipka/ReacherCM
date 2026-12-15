@@ -48,14 +48,17 @@ fn text(bytes: &[u8], cut: bool) -> String {
 impl WebSsh {
     /// Run `command` and wait for it to end, as JSON `{exitCode, stdout,
     /// stderr}`. `stop` ends it early (the person pressed Stop, or the
-    /// dialog closed); two minutes without output also end it.
+    /// dialog closed); two minutes without output also end it. An error
+    /// starting `not_sent:` means the server never got the command; after
+    /// any other one it may have run.
     pub fn exec(&self, command: String, stop: Option<Promise>) -> Promise {
         let state = self.clone_inner();
         future_to_promise(async move {
             let outcome = guarded(
                 async {
                     let handle = shared_handle(&state)?;
-                    let mut channel = handle.0.channel_open_session().await.map_err(|e| js_err(format!("ssh: {e}")))?;
+                    // Refused before the command went out: the page may simply run it again.
+                    let mut channel = handle.0.channel_open_session().await.map_err(|e| js_err(format!("not_sent: ssh: {e}")))?;
                     drop(handle);
                     channel.exec(true, command.as_str()).await.map_err(|e| js_err(format!("ssh: {e}")))?;
                     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
