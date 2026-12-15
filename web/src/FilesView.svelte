@@ -172,7 +172,10 @@
 		const name = prompt(t('web.files_rename_to'), entry.name)?.trim();
 		if (!name || name === entry.name) return;
 		start();
-		await run(() => sftp.rename(join(path, entry.name), join(path, name)));
+		// S3 can hold a file and a folder of the same name: say which.
+		const from = join(path, entry.name);
+		const to = join(path, name);
+		await run(() => (s3 ? (sftp as WebS3).rename(from, to, entry.dir) : (sftp as WebSftp).rename(from, to)));
 		await refresh();
 	}
 
@@ -207,7 +210,9 @@
 		void go(path.trim() || '/');
 	}
 
-	const current = $derived(entries.find((e) => e.name === selected) ?? null);
+	/** A row's key: S3 can list a file and a folder of the same name. */
+	const rowKey = (e: Entry) => `${e.dir ? 'd' : 'f'}:${e.name}`;
+	const current = $derived(entries.find((e) => rowKey(e) === selected) ?? null);
 </script>
 
 <div
@@ -271,10 +276,10 @@
 				</tr>
 			</thead>
 			<tbody>
-				{#each entries as entry (entry.name)}
+				{#each entries as entry (rowKey(entry))}
 					<tr
-						class:selected={selected === entry.name}
-						onclick={() => (selected = entry.name)}
+						class:selected={selected === rowKey(entry)}
+						onclick={() => (selected = rowKey(entry))}
 						ondblclick={() => openEntry(entry)}
 						onkeydown={(e) => {
 							if (e.key === 'Enter') void openEntry(entry);

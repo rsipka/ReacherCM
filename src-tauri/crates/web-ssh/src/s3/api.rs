@@ -118,6 +118,21 @@ fn amz_date() -> String {
     chrono::DateTime::from_timestamp_millis(now_ms() as i64).unwrap_or_default().format("%Y%m%dT%H%M%SZ").to_string()
 }
 
+/// What HEAD says about an object.
+struct Head {
+    size: u64,
+    etag: Option<String>,
+    version: Option<String>,
+}
+
+/// `Content-Range: bytes first-last/total` as numbers.
+fn content_range(value: Option<&str>) -> Option<(u64, u64, u64)> {
+    let rest = value?.trim().strip_prefix("bytes ")?;
+    let (span, total) = rest.split_once('/')?;
+    let (first, last) = span.split_once('-')?;
+    Some((first.trim().parse().ok()?, last.trim().parse().ok()?, total.trim().parse().ok()?))
+}
+
 fn q(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
     pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
 }
@@ -270,9 +285,13 @@ impl Conn {
     }
 
     /// The object's size, or None when there is no object of that key.
-    async fn head(&self, bucket: &str, key: &str) -> Result<Option<u64>, S3Error> {
+    async fn head(&self, bucket: &str, key: &str) -> Result<Option<Head>, S3Error> {
         match self.send("HEAD", Some(bucket), key, &[], None, &[]).await {
-            Ok(r) => Ok(Some(r.header("content-length").and_then(|l| l.trim().parse().ok()).unwrap_or(0))),
+            Ok(r) => Ok(Some(Head {
+                size: r.header("content-length").and_then(|l| l.trim().parse().ok()).unwrap_or(0),
+                etag: r.header("etag").map(str::to_string).filter(|e| !e.is_empty()),
+                version: r.header("x-amz-version-id").map(str::to_string).filter(|v| !v.is_empty() && v != "null"),
+            })),
             Err(S3Error::NotFound(_)) => Ok(None),
             Err(e) => Err(e),
         }
@@ -308,16 +327,19 @@ impl Conn {
         Ok(())
     }
 
-    async fn remove(&self, path: &str) -> Result<(), S3Error> {
+    /// Delete the object `path` or, with `dir`, the folder `path/` and all
+    /// under it. S3 can hold an object `a` beside objects under `a/`: each
+    /// is only ever taken for what the row showed.
+    async fn remove(&self, path: &str, dir: bool) -> Result<(), S3Error> {
         let (bucket, key) = split(path);
         let bucket = need_bucket(bucket, "Deleting")?;
         if key.is_empty() {
             return self.send("DELETE", Some(&bucket), "", &[], None, &[]).await.map(|_| ());
         }
-        let mut keys = self.tree(&bucket, &format!("{key}/")).await?;
-        if self.head(&bucket, &key).await?.is_some() {
-            keys.push(key);
+        if !dir {
+            return self.send("DELETE", Some(&bucket), &key, &[], None, &[]).await.map(|_| ());
         }
+        let keys = self.tree(&bucket, &format!("{key}/")).await?;
         self.delete_keys(&bucket, &keys).await
     }
 
@@ -330,18 +352,23 @@ impl Conn {
         }
     }
 
-    async fn rename(&self, from: &str, to: &str) -> Result<(), S3Error> {
+    /// Rename the object `from` or, with `dir`, the folder `from/` (each
+    /// object under it), never both (see `remove`).
+    async fn rename(&self, from: &str, to: &str, dir: bool) -> Result<(), S3Error> {
         let (fb, fk, tb, tk) = shared::check_rename(from, to)?;
         let mut moved = Vec::new();
-        if self.head(&fb, &fk).await?.is_some() {
-            self.copy(&fb, &fk, &tb, &tk).await?;
-            moved.push(fk.clone());
-        }
-        let prefix = format!("{fk}/");
-        for k in self.tree(&fb, &prefix).await? {
-            let dest = format!("{tk}/{}", &k[prefix.len()..]);
-            self.copy(&fb, &k, &tb, &dest).await?;
-            moved.push(k);
+        if !dir {
+            if self.head(&fb, &fk).await?.is_some() {
+                self.copy(&fb, &fk, &tb, &tk).await?;
+                moved.push(fk.clone());
+            }
+        } else {
+            let prefix = format!("{fk}/");
+            for k in self.tree(&fb, &prefix).await? {
+                let dest = format!("{tk}/{}", &k[prefix.len()..]);
+                self.copy(&fb, &k, &tb, &dest).await?;
+                moved.push(k);
+            }
         }
         if moved.is_empty() {
             return Err(S3Error::NotFound(format!("{from} does not exist")));
@@ -352,7 +379,16 @@ impl Conn {
     async fn download(&self, path: &str, progress: Option<&Function>) -> Result<Vec<u8>, S3Error> {
         let (bucket, key) = split(path);
         let bucket = need_bucket(bucket, "Downloading")?;
-        let total = self.head(&bucket, &key).await?.ok_or_else(|| S3Error::NotFound(format!("{path} does not exist")))?;
+        let head = self.head(&bucket, &key).await?.ok_or_else(|| S3Error::NotFound(format!("{path} does not exist")))?;
+        let total = head.size;
+        // Every range from the very version measured: its version id where
+        // the bucket keeps versions, else If-Match on its ETag (a replaced
+        // object then fails with 412 instead of mixing two versions).
+        let query = match &head.version {
+            Some(v) => q(&[("versionId", v)]),
+            None => Vec::new(),
+        };
+        let changed = || S3Error::Other(format!("{path} changed while it was downloading; download it again"));
         let tell = |done: u64| {
             if let Some(f) = progress {
                 let _ = f.call2(&JsValue::NULL, &JsValue::from_f64(done as f64), &JsValue::from_f64(total as f64));
@@ -366,14 +402,27 @@ impl Conn {
             }
             let start = out.len() as u64;
             let end = (start + RANGE).min(total) - 1;
-            let r = self.send("GET", Some(&bucket), &key, &[], None, &[("range", format!("bytes={start}-{end}"))]).await?;
+            let mut headers = vec![("range", format!("bytes={start}-{end}"))];
+            if let Some(etag) = &head.etag {
+                headers.push(("if-match", etag.clone()));
+            }
+            let r = match self.send("GET", Some(&bucket), &key, &query, None, &headers).await {
+                Ok(r) => r,
+                Err(e) if e.to_string().contains("412 Precondition Failed") => return Err(changed()),
+                Err(e) => return Err(e),
+            };
+            if let (Some(want), Some(got)) = (&head.etag, r.header("etag")) {
+                if got != want {
+                    return Err(changed());
+                }
+            }
             if r.status == 200 {
                 // The whole object (a store without ranges).
                 out = r.body;
                 break;
             }
-            if r.body.is_empty() {
-                return Err(S3Error::Other(format!("{path}: the store sent nothing for bytes {start}-{end}")));
+            if content_range(r.header("content-range")) != Some((start, start + r.body.len() as u64 - 1, total)) || r.body.is_empty() {
+                return Err(S3Error::Other(format!("{path}: the store did not send bytes {start}-{end} of {total} as asked")));
             }
             out.extend_from_slice(&r.body);
             tell(out.len() as u64);
@@ -538,19 +587,20 @@ impl WebS3 {
     }
 
     /// An object; a folder and all below it; or, at the root, an empty bucket.
-    pub fn remove(&self, path: String, _dir: bool) -> Promise {
+    pub fn remove(&self, path: String, dir: bool) -> Promise {
         let conn = self.0.clone();
         future_to_promise(async move {
-            conn.remove(&path).await.map_err(err)?;
+            conn.remove(&path, dir).await.map_err(err)?;
             Ok(JsValue::UNDEFINED)
         })
     }
 
-    /// Rename or move an object or folder (copied, then the old deleted).
-    pub fn rename(&self, from: String, to: String) -> Promise {
+    /// Rename or move an object, or with `dir` a folder (copied, then the
+    /// old deleted).
+    pub fn rename(&self, from: String, to: String, dir: bool) -> Promise {
         let conn = self.0.clone();
         future_to_promise(async move {
-            conn.rename(&from, &to).await.map_err(err)?;
+            conn.rename(&from, &to, dir).await.map_err(err)?;
             Ok(JsValue::UNDEFINED)
         })
     }
@@ -566,5 +616,17 @@ impl WebS3 {
             s.close();
         }
         future_to_promise(async { Ok(JsValue::UNDEFINED) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::content_range;
+
+    #[test]
+    fn reads_content_range() {
+        assert_eq!(content_range(Some("bytes 0-99/1000")), Some((0, 99, 1000)));
+        assert_eq!(content_range(Some("bytes */1000")), None);
+        assert_eq!(content_range(None), None);
     }
 }
