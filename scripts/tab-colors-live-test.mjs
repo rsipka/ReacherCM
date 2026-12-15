@@ -16,7 +16,7 @@
 
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { spawn } from 'node:child_process';
+import { startVite, stopVite } from './ci/vite.mjs';
 import net from 'node:net';
 import path from 'node:path';
 
@@ -58,7 +58,7 @@ const port = await new Promise((resolve) => {
 		s.close(() => resolve(p));
 	});
 });
-const vite = spawn('npx', ['vite', 'dev', '--port', String(port), '--strictPort'], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
+const vite = startVite(ROOT, port);
 let viteOut = '';
 vite.stdout.on('data', (d) => (viteOut += d));
 vite.stderr.on('data', (d) => (viteOut += d));
@@ -71,7 +71,7 @@ const up = await until(async () => {
 }, 60000, 250);
 if (!up) {
 	console.log('FAIL: vite did not start\n' + viteOut);
-	vite.kill();
+	await stopVite(vite);
 	process.exit(1);
 }
 
@@ -100,7 +100,7 @@ const SESSIONS = [
 ];
 const CREDS = [];
 const calls = [];
-page.on('pageerror', (e) => console.log(`  page error: ${e.message}`, process.env.STACK ? e.stack : ''));
+page.on('pageerror', (e) => console.log(`  page error: ${process.env.CI ? e.stack : e.message}`, process.env.STACK || process.env.CI ? e.stack : ''));
 await page.exposeBinding('__bridge', async (_src, { cmd, args }) => {
 	calls.push({ cmd, args });
 	switch (cmd) {
@@ -124,6 +124,9 @@ await page.exposeBinding('__bridge', async (_src, { cmd, args }) => {
 			f.tab_color = args.tabColor ?? null;
 			return f;
 		}
+		case 'wireguard_list':
+		case 'wireguard_running':
+		case 'float_window_list':
 		case 'vault_list':
 		case 'vault_duplicates':
 		case 'ssh_list_connections':
@@ -240,7 +243,7 @@ try {
 	console.log(`  FAIL  ${e.message}`);
 } finally {
 	await browser.close();
-	vite.kill();
+	await stopVite(vite);
 }
 
 console.log(failures ? `\n${failures} failed` : '\nall passed');

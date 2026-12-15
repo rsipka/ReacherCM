@@ -10,11 +10,13 @@ import { readFileSync } from 'node:fs';
 
 
 const { scripts } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+const web = process.argv[2] === '--web';
 const only = process.argv.slice(2).map((n) => (n.endsWith(':test') ? n : `${n}:test`));
 const names = Object.keys(scripts).filter(
-	(n) => n.endsWith(':test') && (only.length === 0 || only.includes(n)),
+	(n) => n.endsWith(':test') && (web ? n.startsWith('web-') : only.length === 0 || only.includes(n)),
 );
 
+if (web && !names.length) throw new Error('No web tests found');
 const failed = [];
 for (const name of names) {
 	const started = Date.now();
