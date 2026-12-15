@@ -89,7 +89,8 @@ const APP_MODULES = [
 	{ find: /^#lib\/state\/palette\.svelte\.js$/, replacement: desk('palette.ts') },
 	{ find: /^#lib\/state\/wireguard\.svelte\.js$/, replacement: desk('wireguard.ts') },
 	{ find: /^#lib\/sessions\/proxmox-console\.js$/, replacement: desk('proxmox-console.ts') },
-	{ find: /^#lib\/ipc\/sessions\.js$/, replacement: desk('sessions.ts') }
+	{ find: /^#lib\/ipc\/sessions\.js$/, replacement: desk('sessions.ts') },
+	{ find: /^#lib\/sessions\/bmc-console\.js$/, replacement: desk('bmc-console.ts') }
 ];
 
 // version.json tells the Sync server's web service and support which build

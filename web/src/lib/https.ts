@@ -8,6 +8,7 @@
 import { t } from '../../../src/lib/i18n';
 import { savedLogin, wasm, WebBmc, WebK8s, WebMqtt, WebProxmox, type WebK8sLog, type WebTcp } from './ssh';
 import { emit } from '../desk/event';
+import { getTabs } from '../desk/tabs';
 import * as store from './store';
 import { defaultPort, type Found } from './route';
 
@@ -22,12 +23,15 @@ export interface HttpsSession {
 	opener: (host?: string) => Promise<WebTcp>;
 }
 
+// Everything here is keyed by the page's tab (`tabKey`), never by the saved
+// session alone: two tabs of one session keep their own logins, closing one
+// leaves the other's alone, and a console goes through the tab it came from.
 const sessions = new Map<string, HttpsSession>();
-const proxmox = new Map<string, { sessionId: string; conn: WebProxmox }>();
-const bmc = new Map<string, { sessionId: string; conn: WebBmc }>();
-const mqtt = new Map<string, { sessionId: string; conn: WebMqtt }>();
-/** Open clusters by key (the cluster's id), and their followed logs. */
-const k8s = new Map<string, { sessionId: string; conn: WebK8s }>();
+const proxmox = new Map<string, { tabKey: string; conn: WebProxmox }>();
+const bmc = new Map<string, { tabKey: string; conn: WebBmc }>();
+const mqtt = new Map<string, { tabKey: string; conn: WebMqtt }>();
+/** Open clusters by their tab's key, and their followed logs. */
+const k8s = new Map<string, { tabKey: string; conn: WebK8s }>();
 const k8sLogs = new Map<string, { key: string; log: WebK8sLog }>();
 
 /** A saved Kubernetes cluster (the app's, from the vault), as its tab and
@@ -56,29 +60,44 @@ export function setClusters(list: K8sCluster[]): void {
 	clusterList = list;
 }
 
-export function registerHttps(sessionId: string, session: HttpsSession): void {
-	sessions.set(sessionId, session);
+/** The key the app's pages use as their session id in one tab of the web
+ *  app: the saved session's id and the tab's. */
+export function tabKey(sessionId: string, tabId: string): string {
+	return `${sessionId}@${tabId}`;
+}
+
+/** The saved session a tab key (or a plain session id) names. */
+export function savedSessionId(key: string): string {
+	const at = key.lastIndexOf('@');
+	return at < 0 ? key : key.slice(0, at);
+}
+
+export function registerHttps(key: string, session: HttpsSession): void {
+	sessions.set(key, session);
 }
 
 /** The tab closed: its logins go too. */
-export function unregisterHttps(sessionId: string, session: HttpsSession): void {
-	if (sessions.get(sessionId) !== session) return;
-	sessions.delete(sessionId);
-	for (const [id, c] of proxmox) if (c.sessionId === sessionId) dropProxmox(id);
-	for (const [id, c] of bmc) if (c.sessionId === sessionId) void dropBmc(id);
-	for (const [id, c] of mqtt) if (c.sessionId === sessionId) dropMqtt(id);
-	for (const [id, c] of k8s) if (c.sessionId === sessionId) dropK8s(id);
+export function unregisterHttps(key: string): void {
+	sessions.delete(key);
+	for (const [id, c] of proxmox) if (c.tabKey === key) dropProxmox(id);
+	for (const [id, c] of bmc) if (c.tabKey === key) void dropBmc(id);
+	for (const [id, c] of mqtt) if (c.tabKey === key) dropMqtt(id);
+	for (const [id, c] of k8s) if (c.tabKey === key) dropK8s(id);
 }
 
-/** The open Proxmox login of a session, for its consoles. */
-export function proxmoxFor(sessionId: string): WebProxmox | null {
-	for (const c of proxmox.values()) if (c.sessionId === sessionId) return c.conn;
+/** The open Proxmox login of the tab a console came from. */
+export function proxmoxFor(key: string): WebProxmox | null {
+	for (const c of proxmox.values()) if (c.tabKey === key) return c.conn;
 	return null;
 }
 
-/** The session's own tab is open (its consoles and text console go through it). */
-export function httpsSession(sessionId: string): HttpsSession | null {
-	return sessions.get(sessionId) ?? null;
+/** Frees a login once no call holds it (a console may still be opening). */
+function release(conn: { free(): void }): void {
+	try {
+		conn.free();
+	} catch {
+		// Busy: it goes when the call ends and nothing refers to it.
+	}
 }
 
 function dropProxmox(id: string): void {
@@ -86,7 +105,7 @@ function dropProxmox(id: string): void {
 	if (!c) return;
 	proxmox.delete(id);
 	c.conn.close();
-	c.conn.free();
+	release(c.conn);
 }
 
 async function dropBmc(id: string): Promise<void> {
@@ -95,7 +114,7 @@ async function dropBmc(id: string): Promise<void> {
 	bmc.delete(id);
 	// A BMC has only a few login slots: give this one back.
 	await c.conn.close().catch(() => undefined);
-	c.conn.free();
+	release(c.conn);
 }
 
 function dropMqtt(id: string): void {
@@ -249,7 +268,7 @@ async function run(command: string, args: Record<string, any>): Promise<unknown>
 			await wasm();
 			const conn = (await WebProxmox.connect(await described('proxmox', s), s.opener, args.password ?? undefined, args.otp ?? undefined)) as WebProxmox;
 			dropProxmox(args.id);
-			proxmox.set(args.id, { sessionId: args.sessionId, conn });
+			proxmox.set(args.id, { tabKey: args.sessionId, conn });
 			return conn.opened();
 		}
 		case 'proxmox_disconnect':
@@ -268,7 +287,7 @@ async function run(command: string, args: Record<string, any>): Promise<unknown>
 			await wasm();
 			const conn = (await WebBmc.connect(await described('bmc', s), s.opener, args.password ?? undefined)) as WebBmc;
 			await dropBmc(args.id);
-			bmc.set(args.id, { sessionId: args.sessionId, conn });
+			bmc.set(args.id, { tabKey: args.sessionId, conn });
 			return conn.opened();
 		}
 		case 'bmc_disconnect':
@@ -287,7 +306,7 @@ async function run(command: string, args: Record<string, any>): Promise<unknown>
 				filters: string[];
 			};
 			dropMqtt(id);
-			mqtt.set(id, { sessionId: args.sessionId, conn: opened.mqtt });
+			mqtt.set(id, { tabKey: args.sessionId, conn: opened.mqtt });
 			return { clientId: opened.clientId, filters: opened.filters };
 		}
 		case 'mqtt_disconnect':
@@ -313,7 +332,7 @@ async function run(command: string, args: Record<string, any>): Promise<unknown>
 			await c.conn.call(command, args);
 			// Its login is gone with it.
 			bmc.delete(args.connectionId);
-			c.conn.free();
+			release(c.conn);
 			return undefined;
 		}
 	}
@@ -349,6 +368,14 @@ function clusterView(c: K8sCluster) {
 	};
 }
 
+/** The key of a tab open on cluster `id` (its route): the showing one
+ *  first. A page switching clusters uses that cluster's tab. */
+function clusterTab(id: string): string | undefined {
+	const keys = [...sessions.keys()].filter((k) => savedSessionId(k) === id);
+	const showing = getTabs().find((tab) => tab.active && keys.includes(tabKey(id, tab.id)));
+	return showing ? tabKey(id, showing.id) : keys[0];
+}
+
 function openCluster(key: unknown): WebK8s {
 	const c = typeof key === 'string' ? k8s.get(key) : undefined;
 	if (!c) throw new Error('Not connected to that cluster; open it again.');
@@ -359,22 +386,24 @@ async function runK8s(command: string, args: Record<string, any>): Promise<unkno
 	switch (command) {
 		case 'k8s_clusters':
 			// Only clusters open in a tab: each connects through its tab's route.
-			return clusterList.filter((c) => sessions.has(c.id)).map(clusterView);
+			return clusterList.filter((c) => clusterTab(c.id)).map(clusterView);
 		case 'k8s_contexts':
 			await wasm();
 			return WebK8s.contexts(String(args.yaml ?? ''));
 		case 'k8s_open': {
 			const id: string = args.clusterId;
 			const cluster = clusterList.find((c) => c.id === id);
-			const s = sessions.get(id);
 			// Each cluster opens in a tab of its own, through its route.
-			if (!cluster || !s) throw new Error(t('web.k8s_open_from_list'));
+			const tab = clusterTab(id);
+			const s = tab ? sessions.get(tab) : undefined;
+			if (!cluster || !tab || !s) throw new Error(t('web.k8s_open_from_list'));
 			await wasm();
 			const conn = (await WebK8s.open(cluster.kubeconfig, cluster.context, s.opener, cluster.readOnly)) as WebK8s;
-			dropK8s(id);
-			k8s.set(id, { sessionId: id, conn });
+			// Its own key: two pages may open the same cluster.
+			const key = `${tab}#${crypto.randomUUID()}`;
+			k8s.set(key, { tabKey: tab, conn });
 			const opened = conn.opened() as { version: string; namespace: string };
-			return { key: id, version: opened.version, namespace: cluster.namespace || opened.namespace, readOnly: cluster.readOnly };
+			return { key, version: opened.version, namespace: cluster.namespace || opened.namespace, readOnly: cluster.readOnly };
 		}
 		case 'k8s_close':
 			dropK8s(args.key);

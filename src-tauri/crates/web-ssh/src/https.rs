@@ -207,13 +207,20 @@ impl Https {
     }
 
     /// Send one request; `limit` is how long the answer may take.
+    ///
+    /// Only a read (GET, HEAD) is ever sent twice: when an idle connection
+    /// the server already closed gives nothing back, it goes once more on a
+    /// new one. Anything else may have been carried out by then (a power
+    /// action, a reset), so it goes on a new connection of its own, and a
+    /// request that got no answer says the outcome is unknown.
     pub async fn send(&self, req: &Request, limit: Duration) -> Result<Response, HttpsError> {
         let _slot = self.slots.acquire().await.map_err(|_| HttpsError::Other("closed".into()))?;
         let authority = self.authority();
-        // An old connection the server already closed fails before anything
-        // comes back: then once more on a new one.
+        let safe = is_safe(req.method);
+        let unknown = || HttpsError::Other(NO_REPLY.into());
         for _ in 0..2 {
-            let (mut conn, keep, reused) = match self.take_idle() {
+            let idle = if safe { self.take_idle() } else { None };
+            let (mut conn, keep, reused) = match idle {
                 Some(i) => (i.conn, i.keep, true),
                 None => {
                     let (io, keep) = self.dial().await?;
@@ -221,7 +228,8 @@ impl Https {
                 }
             };
             match timeout(limit, exchange(&mut conn, &authority, req)).await {
-                None => return Err(HttpsError::Timeout),
+                None if safe => return Err(HttpsError::Timeout),
+                None => return Err(unknown()),
                 Some(Ok((response, reusable))) => {
                     if reusable {
                         self.idle.borrow_mut().push(Idle { conn, keep, at: now_ms() });
@@ -229,7 +237,8 @@ impl Https {
                     return Ok(response);
                 }
                 Some(Err(Exchange::Stale)) if reused => continue,
-                Some(Err(Exchange::Stale)) => return Err(HttpsError::Other("the server closed the connection".into())),
+                Some(Err(Exchange::Stale)) if safe => return Err(HttpsError::Other("the server closed the connection".into())),
+                Some(Err(Exchange::Stale)) => return Err(unknown()),
                 Some(Err(Exchange::Failed(m))) => return Err(HttpsError::Other(m)),
             }
         }
@@ -343,6 +352,15 @@ pub(crate) async fn open_from(opener: &Function, host: Option<&str>) -> Result<(
     let mut tcp = <WebTcp as wasm_bindgen::convert::TryFromJsValue>::try_from_js_value(value).map_err(|_| "the page gave no connection".to_string())?;
     let io = tcp.io.take().ok_or_else(|| "the connection is closed".to_string())?;
     Ok((io, tcp.keep.take()))
+}
+
+/// A request that changes something was sent and nothing came back.
+pub(crate) const NO_REPLY: &str =
+    "The request was sent but no answer came back, so it may or may not have been carried out. Check before trying again.";
+
+/// Reads only: sending one twice changes nothing.
+pub(crate) fn is_safe(method: &str) -> bool {
+    matches!(method, "GET" | "HEAD")
 }
 
 pub(crate) fn js_message(e: &JsValue) -> String {

@@ -10,8 +10,10 @@
 
 	interface Props {
 		session: HttpsSession;
+		/** The tab's key (lib/https.ts `tabKey`). */
+		sessionKey: string;
 	}
-	let { session }: Props = $props();
+	let { session, sessionKey }: Props = $props();
 
 	const SECRET_NEEDED = 'S3_SECRET_NEEDED';
 	const LOGIN_REFUSED = 'S3_LOGIN_REFUSED:';
@@ -57,7 +59,7 @@
 
 	async function trustCert(fingerprint: string) {
 		try {
-			await trust('s3', session.found.raw.id, fingerprint);
+			await trust('s3', sessionKey, fingerprint);
 			await connect();
 		} catch (e) {
 			stage = { kind: 'error', message: e instanceof Error ? e.message : String(e) };
