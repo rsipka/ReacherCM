@@ -46,6 +46,8 @@ const KEEP = [
 	'settings.rdp_gfx',
 	'split.',
 	'broadcast.',
+	'files.',
+	'explorer.',
 	'proxmox.',
 	'bmc.',
 	's3.',
