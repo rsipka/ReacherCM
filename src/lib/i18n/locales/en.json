@@ -5993,7 +5993,7 @@
   "web.ssh_key_unreadable": "The key could not be read. Check its passphrase.",
   "web.ssh_closed": "Connection closed.",
   "web.ssh_closed_status": "Connection closed (exit status {{status}}).",
-  "web.ssh_only_ssh": "The web app connects only SSH, Telnet, VNC, RDP, Proxmox and server management sessions for now.",
+  "web.ssh_only_ssh": "The web app connects only SSH, Telnet, VNC, RDP, Proxmox, server management, S3, MQTT and Kubernetes sessions for now.",
   "web.https_closed": "The session's tab was closed; open it again.",
   "web.https_app_only": "This opens in the app only: a browser tab cannot open it through the session's route.",
   "web.https_console_closed": "Open the Proxmox session's tab first: its consoles go through it.",
@@ -6054,5 +6054,12 @@
   "web.log_file_too_large": "That file is larger than {{size}}. Open it in the app.",
   "web.log_view_cut": "The log is longer than the viewer keeps: its start is left out here. Screen shows it while replaying.",
   "web.log_export_cut": "Reacher CM: the start of this log is left out here, as it was too long to replay in the browser. The original log ({{name}}) has everything.",
-  "web.log_export_cut_notice": "The start of the log is left out (too long to replay here); the text says so on its first line. The original log has everything."
+  "web.log_export_cut_notice": "The start of the log is left out (too long to replay here); the text says so on its first line. The original log has everything.",
+  "web.retry": "Try again",
+  "web.https_cert_refused": "Not connected: the server's certificate was not trusted.",
+  "web.s3_share": "Copy a link",
+  "web.s3_delete_folder_confirm": "Delete the folder {{name}} and everything in it?",
+  "web.k8s_open_from_list": "Open the cluster from the Kubernetes list beside Sessions.",
+  "web.k8s_edit_in_app": "Add or change clusters in the app. The web app opens the clusters saved there.",
+  "web.k8s_none": "No clusters match."
 }

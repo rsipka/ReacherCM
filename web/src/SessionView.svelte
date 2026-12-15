@@ -7,7 +7,7 @@
 	import '@xterm/xterm/css/xterm.css';
 	import { t } from '../../src/lib/i18n';
 	import { agents as listAgents, checkHostKey, hostPort, savedLogin, SshError, trustHostKey, WebTelnet, type Agent, type Login, type RdpStart, type VncStart, type WebSftp, type WebTcp } from './lib/ssh';
-	import { Cancelled, Chain, isProxy, open as openRoute, plan as planRoute, step as routeStep, type Found, type Hop, type Lookup, type Plan } from './lib/route';
+	import { Cancelled, Chain, defaultPort, isProxy, open as openRoute, plan as planRoute, step as routeStep, type Found, type Hop, type Lookup, type Plan } from './lib/route';
 	import FilesView from './FilesView.svelte';
 	import DesktopView from './DesktopView.svelte';
 	import { beginRdp, beginVnc, DesktopLoginError, fixedSize, startRdp, startVnc, type Remote, type Screen } from './lib/remote';
@@ -21,7 +21,7 @@
 	import { withModifiers, type Held } from './lib/keybar';
 	import type { Snippet } from './lib/vault';
 	import HttpsPanel from './HttpsPanel.svelte';
-	import { proxmoxFor, type HttpsSession } from './lib/https';
+	import { proxmoxFor, type HttpsKind, type HttpsSession } from './lib/https';
 	import { proxmoxError } from '#lib/components/proxmox/proxmox-format.js';
 	import type { ProxmoxConsole } from '#lib/ipc/proxmox.js';
 
@@ -265,14 +265,14 @@
 	const kind: string = $derived(consoleOf ? (consoleOf.kind === 'term' ? 'telnet' : 'vnc') : (session.kind ?? 'ssh'));
 	const DESKTOPS = new Set(['vnc', 'rdp']);
 	const desktop = $derived(DESKTOPS.has(kind));
-	/** Sessions over HTTPS: the app's own pages for them (HttpsPanel). */
-	const HTTPS = new Set(['proxmox', 'bmc']);
+	/** Sessions of the app's API pages (HttpsPanel): over HTTPS, or the
+	 *  session's own protocol (MQTT) on connections through the route. */
+	const HTTPS = new Set(['proxmox', 'bmc', 's3', 'mqtt', 'k8s']);
 	let httpsSession = $state<HttpsSession | null>(null);
 	let httpsAbort: AbortController | null = null;
 	/** A Proxmox console's VNC password (from its ticket). */
 	let consolePassword = '';
-	const DEFAULT_PORT: Record<string, number> = { telnet: 23, vnc: 5900, rdp: 3389, proxmox: 8006, bmc: 443 };
-	const port: number = $derived(Number(session.port) || DEFAULT_PORT[kind] || 22);
+	const port: number = $derived(defaultPort({ ...session, kind }));
 	const target = $derived(hostPort(session.host ?? '', port));
 
 	function fail(e: unknown) {
@@ -401,16 +401,16 @@
 	/** An HTTPS session: the app's pages, each request on a connection
 	 *  through the route (the SSH hops stay open; the agent gives a new pass
 	 *  for each connection). */
-	function startHttps(dial: () => Promise<WebTcp>, abort: AbortController) {
+	function startHttps(dial: (host?: string) => Promise<WebTcp>, abort: AbortController) {
 		// Ended with the tab (shutdown): a connection still opening stops.
 		httpsAbort = abort;
 		login = { username: savedLogin(session, found.credentials, found.folders).username };
 		httpsSession = {
-			kind: kind as 'proxmox' | 'bmc',
+			kind: kind as HttpsKind,
 			found,
-			opener: async () => {
+			opener: async (host?: string) => {
 				try {
-					return await dial();
+					return await dial(host);
 				} catch (e) {
 					if (e instanceof SshError) throw new Error(t(e.key, e.params));
 					throw e;

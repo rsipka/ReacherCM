@@ -1,12 +1,15 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { t } from '../../src/lib/i18n';
-	import type { WebSftp } from './lib/ssh';
+	import type { WebS3, WebSftp } from './lib/ssh';
 
 	interface Props {
-		sftp: WebSftp;
+		/** Where the files are: an SSH server's SFTP, or an S3 store. */
+		sftp: WebSftp | WebS3;
+		/** S3: a folder's delete takes all in it, and files have share links. */
+		s3?: boolean;
 	}
-	let { sftp }: Props = $props();
+	let { sftp, s3 = false }: Props = $props();
 
 	interface Entry {
 		name: string;
@@ -174,10 +177,23 @@
 	}
 
 	async function remove(entry: Entry) {
-		if (!confirm(t(entry.dir ? 'web.files_delete_folder_confirm' : 'web.files_delete_confirm', { name: entry.name }))) return;
+		const ask = entry.dir ? (s3 ? 'web.s3_delete_folder_confirm' : 'web.files_delete_folder_confirm') : 'web.files_delete_confirm';
+		if (!confirm(t(ask, { name: entry.name }))) return;
 		start();
 		await run(() => sftp.remove(join(path, entry.name), entry.dir));
 		await refresh();
+	}
+
+	/** S3: copy a link anyone can download the file with, for a while. */
+	async function shareLink(entry: Entry, seconds: number) {
+		start();
+		try {
+			const link = (sftp as WebS3).presign(join(path, entry.name), seconds);
+			await navigator.clipboard.writeText(link);
+			status = t('s3.link_copied', { name: entry.name });
+		} catch (e) {
+			error = t('web.files_error', { reason: reason(e) });
+		}
 	}
 
 	function drop(event: DragEvent) {
@@ -217,6 +233,23 @@
 		<span class="spacer"></span>
 		{#if current}
 			{#if !current.dir}<button onclick={() => download(current)} disabled={busy}>{t('web.files_download')}</button>{/if}
+			{#if s3 && !current.dir}
+				<select
+					class="share"
+					aria-label={t('web.s3_share')}
+					value=""
+					onchange={(e) => {
+						const seconds = Number(e.currentTarget.value);
+						e.currentTarget.value = '';
+						if (seconds) void shareLink(current, seconds);
+					}}
+				>
+					<option value="">{t('web.s3_share')}</option>
+					<option value="3600">{t('s3.share_hour')}</option>
+					<option value="86400">{t('s3.share_day')}</option>
+					<option value="604800">{t('s3.share_week')}</option>
+				</select>
+			{/if}
 			<button onclick={() => rename(current)} disabled={busy}>{t('web.files_rename')}</button>
 			<button class="danger" onclick={() => remove(current)} disabled={busy}>{t('web.files_delete')}</button>
 		{/if}

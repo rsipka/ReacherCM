@@ -5993,7 +5993,7 @@
   "web.ssh_key_unreadable": "无法读取密钥，请检查口令。",
   "web.ssh_closed": "连接已关闭。",
   "web.ssh_closed_status": "连接已关闭（退出状态 {{status}}）。",
-  "web.ssh_only_ssh": "网页版目前只连接 SSH、Telnet、VNC、RDP、Proxmox 和服务器管理会话。",
+  "web.ssh_only_ssh": "网页版目前只能连接 SSH、Telnet、VNC、RDP、Proxmox、服务器管理、S3、MQTT 和 Kubernetes 会话。",
   "web.https_closed": "会话的标签页已关闭，请重新打开。",
   "web.https_app_only": "这只能在应用中打开：浏览器标签页无法通过会话的路由打开它。",
   "web.https_console_closed": "请先打开 Proxmox 会话的标签页：其控制台经由该标签页连接。",
@@ -6054,5 +6054,12 @@
   "web.log_file_too_large": "该文件大于 {{size}}。请在应用中打开。",
   "web.log_view_cut": "日志长于查看器能保留的长度：此处缺少开头部分。“屏幕”回放时可以看到。",
   "web.log_export_cut": "Reacher CM：此日志的开头在此处缺失，因为它太长，无法在浏览器中回放。原始日志（{{name}}）包含全部内容。",
-  "web.log_export_cut_notice": "日志开头缺失（太长，无法在此回放）；文本第一行已注明。原始日志包含全部内容。"
+  "web.log_export_cut_notice": "日志开头缺失（太长，无法在此回放）；文本第一行已注明。原始日志包含全部内容。",
+  "web.retry": "重试",
+  "web.https_cert_refused": "未连接：服务器的证书未被信任。",
+  "web.s3_share": "复制链接",
+  "web.s3_delete_folder_confirm": "删除文件夹 {{name}} 及其全部内容？",
+  "web.k8s_open_from_list": "请从“会话”旁的 Kubernetes 列表打开集群。",
+  "web.k8s_edit_in_app": "请在应用中添加或修改集群。网页版会打开应用中保存的集群。",
+  "web.k8s_none": "没有匹配的集群。"
 }
