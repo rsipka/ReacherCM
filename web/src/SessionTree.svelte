@@ -546,8 +546,12 @@
 	{@const markers = markersFor(styles, s.tags, vault.personal ? null : vault.id)}
 	{@const key = keyOf(vault, s)}
 	{@const picking = selecting && writable(vault)}
+	{@const actionTitle = can
+		? t(prefs.doubleClickToOpen ? 'session.double_click_connect_to' : 'session.connect_to', { name: s.name })
+		: t('web.list_unavailable')}
 	<div
 		class="session row-btn"
+		class:compact={prefs.compactLayout}
 		role="button"
 		tabindex="0"
 		class:open={open.has(s.id)}
@@ -557,7 +561,9 @@
 		class:drop-before={over === `s:${s.id}:b`}
 		class:drop-after={over === `s:${s.id}:a`}
 		style:padding-left="{10 + depth * 14}px"
-		title={can ? `${t(prefs.doubleClickToOpen ? 'session.double_click_connect_to' : 'session.connect_to', { name: s.name })}\n${address(s)}` : t('web.list_unavailable')}
+		title={prefs.compactLayout
+			? [s.name, address(s), s.kind.toUpperCase(), s.tags.join(', '), actionTitle].filter(Boolean).join('\n')
+			: can ? `${actionTitle}\n${address(s)}` : actionTitle}
 		aria-disabled={!can && !picking}
 		aria-pressed={picking ? selected.has(key) : undefined}
 		draggable={siblings && draggable(vault) ? 'true' : undefined}
@@ -612,9 +618,9 @@
 					</span>
 				{/if}
 			</span>
-			<span class="sub">{address(s)}</span>
+			{#if !prefs.compactLayout}<span class="sub">{address(s)}</span>{/if}
 		</span>
-		{#if s.kind !== 'ssh'}
+		{#if !prefs.compactLayout && s.kind !== 'ssh'}
 			<span class="kind">{s.kind.toUpperCase()}</span>
 		{/if}
 	</div>
@@ -1059,6 +1065,13 @@
 	}
 	.session:focus:not(.current):not(.selected) {
 		background: color-mix(in srgb, var(--accent) 14%, transparent);
+	}
+	.session.compact {
+		padding-block: 2px;
+		min-height: 24px;
+	}
+	@media (pointer: coarse) {
+		.session.compact { min-height: 44px; }
 	}
 	.session.open {
 		background: color-mix(in srgb, var(--accent) 10%, transparent);

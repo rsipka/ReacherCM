@@ -18,6 +18,7 @@
 	let { onclose, ontags }: Props = $props();
 
 	let locale = $state(prefs.locale ?? '');
+	let compactLayout = $state(prefs.compactLayout);
 	let theme = $state<Theme>(prefs.theme);
 	let fontFamily = $state(prefs.fontFamily === 'monospace' ? '' : prefs.fontFamily);
 	let fontSize = $state(String(prefs.fontSize));
@@ -56,6 +57,7 @@
 		}
 		const changes: Parameters<typeof savePrefs>[0] = {};
 		if ((locale || null) !== prefs.locale && locale) changes.locale = locale;
+		if (compactLayout !== prefs.compactLayout) changes.compactLayout = compactLayout;
 		if (theme !== prefs.theme) changes.theme = theme;
 		const family = fontFamily.trim() || 'monospace';
 		if (family !== prefs.fontFamily) changes.fontFamily = family;
@@ -113,6 +115,11 @@
 				<option value="light">{t('web.prefs_theme_light')}</option>
 			</select>
 		</label>
+		<label class="check wide">
+			<input type="checkbox" bind:checked={compactLayout} aria-describedby="compact-description" />
+			<span>{t('settings.compact_layout')}</span>
+		</label>
+		<small id="compact-description" class="hint wide">{t('settings.compact_layout_desc')}</small>
 		<label>
 			<span>{t('web.prefs_font')}</span>
 			<input bind:value={fontFamily} placeholder="monospace" spellcheck="false" />
