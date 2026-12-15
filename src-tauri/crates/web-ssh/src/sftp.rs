@@ -285,6 +285,45 @@ impl WebSftp {
         })
     }
 
+    /// Move `from` onto `to`, replacing the plain file there (a move or
+    /// rename the person confirmed would overwrite): atomically where the
+    /// server has posix-rename, else the old file steps aside first and
+    /// comes back if `from` cannot take its place. Never a folder.
+    pub fn replace(&self, from: String, to: String) -> Promise {
+        let s = self.session.clone();
+        future_to_promise(async move {
+            let there = match s.0.symlink_metadata(to.clone()).await {
+                Ok(meta) => Some(meta),
+                Err(e) if is_status(&e, StatusCode::NoSuchFile) => None,
+                Err(e) => return Err(sftp_err(e)),
+            };
+            if there.as_ref().and_then(file_kind).is_some_and(|k| k != S_IFREG && k != S_IFLNK) {
+                return Err(not_a_file(&to));
+            }
+            publish(&s.0, &from, &to, there.is_some()).await?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// `{ dir, link, size, mtime }` of `path` (the link itself, not where
+    /// it points), or null when nothing is there.
+    pub fn stat(&self, path: String) -> Promise {
+        let s = self.session.clone();
+        future_to_promise(async move {
+            let meta = match s.0.symlink_metadata(path).await {
+                Ok(meta) => meta,
+                Err(e) if is_status(&e, StatusCode::NoSuchFile) => return Ok(JsValue::NULL),
+                Err(e) => return Err(sftp_err(e)),
+            };
+            let obj = Object::new();
+            set(&obj, "dir", meta.is_dir().into());
+            set(&obj, "link", meta.is_symlink().into());
+            set(&obj, "size", (meta.size.unwrap_or(0) as f64).into());
+            set(&obj, "mtime", meta.mtime.map(JsValue::from).unwrap_or(JsValue::NULL));
+            Ok(obj.into())
+        })
+    }
+
     /// End the SFTP channel (the SSH connection stays).
     pub fn close(&self) -> Promise {
         let s = self.session.clone();

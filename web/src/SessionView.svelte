@@ -8,7 +8,8 @@
 	import { t } from '../../src/lib/i18n';
 	import { agents as listAgents, checkHostKey, hostPort, savedLogin, SshError, trustHostKey, WebTelnet, type Agent, type Login, type RdpStart, type VncStart, type WebSftp } from './lib/ssh';
 	import { Cancelled, Chain, isProxy, open as openRoute, plan as planRoute, step as routeStep, type Found, type Hop, type Lookup, type Plan } from './lib/route';
-	import FilesView from './FilesView.svelte';
+	import DualFiles from './files/DualFiles.svelte';
+	import { registerSource } from './lib/files/sources.svelte';
 	import DesktopView from './DesktopView.svelte';
 	import { beginRdp, beginVnc, DesktopLoginError, fixedSize, startRdp, startVnc, type Remote, type Screen } from './lib/remote';
 	import { createH264, h264Supported } from './lib/h264';
@@ -42,7 +43,7 @@
 	}
 	let { found, lookup, active, focusRequest = 0, snippets = [], tabId = '', split, onclose }: Props = $props();
 
-	type Step = 'agents' | 'connecting' | 'hostkey' | 'login' | 'terminal' | 'closed' | 'desktop' | 'error';
+	type Step = 'agents' | 'connecting' | 'hostkey' | 'login' | 'terminal' | 'closed' | 'desktop' | 'files' | 'error';
 	let step = $state<Step>('connecting');
 	let message = $state('');
 	let progress = $state('');
@@ -55,8 +56,9 @@
 	let login = $state<Login>({ username: '' });
 	let loginError = $state('');
 	let showFiles = $state(false);
-	let sftp = $state<WebSftp | null>(null);
-	let filesError = $state('');
+	let sftp: WebSftp | null = null;
+	let sftpOpening: Promise<WebSftp> | null = null;
+	let filesFocus = $state(0);
 	let termEl: HTMLDivElement | undefined = $state();
 	/** A remote desktop's connection, handed to DesktopView. */
 	let desktopTcp: import('./lib/ssh').WebTcp | null = null;
@@ -269,6 +271,8 @@
 	const kind: string = $derived(session.kind ?? 'ssh');
 	const DESKTOPS = new Set(['vnc', 'rdp']);
 	const desktop = $derived(DESKTOPS.has(kind));
+	/** An SFTP (or SCP) session: the file manager alone, no shell. */
+	const filesOnly = $derived(kind === 'ssh' && (session.files === 'sftp' || session.files === 'scp'));
 	const DEFAULT_PORT: Record<string, number> = { telnet: 23, vnc: 5900, rdp: 3389 };
 	const port: number = $derived(Number(session.port) || DEFAULT_PORT[kind] || 22);
 	const target = $derived(hostPort(session.host ?? '', port));
@@ -308,7 +312,7 @@
 	$effect(() => {
 		// Not on `active` alone: a pane also turns active when focus moves
 		// into it, maybe onto one of its buttons, which must keep it.
-		if (focusRequest && step === 'terminal' && untrack(() => active)) void tick().then(() => term?.focus());
+		if (focusRequest && step === 'terminal' && !showFiles && untrack(() => active)) void tick().then(() => term?.focus());
 	});
 
 	function ask<T>(next: Step): Promise<T> {
@@ -373,6 +377,12 @@
 				if (gone) return;
 				desktopKey++;
 				step = 'desktop';
+				return;
+			}
+			if (kind === 'ssh') offerFiles();
+			if (filesOnly) {
+				step = 'files';
+				filesFocus++;
 				return;
 			}
 			await startTerminal(opened.tcp);
@@ -442,6 +452,12 @@
 				openFind();
 				return false;
 			}
+			// Ctrl+Shift+S: the file manager, as the app's default key.
+			if (e.type === 'keydown' && e.ctrlKey && e.shiftKey && !e.altKey && e.code === 'KeyS' && kind === 'ssh') {
+				e.preventDefault();
+				toggleFiles();
+				return false;
+			}
 			return true;
 		});
 		// Masked logs are the app's: the browser starts an unmasked one only when asked.
@@ -459,6 +475,7 @@
 			step = 'closed';
 			term?.blur();
 			if (tabId) registerTerminal(tabId, null);
+			if (tabId) registerSource(tabId, null);
 			log?.stop();
 			clearInterval(logTimer);
 			logTick++;
@@ -768,17 +785,30 @@
 		desktopEnded = error ? t('web.ssh_error_connect', { reason: error }) : t('web.ssh_closed');
 	}
 
-	async function toggleFiles() {
-		showFiles = !showFiles;
-		if (showFiles && !sftp && chain?.last) {
-			filesError = '';
-			try {
-				sftp = await chain.last.openSftp();
-			} catch (e) {
-				const reason = e instanceof Error ? e.message : String(e);
-				filesError = reason === 'sftp_unavailable' ? t('web.files_unavailable') : t('web.files_error', { reason });
+	/** This tab's SFTP, opened on first use and shared by both sides of
+	 *  its file manager and other tabs' file managers. */
+	function openOwnSftp(): Promise<WebSftp> {
+		const last = chain?.last;
+		if (!last) return Promise.reject(new Error(t('web.ssh_closed')));
+		sftpOpening ??= last.openSftp().then(
+			(opened) => (sftp = opened),
+			(e) => {
+				sftpOpening = null;
+				throw e;
 			}
-		}
+		);
+		return sftpOpening;
+	}
+
+	/** Other tabs' file managers can show this server. */
+	function offerFiles() {
+		if (tabId) registerSource(tabId, { id: tabId, label: session.name || target, open: openOwnSftp });
+	}
+
+	function toggleFiles() {
+		showFiles = !showFiles;
+		if (showFiles) filesFocus++;
+		else void tick().then(() => term?.focus());
 	}
 
 	async function shutdown() {
@@ -795,9 +825,12 @@
 		rdpStart = null;
 		vncStart?.free();
 		vncStart = null;
-		await sftp?.close().catch(() => undefined);
-		sftp?.free();
+		if (tabId) registerSource(tabId, null);
+		const opened = sftp;
 		sftp = null;
+		sftpOpening = null;
+		await opened?.close().catch(() => undefined);
+		opened?.free();
 		await telnet?.close().catch(() => undefined);
 		telnet?.free();
 		telnet = null;
@@ -901,10 +934,10 @@
 				<button class:on={showKeys} onclick={() => (showKeys = !showKeys)} aria-pressed={showKeys}>{t('web.term_keys')}</button>
 			{/if}
 		{/if}
-		{#if kind === 'ssh' && (step === 'terminal' || step === 'closed')}
-			<button class:on={showFiles} onclick={toggleFiles} aria-pressed={showFiles}>{t('web.files')}</button>
+		{#if kind === 'ssh' && step === 'terminal'}
+			<button class:on={showFiles} onclick={toggleFiles} aria-pressed={showFiles} title={`${t('web.files')} (Ctrl+Shift+S)`}>{t('web.files')}</button>
 		{/if}
-		{#if step === 'terminal' || (step === 'desktop' && !desktopEnded)}<button onclick={disconnect}>{t('web.disconnect')}</button>{/if}
+		{#if step === 'terminal' || step === 'files' || (step === 'desktop' && !desktopEnded)}<button onclick={disconnect}>{t('web.disconnect')}</button>{/if}
 	</header>
 
 	{#if step === 'agents'}
@@ -971,6 +1004,11 @@
 			<p class="muted closed">{desktopEnded} <button onclick={onclose}>{t('web.close_tab')}</button></p>
 		{/if}
 	{/if}
+	{#if step === 'files'}
+		<div class="files-only">
+			<DualFiles {tabId} label={session.name || target} openOwn={openOwnSftp} focusRequest={filesFocus + focusRequest} />
+		</div>
+	{/if}
 	{#if step === 'terminal' || step === 'closed'}
 		{#if logNotice}<p class="error small">{logNotice}</p>{/if}
 		{#if finding && search}
@@ -999,15 +1037,9 @@
 				{/if}
 				<div class="term" bind:this={termEl}></div>
 			</div>
-			{#if showFiles}
-				<div class="files">
-					{#if sftp}
-						<FilesView {sftp} />
-					{:else if filesError}
-						<p class="error">{filesError}</p>
-					{:else}
-						<p class="muted">{t('web.loading')}</p>
-					{/if}
+			{#if showFiles && step === 'terminal'}
+				<div class="files-full">
+					<DualFiles {tabId} label={session.name || target} openOwn={openOwnSftp} focusRequest={filesFocus + focusRequest} onterminal={toggleFiles} />
 				</div>
 			{/if}
 		</div>
@@ -1073,6 +1105,7 @@
 		display: flex;
 		gap: 10px;
 		min-height: 200px;
+		position: relative;
 	}
 	.term-row {
 		flex: 1;
@@ -1175,11 +1208,16 @@
 		border-top: 1px solid var(--border);
 		padding-top: 6px;
 	}
-	.files {
-		flex: 0 0 42%;
-		min-width: 0;
-		display: flex;
-		flex-direction: column;
+	/* The file manager over the terminal, which stays as it is behind it. */
+	.files-full {
+		position: absolute;
+		inset: 0;
+		z-index: 2;
+		background: var(--bg);
+	}
+	.files-only {
+		flex: 1;
+		min-height: 0;
 	}
 	button.on {
 		border-color: var(--accent, #4c8bf5);
@@ -1197,12 +1235,5 @@
 	.closed {
 		margin: 0;
 	}
-	@media (max-width: 800px) {
-		.panes {
-			flex-direction: column;
-		}
-		.files {
-			flex: 1 1 50%;
-		}
-	}
+
 </style>

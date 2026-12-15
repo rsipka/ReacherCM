@@ -40,7 +40,9 @@ const KEEP = [
 	'settings.rdp_section',
 	'settings.rdp_gfx',
 	'split.',
-	'broadcast.'
+	'broadcast.',
+	'files.',
+	'explorer.'
 ];
 function webStrings(): Plugin {
 	return {
