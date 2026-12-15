@@ -195,6 +195,8 @@ export interface VaultView {
 	loginChoices?: Map<string, string>;
 	/** The person's command snippets (personal vault). */
 	snippets?: Snippet[];
+	/** Saved Kubernetes clusters, kubeconfigs included (personal vault). */
+	clusters?: SavedCluster[];
 	/** The key "My default key" means, when picked (personal vault). */
 	defaultKey?: string | null;
 	/** The record holding the tag looks, when there is one. */
@@ -366,6 +368,49 @@ function snippets(opened: Opened): Snippet[] {
 	return out.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
 }
 
+/** A Kubernetes cluster saved in the app's DevOps page. */
+export interface SavedCluster {
+	id: string;
+	name: string;
+	kubeconfig: string;
+	context: string;
+	route: { kind: string; sessionId?: string };
+	through: Record<string, any>[] | null;
+	environment: string;
+	readOnly: boolean;
+	namespace: string | null;
+	lastUsedAt: number;
+	tags: string[];
+}
+
+/** The saved clusters (the app's `custom:k8s_cluster`), last used first. */
+function clusters(opened: Opened): SavedCluster[] {
+	const out: SavedCluster[] = [];
+	for (const item of opened.items) {
+		if (item.category !== 'custom:k8s_cluster' || !item.data) continue;
+		try {
+			const c = JSON.parse(item.data);
+			if (c?.type !== 'cluster' || typeof c.kubeconfig !== 'string' || typeof c.id !== 'string') continue;
+			out.push({
+				id: c.id,
+				name: typeof c.name === 'string' && c.name ? c.name : c.context || c.id,
+				kubeconfig: c.kubeconfig,
+				context: typeof c.context === 'string' ? c.context : '',
+				route: c.route && typeof c.route.kind === 'string' ? c.route : { kind: 'direct' },
+				through: Array.isArray(c.through) ? c.through : null,
+				environment: typeof c.environment === 'string' ? c.environment : 'none',
+				readOnly: c.readOnly === true,
+				namespace: typeof c.namespace === 'string' && c.namespace ? c.namespace : null,
+				lastUsedAt: typeof c.lastUsedAt === 'number' ? c.lastUsedAt : 0,
+				tags: Array.isArray(c.tags) ? c.tags.filter((x: unknown): x is string => typeof x === 'string') : []
+			});
+		} catch {
+			/* skip */
+		}
+	}
+	return out.sort((a, b) => b.lastUsedAt - a.lastUsedAt || a.name.localeCompare(b.name, undefined, { numeric: true }));
+}
+
 /** The person's own login choices (the app's `custom:personal_login`). */
 function loginChoices(opened: Opened): Map<string, string> {
 	const out = new Map<string, string>();
@@ -452,6 +497,7 @@ function view(id: string, opened: Opened, extra: Partial<VaultView> = {}): Vault
 		loginChoices: loginChoices(opened),
 		records: new Map(opened.items.map((i) => [i.id, { category: i.category, data: i.data }])),
 		snippets: snippets(opened),
+		clusters: clusters(opened),
 		...extra
 	};
 }

@@ -6,7 +6,9 @@
 	import * as store from './lib/store';
 	import { load, openView, unlock, type VaultView } from './lib/vault';
 	import { readerError, type WebIdentity } from './lib/wasm';
-	import { setPersonalLogins, setSavedKeys } from './lib/ssh';
+	import { setPersonalLogins, setSavedKeys, wasm, WebK8s } from './lib/ssh';
+	import { setClusters, type K8sCluster } from './lib/https';
+	import ClusterList from './ClusterList.svelte';
 	import icon from '../../static/app-icon.png';
 	import SessionView from './SessionView.svelte';
 	import BroadcastBar from './BroadcastBar.svelte';
@@ -26,6 +28,7 @@
 	import CredentialList from './CredentialList.svelte';
 	import { EditError, baseWithout, deleteChange, folderChange, newId, personalLoginChange, readRecords, sessionChange, unclearWrite, trashChange, write, type MyLogin } from './lib/edit';
 	import { loadPrefs, prefs, resetPrefs } from './lib/prefs.svelte';
+	import { setHistorySource } from './lib/history.svelte';
 	import { folderColorCss } from '#lib/data/palette.js';
 	import { resolveTabColor, type TabColorFolder } from '#lib/sessions/tab-colors.js';
 	import SessionEditor from './SessionEditor.svelte';
@@ -56,7 +59,10 @@
 	let vaults = $state<VaultView[]>([]);
 	let search = $state('');
 	/** The sidebar's list: sessions or saved credentials (as the app's tabs). */
-	let listTab = $state<'sessions' | 'credentials'>('sessions');
+	let listTab = $state<'sessions' | 'credentials' | 'k8s'>('sessions');
+	/** The saved Kubernetes clusters, with the server and user their
+	 *  kubeconfigs name. */
+	let clusters = $state<K8sCluster[]>([]);
 	interface Tab {
 		key: number;
 		/** The saved session's id, for the list's marks. */
@@ -233,6 +239,8 @@
 			identity = await unlock(transfer, password);
 			password = '';
 			vaults = await load(identity, transfer);
+			const personal = vaults.find((v) => v.personal && !v.error);
+			setHistorySource(personal ? { identity, vaultId: personal.id } : null);
 			keepKeys();
 			stage = 'open';
 			armIdle();
@@ -252,6 +260,55 @@
 		const personal = vaults.find((v) => v.personal);
 		setSavedKeys(new Map((personal?.sshKeys ?? []).map((k) => [k.id, k])), personal?.defaultKey ?? null);
 		setPersonalLogins(personal?.credentials ?? new Map(), personal?.loginChoices ?? new Map());
+		void keepClusters(personal?.clusters ?? []);
+	}
+
+	/** The clusters the app's DevOps page saved, for the Kubernetes tab. */
+	/** Bumped by every load and by locking: a load that finishes after a
+	 *  newer one, or after the vaults locked, keeps nothing. */
+	let clusterLoad = 0;
+
+	async function keepClusters(saved: NonNullable<VaultView['clusters']>) {
+		const load = ++clusterLoad;
+		let list: K8sCluster[] = saved.map((c) => ({ ...c, server: '', user: '' }));
+		if (list.length) {
+			try {
+				await wasm();
+				list = list.map((c) => {
+					try {
+						const found = (WebK8s.contexts(c.kubeconfig) as { contexts: { name: string; server: string; user: string }[] }).contexts.find((x) => x.name === c.context);
+						return found ? { ...c, server: found.server, user: found.user } : c;
+					} catch {
+						return c;
+					}
+				});
+			} catch {
+				/* listed without servers */
+			}
+		}
+		if (load !== clusterLoad || !identity) return;
+		clusters = list;
+		setClusters(list);
+		if (!list.length && listTab === 'k8s') listTab = 'sessions';
+	}
+
+	/** A saved cluster in a tab of its own, through its route. */
+	function openCluster(c: K8sCluster) {
+		let host = '';
+		let port = 443;
+		try {
+			({ host, port } = WebK8s.server(c.kubeconfig, c.context) as { host: string; port: number });
+		} catch (e) {
+			error = String(e);
+			return;
+		}
+		// "Connect through" wins; an SSH session route is the same as one step.
+		const route = c.through ?? (c.route.kind === 'session' && c.route.sessionId ? [{ type: 'ssh', session_id: c.route.sessionId }] : []);
+		const raw = { id: c.id, kind: 'k8s', name: c.name, host, port, route };
+		const same = tabs.filter((tab) => tab.session === c.id).length;
+		const key = nextKey++;
+		tabs.push({ key, session: c.id, title: same ? `${c.name} (${same + 1})` : c.name, found: { raw, credentials: new Map(), folders: new Map() }, color: null });
+		active = key;
 	}
 
 	/** A vault's own page (credentials, SSH keys, Trash, tag looks). The
@@ -300,11 +357,15 @@
 		active = null;
 		layout = null;
 		stopBroadcast();
+		setHistorySource(null);
 		identity?.free();
 		identity = null;
 		vaults = [];
 		setSavedKeys(new Map(), null);
 		setPersonalLogins(new Map(), new Map());
+		clusterLoad++;
+		clusters = [];
+		setClusters([]);
 		search = '';
 		dialog = null;
 		resetPrefs();
@@ -861,7 +922,7 @@
 		}
 	}
 
-	const CONNECTABLE = new Set(['ssh', 'telnet', 'vnc', 'rdp', 'proxmox', 'bmc']);
+	const CONNECTABLE = new Set(['ssh', 'telnet', 'vnc', 'rdp', 'proxmox', 'bmc', 's3', 'mqtt']);
 
 	/** The person's snippets (their own vault). */
 	const snippetList = $derived(vaults.find((v) => v.personal)?.snippets ?? []);
@@ -976,6 +1037,9 @@
 					<div class="list-tabs" role="tablist">
 						<button role="tab" aria-selected={listTab === 'sessions'} class:on={listTab === 'sessions'} onclick={() => (listTab = 'sessions')}>{t('web.tab_sessions')}</button>
 						<button role="tab" aria-selected={listTab === 'credentials'} class:on={listTab === 'credentials'} onclick={() => (listTab = 'credentials')}>{t('web.list_tab_credentials')}</button>
+						{#if clusters.length}
+							<button role="tab" aria-selected={listTab === 'k8s'} class:on={listTab === 'k8s'} onclick={() => (listTab = 'k8s')}>{t('nav.kubernetes')}</button>
+						{/if}
 					</div>
 					{#if vaults.some((v) => v.personal && !v.error)}
 						<button class="icon" title={t('web.vault_keys')} aria-label={t('web.vault_keys')} onclick={() => openVaultPage('keys')}>
@@ -987,7 +1051,9 @@
 						{#if trashCount}<span class="count">{trashCount}</span>{/if}
 					</button>
 				</div>
-				{#if listTab === 'credentials'}
+				{#if listTab === 'k8s'}
+					<ClusterList {clusters} bind:search open={openIds} current={currentId} onopen={openCluster} />
+				{:else if listTab === 'credentials'}
 					<CredentialList
 						{vaults}
 						bind:search

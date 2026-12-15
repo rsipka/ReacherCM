@@ -102,7 +102,8 @@ pub(crate) enum OpenError {
 /// keeps `keep` (what the connection runs through) while it is open.
 pub(crate) async fn open(https: &Https, target: &str, headers: &[(&str, String)], keepalive: Keepalive) -> Result<(WsLink, Keep), OpenError> {
     let (tls, keep) = https.dial().await.map_err(OpenError::Https)?;
-    let mut req = format!("wss://{}{target}", https.authority())
+    let scheme = if https.plain() { "ws" } else { "wss" };
+    let mut req = format!("{scheme}://{}{target}", https.authority())
         .into_client_request()
         .map_err(|e| OpenError::Other(e.to_string()))?;
     for (k, v) in headers {

@@ -255,3 +255,34 @@ impl ApprovalRequest {
         Ok(transfer.to_string())
     }
 }
+
+/// The keys for the account's synced terminal history (the personal vault's).
+#[wasm_bindgen]
+pub struct WebHistoryKey(crate::history::HistoryKey);
+
+#[wasm_bindgen]
+impl WebIdentity {
+    /// The history keys of the personal vault in `bundle`.
+    #[wasm_bindgen(js_name = historyKey)]
+    pub fn history_key(&self, bundle: &[u8]) -> Result<WebHistoryKey, JsError> {
+        crate::history::HistoryKey::for_bundle(bundle, &self.0).map(WebHistoryKey).map_err(fail)
+    }
+}
+
+#[wasm_bindgen]
+impl WebHistoryKey {
+    /// Open a page of records (`[{id, run_id, deleted, ciphertext}]`, as the
+    /// server lists them): `[{type: "command", ...} | {type: "deleted", kind,
+    /// syncId}]`, in the same order. A record that does not open fails all.
+    pub fn open(&self, records: JsValue) -> Result<JsValue, JsError> {
+        let list: Vec<crate::history::Envelope> = serde_wasm_bindgen::from_value(records).map_err(|_| JsError::new("format"))?;
+        let mut out = Vec::with_capacity(list.len());
+        for envelope in &list {
+            match self.0.open(envelope).map_err(fail)? {
+                crate::history::Change::Other => {}
+                change => out.push(change),
+            }
+        }
+        serde_wasm_bindgen::to_value(&out).map_err(|e| JsError::new(&e.to_string()))
+    }
+}

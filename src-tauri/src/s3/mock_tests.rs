@@ -393,12 +393,12 @@ fn paths_and_addresses() {
     p.port = 443;
     let aws = S3Conn::new(&p).unwrap();
     assert_eq!(aws.region(), "eu-central-1");
-    assert_eq!(aws.target(Some("bkt"), "k"), ("bkt.s3.eu-central-1.amazonaws.com".into(), "/k".into()));
-    assert_eq!(aws.target(Some("b.dot"), "k").1, "/b.dot/k");
+    assert_eq!(aws.addr.target(Some("bkt"), "k"), ("bkt.s3.eu-central-1.amazonaws.com".into(), "/k".into()));
+    assert_eq!(aws.addr.target(Some("b.dot"), "k").1, "/b.dot/k");
     let mut p = params(9000);
     p.host = "minio.example.com".into();
     let minio = S3Conn::new(&p).unwrap();
-    assert_eq!(minio.target(Some("bkt"), ""), ("minio.example.com:9000".into(), "/bkt".into()));
+    assert_eq!(minio.addr.target(Some("bkt"), ""), ("minio.example.com:9000".into(), "/bkt".into()));
     assert!(minio.presign("bkt", "a.txt", 60).starts_with("http://minio.example.com:9000/bkt/a.txt?"));
     assert!(valid_bucket("my-bucket.1") && !valid_bucket("ab") && !valid_bucket("Upper"));
 }

@@ -23,8 +23,7 @@ use wasm_bindgen_futures::JsFuture;
 use crate::tcp::{BoxIo, Keep, WebTcp};
 use crate::timer::{now_ms, timeout};
 
-pub(crate) type Tls = tokio_rustls::client::TlsStream<BoxIo>;
-type Conn = BufReader<Tls>;
+type Conn = BufReader<BoxIo>;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// A connection unused for longer is not used again (servers close them).
@@ -94,6 +93,19 @@ struct Idle {
     at: f64,
 }
 
+/// How a connection to the server is secured.
+pub(crate) enum Security {
+    /// Plain HTTP (an S3 store on the local network, say).
+    Plain,
+    /// TLS checked as the app checks HTTPS sessions: the public roots, or a
+    /// certificate whose fingerprint is trusted; maybe with a client
+    /// certificate of our own.
+    Pinned { trusted: Vec<String>, client: Option<crate::ftp::tls::ClientAuth> },
+    /// TLS with a configuration of its own (a kubeconfig's CA and client
+    /// certificate), checked against `name`.
+    Custom { config: Arc<rustls::ClientConfig>, name: String },
+}
+
 /// One HTTPS server, reached through connections the page opens.
 pub(crate) struct Https {
     /// The host as the certificate names it (no brackets).
@@ -101,7 +113,10 @@ pub(crate) struct Https {
     port: u16,
     /// `() => Promise<WebTcp>`: a new byte connection to the server.
     opener: Function,
-    trusted: Vec<String>,
+    /// Asked of `opener` when the server is another host than the
+    /// session's (an S3 bucket's own host name).
+    dial_host: Option<String>,
+    security: Security,
     idle: RefCell<Vec<Idle>>,
     slots: tokio::sync::Semaphore,
 }
@@ -114,14 +129,26 @@ pub(crate) fn authority(host: &str, port: u16) -> String {
 
 impl Https {
     pub fn new(host: &str, port: u16, opener: Function, trusted: Vec<String>) -> Self {
+        Self::secured(host, port, opener, Security::Pinned { trusted, client: None })
+    }
+
+    pub fn secured(host: &str, port: u16, opener: Function, security: Security) -> Self {
         Self {
             host: host.trim().trim_matches(['[', ']']).to_string(),
             port,
             opener,
-            trusted,
+            dial_host: None,
+            security,
             idle: RefCell::new(Vec::new()),
             slots: tokio::sync::Semaphore::new(PARALLEL),
         }
+    }
+
+    /// Connections go to `host` rather than the session's server (the
+    /// page's opener is asked for it).
+    pub fn dialing(mut self, host: &str) -> Self {
+        self.dial_host = Some(host.to_string());
+        self
     }
 
     pub fn host(&self) -> &str {
@@ -138,35 +165,38 @@ impl Https {
 
     /// A new byte connection from the page.
     async fn open_tcp(&self) -> Result<(BoxIo, Keep), HttpsError> {
-        let promise: Promise = self
-            .opener
-            .call0(&JsValue::NULL)
-            .map_err(|e| HttpsError::Other(js_message(&e)))?
-            .dyn_into()
-            .map_err(|_| HttpsError::Other("the page gave no connection".into()))?;
-        let value = JsFuture::from(promise).await.map_err(|e| HttpsError::Other(js_message(&e)))?;
-        let mut tcp = <WebTcp as wasm_bindgen::convert::TryFromJsValue>::try_from_js_value(value)
-            .map_err(|_| HttpsError::Other("the page gave no connection".into()))?;
-        let io = tcp.io.take().ok_or_else(|| HttpsError::Other("the connection is closed".into()))?;
-        Ok((io, tcp.keep.take()))
+        open_from(&self.opener, self.dial_host.as_deref()).await.map_err(HttpsError::Other)
     }
 
-    /// A new TLS connection, its certificate checked.
-    pub async fn dial(&self) -> Result<(Tls, Keep), HttpsError> {
+    /// A new connection, TLS (its certificate checked) unless plain HTTP.
+    pub async fn dial(&self) -> Result<(BoxIo, Keep), HttpsError> {
         let work = async {
             let (io, keep) = self.open_tcp().await?;
-            let (config, refused) = crate::ftp::tls::pinning_config(&self.trusted).map_err(HttpsError::Other)?;
-            let name = rustls::pki_types::ServerName::try_from(self.host.clone())
-                .map_err(|e| HttpsError::Other(format!("{}: {e}", self.host)))?;
-            let tls = tokio_rustls::TlsConnector::from(Arc::new(config)).connect(name, io).await.map_err(|e| {
-                match refused.lock().ok().and_then(|mut r| r.take()) {
+            let (config, refused, name) = match &self.security {
+                Security::Plain => return Ok((io, keep)),
+                Security::Pinned { trusted, client } => {
+                    let (config, refused) = crate::ftp::tls::pinning_config_with(trusted, client.as_ref().map(|(c, k)| (c.clone(), k.clone_key())))
+                        .map_err(HttpsError::Other)?;
+                    (Arc::new(config), Some(refused), self.host.clone())
+                }
+                Security::Custom { config, name } => (config.clone(), None, name.clone()),
+            };
+            let server = rustls::pki_types::ServerName::try_from(name.clone()).map_err(|e| HttpsError::Other(format!("{name}: {e}")))?;
+            let tls = tokio_rustls::TlsConnector::from(config).connect(server, io).await.map_err(|e| {
+                match refused.and_then(|r| r.lock().ok().and_then(|mut r| r.take())) {
                     Some(fp) => HttpsError::UntrustedCert(fp),
                     None => HttpsError::Other(format!("TLS: {e}")),
                 }
             })?;
-            Ok((tls, keep))
+            let io: BoxIo = Box::new(tls);
+            Ok((io, keep))
         };
         timeout(CONNECT_TIMEOUT, work).await.unwrap_or(Err(HttpsError::Timeout))
+    }
+
+    /// Whether requests go without TLS.
+    pub fn plain(&self) -> bool {
+        matches!(self.security, Security::Plain)
     }
 
     fn take_idle(&self) -> Option<Idle> {
@@ -193,8 +223,8 @@ impl Https {
             let (mut conn, keep, reused) = match idle {
                 Some(i) => (i.conn, i.keep, true),
                 None => {
-                    let (tls, keep) = self.dial().await?;
-                    (BufReader::new(tls), keep, false)
+                    let (io, keep) = self.dial().await?;
+                    (BufReader::new(io), keep, false)
                 }
             };
             match timeout(limit, exchange(&mut conn, &authority, req)).await {
@@ -215,10 +245,113 @@ impl Https {
         Err(HttpsError::Other("the server closed the connection".into()))
     }
 
+    /// Send `req` on a connection of its own and hand the answer's body to
+    /// `on_data` piece by piece as it comes (a followed log), until it ends
+    /// or `stop` resolves. An error status comes back whole, as `Err(Ok(..))`.
+    pub async fn stream(&self, req: &Request, stop: impl std::future::Future<Output = ()>, mut on_data: impl FnMut(&[u8])) -> Result<(), Result<Response, HttpsError>> {
+        let (io, _keep) = self.dial().await.map_err(Err)?;
+        let mut conn = BufReader::new(io);
+        let bytes = request_bytes(&self.authority(), req);
+        let started = async {
+            conn.write_all(&bytes).await.map_err(|e| e.to_string())?;
+            conn.flush().await.map_err(|e| e.to_string())?;
+            loop {
+                let (status, reason, headers) = read_head(&mut conn, false).await.map_err(|e| match e {
+                    Exchange::Stale => "the server closed the connection".to_string(),
+                    Exchange::Failed(m) => m,
+                })?;
+                if !(100..200).contains(&status) || status == 101 {
+                    return Ok((status, reason, headers));
+                }
+            }
+        };
+        let (status, reason, headers) = match timeout(CONNECT_TIMEOUT, started).await {
+            None => return Err(Err(HttpsError::Timeout)),
+            Some(Err(m)) => return Err(Err(HttpsError::Other(m))),
+            Some(Ok(head)) => head,
+        };
+        let get = |name: &str| headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.clone());
+        let chunked = get("transfer-encoding").is_some_and(|t| t.to_ascii_lowercase().contains("chunked"));
+        if !(200..300).contains(&status) {
+            // An error's body is short: read it, as far as it comes in time.
+            let mut body = Vec::new();
+            let read = async {
+                if chunked {
+                    read_chunked(&mut conn).await.unwrap_or_default()
+                } else {
+                    let _ = (&mut conn).take(MAX_HEAD as u64).read_to_end(&mut body).await;
+                    std::mem::take(&mut body)
+                }
+            };
+            let body = timeout(Duration::from_secs(10), read).await.unwrap_or_default();
+            return Err(Ok(Response { status, reason, headers, body }));
+        }
+        let follow = async {
+            let mut buf = vec![0u8; 16 * 1024];
+            if chunked {
+                loop {
+                    let mut line = String::new();
+                    if conn.read_line(&mut line).await.map_err(|e| e.to_string())? == 0 {
+                        return Ok(());
+                    }
+                    let size = line.trim().split(';').next().unwrap_or_default();
+                    let mut left = usize::from_str_radix(size.trim(), 16).map_err(|_| "bad chunk".to_string())?;
+                    if left == 0 {
+                        return Ok(());
+                    }
+                    while left > 0 {
+                        let want = left.min(buf.len());
+                        conn.read_exact(&mut buf[..want]).await.map_err(|e| e.to_string())?;
+                        on_data(&buf[..want]);
+                        left -= want;
+                    }
+                    let mut crlf = String::new();
+                    conn.read_line(&mut crlf).await.map_err(|e| e.to_string())?;
+                }
+            } else {
+                let mut left = get("content-length").and_then(|l| l.trim().parse::<u64>().ok());
+                loop {
+                    if left == Some(0) {
+                        return Ok(());
+                    }
+                    let want = left.map_or(buf.len(), |l| (l as usize).min(buf.len()));
+                    let n = conn.read(&mut buf[..want]).await.map_err(|e| e.to_string())?;
+                    if n == 0 {
+                        return Ok(());
+                    }
+                    on_data(&buf[..n]);
+                    if let Some(l) = &mut left {
+                        *l -= n as u64;
+                    }
+                }
+            }
+        };
+        let follow = std::pin::pin!(follow);
+        let stop = std::pin::pin!(stop);
+        match futures::future::select(follow, stop).await {
+            futures::future::Either::Left((Err(m), _)) => Err(Err(HttpsError::Other(m))),
+            _ => Ok(()),
+        }
+    }
+
     /// Drop the open connections.
     pub fn close(&self) {
         self.idle.borrow_mut().clear();
     }
+}
+
+/// A new byte connection from the page's `opener` (`(host?) =>
+/// Promise<WebTcp>`), to `host` when named.
+pub(crate) async fn open_from(opener: &Function, host: Option<&str>) -> Result<(BoxIo, Keep), String> {
+    let called = match host {
+        Some(host) => opener.call1(&JsValue::NULL, &JsValue::from_str(host)),
+        None => opener.call0(&JsValue::NULL),
+    };
+    let promise: Promise = called.map_err(|e| js_message(&e))?.dyn_into().map_err(|_| "the page gave no connection".to_string())?;
+    let value = JsFuture::from(promise).await.map_err(|e| js_message(&e))?;
+    let mut tcp = <WebTcp as wasm_bindgen::convert::TryFromJsValue>::try_from_js_value(value).map_err(|_| "the page gave no connection".to_string())?;
+    let io = tcp.io.take().ok_or_else(|| "the connection is closed".to_string())?;
+    Ok((io, tcp.keep.take()))
 }
 
 /// A request that changes something was sent and nothing came back.
@@ -250,8 +383,13 @@ fn failed(e: impl std::fmt::Display) -> Exchange {
 
 /// The request as bytes.
 pub(crate) fn request_bytes(authority: &str, req: &Request) -> Vec<u8> {
-    let mut head = format!("{} {} HTTP/1.1\r\nHost: {authority}\r\n", req.method, req.target);
     let has = |name: &str| req.headers.iter().any(|(k, _)| k.eq_ignore_ascii_case(name));
+    // A request may name its own Host (as it was signed, say).
+    let mut head = if has("host") {
+        format!("{} {} HTTP/1.1\r\n", req.method, req.target)
+    } else {
+        format!("{} {} HTTP/1.1\r\nHost: {authority}\r\n", req.method, req.target)
+    };
     if !has("user-agent") {
         head.push_str("User-Agent: ReacherCM-web\r\n");
     }
