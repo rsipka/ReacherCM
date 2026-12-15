@@ -6051,5 +6051,6 @@
   "web.log_file_too_large": "Die Datei ist größer als {{size}}. Öffnen Sie sie in der App.",
   "web.log_view_cut": "Das Protokoll ist länger, als der Viewer behält: sein Anfang fehlt hier. Bildschirm zeigt ihn beim Abspielen.",
   "web.log_export_cut": "Reacher CM: Der Anfang dieses Protokolls fehlt hier, weil es zu lang war, um es im Browser abzuspielen. Das Originalprotokoll ({{name}}) enthält alles.",
-  "web.log_export_cut_notice": "Der Anfang des Protokolls fehlt (zu lang zum Abspielen hier); der Text sagt es in der ersten Zeile. Das Originalprotokoll enthält alles."
+  "web.log_export_cut_notice": "Der Anfang des Protokolls fehlt (zu lang zum Abspielen hier); der Text sagt es in der ersten Zeile. Das Originalprotokoll enthält alles.",
+  "web.broadcast_one": "Ein Terminal ist für die Übertragung gewählt. Fügen Sie ein weiteres mit seiner Übertragen-Schaltfläche hinzu."
 }
