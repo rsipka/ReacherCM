@@ -47,6 +47,27 @@ export function registerHttps(key: string, session: HttpsSession): void {
 const LOGOUT_MS = 4000;
 
 const closing = new Map<string, Promise<void>>();
+/** Logins still opening, by tab: a closing tab waits for them too. */
+const opening = new Map<string, Set<Promise<unknown>>>();
+
+/** Track a login while it opens, for the tab's shutdown. */
+function track<T>(key: string, login: Promise<T>): Promise<T> {
+	let set = opening.get(key);
+	if (!set) opening.set(key, (set = new Set()));
+	const mine = set;
+	mine.add(login);
+	const forget = () => {
+		mine.delete(login);
+		if (mine.size === 0 && opening.get(key) === mine) opening.delete(key);
+	};
+	login.then(forget, forget);
+	return login;
+}
+
+/** The tab is closing or closed: a login that just opened must not stay. */
+function gone(key: string): boolean {
+	return closing.has(key) || !sessions.has(key);
+}
 
 /** The tab closes: its logins end first (a BMC has only a few login slots,
  *  and its logout needs the route still open), within a few seconds. Safe
@@ -58,6 +79,8 @@ export function unregisterHttps(key: string): Promise<void> {
 	const ends: Promise<void>[] = [];
 	for (const [id, c] of proxmox) if (c.tabKey === key) dropProxmox(id);
 	for (const [id, c] of bmc) if (c.tabKey === key) ends.push(dropBmc(id));
+	// Logins still opening log themselves out when they finish (see run).
+	for (const login of opening.get(key) ?? []) ends.push(login.then(() => undefined, () => undefined));
 	const done = Promise.race([Promise.all(ends).then(() => undefined), new Promise<void>((r) => setTimeout(r, LOGOUT_MS))]);
 	closing.set(key, done);
 	void done.then(() => closing.delete(key));
@@ -176,7 +199,13 @@ async function run(command: string, args: Record<string, any>): Promise<unknown>
 		case 'proxmox_connect': {
 			const s = need(args.sessionId);
 			await wasm();
-			const conn = (await WebProxmox.connect(await described('proxmox', s), s.opener, args.password ?? undefined, args.otp ?? undefined)) as WebProxmox;
+			const key: string = args.sessionId;
+			const conn = (await track(key, WebProxmox.connect(await described('proxmox', s), s.opener, args.password ?? undefined, args.otp ?? undefined))) as WebProxmox;
+			if (gone(key)) {
+				conn.close();
+				release(conn);
+				throw CLOSED();
+			}
 			dropProxmox(args.id);
 			proxmox.set(args.id, { tabKey: args.sessionId, conn });
 			return conn.opened();
@@ -195,7 +224,21 @@ async function run(command: string, args: Record<string, any>): Promise<unknown>
 		case 'bmc_connect': {
 			const s = need(args.sessionId);
 			await wasm();
-			const conn = (await WebBmc.connect(await described('bmc', s), s.opener, args.password ?? undefined)) as WebBmc;
+			const key: string = args.sessionId;
+			// The logout of a login that finishes while its tab closes is part
+			// of the login, so the closing tab waits for it (within its limit).
+			const conn = await track(
+				key,
+				(async () => {
+					const conn = (await WebBmc.connect(await described('bmc', s), s.opener, args.password ?? undefined)) as WebBmc;
+					if (gone(key)) {
+						await conn.close().catch(() => undefined);
+						release(conn);
+						throw CLOSED();
+					}
+					return conn;
+				})()
+			);
 			await dropBmc(args.id);
 			bmc.set(args.id, { tabKey: args.sessionId, conn });
 			return conn.opened();
