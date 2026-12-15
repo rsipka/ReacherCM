@@ -22,6 +22,7 @@
     "web-password-fields:test": "node scripts/web-password-fields-test.mjs",
     "web-ssh-size:test": "node --experimental-strip-types scripts/web-ssh-size-test.mjs",
     "web-rdp-size:test": "node --experimental-strip-types scripts/web-rdp-size-test.mjs",
+    "web-compact:test": "svelte-kit sync && node scripts/web-compact-test.mjs",
     "web-auth:test": "node --experimental-transform-types scripts/web-auth-test.mjs",
     "web-bulk:test": "node --experimental-strip-types scripts/web-bulk-test.mjs",
     "x11:test": "node --experimental-strip-types scripts/x11-test.mjs",

@@ -15,6 +15,7 @@ export type Theme = 'dark' | 'light' | 'system';
 export type CursorStyle = 'block' | 'underline' | 'bar';
 
 export interface Prefs {
+	compactLayout: boolean;
 	locale: string | null;
 	theme: Theme;
 	terminalThemeId: string;
@@ -77,6 +78,7 @@ export interface Prefs {
 export type LogMode = 'off' | 'printable' | 'all';
 
 const DEFAULTS: Prefs = {
+	compactLayout: false,
 	locale: null,
 	theme: 'system',
 	terminalThemeId: '',
@@ -122,6 +124,16 @@ export const prefs: Prefs = $state({ ...DEFAULTS });
 let revision = 0;
 /** Whether the server's copy was read (else nothing is written). */
 let loaded = false;
+let syncCompact = false;
+const COMPACT_KEY = 'reachercm-web-compact-layout';
+
+function localCompact(): boolean {
+	try {
+		return localStorage.getItem(COMPACT_KEY) === 'true';
+	} catch {
+		return false;
+	}
+}
 
 const PATH = '/api/v1/preferences';
 
@@ -148,6 +160,7 @@ function decode(values: Record<string, string>): Prefs {
 	if (['auto', 'always', 'never'].includes(values.mobileBarShow)) out.barShow = values.mobileBarShow as Prefs['barShow'];
 	for (const key of ['themeId', 'themeLight', 'themeDark'] as const) if (typeof values[key] === 'string') out[key] = values[key];
 	const flag = (value: string | undefined, fallback: boolean) => (value === 'true' ? true : value === 'false' ? false : fallback);
+	out.compactLayout = flag(values.compactLayout, false);
 	out.lineNumbers = flag(values.terminalLineNumbers, false);
 	out.timestamps = flag(values.terminalTimestamps, false);
 	out.gutterPhones = flag(values.terminalGutterPhones, false);
@@ -176,6 +189,7 @@ function decode(values: Record<string, string>): Prefs {
 
 /** The account's preferences as read, not applied yet. */
 export interface FetchedPrefs {
+	syncCompact: boolean;
 	revision: number;
 	values: Prefs;
 }
@@ -188,7 +202,8 @@ export async function fetchPrefs(): Promise<FetchedPrefs | null> {
 		const response = await api(PATH);
 		if (!response.ok) return null;
 		const body = await response.json();
-		return { revision: typeof body?.revision === 'number' ? body.revision : 0, values: decode(body?.values ?? {}) };
+		const syncCompact = Array.isArray(body?.supported) ? body.supported.includes('compactLayout') : body?.values?.compactLayout !== undefined;
+		return { syncCompact, revision: typeof body?.revision === 'number' ? body.revision : 0, values: decode(body?.values ?? {}) };
 	} catch {
 		return null;
 	}
@@ -196,10 +211,14 @@ export async function fetchPrefs(): Promise<FetchedPrefs | null> {
 
 /** Apply what fetchPrefs read; later saves start from its revision. */
 export async function usePrefs(fetched: FetchedPrefs | null): Promise<void> {
-	if (!fetched) return;
+	syncCompact = fetched?.syncCompact ?? false;
+	if (!fetched) {
+		prefs.compactLayout = localCompact();
+		return;
+	}
 	revision = fetched.revision;
 	loaded = true;
-	await apply(fetched.values);
+	await apply(syncCompact ? fetched.values : { ...fetched.values, compactLayout: localCompact() });
 }
 
 async function apply(next: Prefs) {
@@ -218,8 +237,9 @@ export class PrefsError extends Error {}
 
 /** Save changes; on a conflict, read the newer copy and try once more. */
 export async function savePrefs(changes: Partial<Prefs>): Promise<void> {
-	if (!loaded) throw new PrefsError('web.prefs_unavailable');
+	const compact = changes.compactLayout;
 	const wire: Record<string, string | null> = {};
+	if (syncCompact && compact !== undefined) wire.compactLayout = String(compact);
 	if ('locale' in changes) wire.locale = changes.locale ?? null;
 	if (changes.theme) wire.theme = changes.theme;
 	if (changes.fontFamily !== undefined) wire.fontFamily = changes.fontFamily;
@@ -242,6 +262,20 @@ export async function savePrefs(changes: Partial<Prefs>): Promise<void> {
 	if (changes.copyOnSelect !== undefined) wire.terminalCopyOnSelect = String(changes.copyOnSelect);
 	if (changes.middleClickPaste !== undefined) wire.terminalMiddleClickPaste = String(changes.middleClickPaste);
 	if (changes.wordSeparators !== undefined) wire.terminalWordSeparators = changes.wordSeparators;
+	function saveLocalCompact() {
+		if (syncCompact || compact === undefined) return;
+		try {
+			localStorage.setItem(COMPACT_KEY, String(compact));
+		} catch {
+			// Browser storage is unavailable; still apply the choice for this unlock.
+		}
+		prefs.compactLayout = compact;
+	}
+	if (Object.keys(wire).length === 0) {
+		saveLocalCompact();
+		return;
+	}
+	if (!loaded) throw new PrefsError('web.prefs_unavailable');
 	for (let attempt = 0; attempt < 2; attempt++) {
 		const response = await api(PATH, {
 			method: 'PATCH',
@@ -251,7 +285,10 @@ export async function savePrefs(changes: Partial<Prefs>): Promise<void> {
 		const body = await response.json().catch(() => null);
 		if (response.ok) {
 			revision = body?.revision ?? revision;
-			await apply(decode(body?.values ?? {}));
+			const next = decode(body?.values ?? {});
+			if (!syncCompact) next.compactLayout = prefs.compactLayout;
+			await apply(next);
+			saveLocalCompact();
 			return;
 		}
 		if (response.status === 409 && body) {
@@ -266,6 +303,7 @@ export async function savePrefs(changes: Partial<Prefs>): Promise<void> {
 /** Forget the account's choices (lock): back to the page's defaults. */
 export function resetPrefs() {
 	loaded = false;
+	syncCompact = false;
 	revision = 0;
 	Object.assign(prefs, DEFAULTS);
 	delete document.documentElement.dataset.theme;
