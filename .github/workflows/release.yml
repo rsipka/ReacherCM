@@ -545,7 +545,9 @@ jobs:
             if ! jq -e '.[][] | select(.name == "latest.json")' assets.json >/dev/null; then
               gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$temp_id" > latest.rpm.json
               jq -e --arg version "${GITHUB_REF_NAME#v}" \
-                '(.version | ltrimstr("v")) == $version and (.platforms["linux-x86_64-rpm"].signature // "") != ""' \
+                '(.version | ltrimstr("v")) == $version and
+                 all(.platforms["windows-x86_64", "darwin-aarch64", "darwin-x86_64", "linux-x86_64", "linux-x86_64-rpm"];
+                     ((.signature // "") | test("\\S")) and ((.url // "") | startswith("https://")))' \
                 latest.rpm.json >/dev/null \
                 || { echo "::error::latest.json is missing and latest.rpm.json is not a complete manifest for this release."; exit 1; }
               gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/assets/$temp_id" -f name=latest.json --jq .name
