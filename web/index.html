@@ -60,28 +60,38 @@
 					transform: translateX(250%);
 				}
 			}
+			/* The note and Reload link need no script: they fade in after 20 s
+			   by CSS alone (so they show even if no script loads at all), and
+			   at once when src/splash.ts sees a part of the app fail. */
+			#splash .note,
+			#splash .reload {
+				visibility: hidden;
+				opacity: 0;
+				animation: splash-show 0.3s 20s forwards;
+			}
+			@keyframes splash-show {
+				to {
+					visibility: visible;
+					opacity: 1;
+				}
+			}
+			#splash.failed .note,
+			#splash.failed .reload {
+				animation: none;
+				visibility: visible;
+				opacity: 1;
+			}
 			#splash .note {
-				display: none;
 				max-width: 320px;
 				margin: 0;
 				text-align: center;
-				opacity: 0.8;
 			}
-			#splash button {
-				display: none;
+			#splash .reload {
 				padding: 7px 16px;
-				border: 0;
 				border-radius: 6px;
 				background: #4c8bf5;
 				color: #fff;
-				font: inherit;
-				cursor: pointer;
-			}
-			#splash.slow .note,
-			#splash.slow button,
-			#splash.failed .note,
-			#splash.failed button {
-				display: block;
+				text-decoration: none;
 			}
 			#splash.failed .bar {
 				display: none;
@@ -106,8 +116,8 @@
 			<img src="../src-tauri/icons/128x128@2x.png" alt="" />
 			<div class="name">Reacher CM</div>
 			<div class="bar"></div>
-			<p class="note"></p>
-			<button type="button">Reload</button>
+			<p class="note">Loading is taking longer than usual.</p>
+			<a class="reload" href="">Reload</a>
 		</div>
 		<div id="app"></div>
 		<!-- src/splash.ts watches the splash; vite.config.ts adds it as a

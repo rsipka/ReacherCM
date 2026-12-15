@@ -1,13 +1,14 @@
 // Watches the loading splash in index.html until main.ts takes it away.
 // It imports nothing, so it loads even when the app's own scripts do not:
 // a script or style that fails to download, or an error while the app
-// starts, turns the bar into a message with Reload; a slow start gets a
-// hint after a while. The app's translations are not loaded yet, so the
-// few words here are English, or Czech for a Czech browser.
+// starts, shows the splash's note and Reload link at once with an error
+// (they appear after 20 s anyway, by CSS, even without this script). The
+// app's translations are not loaded yet, so the words here are English, or
+// Czech for a Czech browser.
 
 const splash = document.getElementById('splash');
 const note = splash?.querySelector<HTMLElement>('.note');
-const button = splash?.querySelector<HTMLButtonElement>('button');
+const reload = splash?.querySelector<HTMLElement>('.reload');
 
 const czech = (navigator.language ?? '').toLowerCase().startsWith('cs');
 const text = czech
@@ -27,31 +28,31 @@ function waiting(): boolean {
 	return !!splash && splash.isConnected && !splash.classList.contains('gone');
 }
 
-function show(state: 'slow' | 'failed'): void {
+function fail(): void {
 	if (!splash || !note || !waiting() || splash.classList.contains('failed')) return;
-	splash.classList.remove('slow');
-	splash.classList.add(state);
-	note.textContent = text[state];
-	splash.setAttribute('role', state === 'failed' ? 'alert' : 'status');
+	splash.classList.add('failed');
+	note.textContent = text.failed;
+	splash.setAttribute('role', 'alert');
 }
 
-if (splash && note && button) {
-	button.textContent = text.reload;
-	button.addEventListener('click', () => location.reload());
+if (splash && note && reload) {
+	note.textContent = text.slow;
+	reload.textContent = text.reload;
 
 	// A script, module part or style sheet that does not arrive fires
 	// `error` on its element (not bubbling, so listen in the capture phase);
 	// an exception while main.ts starts reaches the window as `error` too,
 	// a rejected promise as `unhandledrejection`.
-	const failed = (event: Event) => {
-		const el = event.target;
-		const resource =
-			el instanceof HTMLScriptElement ||
-			(el instanceof HTMLLinkElement && /stylesheet|modulepreload/.test(el.rel));
-		if (resource || el === window || event instanceof ErrorEvent) show('failed');
-	};
-	window.addEventListener('error', failed, true);
-	window.addEventListener('unhandledrejection', () => show('failed'));
-
-	setTimeout(() => show('slow'), 20_000);
+	window.addEventListener(
+		'error',
+		(event) => {
+			const el = event.target;
+			const resource =
+				el instanceof HTMLScriptElement ||
+				(el instanceof HTMLLinkElement && /stylesheet|modulepreload/.test(el.rel));
+			if (resource || el === window || event instanceof ErrorEvent) fail();
+		},
+		true
+	);
+	window.addEventListener('unhandledrejection', fail);
 }
