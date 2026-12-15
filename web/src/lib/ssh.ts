@@ -2,7 +2,7 @@
 // Sync API; the connection itself (hub WebSocket, TLS pinned to the agent,
 // SSH) runs in WebAssembly: src-tauri/crates/web-ssh.
 
-import init, { RdpStart, VncStart, WebCommandCapture, WebBmc, WebK8s, WebK8sLog, WebMqtt, WebProxmox, WebRdp, WebS3, WebSftp, WebSsh, WebTcp, WebTelnet, WebVnc } from '../wasm/reachercm_web_ssh.js';
+import init, { keyState, RdpStart, VncStart, WebCommandCapture, WebBmc, WebK8s, WebK8sLog, WebMqtt, WebProxmox, WebRdp, WebS3, WebSftp, WebSsh, WebTcp, WebTelnet, WebVnc } from '../wasm/reachercm_web_ssh.js';
 import { api, server } from './auth';
 import * as store from './store';
 
@@ -12,7 +12,7 @@ export async function wasm() {
 	await ready;
 }
 
-export { RdpStart, VncStart, WebCommandCapture, WebBmc, WebK8s, WebMqtt, WebProxmox, WebRdp, WebS3, WebSsh, WebTcp, WebTelnet, WebVnc };
+export { keyState, RdpStart, VncStart, WebCommandCapture, WebBmc, WebK8s, WebMqtt, WebProxmox, WebRdp, WebS3, WebSsh, WebTcp, WebTelnet, WebVnc };
 export type { WebK8sLog, WebSftp };
 
 export interface Agent {

@@ -31,6 +31,8 @@
 	import type { Direction } from '#lib/terminal/split.js';
 	import { BROADCAST_ICON, isTerminalReply, TYPED_WINDOW_MS } from '#lib/terminal/broadcast.js';
 	import { broadcastKey, broadcastPaste, broadcastTargets, broadcastTyped, registerTerminal, toggleBroadcast } from './lib/broadcast.svelte';
+	import { MIDDLE_CLICK_PASTE_MS, rightClickAction } from '#lib/terminal/mouse.js';
+	import { addToast } from './desk/toasts.svelte';
 
 	interface Props {
 		found: Found;
@@ -59,6 +61,8 @@
 	let progress = $state('');
 	let agentList = $state<Agent[]>([]);
 	let agentName = $state('');
+	/** The route's WireGuard tunnel is left out: the agent picked replaces it. */
+	let wireguardSkipped = $state(false);
 	let hops = $state<string[]>([]);
 	let promptHop = $state<Hop | null>(null);
 	let hostKey = $state<{ algorithm: string; fingerprint: string } | null>(null);
@@ -121,6 +125,162 @@
 	/** The terminal's own colours (the session's theme, else the defaults). */
 	const termBg = $derived(sessionPalette(found.raw.terminal_theme)?.background ?? '#000');
 	const termFg = $derived(sessionPalette(found.raw.terminal_theme)?.foreground ?? '#ccc');
+
+	// ---- Mouse: right-click menu, copy and paste (#lib/terminal/mouse) -----
+	// The app's synced Settings > Input: a right click opens a menu, pastes
+	// (as PuTTY) or copies the selection else pastes; Ctrl+right click
+	// always opens the menu; a program that tracks the mouse gets the click
+	// unless Shift is held. Copy on select, and middle-click paste.
+	let termMenu = $state<{ x: number; y: number; selection: boolean } | null>(null);
+	let termMenuEl = $state<HTMLElement | undefined>();
+	// Keys go to the menu while it is open; Escape closes it, wherever the
+	// focus went (xterm takes it back on the button's release).
+	$effect(() => {
+		if (!termMenu) return;
+		termMenuEl?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key !== 'Escape') return;
+			e.preventDefault();
+			e.stopPropagation();
+			menuAct(() => {});
+		};
+		addEventListener('keydown', onKey, true);
+		return () => removeEventListener('keydown', onKey, true);
+	});
+
+	async function copySelection(keep = false) {
+		const text = term?.hasSelection() ? term.getSelection() : '';
+		if (!text) return;
+		try {
+			await navigator.clipboard.writeText(text);
+		} catch {
+			addToast(t('web.copy_blocked'), 'error');
+			return;
+		}
+		if (!keep) term?.clearSelection();
+	}
+
+	/** Where a paste was asked to go, taken when the user asked for it. */
+	function pasteTarget() {
+		return { term, targets: broadcastTargets().join('\n') };
+	}
+
+	/** The clipboard into the terminal, as a paste (and to the broadcast). */
+	async function pasteClipboard(target = pasteTarget()) {
+		// Reading the clipboard (or the middle click's wait before it) can
+		// take a while, and by then this terminal or the broadcast's
+		// terminals may have changed. Then nothing is pasted.
+		const { term: asked, targets } = target;
+		const changed = () => broadcastTargets().join('\n') !== targets;
+		if (!asked || asked !== term || gone) return;
+		if (changed()) {
+			addToast(t('web.paste_broadcast_changed'), 'info');
+			return;
+		}
+		let text = '';
+		try {
+			text = (await navigator.clipboard.readText()) ?? '';
+		} catch {
+			// The browser keeps the clipboard to itself (Firefox without the
+			// permission, an insecure page): its own paste key still works.
+			addToast(t('web.paste_blocked'), 'error');
+			return;
+		}
+		if (!text || !term || term !== asked || gone || step !== 'terminal') return;
+		if (changed()) {
+			addToast(t('web.paste_broadcast_changed'), 'info');
+			return;
+		}
+		markUserInput();
+		sharePaste(text, () => term?.paste(text));
+		term.focus();
+	}
+
+	function openTermMenu(x: number, y: number) {
+		if (!term) return;
+		// Escape closes the menu; it is not for the shell as well.
+		term.blur();
+		termMenu = { x: Math.min(x, innerWidth - 200), y: Math.min(y, innerHeight - 220), selection: term.hasSelection() };
+	}
+
+	function menuAct(action: () => void) {
+		termMenu = null;
+		action();
+		term?.focus();
+	}
+
+	let middleAt = -Infinity;
+	let middlePasted = false;
+	let middleBlocked = false;
+	const LINUX = /Linux/.test(navigator.platform) && !/Android/.test(navigator.userAgent);
+
+	/** Wire the mouse to the terminal; returns how to undo it. */
+	function terminalMouse(el: HTMLElement): () => void {
+		const tracking = () => term?.modes.mouseTrackingMode !== 'none';
+		const onContextMenu = (e: MouseEvent) => {
+			if (!term) return;
+			e.preventDefault();
+			const action = rightClickAction({ mode: prefs.rightClick, hasSelection: term.hasSelection(), mouseTracking: tracking(), shift: e.shiftKey, ctrl: e.ctrlKey });
+			if (action === 'menu') openTermMenu(e.clientX, e.clientY);
+			else if (action === 'copy') void copySelection();
+			else if (action === 'paste') void pasteClipboard();
+		};
+		// Copy on select: once the button that made the selection is let go
+		// (maybe outside the terminal); the selection stays on screen.
+		const onSelectEnd = () => {
+			removeEventListener('mouseup', onSelectEnd, true);
+			setTimeout(() => prefs.copyOnSelect && void copySelection(true));
+		};
+		const onDown = (e: MouseEvent) => {
+			if (e.button === 0) {
+				removeEventListener('mouseup', onSelectEnd, true);
+				addEventListener('mouseup', onSelectEnd, true);
+			}
+			if (e.button === 1) {
+				middleAt = performance.now();
+				middlePasted = false;
+				middleBlocked = !prefs.middleClickPaste || (tracking() && !e.shiftKey);
+				// Elsewhere a middle click starts scrolling; on Linux the
+				// browser pastes the selection itself (a paste event).
+				if (!LINUX) e.preventDefault();
+			}
+		};
+		const onAux = (e: MouseEvent) => {
+			if (e.button !== 1 || middleBlocked) return;
+			// Taken at the click: a terminal that joins the broadcast while
+			// this waits is not a target.
+			const target = pasteTarget();
+			setTimeout(() => !middlePasted && void pasteClipboard(target), 60);
+		};
+		// Linux's own middle-click paste: let it through, or stop it when
+		// the setting is off or the program has the mouse.
+		const onPaste = (e: ClipboardEvent) => {
+			if (performance.now() - middleAt > MIDDLE_CLICK_PASTE_MS) return;
+			if (middleBlocked) {
+				e.preventDefault();
+				e.stopImmediatePropagation();
+			} else middlePasted = true;
+		};
+		// A key (Ctrl+V, Shift+Insert, Edit > Paste after it) is not the
+		// middle click: its paste is never taken for the mouse's.
+		const onKey = () => {
+			middleAt = -Infinity;
+		};
+		el.addEventListener('keydown', onKey, true);
+		el.addEventListener('contextmenu', onContextMenu, true);
+		el.addEventListener('mousedown', onDown, true);
+		el.addEventListener('auxclick', onAux, true);
+		el.addEventListener('paste', onPaste, true);
+		return () => {
+			removeEventListener('mouseup', onSelectEnd, true);
+			el.removeEventListener('keydown', onKey, true);
+			el.removeEventListener('contextmenu', onContextMenu, true);
+			el.removeEventListener('mousedown', onDown, true);
+			el.removeEventListener('auxclick', onAux, true);
+			el.removeEventListener('paste', onPaste, true);
+		};
+	}
+	let undoMouse: (() => void) | null = null;
 
 	// ---- Find (as the app's terminal bar) ---------------------------------
 	let search = $state<SearchAddon | null>(null);
@@ -318,13 +478,14 @@
 			return;
 		}
 		try {
-			routePlan = planRoute(found, lookup);
+			routePlan = planRoute(found, lookup, { replaceWireguard: true });
 			hops = routePlan.hops.map((h) => h.label);
 			if (routePlan.agent) {
 				agentName = routePlan.agent.name;
 				await connect(routePlan.agent.id);
 				return;
 			}
+			wireguardSkipped = !!routePlan.wireguardSkipped;
 			agentList = await listAgents();
 			step = 'agents';
 		} catch (e) {
@@ -507,7 +668,7 @@
 		forceGfx = true;
 		await chain?.close();
 		chain = null;
-		routePlan = planRoute(found, lookup);
+		routePlan = planRoute(found, lookup, { replaceWireguard: true });
 		step = 'connecting';
 		await connect(lastAgent);
 		return true;
@@ -537,6 +698,7 @@
 		search = new SearchAddon();
 		term.loadAddon(search);
 		term.open(termEl!);
+		undoMouse = terminalMouse(termEl!);
 		fit.fit();
 		clock = new LineClock(term, term.options.scrollback ?? 0);
 		clock.update(Date.now());
@@ -978,7 +1140,7 @@
 			await chain?.close();
 			chain = null;
 			// A fresh plan: logging in forgets each hop's saved secret.
-			routePlan = planRoute(found, lookup);
+			routePlan = planRoute(found, lookup, { replaceWireguard: true });
 			await connect(lastAgent);
 			return;
 		}
@@ -1058,6 +1220,7 @@
 	}
 
 	onDestroy(() => {
+		undoMouse?.();
 		if (tabId) registerTerminal(tabId, null);
 		stopCapture();
 		clearInterval(logTimer);
@@ -1162,6 +1325,9 @@
 
 	{#if step === 'agents'}
 		<div class="card">
+			{#if wireguardSkipped}
+				<p class="note">{t('web.route_wireguard_instead')}</p>
+			{/if}
 			{#if agentList.length === 0}
 				<p>{t('web.ssh_no_agents')}</p>
 				<button onclick={onclose}>{t('web.close_tab')}</button>
@@ -1259,6 +1425,20 @@
 					</div>
 				{/if}
 				<div class="term" bind:this={termEl}></div>
+				{#if termMenu}
+					{@const m = termMenu}
+					<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+					<div class="term-menu-backdrop" onclick={() => menuAct(() => {})} oncontextmenu={(e) => (e.preventDefault(), menuAct(() => {}))}></div>
+					<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+					<div class="term-menu" role="menu" tabindex="-1" bind:this={termMenuEl} style:left="{m.x}px" style:top="{m.y}px">
+						<button role="menuitem" disabled={!m.selection} onclick={() => menuAct(() => void copySelection())}>{t('textmenu.copy')}</button>
+						<button role="menuitem" onclick={() => menuAct(() => void pasteClipboard())}>{t('textmenu.paste')}</button>
+						<hr />
+						<button role="menuitem" onclick={() => menuAct(openFind)}><span>{t('terminal.menu_find')}</span><span class="hint">Ctrl+Shift+F</span></button>
+						<button role="menuitem" onclick={() => menuAct(() => term?.selectAll())}>{t('textmenu.select_all')}</button>
+						<button role="menuitem" onclick={() => menuAct(() => term?.clear())}>{t('terminal.menu_clear')}</button>
+					</div>
+				{/if}
 			</div>
 			{#if showFiles && step === 'terminal'}
 				<div class="files-full">
@@ -1470,4 +1650,51 @@
 		margin: 0;
 	}
 
+	.term-menu-backdrop {
+		position: fixed;
+		inset: 0;
+		z-index: 60;
+	}
+	.term-menu {
+		position: fixed;
+		z-index: 61;
+		min-width: 190px;
+		padding: 4px;
+		background: var(--bg-2);
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+		display: flex;
+		flex-direction: column;
+	}
+	.term-menu button {
+		display: flex;
+		justify-content: space-between;
+		gap: 16px;
+		text-align: left;
+		background: none;
+		border: none;
+		border-radius: 5px;
+		padding: 6px 10px;
+		color: var(--text);
+		font: inherit;
+		cursor: pointer;
+	}
+	.term-menu button:hover:not(:disabled),
+	.term-menu button:focus-visible {
+		background: var(--bg-3);
+	}
+	.term-menu button:disabled {
+		opacity: 0.45;
+		cursor: default;
+	}
+	.term-menu .hint {
+		color: var(--text-2);
+		font-size: 12px;
+	}
+	.term-menu hr {
+		border: none;
+		border-top: 1px solid var(--border);
+		margin: 4px 2px;
+	}
 </style>

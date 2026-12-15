@@ -8,6 +8,7 @@ import { api } from './auth';
 import { loadLocale } from '../../../src/lib/i18n';
 import { LANGUAGES } from '../../../src/lib/i18n/languages';
 import { scrollbackLines } from '#lib/terminal/scrollback.js';
+import { DEFAULT_WORD_SEPARATORS, rightClickMode, wordSeparator, type RightClickMode } from '#lib/terminal/mouse.js';
 import { loadTermThemes, terminalPalette } from './term-theme.svelte';
 
 export type Theme = 'dark' | 'light' | 'system';
@@ -58,6 +59,19 @@ export interface Prefs {
 	autoLockMinutes: number;
 	/** Lock when the page is hidden (another tab, the app in the background). */
 	lockWhenHidden: boolean;
+	/** A mouse click picks a session in the list, a double click opens it
+	 *  (the app's Open sessions with a double click). */
+	doubleClickToOpen: boolean;
+	/** Ask the saved credentials' key passphrases right after unlock and
+	 *  keep them until the page locks (Unlock credential keys at start). */
+	unlockKeysAtStart: boolean;
+	/** The terminal's mouse, as the app's Settings > Input: what a right
+	 *  click does, copy on select, middle-click paste, where a double
+	 *  click's word ends. */
+	rightClick: RightClickMode;
+	copyOnSelect: boolean;
+	middleClickPaste: boolean;
+	wordSeparators: string;
 }
 
 export type LogMode = 'off' | 'printable' | 'all';
@@ -93,7 +107,13 @@ const DEFAULTS: Prefs = {
 	rdpNewGraphicsFormats: true,
 	// Unset on the account: the web app's own default.
 	autoLockMinutes: 15,
-	lockWhenHidden: false
+	lockWhenHidden: false,
+	doubleClickToOpen: true,
+	unlockKeysAtStart: false,
+	rightClick: 'menu',
+	copyOnSelect: false,
+	middleClickPaste: true,
+	wordSeparators: DEFAULT_WORD_SEPARATORS
 };
 
 /** The preferences in use; terminals follow changes live. */
@@ -145,6 +165,12 @@ function decode(values: Record<string, string>): Prefs {
 	const lockMinutes = Number(values.autoLockMinutes);
 	if (values.autoLockMinutes && Number.isInteger(lockMinutes) && lockMinutes >= 0 && lockMinutes <= 60) out.autoLockMinutes = lockMinutes;
 	out.lockWhenHidden = flag(values.lockWhenHidden, false);
+	out.doubleClickToOpen = flag(values.doubleClickToOpen, DEFAULTS.doubleClickToOpen);
+	out.unlockKeysAtStart = flag(values.unlockKeysAtStart, false);
+	out.rightClick = rightClickMode(values.terminalRightClick);
+	out.copyOnSelect = flag(values.terminalCopyOnSelect, false);
+	out.middleClickPaste = flag(values.terminalMiddleClickPaste, true);
+	if (typeof values.terminalWordSeparators === 'string') out.wordSeparators = values.terminalWordSeparators;
 	return out;
 }
 
@@ -210,6 +236,12 @@ export async function savePrefs(changes: Partial<Prefs>): Promise<void> {
 	if (changes.rdpNewGraphicsFormats !== undefined) wire.rdpNewGraphicsFormats = String(changes.rdpNewGraphicsFormats);
 	if (changes.autoLockMinutes !== undefined) wire.autoLockMinutes = String(changes.autoLockMinutes);
 	if (changes.lockWhenHidden !== undefined) wire.lockWhenHidden = String(changes.lockWhenHidden);
+	if (changes.doubleClickToOpen !== undefined) wire.doubleClickToOpen = String(changes.doubleClickToOpen);
+	if (changes.unlockKeysAtStart !== undefined) wire.unlockKeysAtStart = String(changes.unlockKeysAtStart);
+	if (changes.rightClick !== undefined) wire.terminalRightClick = changes.rightClick;
+	if (changes.copyOnSelect !== undefined) wire.terminalCopyOnSelect = String(changes.copyOnSelect);
+	if (changes.middleClickPaste !== undefined) wire.terminalMiddleClickPaste = String(changes.middleClickPaste);
+	if (changes.wordSeparators !== undefined) wire.terminalWordSeparators = changes.wordSeparators;
 	for (let attempt = 0; attempt < 2; attempt++) {
 		const response = await api(PATH, {
 			method: 'PATCH',
@@ -254,6 +286,7 @@ export function terminalOptions(phone: boolean, sessionTheme?: string | null) {
 		cursorStyle: prefs.cursorStyle,
 		cursorBlink: prefs.cursorBlink,
 		scrollback: scrollbackLines(prefs.scrollback, phone),
+		wordSeparator: wordSeparator(prefs.wordSeparators),
 		...(theme ? { theme } : {})
 	};
 }

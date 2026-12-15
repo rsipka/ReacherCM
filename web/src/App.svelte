@@ -9,6 +9,8 @@
 	import { setPersonalLogins, setSavedKeys, wasm, WebK8s } from './lib/ssh';
 	import { setClusters, type K8sCluster } from './lib/https';
 	import ClusterList from './ClusterList.svelte';
+	import UnlockKeys from './UnlockKeys.svelte';
+	import { lockedKeys, setKeysUnlockEnabled, type LockedKey } from './lib/unlocked-keys';
 	import icon from '../../static/app-icon.png';
 	import SessionView from './SessionView.svelte';
 	import BroadcastBar from './BroadcastBar.svelte';
@@ -110,7 +112,8 @@
 		| { kind: 'run'; picked: Picked[]; tag: string }
 		| { kind: 'quick' }
 		| { kind: 'open-all'; picked: Picked[]; from: { tag: string } | { folder: string }; broadcast: boolean }
-		| { kind: 'vault'; vaultId: string; tab: VaultTab; edit?: string | null; folderId?: string | null };
+		| { kind: 'vault'; vaultId: string; tab: VaultTab; edit?: string | null; folderId?: string | null }
+		| { kind: 'unlock-keys'; keys: LockedKey[] };
 	let dialog = $state<Dialog | null>(null);
 	/** What a change did, for a moment (as the app's toasts). */
 	let notice = $state('');
@@ -321,6 +324,53 @@
 		}
 	}
 
+	/** Unlock credential keys at start (synced setting): the keys found
+	 *  to ask for, waiting until no other dialog is open. */
+	let pendingKeys = $state<LockedKey[] | null>(null);
+	/** Bumped by locking and by the setting going off: a scan or a queue
+	 *  from before is dropped. */
+	let keysRound = 0;
+
+	/** Find the saved credentials' keys that need a passphrase now. */
+	async function askKeys() {
+		setKeysUnlockEnabled(prefs.unlockKeysAtStart);
+		if (!prefs.unlockKeysAtStart) return;
+		const personal = vaults.find((v) => v.personal && !v.error);
+		const keys = new Map((personal?.sshKeys ?? []).map((k) => [k.id, k]));
+		const credentials = vaults.filter((v) => !v.error).flatMap((v) => [...v.credentials.values()]);
+		const round = keysRound;
+		const attempt = unlockAttempt;
+		const locked = await lockedKeys(credentials, keys, personal?.defaultKey ?? null).catch(() => []);
+		// Locked again meanwhile, or the setting went off: not any more.
+		if (round !== keysRound || attempt !== unlockAttempt || stage !== 'open' || !prefs.unlockKeysAtStart) return;
+		pendingKeys = locked.length ? locked : null;
+	}
+
+	// The setting changed (here or on another device): on asks now, off
+	// forgets what was kept and drops questions not asked yet.
+	let keysSetting = false;
+	$effect(() => {
+		const on = stage === 'open' && prefs.unlockKeysAtStart;
+		if (on === keysSetting) return;
+		keysSetting = on;
+		if (on) void askKeys();
+		else {
+			keysRound++;
+			pendingKeys = null;
+			if (dialog?.kind === 'unlock-keys') dialog = null;
+			if (stage === 'open') setKeysUnlockEnabled(false);
+		}
+	});
+
+	// The questions wait while another dialog is open, and show once it closes.
+	$effect(() => {
+		if (pendingKeys && !dialog && stage === 'open' && prefs.unlockKeysAtStart) {
+			const keys = pendingKeys;
+			pendingKeys = null;
+			dialog = { kind: 'unlock-keys', keys };
+		}
+	});
+
 	/** The imported SSH keys sessions name by id (the personal vault's). */
 	function keepKeys() {
 		const personal = vaults.find((v) => v.personal);
@@ -433,6 +483,9 @@
 		vaults = [];
 		setSavedKeys(new Map(), null);
 		setPersonalLogins(new Map(), new Map());
+		setKeysUnlockEnabled(false);
+		keysRound++;
+		pendingKeys = null;
 		clusterLoad++;
 		clusters = [];
 		setClusters([]);
@@ -1377,6 +1430,14 @@
 					{:else if dialog.kind === 'vault-move'}
 						{@const d = dialog}
 						<MoveToVault picked={d.picked} {vaults} onsave={(target, folderId, copy) => moveToVault(d.picked, target, folderId, copy)} oncancel={() => (dialog = null)} />
+					{:else if dialog.kind === 'unlock-keys'}
+						<UnlockKeys
+							keys={dialog.keys}
+							ondone={(count) => {
+								dialog = null;
+								if (count) tell(t('web.keys_unlocked', { count: String(count) }));
+							}}
+						/>
 					{:else if dialog.kind === 'compare'}
 						{@const d = dialog}
 						<SessionCompare

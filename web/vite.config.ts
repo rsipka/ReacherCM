@@ -68,10 +68,19 @@ const KEEP = [
 	'common.',
 	'security.auto_lock',
 	'security.lock_when_hidden',
+	'security.unlock_keys_at_start',
+	'authprompt.unlock_',
+	'authprompt.title_unlock',
+	'settings.double_click_open',
 	'compare.',
 	'tags.',
 	'start.recent',
-	'quick_connect.'
+	'quick_connect.',
+	'settings.term_',
+	'textmenu.copy',
+	'textmenu.paste',
+	'textmenu.select_all',
+	'terminal.menu_'
 ];
 function webStrings(): Plugin {
 	return {

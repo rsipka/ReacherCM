@@ -16,6 +16,7 @@
 	import { canReorder, FOLDER_SORTS, folderSortChange, LIST_SORTS, sortByNameChanges, stepChanges, type FolderSort, type ListSort } from './lib/order';
 	import type { Change } from './lib/edit';
 	import type { Folder, Session, VaultView } from './lib/vault';
+	import { prefs } from './lib/prefs.svelte';
 
 	interface Props {
 		vaults: VaultView[];
@@ -253,6 +254,24 @@
 			selected = new Set();
 			anchor = null;
 		}
+		// Open sessions with a double click (the synced setting): a mouse
+		// click only picks the row, the dblclick opens it. Enter, Space and
+		// a tap still open at once, as in the app.
+		if (needsDouble(event)) {
+			(event.currentTarget as HTMLElement | null)?.focus();
+			return;
+		}
+		if (connectable.has(s.kind)) onopen(s, vault);
+	}
+
+	/** A mouse (or pen) click while double click opens; not a key or a tap. */
+	function needsDouble(event: MouseEvent): boolean {
+		return prefs.doubleClickToOpen && event.detail > 0 && (event as PointerEvent).pointerType !== 'touch';
+	}
+
+	function rowDouble(event: MouseEvent, s: Session, vault: VaultView) {
+		if (!prefs.doubleClickToOpen || afterHold() || event.ctrlKey || event.metaKey || event.shiftKey) return;
+		if (selecting && writable(vault)) return;
 		if (connectable.has(s.kind)) onopen(s, vault);
 	}
 
@@ -538,7 +557,7 @@
 		class:drop-before={over === `s:${s.id}:b`}
 		class:drop-after={over === `s:${s.id}:a`}
 		style:padding-left="{10 + depth * 14}px"
-		title={can ? `${s.name}\n${address(s)}` : t('web.list_unavailable')}
+		title={can ? `${t(prefs.doubleClickToOpen ? 'session.double_click_connect_to' : 'session.connect_to', { name: s.name })}\n${address(s)}` : t('web.list_unavailable')}
 		aria-disabled={!can && !picking}
 		aria-pressed={picking ? selected.has(key) : undefined}
 		draggable={siblings && draggable(vault) ? 'true' : undefined}
@@ -547,6 +566,7 @@
 		ondragover={(e) => siblings && overRow(e, s, vault, folderId)}
 		ondrop={(e) => siblings && dropRow(e, s, vault, folderId, siblings)}
 		onclick={(e) => rowClick(e, s, vault)}
+		ondblclick={(e) => rowDouble(e, s, vault)}
 		onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), rowClick(e as unknown as MouseEvent, s, vault))}
 		oncontextmenu={(e) => openMenu(e, { vault, session: s })}
 		onpointerdown={(e) => holdStart(e, { vault, session: s })}
@@ -1036,6 +1056,9 @@
 	.count {
 		font-size: 11px;
 		color: var(--text-2);
+	}
+	.session:focus:not(.current):not(.selected) {
+		background: color-mix(in srgb, var(--accent) 14%, transparent);
 	}
 	.session.open {
 		background: color-mix(in srgb, var(--accent) 10%, transparent);

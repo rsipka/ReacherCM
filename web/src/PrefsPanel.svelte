@@ -4,6 +4,7 @@
 	on the Sync portal's Preferences page.
 -->
 <script lang="ts">
+	import { DEFAULT_WORD_SEPARATORS } from '#lib/terminal/mouse.js';
 	import { t } from '../../src/lib/i18n';
 	import { LANGUAGES } from '../../src/lib/i18n/languages';
 	import { PrefsError, prefs, savePrefs, type CursorStyle, type LogMode, type Theme } from './lib/prefs.svelte';
@@ -32,6 +33,12 @@
 	let rdpNewFormats = $state(prefs.rdpNewGraphicsFormats);
 	let autoLock = $state(String(prefs.autoLockMinutes));
 	let lockWhenHidden = $state(prefs.lockWhenHidden);
+	let doubleClick = $state(prefs.doubleClickToOpen);
+	let unlockKeys = $state(prefs.unlockKeysAtStart);
+	let rightClick = $state(prefs.rightClick);
+	let copyOnSelect = $state(prefs.copyOnSelect);
+	let middleClick = $state(prefs.middleClickPaste);
+	let wordSeparators = $state(prefs.wordSeparators);
 	// The app's choices, and any other time set elsewhere.
 	const LOCK_MINUTES = [...new Set([0, 1, 5, 15, 30, 60, prefs.autoLockMinutes])].sort((a, b) => a - b);
 	let busy = $state(false);
@@ -65,6 +72,12 @@
 		if (rdpNewFormats !== prefs.rdpNewGraphicsFormats) changes.rdpNewGraphicsFormats = rdpNewFormats;
 		if (Number(autoLock) !== prefs.autoLockMinutes) changes.autoLockMinutes = Number(autoLock);
 		if (lockWhenHidden !== prefs.lockWhenHidden) changes.lockWhenHidden = lockWhenHidden;
+		if (doubleClick !== prefs.doubleClickToOpen) changes.doubleClickToOpen = doubleClick;
+		if (unlockKeys !== prefs.unlockKeysAtStart) changes.unlockKeysAtStart = unlockKeys;
+		if (rightClick !== prefs.rightClick) changes.rightClick = rightClick;
+		if (copyOnSelect !== prefs.copyOnSelect) changes.copyOnSelect = copyOnSelect;
+		if (middleClick !== prefs.middleClickPaste) changes.middleClickPaste = middleClick;
+		if (wordSeparators !== prefs.wordSeparators) changes.wordSeparators = wordSeparators;
 		if (Object.keys(changes).length === 0) {
 			onclose();
 			return;
@@ -155,6 +168,38 @@
 			</select>
 			<small class="hint">{t('web.prefs_log_hint')}</small>
 		</label>
+		<h3 class="wide">{t('web.prefs_mouse')}</h3>
+		<label class="wide">
+			<span>{t('settings.term_right_click')}</span>
+			<select bind:value={rightClick}>
+				<option value="menu">{t('settings.term_right_click_menu')}</option>
+				<option value="paste">{t('settings.term_right_click_paste')}</option>
+				<option value="copy-paste">{t('settings.term_right_click_copy_paste')}</option>
+			</select>
+			<small class="hint">{t('settings.term_right_click_desc')}</small>
+		</label>
+		<label class="check wide" title={t('settings.term_copy_on_select_desc')}>
+			<input type="checkbox" bind:checked={copyOnSelect} />
+			<span>{t('settings.term_copy_on_select')}</span>
+		</label>
+		<label class="check wide" title={t('settings.term_middle_click_desc')}>
+			<input type="checkbox" bind:checked={middleClick} />
+			<span>{t('settings.term_middle_click')}</span>
+		</label>
+		<label class="wide">
+			<span>{t('settings.term_word_separators')}</span>
+			<span class="sep-row">
+				<input bind:value={wordSeparators} spellcheck="false" autocomplete="off" />
+				<button type="button" onclick={() => (wordSeparators = DEFAULT_WORD_SEPARATORS)} disabled={wordSeparators === DEFAULT_WORD_SEPARATORS}>{t('settings.term_word_separators_reset')}</button>
+			</span>
+			<small class="hint">{t('settings.term_word_separators_desc')}</small>
+		</label>
+		<h3 class="wide">{t('web.prefs_sessions')}</h3>
+		<label class="check wide">
+			<input type="checkbox" bind:checked={doubleClick} />
+			<span>{t('settings.double_click_open')}</span>
+		</label>
+		<small class="hint wide">{t('settings.double_click_open_desc')}</small>
 		<h3 class="wide">{t('settings.rdp_section')}</h3>
 		<label class="check wide" title={t('settings.rdp_gfx_desc')}>
 			<input type="checkbox" bind:checked={rdpGfx} />
@@ -179,6 +224,11 @@
 			<span>{t('security.lock_when_hidden')}</span>
 		</label>
 		<small class="hint wide">{t('security.lock_when_hidden_desc')}</small>
+		<label class="check wide">
+			<input type="checkbox" bind:checked={unlockKeys} />
+			<span>{t('security.unlock_keys_at_start')}</span>
+		</label>
+		<small class="hint wide">{t('web.prefs_unlock_keys_hint')}</small>
 	</div>
 	{#if ontags}
 		<p class="small"><button type="button" class="link" onclick={ontags}>{t('web.vault_tags')}…</button></p>
@@ -262,5 +312,13 @@
 		.grid {
 			grid-template-columns: 1fr;
 		}
+	}
+	.sep-row {
+		display: flex;
+		gap: 8px;
+	}
+	.sep-row input {
+		flex: 1;
+		font-family: ui-monospace, Menlo, Consolas, monospace;
 	}
 </style>
