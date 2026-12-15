@@ -1,0 +1,65 @@
+name: Release checks
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/**'
+      - 'scripts/*.sh'
+      - 'scripts/ci/**'
+      - 'scripts/release*.mjs'
+      - 'src-tauri/tauri.conf.json'
+      - 'src-tauri/linux/**'
+      - 'src-tauri/icons/**'
+      - 'package*.json'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/**'
+      - 'scripts/*.sh'
+      - 'scripts/ci/**'
+      - 'scripts/release*.mjs'
+      - 'src-tauri/tauri.conf.json'
+      - 'src-tauri/linux/**'
+      - 'src-tauri/icons/**'
+      - 'package*.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Validate release scripts
+        run: |
+          shellcheck --severity=error scripts/*.sh
+          python3 scripts/ci/release-smoke.py
+      - name: Validate GitHub Actions syntax and expressions
+        run: |
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          "$(go env GOPATH)/bin/actionlint" -shellcheck='' -pyflakes='' .github/workflows/*.yml
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+      - name: Smoke-test unsigned Linux bundles with a stand-in executable
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm
+          npm ci
+          # Only test package layout. The stand-in lacks Tauri's updater marker.
+          mkdir -p src-tauri/target/release
+          cp /bin/true src-tauri/target/release/reachercm
+          node_modules/.bin/tauri bundle --ci --bundles deb,rpm \
+            --config '{"version":"1.0.0","bundle":{"createUpdaterArtifacts":false,"linux":{"rpm":{"release":"1"}}}}'
+          cd src-tauri/target/release/bundle
+          dpkg-deb -c deb/*.deb > deb-files
+          rpm -qlp rpm/*.rpm > rpm-files
+          for list in deb-files rpm-files; do
+            grep -F 'usr/bin/reachercm' "$list"
+            grep -F 'usr/share/metainfo/com.reachercm.client.metainfo.xml' "$list"
+          done
