@@ -27,13 +27,14 @@
 	import VaultPanel from './VaultPanel.svelte';
 	import CredentialList from './CredentialList.svelte';
 	import { EditError, baseWithout, deleteChange, folderChange, newId, personalLoginChange, readRecords, sessionChange, unclearWrite, trashChange, write, type MyLogin } from './lib/edit';
-	import { loadPrefs, prefs, resetPrefs } from './lib/prefs.svelte';
+	import { fetchPrefs, prefs, resetPrefs, usePrefs } from './lib/prefs.svelte';
 	import { setHistorySource } from './lib/history.svelte';
 	import { folderColorCss } from '#lib/data/palette.js';
 	import { resolveTabColor, type TabColorFolder } from '#lib/sessions/tab-colors.js';
 	import SessionEditor from './SessionEditor.svelte';
 	import FolderEditor from './FolderEditor.svelte';
 	import PrefsPanel from './PrefsPanel.svelte';
+	import { install, promptInstall } from './lib/install.svelte';
 	import Toasts from './Toasts.svelte';
 	import { onTabRequest, type TabRequest } from './lib/open-tab';
 	import { savedSessionId } from './lib/https';
@@ -42,7 +43,8 @@
 
 	type Stage = 'loading' | 'signed-out' | 'approve' | 'locked' | 'open';
 
-	const IDLE_LOCK_MS = 15 * 60 * 1000;
+	/** Lock when hidden waits this long (a file picker, a glance at another app). */
+	const HIDDEN_GRACE_MS = 15_000;
 
 	let stage = $state<Stage>('loading');
 	let error = $state('');
@@ -81,6 +83,15 @@
 	let active = $state<number | null>(null);
 	let nextKey = 1;
 	let idle: ReturnType<typeof setTimeout> | undefined;
+	let lastActivity = Date.now();
+	let hiddenAt = 0;
+	/** Unlocking: the vault is open but not shown until preferences are known. */
+	let opening = false;
+	/** The longest the page was hidden during that, then back. */
+	let hiddenWhileOpening = 0;
+	/** Each unlock's number; Lock and Forget this browser move it on. */
+	let unlockAttempt = 0;
+	let hiddenTimer: ReturnType<typeof setTimeout> | undefined;
 
 	/** The dialog over the page: a session or folder being edited, or the preferences. */
 	type Dialog =
@@ -132,6 +143,7 @@
 		// session must keep the page from locking.
 		const activity = () => armIdle();
 		for (const name of ['pointerdown', 'keydown']) addEventListener(name, activity, true);
+		document.addEventListener('visibilitychange', visibility);
 		// A file dropped outside the file browser would make the browser
 		// open it in place of the page, ending every session.
 		const keepPage = (event: DragEvent) => {
@@ -149,10 +161,17 @@
 			removeEventListener('dragover', keepPage);
 			removeEventListener('drop', keepPage);
 			removeEventListener('resize', resized);
+			document.removeEventListener('visibilitychange', visibility);
 			clearTimeout(poll);
 			clearTimeout(idle);
+			clearTimeout(hiddenTimer);
 		};
 	});
+
+	/** Install as an app: the browser's prompt, or (iOS) the steps for it. */
+	async function onInstall() {
+		if (!(await promptInstall())) tell(t('web.install_ios'));
+	}
 
 	async function onSignIn() {
 		busy = true;
@@ -231,26 +250,64 @@
 	async function onUnlock(event: SubmitEvent) {
 		event.preventDefault();
 		if (!transfer || !password) return;
+		// Lock or Forget this browser meanwhile ends this attempt: nothing it
+		// opened is shown, and what it holds is dropped. Numbered before the
+		// first wait, and checked after every one.
+		const attempt = ++unlockAttempt;
+		const current = () => attempt === unlockAttempt;
 		error = '';
 		busy = true;
+		// Time hidden counts from here (the button was just used, so visible).
+		opening = true;
+		hiddenAt = document.hidden ? Date.now() : 0;
+		hiddenWhileOpening = 0;
+		let me: WebIdentity | null = null;
+		const drop = () => {
+			me?.free();
+			me = null;
+			// Preferences it applied, unless a newer unlock has shown its own.
+			if (!identity) resetPrefs();
+		};
 		// Let the page paint "Unlocking..." before Argon2id holds the thread.
 		await new Promise((resolve) => setTimeout(resolve, 30));
+		if (!current()) {
+			busy = false;
+			return;
+		}
 		try {
-			identity = await unlock(transfer, password);
+			me = await unlock(transfer, password);
+			if (!current()) return drop();
 			password = '';
-			vaults = await load(identity, transfer);
+			const loaded = await load(me, transfer);
+			if (!current()) return drop();
+			// The synced Lock when hidden must be known before the vault shows;
+			// the preferences are applied only once this attempt still counts.
+			const fetched = await fetchPrefs();
+			if (!current()) return drop();
+			await usePrefs(fetched);
+			if (!current()) return drop();
+			// Time hidden while unlocking, up to now (drop resets the preferences).
+			const hiddenFor = Math.max(hiddenWhileOpening, document.hidden && hiddenAt ? Date.now() - hiddenAt : 0);
+			if (prefs.lockWhenHidden && hiddenFor >= HIDDEN_GRACE_MS) return drop();
+			opening = false;
+			identity = me;
+			me = null;
+			vaults = loaded;
 			const personal = vaults.find((v) => v.personal && !v.error);
 			setHistorySource(personal ? { identity, vaultId: personal.id } : null);
 			keepKeys();
 			stage = 'open';
 			armIdle();
-			void loadPrefs();
+			// Still hidden: the rest of the grace, counted from hiding.
+			armHiddenLock();
 		} catch (e) {
-			const code = readerError(e);
-			error = code === 'wrong_password' ? t('web.wrong_password') : authMessage(e);
-			identity?.free();
-			identity = null;
+			if (current()) {
+				const code = readerError(e);
+				error = code === 'wrong_password' ? t('web.wrong_password') : authMessage(e);
+			}
+			drop();
 		} finally {
+			if (current()) opening = false;
 			busy = false;
 		}
 	}
@@ -352,7 +409,11 @@
 	}
 
 	function lock() {
+		// Ends an unlock still in progress (see onUnlock).
+		unlockAttempt++;
+		opening = false;
 		clearTimeout(idle);
+		clearTimeout(hiddenTimer);
 		tabs = [];
 		active = null;
 		layout = null;
@@ -372,9 +433,56 @@
 		if (stage === 'open') stage = 'locked';
 	}
 
+	/** The synced Auto-lock time; a browser locks after an hour at most. */
+	function idleMs(): number {
+		const minutes = prefs.autoLockMinutes > 0 ? prefs.autoLockMinutes : 60;
+		return Math.min(minutes, 60) * 60_000;
+	}
+
 	function armIdle() {
+		lastActivity = Date.now();
 		clearTimeout(idle);
-		if (identity) idle = setTimeout(lock, IDLE_LOCK_MS);
+		if (identity) idle = setTimeout(lock, idleMs());
+	}
+	// A changed (or just loaded) Auto-lock time counts from now.
+	$effect(() => {
+		void prefs.autoLockMinutes;
+		armIdle();
+	});
+
+	/** Lock when hidden, counted from when the page was hidden: on hiding,
+	 *  and again once a vault opened (and its preferences loaded) while hidden. */
+	function armHiddenLock() {
+		clearTimeout(hiddenTimer);
+		if (!identity || opening || !prefs.lockWhenHidden || !document.hidden || !hiddenAt) return;
+		const left = HIDDEN_GRACE_MS - (Date.now() - hiddenAt);
+		hiddenTimer = setTimeout(() => document.hidden && identity && lock(), Math.max(0, left));
+	}
+
+	/** Time in the background: timers may not run there (phones), so the
+	 *  way back checks it too. Lock when hidden locks after a short grace. */
+	function visibility() {
+		clearTimeout(hiddenTimer);
+		if (document.hidden) {
+			// Kept also while unlocking: the vault may open behind the tab.
+			hiddenAt = Date.now();
+			armHiddenLock();
+			return;
+		}
+		if (!identity || opening) {
+			// Back while unlocking: keep the longest time away until the
+			// synced setting is known (onUnlock checks it).
+			if (opening && hiddenAt) hiddenWhileOpening = Math.max(hiddenWhileOpening, Date.now() - hiddenAt);
+			hiddenAt = 0;
+			return;
+		}
+		const now = Date.now();
+		if ((prefs.lockWhenHidden && hiddenAt && now - hiddenAt >= HIDDEN_GRACE_MS) || now - lastActivity >= idleMs()) {
+			lock();
+		} else {
+			armIdle();
+		}
+		hiddenAt = 0;
 	}
 
 	/** A saved session by id in any open vault, with its vault's credentials. */
@@ -940,6 +1048,12 @@
 		<h1>Reacher CM</h1>
 		<span class="beta">{t('web.beta')}</span>
 		<span class="spacer"></span>
+		{#if install.available}
+			<button class="install" onclick={onInstall} title={t('web.install_title')} aria-label={t('web.install')}>
+				<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14" /></svg>
+				<span>{t('web.install')}</span>
+			</button>
+		{/if}
 		{#if stage === 'open'}
 			<button onclick={reload} disabled={busy}>{t('web.refresh')}</button>
 			<button onclick={() => (dialog = { kind: 'prefs' })}>{t('web.prefs_title')}</button>
@@ -1204,14 +1318,26 @@
 	main {
 		max-width: 520px;
 		margin: 0 auto;
-		padding: 16px;
+		padding: max(16px, var(--safe-top)) max(16px, var(--safe-right)) max(16px, var(--safe-bottom)) max(16px, var(--safe-left));
 	}
+	/* The open app fills the screen; on touch screens the part above an
+	   on-screen keyboard (lib/viewport.ts), so the terminal and its key row
+	   stay in view. Safe areas keep it clear of notches and the home bar. */
 	main.full {
 		max-width: none;
-		height: 100dvh;
+		position: fixed;
+		left: 0;
+		right: 0;
+		top: var(--vv-top, 0px);
+		height: var(--vv-height, 100dvh);
 		display: flex;
 		flex-direction: column;
-		padding: 10px 12px 12px;
+		padding: max(10px, var(--safe-top)) max(12px, var(--safe-right)) max(12px, var(--safe-bottom)) max(12px, var(--safe-left));
+	}
+	.install {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
 	}
 	header {
 		display: flex;
@@ -1440,6 +1566,9 @@
 			padding: 5px 10px;
 			white-space: nowrap;
 		}
+		main.full .install span {
+			display: none;
+		}
 	}
 	.tabs {
 		grid-area: tabs;
@@ -1493,8 +1622,9 @@
 		display: flex;
 		align-items: flex-start;
 		justify-content: center;
-		padding: 6vh 12px 12px;
+		padding: calc(6vh + var(--safe-top)) max(12px, var(--safe-right)) calc(12px + var(--safe-bottom)) max(12px, var(--safe-left));
 		overflow-y: auto;
+		overscroll-behavior: contain;
 	}
 	.dialog {
 		width: min(640px, 100%);

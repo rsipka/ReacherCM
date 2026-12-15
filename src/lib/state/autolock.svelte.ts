@@ -1,6 +1,7 @@
 /**
- * Locking Reach by itself: after a stretch without keyboard or mouse use, and
- * when the computer's own session locks or sleeps. Both are off until switched
+ * Locking Reach by itself: after a stretch without keyboard or mouse use,
+ * when the computer's own session locks or sleeps, and when the window is
+ * hidden (minimized, in the background on a phone). All are off until switched
  * on in Settings → Security. A lock holds the vault (see `vaultState.held`), so
  * it stays locked until the user opens it from the lock screen; terminals and
  * remote desktops that are already open keep running behind it.
@@ -11,13 +12,34 @@ import { lock, vaultState } from './vault.svelte';
 
 const ACTIVITY = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'] as const;
 const CHECK_EVERY_MS = 15_000;
+/** Lock when hidden waits this long, so a file dialog or a glance elsewhere does not lock. */
+export const HIDDEN_GRACE_MS = 15_000;
 
 const settings = getSettings();
 let lastActivity = Date.now();
 let started = false;
+let hiddenAt = 0;
+let hiddenTimer: ReturnType<typeof setTimeout> | undefined;
 
 export function noteActivity(): void {
 	lastActivity = Date.now();
+}
+
+/** How long the hidden window has gone without use (of a floating window). */
+function hiddenQuiet(): number {
+	return Date.now() - Math.max(hiddenAt, lastActivity);
+}
+
+/** While hidden with Lock when hidden on: lock once the grace has passed
+ *  since hiding or since the last use, whichever is later. */
+function armHiddenLock(): void {
+	clearTimeout(hiddenTimer);
+	if (!document.hidden || !hiddenAt || !settings.lockWhenHidden) return;
+	hiddenTimer = setTimeout(() => {
+		if (!document.hidden || !settings.lockWhenHidden) return;
+		if (hiddenQuiet() >= HIDDEN_GRACE_MS) void lockNow('hidden');
+		else armHiddenLock();
+	}, Math.max(0, HIDDEN_GRACE_MS - hiddenQuiet()));
 }
 
 async function lockNow(reason: string): Promise<void> {
@@ -59,12 +81,25 @@ export function startAutoLock(): void {
 	// Timers may not run while Reach is in the background, so on the way back
 	// the time away is checked before it counts as activity.
 	document.addEventListener('visibilitychange', () => {
-		if (document.hidden) return;
+		if (document.hidden) {
+			hiddenAt = Date.now();
+			clearTimeout(hiddenTimer);
+			// Lock when hidden: after a short grace, so a file picker or a
+			// quick look at another window does not lock. Use of a floating
+			// session window meanwhile is use of the app.
+			// Each use restarts the grace, so the lock comes once that use stops.
+			armHiddenLock();
+			return;
+		}
+		clearTimeout(hiddenTimer);
 		const minutes = settings.autoLockMinutes;
-		if (minutes > 0 && Date.now() - lastActivity >= minutes * 60_000) {
+		if (settings.lockWhenHidden && hiddenAt > 0 && hiddenQuiet() >= HIDDEN_GRACE_MS) {
+			void lockNow('hidden');
+		} else if (minutes > 0 && Date.now() - lastActivity >= minutes * 60_000) {
 			void lockNow(`away for more than ${minutes} minutes`);
 		} else {
 			noteActivity();
 		}
+		hiddenAt = 0;
 	});
 }

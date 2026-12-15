@@ -1,6 +1,6 @@
 // The account's synced preferences (Sync's /api/v1/preferences, the same
 // ones every app device follows) that make sense in a browser: language,
-// light or dark, and how terminals look. Read after unlock; a change made
+// light or dark, how terminals look, and when the page locks. Read after unlock; a change made
 // here is written back with the revision it was read at, so a newer one
 // from another device is never overwritten unseen.
 
@@ -54,6 +54,10 @@ export interface Prefs {
 	rdpGraphicsPipeline: boolean;
 	/** RDP: its newer picture formats (off: announced as a thin client). */
 	rdpNewGraphicsFormats: boolean;
+	/** Auto-lock: minutes without use (0: Never, which a browser caps at 60). */
+	autoLockMinutes: number;
+	/** Lock when the page is hidden (another tab, the app in the background). */
+	lockWhenHidden: boolean;
 }
 
 export type LogMode = 'off' | 'printable' | 'all';
@@ -86,7 +90,10 @@ const DEFAULTS: Prefs = {
 	pickerServer: true,
 	historyPatterns: [],
 	rdpGraphicsPipeline: false,
-	rdpNewGraphicsFormats: true
+	rdpNewGraphicsFormats: true,
+	// Unset on the account: the web app's own default.
+	autoLockMinutes: 15,
+	lockWhenHidden: false
 };
 
 /** The preferences in use; terminals follow changes live. */
@@ -135,23 +142,38 @@ function decode(values: Record<string, string>): Prefs {
 	if (typeof values.historyPatterns === 'string') out.historyPatterns = values.historyPatterns.split('\n').map((p) => p.trim()).filter(Boolean);
 	if (values.rdpGraphicsPipeline === 'true' || values.rdpGraphicsPipeline === 'false') out.rdpGraphicsPipeline = values.rdpGraphicsPipeline === 'true';
 	if (values.rdpNewGraphicsFormats === 'true' || values.rdpNewGraphicsFormats === 'false') out.rdpNewGraphicsFormats = values.rdpNewGraphicsFormats === 'true';
+	const lockMinutes = Number(values.autoLockMinutes);
+	if (values.autoLockMinutes && Number.isInteger(lockMinutes) && lockMinutes >= 0 && lockMinutes <= 60) out.autoLockMinutes = lockMinutes;
+	out.lockWhenHidden = flag(values.lockWhenHidden, false);
 	return out;
 }
 
-/** Read the account's preferences and apply them. Failing is fine: the
- *  page keeps its defaults. */
-export async function loadPrefs(): Promise<void> {
+/** The account's preferences as read, not applied yet. */
+export interface FetchedPrefs {
+	revision: number;
+	values: Prefs;
+}
+
+/** Read the account's preferences without applying them (null: offline or
+ *  an older server, so the page keeps its defaults). */
+export async function fetchPrefs(): Promise<FetchedPrefs | null> {
 	void loadTermThemes();
 	try {
 		const response = await api(PATH);
-		if (!response.ok) return;
+		if (!response.ok) return null;
 		const body = await response.json();
-		revision = typeof body?.revision === 'number' ? body.revision : 0;
-		loaded = true;
-		await apply(decode(body?.values ?? {}));
+		return { revision: typeof body?.revision === 'number' ? body.revision : 0, values: decode(body?.values ?? {}) };
 	} catch {
-		/* offline or an older server: defaults */
+		return null;
 	}
+}
+
+/** Apply what fetchPrefs read; later saves start from its revision. */
+export async function usePrefs(fetched: FetchedPrefs | null): Promise<void> {
+	if (!fetched) return;
+	revision = fetched.revision;
+	loaded = true;
+	await apply(fetched.values);
 }
 
 async function apply(next: Prefs) {
@@ -186,6 +208,8 @@ export async function savePrefs(changes: Partial<Prefs>): Promise<void> {
 	if (changes.logMode !== undefined) wire.sessionLogMode = changes.logMode;
 	if (changes.rdpGraphicsPipeline !== undefined) wire.rdpGraphicsPipeline = String(changes.rdpGraphicsPipeline);
 	if (changes.rdpNewGraphicsFormats !== undefined) wire.rdpNewGraphicsFormats = String(changes.rdpNewGraphicsFormats);
+	if (changes.autoLockMinutes !== undefined) wire.autoLockMinutes = String(changes.autoLockMinutes);
+	if (changes.lockWhenHidden !== undefined) wire.lockWhenHidden = String(changes.lockWhenHidden);
 	for (let attempt = 0; attempt < 2; attempt++) {
 		const response = await api(PATH, {
 			method: 'PATCH',

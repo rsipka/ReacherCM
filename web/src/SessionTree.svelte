@@ -588,8 +588,10 @@
 	{@const target = menu.target}
 	{@const canWrite = writable(target.vault)}
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-	<div class="backdrop" onclick={() => Date.now() - heldAt > 600 && (menu = null)} oncontextmenu={(e) => { e.preventDefault(); menu = null; }}></div>
-	<div class="menu" role="menu" style:left="{menu.x}px" style:top="{menu.y}px">
+	<div class="backdrop sheetable" onclick={() => Date.now() - heldAt > 600 && (menu = null)} oncontextmenu={(e) => { e.preventDefault(); menu = null; }}></div>
+	<!-- A sheet from the bottom on phones (style.css), named by what it acts on. -->
+	<div class="menu sheetable" role="menu" style:left="{menu.x}px" style:top="{menu.y}px">
+		<div class="sheet-title">{target.session ? target.session.name : target.folder ? target.folder.name : vaultLabel(target.vault)}</div>
 		{#if target.session}
 			{#if connectable.has(target.session.kind)}
 				<button role="menuitem" onclick={() => act('connect')}>{t('web.connect')}</button>

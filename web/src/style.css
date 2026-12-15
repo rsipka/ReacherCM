@@ -170,3 +170,94 @@ button.link {
 	color: var(--accent);
 	text-decoration: underline;
 }
+
+/* ---- Phones and installed app ----
+   The page reaches under notches and home bars (viewport-fit=cover), so
+   whatever sits at an edge pads with the safe areas. While an on-screen
+   keyboard is open (html.keyboard, lib/viewport.ts) the bottom inset is
+   the keyboard's, not the home bar's. */
+:root {
+	--safe-top: env(safe-area-inset-top, 0px);
+	--safe-right: env(safe-area-inset-right, 0px);
+	--safe-bottom: env(safe-area-inset-bottom, 0px);
+	--safe-left: env(safe-area-inset-left, 0px);
+}
+:root.keyboard {
+	--safe-bottom: 0px;
+}
+
+/* iOS zooms into a field whose text is smaller than 16px when it takes the
+   keyboard (the terminal's hidden input too), and stays zoomed. */
+@media (pointer: coarse) {
+	input,
+	select,
+	textarea {
+		font-size: 16px;
+	}
+	.xterm .xterm-helper-textarea {
+		font-size: 16px !important;
+	}
+}
+
+/* Menus become a sheet from the bottom on phones: full width, big rows,
+   above the home bar. Components mark their menus with .sheetable and the
+   menu's own heading with .sheet-title (shown only as a sheet). */
+.sheet-title {
+	display: none;
+}
+@media (max-width: 760px) {
+	body .menu.sheetable {
+		left: 0 !important;
+		right: 0;
+		top: auto !important;
+		bottom: 0;
+		width: 100%;
+		max-height: 75%;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		border-radius: 14px 14px 0 0;
+		border-bottom: none;
+		padding: 6px max(8px, var(--safe-right)) calc(8px + var(--safe-bottom)) max(8px, var(--safe-left));
+		box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.35);
+		animation: sheet-up 0.16s ease-out;
+	}
+	body .menu.sheetable::before {
+		content: '';
+		align-self: center;
+		width: 36px;
+		height: 4px;
+		border-radius: 2px;
+		background: var(--border);
+		margin: 2px 0 6px;
+		flex-shrink: 0;
+	}
+	body .menu.sheetable button {
+		padding: 12px 14px;
+		font-size: 15px;
+	}
+	body .menu.sheetable .sheet-title {
+		display: block;
+		padding: 2px 14px 8px;
+		color: var(--text-2);
+		font-size: 13px;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		border-bottom: 1px solid var(--border);
+		margin-bottom: 4px;
+	}
+	body .backdrop.sheetable {
+		background: rgba(0, 0, 0, 0.4);
+	}
+}
+@keyframes sheet-up {
+	from {
+		transform: translateY(40%);
+		opacity: 0.4;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	body .menu.sheetable {
+		animation: none;
+	}
+}

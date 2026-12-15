@@ -36,7 +36,7 @@ export interface PreferencePatch {
 	changes: Preferences;
 }
 
-export const PREFERENCE_CATALOG_VERSION = 7;
+export const PREFERENCE_CATALOG_VERSION = 8;
 
 /** Added in catalog 6. A journal from before it never saw them, so the
  *  synced-by-default one is offered from this device and the others stay
@@ -45,6 +45,8 @@ const SYNCED_SINCE_6: readonly PreferenceKey[] = ['tabStyle'];
 const LOCAL_SINCE_6: readonly PreferenceKey[] = ['titlebarButtons', 'updateChannel'];
 /** Added in catalog 7, local until ticked: a layout is saved per device. */
 const LOCAL_SINCE_7: readonly PreferenceKey[] = ['startLayout'];
+/** Added in catalog 8, local until ticked, as the other lock settings. */
+const LOCAL_SINCE_8: readonly PreferenceKey[] = ['lockWhenHidden'];
 
 export interface PreferenceJournal {
 	initialized: boolean;
@@ -67,16 +69,19 @@ export function readPreferenceJournal(
 	const catalog6 = value.catalogVersion === 6;
 	const before6 = typeof value.catalogVersion === 'number' && value.catalogVersion < 6;
 	const before7 = typeof value.catalogVersion === 'number' && value.catalogVersion < 7;
+	const catalog7 = value.catalogVersion === 7;
+	const before8 = typeof value.catalogVersion === 'number' && value.catalogVersion < 8;
 	const legacySkipped = PREFERENCE_KEYS.filter((key) => saved.includes(key)
 		|| (before6 && LOCAL_SINCE_6.includes(key))
 		|| (before7 && LOCAL_SINCE_7.includes(key))
+		|| (before8 && LOCAL_SINCE_8.includes(key))
 		|| (value.catalogVersion === 2 && key === 'sessionLogFolder')
 		|| ((legacyExpanded || previousCatalog) && key === 'sessionLogMaskSecrets'));
 	// Old journals recorded the whole skip list. Migrate the old default list,
 	// and preserve lists that differ because this device chose its own settings.
 	const oldDefaults = legacyExpanded && PREFERENCE_KEYS.every((key) => key === 'mobileBarShow' || key === 'sessionLogMaskSecrets'
 		|| legacySkipped.includes(key) === !LEGACY_PREFERENCE_KEYS.includes(key));
-	const useDefaults = oldDefaults || (!legacyExpanded && !previousCatalog && !catalog5 && !catalog6 && value.catalogVersion !== PREFERENCE_CATALOG_VERSION);
+	const useDefaults = oldDefaults || (!legacyExpanded && !previousCatalog && !catalog5 && !catalog6 && !catalog7 && value.catalogVersion !== PREFERENCE_CATALOG_VERSION);
 	const skipped = PREFERENCE_KEYS.filter((key) => unavailable.includes(key) || (useDefaults
 		? DEFAULT_SKIPPED_KEYS.includes(key) || (!oldDefaults && legacySkipped.includes(key))
 		: legacySkipped.includes(key)));

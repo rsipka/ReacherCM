@@ -30,6 +30,10 @@
 	let logMode = $state<LogMode>(prefs.logMode);
 	let rdpGfx = $state(prefs.rdpGraphicsPipeline);
 	let rdpNewFormats = $state(prefs.rdpNewGraphicsFormats);
+	let autoLock = $state(String(prefs.autoLockMinutes));
+	let lockWhenHidden = $state(prefs.lockWhenHidden);
+	// The app's choices, and any other time set elsewhere.
+	const LOCK_MINUTES = [...new Set([0, 1, 5, 15, 30, 60, prefs.autoLockMinutes])].sort((a, b) => a - b);
 	let busy = $state(false);
 	let error = $state('');
 
@@ -59,6 +63,8 @@
 		if (logMode !== prefs.logMode) changes.logMode = logMode;
 		if (rdpGfx !== prefs.rdpGraphicsPipeline) changes.rdpGraphicsPipeline = rdpGfx;
 		if (rdpNewFormats !== prefs.rdpNewGraphicsFormats) changes.rdpNewGraphicsFormats = rdpNewFormats;
+		if (Number(autoLock) !== prefs.autoLockMinutes) changes.autoLockMinutes = Number(autoLock);
+		if (lockWhenHidden !== prefs.lockWhenHidden) changes.lockWhenHidden = lockWhenHidden;
 		if (Object.keys(changes).length === 0) {
 			onclose();
 			return;
@@ -158,6 +164,21 @@
 			<input type="checkbox" bind:checked={rdpNewFormats} disabled={!rdpGfx} />
 			<span>{t('settings.rdp_gfx_new')}</span>
 		</label>
+		<h3 class="wide">{t('web.prefs_security')}</h3>
+		<label class="wide">
+			<span>{t('security.auto_lock')}</span>
+			<select bind:value={autoLock}>
+				{#each LOCK_MINUTES as m (m)}
+					<option value={String(m)}>{m === 0 ? t('security.auto_lock_never') : t('security.auto_lock_minutes', { count: m })}</option>
+				{/each}
+			</select>
+			<small class="hint">{t('web.prefs_auto_lock_hint')}</small>
+		</label>
+		<label class="check wide">
+			<input type="checkbox" bind:checked={lockWhenHidden} />
+			<span>{t('security.lock_when_hidden')}</span>
+		</label>
+		<small class="hint wide">{t('security.lock_when_hidden_desc')}</small>
 	</div>
 	{#if ontags}
 		<p class="small"><button type="button" class="link" onclick={ontags}>{t('web.vault_tags')}…</button></p>
