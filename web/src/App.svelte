@@ -238,7 +238,8 @@
 			keepKeys();
 			stage = 'open';
 			armIdle();
-			void loadPrefs();
+			// Hidden while unlocking: the grace counts from then.
+			void loadPrefs().then(armHiddenLock);
 		} catch (e) {
 			const code = readerError(e);
 			error = code === 'wrong_password' ? t('web.wrong_password') : authMessage(e);
@@ -331,14 +332,27 @@
 		armIdle();
 	});
 
+	/** Lock when hidden, counted from when the page was hidden: on hiding,
+	 *  and again once a vault opened (and its preferences loaded) while hidden. */
+	function armHiddenLock() {
+		clearTimeout(hiddenTimer);
+		if (!identity || !prefs.lockWhenHidden || !document.hidden || !hiddenAt) return;
+		const left = HIDDEN_GRACE_MS - (Date.now() - hiddenAt);
+		hiddenTimer = setTimeout(() => document.hidden && identity && lock(), Math.max(0, left));
+	}
+
 	/** Time in the background: timers may not run there (phones), so the
 	 *  way back checks it too. Lock when hidden locks after a short grace. */
 	function visibility() {
 		clearTimeout(hiddenTimer);
-		if (!identity) return;
 		if (document.hidden) {
+			// Kept also while unlocking: the vault may open behind the tab.
 			hiddenAt = Date.now();
-			if (prefs.lockWhenHidden) hiddenTimer = setTimeout(() => document.hidden && lock(), HIDDEN_GRACE_MS);
+			armHiddenLock();
+			return;
+		}
+		if (!identity) {
+			hiddenAt = 0;
 			return;
 		}
 		const now = Date.now();

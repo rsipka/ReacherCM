@@ -25,6 +25,23 @@ export function noteActivity(): void {
 	lastActivity = Date.now();
 }
 
+/** How long the hidden window has gone without use (of a floating window). */
+function hiddenQuiet(): number {
+	return Date.now() - Math.max(hiddenAt, lastActivity);
+}
+
+/** While hidden with Lock when hidden on: lock once the grace has passed
+ *  since hiding or since the last use, whichever is later. */
+function armHiddenLock(): void {
+	clearTimeout(hiddenTimer);
+	if (!document.hidden || !hiddenAt || !settings.lockWhenHidden) return;
+	hiddenTimer = setTimeout(() => {
+		if (!document.hidden || !settings.lockWhenHidden) return;
+		if (hiddenQuiet() >= HIDDEN_GRACE_MS) void lockNow('hidden');
+		else armHiddenLock();
+	}, Math.max(0, HIDDEN_GRACE_MS - hiddenQuiet()));
+}
+
 async function lockNow(reason: string): Promise<void> {
 	if (vaultState.locked || !vaultState.hasIdentity) return;
 	console.info(`Locking Reach: ${reason}`);
@@ -70,18 +87,13 @@ export function startAutoLock(): void {
 			// Lock when hidden: after a short grace, so a file picker or a
 			// quick look at another window does not lock. Use of a floating
 			// session window meanwhile is use of the app.
-			if (settings.lockWhenHidden) {
-				const since = hiddenAt;
-				hiddenTimer = setTimeout(() => {
-					if (document.hidden && lastActivity <= since) void lockNow('hidden');
-				}, HIDDEN_GRACE_MS);
-			}
+			// Each use restarts the grace, so the lock comes once that use stops.
+			armHiddenLock();
 			return;
 		}
 		clearTimeout(hiddenTimer);
-		const away = Date.now() - hiddenAt;
 		const minutes = settings.autoLockMinutes;
-		if (settings.lockWhenHidden && hiddenAt > 0 && away >= HIDDEN_GRACE_MS && lastActivity <= hiddenAt) {
+		if (settings.lockWhenHidden && hiddenAt > 0 && hiddenQuiet() >= HIDDEN_GRACE_MS) {
 			void lockNow('hidden');
 		} else if (minutes > 0 && Date.now() - lastActivity >= minutes * 60_000) {
 			void lockNow(`away for more than ${minutes} minutes`);
