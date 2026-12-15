@@ -33,6 +33,10 @@ const SINGLE_PUT_MAX: usize = 16 * 1024 * 1024;
 const PART_SIZE: usize = 16 * 1024 * 1024;
 /// A download is read in ranges of this size (the progress moves with it).
 const RANGE: u64 = 8 * 1024 * 1024;
+/// The most a download may hold in memory (the file browser's own limit):
+/// checked on the size HEAD gives, since the object may have grown since
+/// it was listed.
+const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
 /// The most objects one folder listing reads.
 const MAX_LIST: usize = 100_000;
 /// The most objects a folder delete or rename takes on.
@@ -379,6 +383,9 @@ impl Conn {
         let bucket = need_bucket(bucket, "Downloading")?;
         let head = self.head(&bucket, &key).await?.ok_or_else(|| S3Error::NotFound(format!("{path} does not exist")))?;
         let total = head.size;
+        if total > MAX_DOWNLOAD {
+            return Err(S3Error::Other(format!("{path} is larger than {} MiB, too large to download in the browser; use the app", MAX_DOWNLOAD / (1024 * 1024))));
+        }
         // Every range from the very object measured: If-Match on its ETag (a
         // replaced object then fails with 412 instead of mixing two). No
         // versionId: that would need s3:GetObjectVersion as well.

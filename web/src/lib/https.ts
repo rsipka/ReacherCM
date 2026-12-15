@@ -320,6 +320,12 @@ async function run(command: string, args: Record<string, any>): Promise<unknown>
 				clientId: string;
 				filters: string[];
 			};
+			// The tab closed meanwhile: nothing would end this connection.
+			if (sessions.get(args.sessionId) !== s) {
+				opened.mqtt.close();
+				opened.mqtt.free();
+				throw CLOSED();
+			}
 			dropMqtt(id);
 			mqtt.set(id, { tabKey: args.sessionId, conn: opened.mqtt });
 			return { clientId: opened.clientId, filters: opened.filters };
@@ -415,6 +421,12 @@ async function runK8s(command: string, args: Record<string, any>): Promise<unkno
 			if (!cluster || !tab || !s) throw new Error(t('web.k8s_open_from_list'));
 			await wasm();
 			const conn = (await WebK8s.open(cluster.kubeconfig, cluster.context, s.opener, cluster.readOnly)) as WebK8s;
+			// The tab closed meanwhile: nothing would end this connection.
+			if (sessions.get(tab) !== s) {
+				conn.close();
+				conn.free();
+				throw CLOSED();
+			}
 			// Its own key: two pages may open the same cluster.
 			const key = `${tab}#${crypto.randomUUID()}`;
 			k8s.set(key, { tabKey: tab, conn });
