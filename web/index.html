@@ -6,9 +6,122 @@
 		<meta name="referrer" content="no-referrer" />
 		<link rel="icon" href="../static/favicon.png" />
 		<title>Reacher CM</title>
+		<!-- The splash below shows while the app's scripts load (they are
+		     large); main.ts takes it away once the app is on the page. -->
+		<style>
+			#splash {
+				position: fixed;
+				inset: 0;
+				display: flex;
+				flex-direction: column;
+				align-items: center;
+				justify-content: center;
+				gap: 18px;
+				background: #0e0f12;
+				color: #e6e8ee;
+				font: 15px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif;
+				z-index: 1000;
+				transition: opacity 0.2s;
+			}
+			#splash.gone {
+				opacity: 0;
+				pointer-events: none;
+			}
+			#splash img {
+				width: 72px;
+				height: 72px;
+				border-radius: 16px;
+			}
+			#splash .name {
+				font-size: 20px;
+				font-weight: 600;
+			}
+			#splash .bar {
+				width: 160px;
+				height: 3px;
+				border-radius: 2px;
+				overflow: hidden;
+				background: rgba(127, 127, 127, 0.25);
+			}
+			#splash .bar::after {
+				content: '';
+				display: block;
+				width: 40%;
+				height: 100%;
+				border-radius: 2px;
+				background: #4c8bf5;
+				animation: splash-slide 1.1s ease-in-out infinite;
+			}
+			@keyframes splash-slide {
+				from {
+					transform: translateX(-100%);
+				}
+				to {
+					transform: translateX(250%);
+				}
+			}
+			/* The note and Reload link need no script: they fade in after 20 s
+			   by CSS alone (so they show even if no script loads at all), and
+			   at once when src/splash.ts sees a part of the app fail. */
+			#splash .note,
+			#splash .reload {
+				visibility: hidden;
+				opacity: 0;
+				animation: splash-show 0.3s 20s forwards;
+			}
+			@keyframes splash-show {
+				to {
+					visibility: visible;
+					opacity: 1;
+				}
+			}
+			#splash.failed .note,
+			#splash.failed .reload {
+				animation: none;
+				visibility: visible;
+				opacity: 1;
+			}
+			#splash .note {
+				max-width: 320px;
+				margin: 0;
+				text-align: center;
+			}
+			#splash .reload {
+				padding: 7px 16px;
+				border-radius: 6px;
+				background: #4c8bf5;
+				color: #fff;
+				text-decoration: none;
+			}
+			#splash.failed .bar {
+				display: none;
+			}
+			@media (prefers-color-scheme: light) {
+				#splash {
+					background: #f7f7f8;
+					color: #1b1e24;
+				}
+			}
+			@media (prefers-reduced-motion: reduce) {
+				#splash .bar::after {
+					animation: none;
+					width: 100%;
+					opacity: 0.6;
+				}
+			}
+		</style>
 	</head>
 	<body>
+		<div id="splash" role="status" aria-label="Reacher CM">
+			<img src="../src-tauri/icons/128x128@2x.png" alt="" />
+			<div class="name">Reacher CM</div>
+			<div class="bar"></div>
+			<p class="note">Loading is taking longer than usual.</p>
+			<a class="reload" href="">Reload</a>
+		</div>
 		<div id="app"></div>
+		<!-- src/splash.ts watches the splash; vite.config.ts adds it as a
+		     script of its own (see splashScript there). -->
 		<script type="module" src="./src/main.ts"></script>
 	</body>
 </html>
