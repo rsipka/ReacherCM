@@ -5988,6 +5988,7 @@
   "web.disconnect": "Отключиться",
   "web.ssh_via": "через {{agent}}",
   "web.ssh_no_agents": "У вашей учётной записи нет агентов Reacher Link. Веб-приложение достигает серверов только через агент внутри их сети; добавьте его на портале Sync в разделе «Организации».",
+  "web.ssh_agent_unavailable": "Агент Reacher Link «{{agent}}» недоступен.",
   "web.ssh_pick_agent": "Через какой агент Reacher Link подключиться?",
   "web.ssh_agent_offline": "не в сети",
   "web.ssh_connecting": "Подключение…",

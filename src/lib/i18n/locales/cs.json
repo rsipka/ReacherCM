@@ -5988,6 +5988,7 @@
   "web.disconnect": "Odpojit",
   "web.ssh_via": "přes {{agent}}",
   "web.ssh_no_agents": "Váš účet nemá žádné agenty Reacher Link. Webová aplikace se k serverům dostane jen přes agenta uvnitř jejich sítě; přidejte ho na portálu Sync v části Organizace.",
+  "web.ssh_agent_unavailable": "Agent Reacher Link „{{agent}}“ není dostupný.",
   "web.ssh_pick_agent": "Přes kterého agenta Reacher Link se připojit?",
   "web.ssh_agent_offline": "offline",
   "web.ssh_connecting": "Připojuji…",

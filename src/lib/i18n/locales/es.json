@@ -5988,6 +5988,7 @@
   "web.disconnect": "Desconectar",
   "web.ssh_via": "a través de {{agent}}",
   "web.ssh_no_agents": "Tu cuenta no tiene agentes de Reacher Link. La aplicación web solo llega a los servidores a través de un agente dentro de su red; añade uno en el portal de Sync, en Organizaciones.",
+  "web.ssh_agent_unavailable": "El agente de Reacher Link «{{agent}}» no está disponible.",
   "web.ssh_pick_agent": "¿A través de qué agente de Reacher Link conectar?",
   "web.ssh_agent_offline": "sin conexión",
   "web.ssh_connecting": "Conectando…",

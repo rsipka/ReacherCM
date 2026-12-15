@@ -5988,6 +5988,7 @@
   "web.disconnect": "Αποσύνδεση",
   "web.ssh_via": "μέσω {{agent}}",
   "web.ssh_no_agents": "Ο λογαριασμός σας δεν έχει πράκτορες Reacher Link. Η εφαρμογή web φτάνει στους διακομιστές μόνο μέσω πράκτορα μέσα στο δίκτυό τους· προσθέστε έναν στην πύλη Sync, στους Οργανισμούς.",
+  "web.ssh_agent_unavailable": "Ο πράκτορας Reacher Link «{{agent}}» δεν είναι διαθέσιμος.",
   "web.ssh_pick_agent": "Σύνδεση μέσω ποιου πράκτορα Reacher Link;",
   "web.ssh_agent_offline": "εκτός σύνδεσης",
   "web.ssh_connecting": "Σύνδεση…",

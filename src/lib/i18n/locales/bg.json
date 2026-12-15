@@ -5988,6 +5988,7 @@
   "web.disconnect": "Прекъсване",
   "web.ssh_via": "през {{agent}}",
   "web.ssh_no_agents": "Акаунтът ви няма агенти Reacher Link. Уеб приложението достига до сървърите само през агент в тяхната мрежа; добавете такъв в портала Sync, в Организации.",
+  "web.ssh_agent_unavailable": "Агентът на Reacher Link „{{agent}}“ не е достъпен.",
   "web.ssh_pick_agent": "През кой агент Reacher Link да се свържете?",
   "web.ssh_agent_offline": "офлайн",
   "web.ssh_connecting": "Свързване…",
