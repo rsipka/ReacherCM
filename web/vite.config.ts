@@ -75,7 +75,12 @@ const KEEP = [
 	'compare.',
 	'tags.',
 	'start.recent',
-	'quick_connect.'
+	'quick_connect.',
+	'settings.term_',
+	'textmenu.copy',
+	'textmenu.paste',
+	'textmenu.select_all',
+	'terminal.menu_'
 ];
 function webStrings(): Plugin {
 	return {
