@@ -63,6 +63,9 @@ export interface Plan {
 	 *  open: left out, and a Reacher Link agent the person picks takes
 	 *  its place (the rest of the route stays). */
 	wireguardSkipped?: boolean;
+	/** Whether a starting WireGuard tunnel may be left out (the caller asks
+	 *  for an agent and says why); otherwise such a route is refused. */
+	replaceWireguard?: boolean;
 	/** SSH servers and proxies, in order. */
 	hops: Way[];
 	host: string;
@@ -133,13 +136,13 @@ function expand(session: Record<string, any>, lookup: Lookup, depth: number, pla
 	// the tunnel (the app allows WireGuard as the first step only).
 	const atStart = () => !plan.agent && plan.hops.length === 0;
 	if (!Array.isArray(session.route) && session.wireguard_id) {
-		if (!atStart()) unsupported();
+		if (!atStart() || !plan.replaceWireguard) unsupported();
 		plan.wireguardSkipped = true;
 	}
 	steps.forEach((step, i) => {
 		switch (step?.type) {
 			case 'wireguard':
-				if (i !== 0 || !atStart()) unsupported();
+				if (i !== 0 || !atStart() || !plan.replaceWireguard) unsupported();
 				plan.wireguardSkipped = true;
 				break;
 			case 'link': {
@@ -177,11 +180,13 @@ function expand(session: Record<string, any>, lookup: Lookup, depth: number, pla
 	});
 }
 
-/** The way to a saved session's server. */
-export function plan(found: Found, lookup: Lookup): Plan {
+/** The way to a saved session's server. With `replaceWireguard`, a route
+ *  that starts with a WireGuard tunnel leaves it out (`wireguardSkipped`):
+ *  the caller must then have the person pick the agent, knowing why. */
+export function plan(found: Found, lookup: Lookup, options: { replaceWireguard?: boolean } = {}): Plan {
 	const s = found.raw;
 	const kind = s.kind ?? 'ssh';
-	const out: Plan = { agent: null, hops: [], host: s.host ?? '', port: defaultPort(s) };
+	const out: Plan = { agent: null, hops: [], host: s.host ?? '', port: defaultPort(s), replaceWireguard: !!options.replaceWireguard };
 	expand(s, lookup, 0, out);
 	if (kind === 'ssh') {
 		out.hops.push(...olderProxy(s));
@@ -269,15 +274,21 @@ async function verify(ssh: WebSsh, hop: Hop, prompts: Prompts): Promise<void> {
 async function logIn(ssh: WebSsh, hop: Hop, prompts: Prompts, unreadable: string, failed: string): Promise<void> {
 	let login = hop.login;
 	let reason = '';
+	/** The login came from the person just now (not the saved one). */
+	let typed = false;
 	if (!login.username || !(login.password || login.key)) {
 		const asked = await prompts.login(hop, login, '');
 		if (!asked) throw new Cancelled();
 		login = asked;
+		typed = true;
 	}
 	for (;;) {
 		try {
-			// A passphrase kept for this key (Unlock credential keys at start).
-			const passphrase = login.key ? login.passphrase || keptPassphrase(login.key) : undefined;
+			// A passphrase kept for this key (Unlock credential keys at
+			// start) was checked against it, so it goes before a saved one,
+			// which can be out of date; one typed at this connect goes first.
+			const kept = login.key ? keptPassphrase(login.key) : undefined;
+			const passphrase = login.key ? (typed ? login.passphrase || kept : kept || login.passphrase) : undefined;
 			const ok = login.key
 				? await ssh.authKey(login.username, login.key, passphrase)
 				: await ssh.authPassword(login.username, login.password ?? '');
@@ -295,6 +306,7 @@ async function logIn(ssh: WebSsh, hop: Hop, prompts: Prompts, unreadable: string
 		const asked = await prompts.login(hop, login, reason);
 		if (!asked) throw new Cancelled();
 		login = asked;
+		typed = true;
 	}
 }
 

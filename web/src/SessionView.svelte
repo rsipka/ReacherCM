@@ -320,7 +320,7 @@
 			return;
 		}
 		try {
-			routePlan = planRoute(found, lookup);
+			routePlan = planRoute(found, lookup, { replaceWireguard: true });
 			hops = routePlan.hops.map((h) => h.label);
 			if (routePlan.agent) {
 				agentName = routePlan.agent.name;
@@ -510,7 +510,7 @@
 		forceGfx = true;
 		await chain?.close();
 		chain = null;
-		routePlan = planRoute(found, lookup);
+		routePlan = planRoute(found, lookup, { replaceWireguard: true });
 		step = 'connecting';
 		await connect(lastAgent);
 		return true;
@@ -981,7 +981,7 @@
 			await chain?.close();
 			chain = null;
 			// A fresh plan: logging in forgets each hop's saved secret.
-			routePlan = planRoute(found, lookup);
+			routePlan = planRoute(found, lookup, { replaceWireguard: true });
 			await connect(lastAgent);
 			return;
 		}
