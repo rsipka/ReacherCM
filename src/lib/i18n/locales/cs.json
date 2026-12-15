@@ -5811,6 +5811,7 @@
   "web.prefs_mouse": "Myš v terminálu",
   "web.copy_blocked": "Prohlížeč nedovolil kopírovat do schránky.",
   "web.paste_blocked": "Prohlížeč nedovolil číst schránku. Vložte stiskem Ctrl+V (na Macu ⌘V) v terminálu.",
+  "web.paste_broadcast_changed": "Nevloženo: během čtení schránky se změnily terminály pro vysílání.",
   "web.prefs_unlock_keys_hint": "Po odemčení se jednou zeptá na heslo každého chráněného klíče, který používají uložené přihlašovací údaje, a drží ho v paměti této stránky, dokud se nezamkne, takže se při připojování už neptá. Nic se neukládá.",
   "web.search": "Hledat relace",
   "web.no_vaults": "Zatím tu nejsou žádné trezory.",

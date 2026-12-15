@@ -5811,6 +5811,7 @@
   "web.prefs_mouse": "Souris dans le terminal",
   "web.copy_blocked": "Le navigateur n'a pas autorisé la copie dans le presse-papiers.",
   "web.paste_blocked": "Le navigateur n'a pas autorisé la lecture du presse-papiers. Appuyez sur Ctrl+V (⌘V sur Mac) dans le terminal pour coller.",
+  "web.paste_broadcast_changed": "Non collé : les terminaux de la diffusion ont changé pendant que le navigateur lisait le presse-papiers.",
   "web.prefs_unlock_keys_hint": "Après le déverrouillage, demande une fois la phrase secrète de chaque clé protégée utilisée par vos identifiants enregistrés et la garde dans la mémoire de cette page jusqu'à son verrouillage, pour ne plus la demander à la connexion. Rien n'est enregistré.",
   "web.search": "Rechercher des sessions",
   "web.no_vaults": "Aucun coffre pour l’instant.",

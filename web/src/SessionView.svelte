@@ -162,6 +162,11 @@
 
 	/** The clipboard into the terminal, as a paste (and to the broadcast). */
 	async function pasteClipboard() {
+		// Where the paste was asked to go: reading the clipboard can wait on
+		// the browser's permission question, and by then this terminal or
+		// the broadcast's terminals may have changed. Then nothing is pasted.
+		const asked = term;
+		const targets = broadcastTargets().join('\n');
 		let text = '';
 		try {
 			text = (await navigator.clipboard.readText()) ?? '';
@@ -171,7 +176,11 @@
 			addToast(t('web.paste_blocked'), 'error');
 			return;
 		}
-		if (!text || !term) return;
+		if (!text || !term || term !== asked || gone || step !== 'terminal') return;
+		if (broadcastTargets().join('\n') !== targets) {
+			addToast(t('web.paste_broadcast_changed'), 'info');
+			return;
+		}
 		markUserInput();
 		sharePaste(text, () => term?.paste(text));
 		term.focus();
@@ -239,12 +248,19 @@
 				e.stopImmediatePropagation();
 			} else middlePasted = true;
 		};
+		// A key (Ctrl+V, Shift+Insert, Edit > Paste after it) is not the
+		// middle click: its paste is never taken for the mouse's.
+		const onKey = () => {
+			middleAt = -Infinity;
+		};
+		el.addEventListener('keydown', onKey, true);
 		el.addEventListener('contextmenu', onContextMenu, true);
 		el.addEventListener('mousedown', onDown, true);
 		el.addEventListener('auxclick', onAux, true);
 		el.addEventListener('paste', onPaste, true);
 		return () => {
 			removeEventListener('mouseup', onSelectEnd, true);
+			el.removeEventListener('keydown', onKey, true);
 			el.removeEventListener('contextmenu', onContextMenu, true);
 			el.removeEventListener('mousedown', onDown, true);
 			el.removeEventListener('auxclick', onAux, true);

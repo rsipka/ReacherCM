@@ -5811,6 +5811,7 @@
   "web.prefs_mouse": "Terminal mouse",
   "web.copy_blocked": "The browser did not allow copying to the clipboard.",
   "web.paste_blocked": "The browser did not allow reading the clipboard. Press Ctrl+V (⌘V on a Mac) in the terminal to paste.",
+  "web.paste_broadcast_changed": "Not pasted: the broadcast's terminals changed while the browser was reading the clipboard.",
   "web.prefs_unlock_keys_hint": "After you unlock, asks once for the passphrase of each protected key your saved credentials use and keeps it in this page's memory until it locks, so connecting does not ask again. Nothing is saved.",
   "web.search": "Search sessions",
   "web.no_vaults": "No vaults to show yet.",

@@ -5811,6 +5811,7 @@
   "web.prefs_mouse": "Maus im Terminal",
   "web.copy_blocked": "Der Browser hat das Kopieren in die Zwischenablage nicht erlaubt.",
   "web.paste_blocked": "Der Browser hat das Lesen der Zwischenablage nicht erlaubt. Drücken Sie Strg+V (auf dem Mac ⌘V) im Terminal, um einzufügen.",
+  "web.paste_broadcast_changed": "Nicht eingefügt: Die Terminals der Übertragung haben sich geändert, während der Browser die Zwischenablage las.",
   "web.prefs_unlock_keys_hint": "Fragt nach dem Entsperren einmal nach der Passphrase jedes geschützten Schlüssels, den Ihre gespeicherten Zugangsdaten nutzen, und behält sie im Speicher dieser Seite, bis sie sperrt. Beim Verbinden wird dann nicht mehr gefragt. Nichts wird gespeichert.",
   "web.search": "Sitzungen suchen",
   "web.no_vaults": "Noch keine Tresore vorhanden.",

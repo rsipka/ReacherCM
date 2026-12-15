@@ -5811,6 +5811,7 @@
   "web.prefs_mouse": "终端鼠标",
   "web.copy_blocked": "浏览器不允许复制到剪贴板。",
   "web.paste_blocked": "浏览器不允许读取剪贴板。请在终端中按 Ctrl+V（Mac 上为 ⌘V）粘贴。",
+  "web.paste_broadcast_changed": "未粘贴：浏览器读取剪贴板期间，广播的终端发生了变化。",
   "web.prefs_unlock_keys_hint": "解锁后，对已保存凭据使用的每个受保护密钥只询问一次口令，并保存在此页面的内存中直到锁定，连接时不再询问。不会保存任何内容。",
   "web.search": "搜索会话",
   "web.no_vaults": "还没有可显示的保险库。",
