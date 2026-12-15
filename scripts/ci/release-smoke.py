@@ -74,6 +74,10 @@ with tempfile.TemporaryDirectory() as tmp:
     updated = json.loads(manifest.read_text())
     assert updated["platforms"] == {**platforms, "linux-x86_64-rpm": {"url": url, "signature": "rpm-signature"}}
     run(root, validate)
+    without_deb = {**updated, "platforms": updated["platforms"].copy()}
+    del without_deb["platforms"]["linux-x86_64-deb"]
+    manifest.write_text(json.dumps(without_deb))
+    run(root, validate, "no signed entry for linux-x86_64-deb")
     del updated["platforms"]["linux-x86_64-rpm"]
     manifest.write_text(json.dumps(updated))
     run(root, validate, "no signed entry for linux-x86_64-rpm")
@@ -85,6 +89,7 @@ with tempfile.TemporaryDirectory() as tmp:
     fixture.write_text(json.dumps([[{"name": "latest.rpm.json", "id": 44}], assets[1:]]))
     complete = {**platforms, "linux-x86_64-rpm": {"url": url, "signature": "rpm-signature"}}
     for invalid in [
+        without_deb,
         {"version": "1.2.2", "platforms": complete},
         {"version": "1.2.3", "platforms": platforms},
         {"version": "1.2.3", "platforms": {"linux-x86_64-rpm": complete["linux-x86_64-rpm"]}},
