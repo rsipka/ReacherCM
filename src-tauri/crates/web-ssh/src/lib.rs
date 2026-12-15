@@ -32,6 +32,7 @@ mod history;
 mod https;
 mod socket;
 mod timer;
+mod keys;
 
 /// Proxmox sessions (and the Proxmox console framing Telnet shares).
 mod proxmox;

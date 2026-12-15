@@ -4,6 +4,7 @@
 // WireGuard tunnels can't run in a browser.
 
 import { server } from './auth';
+import { keepPassphrase, keptPassphrase } from './unlocked-keys';
 import {
 	checkHostKey,
 	connectTcp,
@@ -260,10 +261,13 @@ async function logIn(ssh: WebSsh, hop: Hop, prompts: Prompts, unreadable: string
 	}
 	for (;;) {
 		try {
+			// A passphrase kept for this key (Unlock credential keys at start).
+			const passphrase = login.key ? login.passphrase || keptPassphrase(login.key) : undefined;
 			const ok = login.key
-				? await ssh.authKey(login.username, login.key, login.passphrase)
+				? await ssh.authKey(login.username, login.key, passphrase)
 				: await ssh.authPassword(login.username, login.password ?? '');
 			if (ok) {
+				if (login.key) keepPassphrase(login.key, passphrase);
 				hop.login = { username: login.username };
 				return;
 			}

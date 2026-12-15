@@ -67,7 +67,11 @@ const KEEP = [
 	'db.route_steps',
 	'common.',
 	'security.auto_lock',
-	'security.lock_when_hidden'
+	'security.lock_when_hidden',
+	'security.unlock_keys_at_start',
+	'authprompt.unlock_',
+	'authprompt.title_unlock',
+	'settings.double_click_open'
 ];
 function webStrings(): Plugin {
 	return {

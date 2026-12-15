@@ -32,6 +32,8 @@
 	let rdpNewFormats = $state(prefs.rdpNewGraphicsFormats);
 	let autoLock = $state(String(prefs.autoLockMinutes));
 	let lockWhenHidden = $state(prefs.lockWhenHidden);
+	let doubleClick = $state(prefs.doubleClickToOpen);
+	let unlockKeys = $state(prefs.unlockKeysAtStart);
 	// The app's choices, and any other time set elsewhere.
 	const LOCK_MINUTES = [...new Set([0, 1, 5, 15, 30, 60, prefs.autoLockMinutes])].sort((a, b) => a - b);
 	let busy = $state(false);
@@ -65,6 +67,8 @@
 		if (rdpNewFormats !== prefs.rdpNewGraphicsFormats) changes.rdpNewGraphicsFormats = rdpNewFormats;
 		if (Number(autoLock) !== prefs.autoLockMinutes) changes.autoLockMinutes = Number(autoLock);
 		if (lockWhenHidden !== prefs.lockWhenHidden) changes.lockWhenHidden = lockWhenHidden;
+		if (doubleClick !== prefs.doubleClickToOpen) changes.doubleClickToOpen = doubleClick;
+		if (unlockKeys !== prefs.unlockKeysAtStart) changes.unlockKeysAtStart = unlockKeys;
 		if (Object.keys(changes).length === 0) {
 			onclose();
 			return;
@@ -155,6 +159,12 @@
 			</select>
 			<small class="hint">{t('web.prefs_log_hint')}</small>
 		</label>
+		<h3 class="wide">{t('web.prefs_sessions')}</h3>
+		<label class="check wide">
+			<input type="checkbox" bind:checked={doubleClick} />
+			<span>{t('settings.double_click_open')}</span>
+		</label>
+		<small class="hint wide">{t('settings.double_click_open_desc')}</small>
 		<h3 class="wide">{t('settings.rdp_section')}</h3>
 		<label class="check wide" title={t('settings.rdp_gfx_desc')}>
 			<input type="checkbox" bind:checked={rdpGfx} />
@@ -179,6 +189,11 @@
 			<span>{t('security.lock_when_hidden')}</span>
 		</label>
 		<small class="hint wide">{t('security.lock_when_hidden_desc')}</small>
+		<label class="check wide">
+			<input type="checkbox" bind:checked={unlockKeys} />
+			<span>{t('security.unlock_keys_at_start')}</span>
+		</label>
+		<small class="hint wide">{t('web.prefs_unlock_keys_hint')}</small>
 	</div>
 	{#if ontags}
 		<p class="small"><button type="button" class="link" onclick={ontags}>{t('web.vault_tags')}…</button></p>
