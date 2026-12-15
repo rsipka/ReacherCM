@@ -60,6 +60,32 @@
 					transform: translateX(250%);
 				}
 			}
+			#splash .note {
+				display: none;
+				max-width: 320px;
+				margin: 0;
+				text-align: center;
+				opacity: 0.8;
+			}
+			#splash button {
+				display: none;
+				padding: 7px 16px;
+				border: 0;
+				border-radius: 6px;
+				background: #4c8bf5;
+				color: #fff;
+				font: inherit;
+				cursor: pointer;
+			}
+			#splash.slow .note,
+			#splash.slow button,
+			#splash.failed .note,
+			#splash.failed button {
+				display: block;
+			}
+			#splash.failed .bar {
+				display: none;
+			}
 			@media (prefers-color-scheme: light) {
 				#splash {
 					background: #f7f7f8;
@@ -80,8 +106,12 @@
 			<img src="../src-tauri/icons/128x128@2x.png" alt="" />
 			<div class="name">Reacher CM</div>
 			<div class="bar"></div>
+			<p class="note"></p>
+			<button type="button">Reload</button>
 		</div>
 		<div id="app"></div>
+		<!-- src/splash.ts watches the splash; vite.config.ts adds it as a
+		     script of its own (see splashScript there). -->
 		<script type="module" src="./src/main.ts"></script>
 	</body>
 </html>

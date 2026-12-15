@@ -81,6 +81,34 @@ const APP_MODULES = [
 
 // version.json tells the Sync server's web service and support which build
 // is served. Releases attach the build as reachercm-web.tar.gz.
+/**
+ * The loading splash's watcher (src/splash.ts) must run even when the app's
+ * own scripts fail to download, so it can show an error with Reload. Vite
+ * would join every module script of index.html into one bundle, and the
+ * page's CSP blocks inline scripts, so it is built as an entry of its own
+ * (`build.rollupOptions.input`) and its script tag goes in here, ahead of
+ * the app's.
+ */
+function splashScript(): Plugin {
+	return {
+		name: 'reacher-splash-script',
+		transformIndexHtml: {
+			order: 'post',
+			handler(_html, ctx) {
+				let src = '/web/src/splash.ts';
+				if (ctx.bundle) {
+					const chunk = Object.values(ctx.bundle).find(
+						(c) => c.type === 'chunk' && c.isEntry && c.name === 'splash'
+					);
+					if (!chunk) throw new Error('splash entry missing from the build');
+					src = '/web/' + chunk.fileName;
+				}
+				return [{ tag: 'script', attrs: { type: 'module', src }, injectTo: 'head-prepend' }];
+			}
+		}
+	};
+}
+
 function buildInfo(): Plugin {
 	return {
 		name: 'reachercm-web-version',
@@ -99,13 +127,19 @@ export default defineConfig({
 	root: fileURLToPath(new URL('.', import.meta.url)),
 	base: '/web/',
 	publicDir: false,
-	plugins: [webStrings(), svelte(), buildInfo()],
+	plugins: [webStrings(), svelte(), buildInfo(), splashScript()],
 	resolve: { alias: APP_MODULES },
 	define: { APP_VERSION: JSON.stringify(pkg.version) },
 	build: {
 		outDir: fileURLToPath(new URL('../build/web', import.meta.url)),
 		emptyOutDir: true,
-		target: 'es2022'
+		target: 'es2022',
+		rollupOptions: {
+			input: {
+				index: fileURLToPath(new URL('index.html', import.meta.url)),
+				splash: fileURLToPath(new URL('src/splash.ts', import.meta.url))
+			}
+		}
 	},
 	server: {
 		port: 1430,
