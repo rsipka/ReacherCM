@@ -160,13 +160,23 @@
 		if (!keep) term?.clearSelection();
 	}
 
+	/** Where a paste was asked to go, taken when the user asked for it. */
+	function pasteTarget() {
+		return { term, targets: broadcastTargets().join('\n') };
+	}
+
 	/** The clipboard into the terminal, as a paste (and to the broadcast). */
-	async function pasteClipboard() {
-		// Where the paste was asked to go: reading the clipboard can wait on
-		// the browser's permission question, and by then this terminal or
-		// the broadcast's terminals may have changed. Then nothing is pasted.
-		const asked = term;
-		const targets = broadcastTargets().join('\n');
+	async function pasteClipboard(target = pasteTarget()) {
+		// Reading the clipboard (or the middle click's wait before it) can
+		// take a while, and by then this terminal or the broadcast's
+		// terminals may have changed. Then nothing is pasted.
+		const { term: asked, targets } = target;
+		const changed = () => broadcastTargets().join('\n') !== targets;
+		if (!asked || asked !== term || gone) return;
+		if (changed()) {
+			addToast(t('web.paste_broadcast_changed'), 'info');
+			return;
+		}
 		let text = '';
 		try {
 			text = (await navigator.clipboard.readText()) ?? '';
@@ -177,7 +187,7 @@
 			return;
 		}
 		if (!text || !term || term !== asked || gone || step !== 'terminal') return;
-		if (broadcastTargets().join('\n') !== targets) {
+		if (changed()) {
 			addToast(t('web.paste_broadcast_changed'), 'info');
 			return;
 		}
@@ -237,7 +247,10 @@
 		};
 		const onAux = (e: MouseEvent) => {
 			if (e.button !== 1 || middleBlocked) return;
-			setTimeout(() => !middlePasted && void pasteClipboard(), 60);
+			// Taken at the click: a terminal that joins the broadcast while
+			// this waits is not a target.
+			const target = pasteTarget();
+			setTimeout(() => !middlePasted && void pasteClipboard(target), 60);
 		};
 		// Linux's own middle-click paste: let it through, or stop it when
 		// the setting is off or the program has the mouse.
