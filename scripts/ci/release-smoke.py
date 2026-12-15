@@ -25,6 +25,7 @@ gh() {
     *" --method PATCH "*/assets/44*) mv staged.json published.json ;;
     *" --jq "*latest.json*) echo 11 ;;
     *" --jq "*apk*) echo 2 ;;
+    */assets/44) cat staged.json ;;
     */assets/11) cat published.json ;;
     */assets/33) echo rpm-signature ;;
     *) echo "Unexpected gh invocation: $*" >&2; return 1 ;;
@@ -76,4 +77,27 @@ with tempfile.TemporaryDirectory() as tmp:
     del updated["platforms"]["linux-x86_64-rpm"]
     manifest.write_text(json.dumps(updated))
     run(root, validate, "no signed entry for linux-x86_64-rpm")
+
+    # Interrupted after deleting latest.json but before renaming the upload.
+    # A rejected manifest must remain available, byte for byte, for diagnosis.
+    manifest.unlink()
+    staged = root / "staged.json"
+    fixture.write_text(json.dumps([[{"name": "latest.rpm.json", "id": 44}], assets[1:]]))
+    complete = {**platforms, "linux-x86_64-rpm": {"url": url, "signature": "rpm-signature"}}
+    for invalid in [
+        {"version": "1.2.2", "platforms": complete},
+        {"version": "1.2.3", "platforms": platforms},
+        {"version": "1.2.3", "platforms": {"linux-x86_64-rpm": complete["linux-x86_64-rpm"]}},
+        {"version": "1.2.3", "platforms": {**complete, "linux-x86_64-rpm": {"signature": "signed"}}},
+    ]:
+        original = json.dumps(invalid)
+        staged.write_text(original)
+        run(root, merge, "not a complete manifest")
+        assert not manifest.exists() and staged.read_text() == original
+
+    valid = {"version": "v1.2.3", "platforms": complete}
+    staged.write_text(json.dumps(valid))
+    run(root, merge)
+    assert not staged.exists() and json.loads(manifest.read_text()) == valid
+    run(root, validate)
     print("Release manifest checks passed")
