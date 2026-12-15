@@ -6074,6 +6074,8 @@
   "web.run_no_login": "{{host}}: no saved login to run with.",
   "web.run_idle": "No output for 2 minutes; given up.",
   "web.run_stopped": "Stopped",
+  "web.run_signal": "Ended by signal {{signal}}",
+  "web.run_no_exit": "the connection closed without an exit status",
   "web.run_unknown": "Outcome unknown, it may have run: {{reason}}",
   "web.run_retry_unknown": "Run again on {{count}} with unknown outcome…",
   "web.run_retry_unknown_confirm": "The command may already have run on these {{count}} sessions. Run it on them again anyway?",

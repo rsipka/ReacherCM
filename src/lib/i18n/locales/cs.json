@@ -6074,6 +6074,8 @@
   "web.run_no_login": "{{host}}: chybí uložené přihlášení.",
   "web.run_idle": "2 minuty bez výstupu; ukončeno.",
   "web.run_stopped": "Zastaveno",
+  "web.run_signal": "Ukončeno signálem {{signal}}",
+  "web.run_no_exit": "spojení se zavřelo bez návratového kódu",
   "web.run_unknown": "Výsledek neznámý, příkaz možná proběhl: {{reason}}",
   "web.run_retry_unknown": "Spustit znovu na {{count}} s neznámým výsledkem…",
   "web.run_retry_unknown_confirm": "Příkaz už na těchto {{count}} relacích možná proběhl. Přesto ho na nich spustit znovu?",

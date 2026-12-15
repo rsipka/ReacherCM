@@ -6074,6 +6074,8 @@
   "web.run_no_login": "{{host}} : aucun identifiant enregistré.",
   "web.run_idle": "Aucune sortie pendant 2 minutes ; abandonné.",
   "web.run_stopped": "Arrêté",
+  "web.run_signal": "Arrêté par le signal {{signal}}",
+  "web.run_no_exit": "la connexion s’est fermée sans code de sortie",
   "web.run_unknown": "Résultat inconnu, la commande a peut-être été exécutée : {{reason}}",
   "web.run_retry_unknown": "Relancer sur {{count}} au résultat inconnu…",
   "web.run_retry_unknown_confirm": "La commande a peut-être déjà été exécutée sur ces {{count}} sessions. La relancer quand même ?",

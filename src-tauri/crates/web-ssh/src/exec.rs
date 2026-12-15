@@ -21,8 +21,11 @@ const IDLE: Duration = Duration::from_secs(120);
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct Outcome {
-    /// The command's exit code; -1 when it never reported one.
-    exit_code: i64,
+    /// The command's exit code; None when the server sent none (the
+    /// connection closed early: it may or may not have run to the end).
+    exit_code: Option<i64>,
+    /// The signal that ended it, when one did (it ran).
+    exit_signal: Option<String>,
     stdout: String,
     stderr: String,
 }
@@ -46,8 +49,9 @@ fn text(bytes: &[u8], cut: bool) -> String {
 
 #[wasm_bindgen]
 impl WebSsh {
-    /// Run `command` and wait for it to end, as JSON `{exitCode, stdout,
-    /// stderr}`. `stop` ends it early (the person pressed Stop, or the
+    /// Run `command` and wait for it to end, as JSON `{exitCode, exitSignal,
+    /// stdout, stderr}` (`exitCode` null when the server never said how it
+    /// ended). `stop` ends it early (the person pressed Stop, or the
     /// dialog closed); two minutes without output also end it. An error
     /// starting `not_sent:` means the server never got the command; after
     /// any other one it may have run.
@@ -63,7 +67,8 @@ impl WebSsh {
                     channel.exec(true, command.as_str()).await.map_err(|e| js_err(format!("ssh: {e}")))?;
                     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
                     let (mut cut_out, mut cut_err) = (false, false);
-                    let mut exit_code = -1i64;
+                    let mut exit_code = None;
+                    let mut exit_signal = None;
                     loop {
                         let message = tokio::select! {
                             biased;
@@ -73,13 +78,14 @@ impl WebSsh {
                         match message {
                             Some(ChannelMsg::Data { data }) => keep(&mut stdout, &mut cut_out, &data),
                             Some(ChannelMsg::ExtendedData { data, .. }) => keep(&mut stderr, &mut cut_err, &data),
-                            Some(ChannelMsg::ExitStatus { exit_status }) => exit_code = i64::from(exit_status),
+                            Some(ChannelMsg::ExitStatus { exit_status }) => exit_code = Some(i64::from(exit_status)),
+                            Some(ChannelMsg::ExitSignal { signal_name, .. }) => exit_signal = Some(format!("{signal_name:?}")),
                             Some(ChannelMsg::Close) | None => break,
                             _ => {}
                         }
                     }
                     let _ = channel.close().await;
-                    Ok(Outcome { exit_code, stdout: text(&stdout, cut_out), stderr: text(&stderr, cut_err) })
+                    Ok(Outcome { exit_code, exit_signal, stdout: text(&stdout, cut_out), stderr: text(&stderr, cut_err) })
                 },
                 stop,
             )

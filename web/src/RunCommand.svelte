@@ -119,11 +119,21 @@
 				signal.addEventListener('abort', () => resolve('cancelled'), { once: true });
 			});
 			sent = true;
-			const out = JSON.parse(await chain.last!.exec(cmd, stop)) as { exitCode: number; stdout: string; stderr: string };
-			row.exitCode = out.exitCode;
+			const out = JSON.parse(await chain.last!.exec(cmd, stop)) as { exitCode: number | null; exitSignal: string | null; stdout: string; stderr: string };
 			row.output = [out.stdout, out.stderr].filter((x) => x.trim()).join(out.stdout && out.stderr ? '\n' : '');
-			row.error = undefined;
-			row.state = out.exitCode === 0 ? 'done' : 'failed';
+			if (typeof out.exitCode === 'number') {
+				row.exitCode = out.exitCode;
+				row.error = undefined;
+				row.state = out.exitCode === 0 ? 'done' : 'failed';
+			} else if (out.exitSignal) {
+				// Ended by a signal: it ran.
+				row.error = t('web.run_signal', { signal: out.exitSignal });
+				row.state = 'failed';
+			} else {
+				// Closed without saying how it ended: it may have run.
+				row.error = t('web.run_unknown', { reason: t('web.run_no_exit') });
+				row.state = 'unknown';
+			}
 		} catch (e) {
 			const text = e instanceof Cancelled ? t('web.run_stopped') : message(e);
 			// The SSH channel never opened: the server got no command.
@@ -161,11 +171,26 @@
 	/** It may have run there: running again needs a second yes. */
 	const unknown = $derived(rows.filter((r) => r.state === 'unknown'));
 	const done = $derived(rows.filter((r) => r.state === 'done').length);
-	let confirmUnknown = $state(false);
+	/** A run that would resend to rows whose outcome is unknown, waiting for a second yes. */
+	let pending = $state<Row[] | null>(null);
+	const pendingUnknown = $derived(pending ? pending.filter((r) => r.state === 'unknown').length : 0);
 
-	function runUnknown() {
-		confirmUnknown = false;
-		void run(unknown);
+	/** Every way of running (Run, Ctrl+Enter, the retry buttons) comes here:
+	 *  rows that may already have run it are only run again after asking. */
+	function request(which: Row[]) {
+		if (!ready || !which.length) return;
+		if (which.some((r) => r.state === 'unknown')) {
+			pending = which;
+			return;
+		}
+		pending = null;
+		void run(which);
+	}
+
+	function runPending() {
+		const which = pending;
+		pending = null;
+		if (which && ready) void run(which);
 	}
 
 	/** Where a row runs: user@host:port, so the target is plain before running. */
@@ -218,7 +243,7 @@
 		bind:value={command}
 		disabled={running}
 		onkeydown={(e) => {
-			if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && ready) void run(rows);
+			if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) request(rows);
 		}}
 	></textarea>
 	<div class="options">
@@ -244,11 +269,11 @@
 		{/if}
 	</div>
 	{#if agentError}<p class="error" role="alert">{agentError}</p>{/if}
-	{#if confirmUnknown && !running && unknown.length}
+	{#if pending && pendingUnknown && !running}
 		<div class="warn" role="alert">
-			<span>{t('web.run_retry_unknown_confirm', { count: String(unknown.length) })}</span>
-			<button class="danger" disabled={!ready} onclick={runUnknown}>{t('web.run_again_anyway')}</button>
-			<button onclick={() => (confirmUnknown = false)}>{t('web.cancel')}</button>
+			<span>{t('web.run_retry_unknown_confirm', { count: String(pendingUnknown) })}</span>
+			<button class="danger" disabled={!ready} onclick={runPending}>{t('web.run_again_anyway')}</button>
+			<button onclick={() => (pending = null)}>{t('web.cancel')}</button>
 		</div>
 	{/if}
 	<ul class="results">
@@ -277,13 +302,13 @@
 			<button onclick={stop}>{t('tags.run_stop')}</button>
 		{:else}
 			{#if failed.length > 0}
-				<button disabled={!ready} onclick={() => void run(failed)}>{t('tags.run_retry', { count: String(failed.length) })}</button>
+				<button disabled={!ready} onclick={() => request(failed)}>{t('tags.run_retry', { count: String(failed.length) })}</button>
 			{/if}
-			{#if unknown.length > 0 && !confirmUnknown}
-				<button disabled={!ready} onclick={() => (confirmUnknown = true)}>{t('web.run_retry_unknown', { count: String(unknown.length) })}</button>
+			{#if unknown.length > 0}
+				<button disabled={!ready} onclick={() => request(unknown)}>{t('web.run_retry_unknown', { count: String(unknown.length) })}</button>
 			{/if}
 		{/if}
-		<button class="primary" disabled={!ready} onclick={() => void run(rows)}>{t('tags.run_button', { count: String(rows.length) })}</button>
+		<button class="primary" disabled={!ready} onclick={() => request(rows)}>{t('tags.run_button', { count: String(rows.length) })}</button>
 		<button onclick={close}>{t('web.close')}</button>
 	</div>
 </div>

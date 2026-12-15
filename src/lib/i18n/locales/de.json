@@ -6074,6 +6074,8 @@
   "web.run_no_login": "{{host}}: Keine gespeicherte Anmeldung.",
   "web.run_idle": "2 Minuten keine Ausgabe; abgebrochen.",
   "web.run_stopped": "Gestoppt",
+  "web.run_signal": "Durch Signal {{signal}} beendet",
+  "web.run_no_exit": "die Verbindung wurde ohne Exit-Status geschlossen",
   "web.run_unknown": "Ergebnis unbekannt, möglicherweise ausgeführt: {{reason}}",
   "web.run_retry_unknown": "Erneut auf {{count}} mit unbekanntem Ergebnis ausführen…",
   "web.run_retry_unknown_confirm": "Der Befehl wurde auf diesen {{count}} Sitzungen möglicherweise schon ausgeführt. Trotzdem erneut ausführen?",

@@ -6074,6 +6074,8 @@
   "web.run_no_login": "{{host}}: nessun accesso salvato.",
   "web.run_idle": "Nessun output per 2 minuti; interrotto.",
   "web.run_stopped": "Interrotto",
+  "web.run_signal": "Terminato dal segnale {{signal}}",
+  "web.run_no_exit": "la connessione si è chiusa senza codice di uscita",
   "web.run_unknown": "Esito sconosciuto, potrebbe essere stato eseguito: {{reason}}",
   "web.run_retry_unknown": "Esegui di nuovo su {{count}} con esito sconosciuto…",
   "web.run_retry_unknown_confirm": "Il comando potrebbe essere già stato eseguito su queste {{count}} sessioni. Eseguirlo di nuovo comunque?",

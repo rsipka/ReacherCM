@@ -6074,6 +6074,8 @@
   "web.run_no_login": "{{host}}: no hay inicio de sesión guardado.",
   "web.run_idle": "Sin salida durante 2 minutos; cancelado.",
   "web.run_stopped": "Detenido",
+  "web.run_signal": "Terminado por la señal {{signal}}",
+  "web.run_no_exit": "la conexión se cerró sin estado de salida",
   "web.run_unknown": "Resultado desconocido, puede que se haya ejecutado: {{reason}}",
   "web.run_retry_unknown": "Ejecutar de nuevo en {{count}} con resultado desconocido…",
   "web.run_retry_unknown_confirm": "Puede que el comando ya se haya ejecutado en estas {{count}} sesiones. ¿Ejecutarlo de nuevo de todos modos?",
