@@ -103,7 +103,7 @@ const STYLES = [{ vaultId: null, styles: [
 async function openPage(options) {
 	const ctx = await browser.newContext(options);
 	const page = await ctx.newPage();
-	page.on('pageerror', (e) => console.log(`  page error: ${e.message}`));
+	page.on('pageerror', (e) => console.log(`  page error: ${process.env.CI ? e.stack : e.message}`));
 	await page.addInitScript(() => {
 		localStorage.setItem('reach-settings', JSON.stringify({ setupComplete: true, seenFeatures: ['devops', 'containers-k8s'], checkForUpdates: false, terminalBar: 'hidden', serverMonitoring: false, theme: 'dark' }));
 	});
@@ -126,6 +126,9 @@ async function openPage(options) {
 				return STYLES;
 			case 'saved_credential_list':
 			case 'credential_folder_list':
+			case 'wireguard_list':
+			case 'wireguard_running':
+			case 'float_window_list':
 			case 'vault_list':
 			case 'vault_duplicates':
 			case 'ssh_list_connections':

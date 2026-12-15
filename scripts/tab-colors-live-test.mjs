@@ -100,7 +100,7 @@ const SESSIONS = [
 ];
 const CREDS = [];
 const calls = [];
-page.on('pageerror', (e) => console.log(`  page error: ${e.message}`, process.env.STACK ? e.stack : ''));
+page.on('pageerror', (e) => console.log(`  page error: ${process.env.CI ? e.stack : e.message}`, process.env.STACK || process.env.CI ? e.stack : ''));
 await page.exposeBinding('__bridge', async (_src, { cmd, args }) => {
 	calls.push({ cmd, args });
 	switch (cmd) {
@@ -124,6 +124,9 @@ await page.exposeBinding('__bridge', async (_src, { cmd, args }) => {
 			f.tab_color = args.tabColor ?? null;
 			return f;
 		}
+		case 'wireguard_list':
+		case 'wireguard_running':
+		case 'float_window_list':
 		case 'vault_list':
 		case 'vault_duplicates':
 		case 'ssh_list_connections':
