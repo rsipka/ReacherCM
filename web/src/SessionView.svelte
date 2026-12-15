@@ -800,9 +800,14 @@
 		return sftpOpening;
 	}
 
+	/** Who this tab is logged in as, for the file manager. */
+	function sftpAccount(): string {
+		return `${login.username}@${target}`;
+	}
+
 	/** Other tabs' file managers can show this server. */
 	function offerFiles() {
-		if (tabId) registerSource(tabId, { id: tabId, label: session.name || target, open: openOwnSftp });
+		if (tabId) registerSource(tabId, { id: tabId, label: session.name || target, account: sftpAccount(), open: openOwnSftp });
 	}
 
 	function toggleFiles() {
@@ -1006,7 +1011,7 @@
 	{/if}
 	{#if step === 'files'}
 		<div class="files-only">
-			<DualFiles {tabId} label={session.name || target} openOwn={openOwnSftp} focusRequest={filesFocus + focusRequest} />
+			<DualFiles {tabId} label={session.name || target} account={sftpAccount()} openOwn={openOwnSftp} focusRequest={filesFocus + focusRequest} />
 		</div>
 	{/if}
 	{#if step === 'terminal' || step === 'closed'}
@@ -1039,7 +1044,7 @@
 			</div>
 			{#if showFiles && step === 'terminal'}
 				<div class="files-full">
-					<DualFiles {tabId} label={session.name || target} openOwn={openOwnSftp} focusRequest={filesFocus + focusRequest} onterminal={toggleFiles} />
+					<DualFiles {tabId} label={session.name || target} account={sftpAccount()} openOwn={openOwnSftp} focusRequest={filesFocus + focusRequest} onterminal={toggleFiles} />
 				</div>
 			{/if}
 		</div>

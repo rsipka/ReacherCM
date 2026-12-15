@@ -21,6 +21,9 @@ export type Progress = (done: number, total: number | null) => void;
 export interface Fs {
 	/** 'remote' for a server, 'local' for a folder on this computer. */
 	readonly kind: 'remote' | 'local';
+	/** Who it acts as (`user@host:port` for a server): two trees with the
+	 *  same account may rename between them through one connection. */
+	readonly account?: string;
 	home(): Promise<string>;
 	list(path: string): Promise<FsEntry[]>;
 	/** What is at `path` (a link as itself), null when nothing is. */
@@ -91,9 +94,11 @@ export function sortEntries(list: FsEntry[]): FsEntry[] {
 /** A server over SFTP. */
 export class SftpFs implements Fs {
 	readonly kind = 'remote' as const;
+	readonly account: string;
 	private readonly sftp: WebSftp;
-	constructor(sftp: WebSftp) {
+	constructor(sftp: WebSftp, account: string) {
 		this.sftp = sftp;
+		this.account = account;
 	}
 
 	async home() {

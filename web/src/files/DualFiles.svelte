@@ -26,6 +26,8 @@
 		tabId: string;
 		/** The session's name. */
 		label: string;
+		/** Who the tab is logged in as: `user@host:port`. */
+		account: string;
 		/** The tab's SFTP, opened on first use. */
 		openOwn: () => Promise<WebSftp>;
 		/** Grows each time the tab is chosen on purpose: the keys come here. */
@@ -33,7 +35,7 @@
 		/** Back to the terminal (F10); none for a files-only session. */
 		onterminal?: () => void;
 	}
-	let { tabId, label, openOwn, focusRequest = 0, onterminal }: Props = $props();
+	let { tabId, label, account, openOwn, focusRequest = 0, onterminal }: Props = $props();
 
 	const left = new Pane();
 	const right = new Pane();
@@ -78,7 +80,7 @@
 	}
 
 	async function own(): Promise<SftpFs> {
-		ownFs ??= new SftpFs(await openOwn());
+		ownFs ??= new SftpFs(await openOwn(), account);
 		return ownFs;
 	}
 
@@ -92,7 +94,7 @@
 				if (!found) return;
 				let fs = tabFs.get(id);
 				if (!fs) {
-					fs = new SftpFs(await found.open());
+					fs = new SftpFs(await found.open(), found.account);
 					tabFs.set(id, fs);
 				}
 				await pane.use(source, fs, found.label);

@@ -148,7 +148,8 @@ async function clashes(from: Fs, src: string, to: Fs, dst: string, out: string[]
 /**
  * Copy or move `items` from one folder to another, on the same tree or
  * across two. A move within one tree (also through two connections to
- * one server) renames; across trees it only copies (`copiedOnly`). Folders that exist on the target are merged
+ * one server as the same account) renames; otherwise it only copies
+ * (`copiedOnly`). Folders that exist on the target are merged
  * into; every file that would be replaced, also deep inside them, is
  * named in `confirmOverwrite` first, and a file that appears at a target
  * after that stops the copy rather than being overwritten.
@@ -159,9 +160,13 @@ export async function transfer(job: TransferJob): Promise<TransferResult> {
 
 	if (!(await job.to.isDir(toDir).catch(() => false))) throw new NoFolder(toDir);
 	const { sameTree, sameDir } = await probe(job.from, job.fromDir, job.to, toDir);
-	// One tree: work through the source's own connection.
-	const to = sameTree ? job.from : job.to;
-	const rename = sameTree && job.move;
+	// A move within one tree is a rename, done through the source's
+	// connection, but only when both sides act as the same account (else it
+	// could fail, or leave files owned by the wrong user). Everything else,
+	// copies always, writes through the destination the person chose.
+	const sameAccount = job.from === job.to || (!!job.from.account && job.from.account === job.to.account);
+	const rename = sameTree && job.move && sameAccount;
+	const to = rename ? job.from : job.to;
 
 	const replace: string[] = [];
 	for (const item of job.items) {

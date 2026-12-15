@@ -22,7 +22,9 @@ let clock = 1000;
 class MemFs {
 	kind = 'remote';
 	/** `files`, or another MemFs: a second connection to the same server. */
-	constructor(files = {}) {
+	constructor(files = {}, account = 'user@server:22') {
+		this.account = account;
+		this.writes = 0;
 		if (files instanceof MemFs) {
 			this.items = files.items;
 			this.times = files.times;
@@ -79,6 +81,7 @@ class MemFs {
 		if (this.items.get(dir) !== null) throw new Error(`${dir}: no such folder`);
 		this.items.set(path, data);
 		this.times.set(path, clock++);
+		this.writes++;
 	}
 	async create(path, data) {
 		this.onCreate?.(normalize(path));
@@ -195,6 +198,17 @@ console.log('two connections to one server (two tabs)');
 	await move([entry(a, '/s/a.txt')], '/t');
 	check('a move elsewhere is a rename', a.text('/t/a.txt') === 'A' && !a.items.has('/s/a.txt'));
 	check('no probe file is left', ![...a.items.keys()].some((p) => p.includes('reachercm-probe')), [...a.items.keys()].join());
+}
+
+console.log('one server, two accounts');
+{
+	const a = new MemFs({ '/s/a.txt': 'A', '/t': null }, 'alice@server:22');
+	const b = new MemFs(a, 'bob@server:22');
+	await transfer({ from: a, fromDir: '/s', items: [entry(a, '/s/a.txt')], to: b, toDir: '/t', move: false, confirmOverwrite: yes });
+	check('a copy writes as the chosen destination account', a.text('/t/a.txt') === 'A' && b.writes >= 1 && a.writes === 0, `a=${a.writes} b=${b.writes}`);
+	const moved = await transfer({ from: a, fromDir: '/s', items: [entry(a, '/s/a.txt')], to: b, toDir: '/t', name: 'm.txt', move: true, confirmOverwrite: yes });
+	check('a move between accounts only copies, as the destination', moved.copiedOnly === true && a.text('/s/a.txt') === 'A' && a.writes === 0);
+	check('a copy onto itself is still refused', await throwsAs(SameItem, () => transfer({ from: a, fromDir: '/s', items: [entry(a, '/s/a.txt')], to: b, toDir: '/s', move: false, confirmOverwrite: yes })));
 }
 
 console.log('nested files that would be replaced');

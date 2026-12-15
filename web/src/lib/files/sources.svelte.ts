@@ -10,6 +10,8 @@ export interface FileSource {
 	id: string;
 	/** The session's name, as the pane's picker shows it. */
 	label: string;
+	/** Who the tab is logged in as: `user@host:port`. */
+	account: string;
 	/** The tab's SFTP, opened on first use and kept by the tab. */
 	open(): Promise<WebSftp>;
 }
