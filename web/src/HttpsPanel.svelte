@@ -10,24 +10,25 @@
 	import K8sPage from '#lib/components/k8s/K8sPage.svelte';
 	import S3View from './S3View.svelte';
 	import { addTab, removeTab, type Tab } from './desk/tabs';
-	import { httpsPort, registerHttps, tabKey, unregisterHttps, type HttpsSession } from './lib/https';
+	import { httpsPort, registerHttps, unregisterHttps, type HttpsSession } from './lib/https';
 	import { savedLogin } from './lib/ssh';
 
 	interface Props {
 		session: HttpsSession;
+		/** The tab's own key (lib/https.ts tabKey); its view logs out with it. */
+		loginKey: string;
 		title: string;
 		active: boolean;
 	}
-	let { session, title, active }: Props = $props();
+	let { session, loginKey, title, active }: Props = $props();
 
 	// The tab's session never changes: it is a new tab for another one.
-	const opened = untrack(() => ({ session, title, active }));
+	const opened = untrack(() => ({ session, loginKey, title, active }));
 	const raw = opened.session.found.raw;
 	const kind = opened.session.kind;
-	const tabId = crypto.randomUUID();
 	// The pages' session id: this tab's own, so its logins and consoles stay
 	// apart from another tab of the same session.
-	const sessionId = tabKey(String(raw.id), tabId);
+	const sessionId = opened.loginKey;
 	const params = {
 		sessionId,
 		host: String(raw.host ?? '').trim(),
@@ -35,7 +36,8 @@
 		username: savedLogin(raw, opened.session.found.credentials, opened.session.found.folders).username || raw.username || ''
 	};
 	const tab = $state<Tab>({
-		id: tabId,
+		// The login key: lib/https.ts finds a cluster's showing tab by it.
+		id: sessionId,
 		title: opened.title,
 		sessionName: raw.name || opened.title,
 		active: opened.active,
@@ -59,7 +61,8 @@
 
 	onDestroy(() => {
 		removeTab(tab);
-		unregisterHttps(sessionId);
+		// SessionView waits for this logout before it closes the route.
+		void unregisterHttps(sessionId);
 	});
 </script>
 
