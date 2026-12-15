@@ -538,9 +538,22 @@ jobs:
           set -euo pipefail
           gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets" --paginate --slurp > assets.json
           # A re-run may find the temporary upload of an interrupted attempt.
-          for stale in $(jq -r '.[][] | select(.name == "latest.rpm.json") | .id' assets.json); do
-            gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$stale"
-          done
+          # If that attempt already deleted latest.json, the temporary file is
+          # the only manifest left: check it and promote it. Otherwise drop it.
+          temp_id=$(jq -r '[.[][] | select(.name == "latest.rpm.json")][0].id // empty' assets.json)
+          if [ -n "$temp_id" ]; then
+            if ! jq -e '.[][] | select(.name == "latest.json")' assets.json >/dev/null; then
+              gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$temp_id" > latest.rpm.json
+              jq -e --arg version "${GITHUB_REF_NAME#v}" \
+                '(.version | ltrimstr("v")) == $version and (.platforms["linux-x86_64-rpm"].signature // "") != ""' \
+                latest.rpm.json >/dev/null \
+                || { echo "::error::latest.json is missing and latest.rpm.json is not a complete manifest for this release."; exit 1; }
+              gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/assets/$temp_id" -f name=latest.json --jq .name
+              rm -f assets.json latest.rpm.json
+              exit 0
+            fi
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$temp_id"
+          fi
           rpm=$(jq -r '[.[][] | select(.name | endswith(".x86_64.rpm"))] | if length == 1 then .[0].name else empty end' assets.json)
           [ -n "$rpm" ] || { echo "::error::The release needs exactly one .x86_64.rpm."; exit 1; }
           rpm_url=$(jq -r --arg n "$rpm" '.[][] | select(.name == $n) | .url' assets.json)
