@@ -21,3 +21,10 @@ await loadLocale('en');
 if (locale !== 'en') await loadLocale(locale).catch(() => loadLocale('en'));
 document.documentElement.lang = locale;
 mount(App, { target: document.getElementById('app')! });
+
+// The app is on the page: the loading splash (index.html) goes.
+const splash = document.getElementById('splash');
+if (splash) {
+	splash.classList.add('gone');
+	setTimeout(() => splash.remove(), 250);
+}
