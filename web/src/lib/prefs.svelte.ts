@@ -62,6 +62,7 @@ export interface Prefs {
 	/** A mouse click picks a session in the list, a double click opens it
 	 *  (the app's Open sessions with a double click). */
 	doubleClickToOpen: boolean;
+	closeTabOnExit: boolean;
 	/** Ask the saved credentials' key passphrases right after unlock and
 	 *  keep them until the page locks (Unlock credential keys at start). */
 	unlockKeysAtStart: boolean;
@@ -109,6 +110,7 @@ const DEFAULTS: Prefs = {
 	autoLockMinutes: 15,
 	lockWhenHidden: false,
 	doubleClickToOpen: true,
+	closeTabOnExit: true,
 	unlockKeysAtStart: false,
 	rightClick: 'menu',
 	copyOnSelect: false,
@@ -166,6 +168,7 @@ function decode(values: Record<string, string>): Prefs {
 	if (values.autoLockMinutes && Number.isInteger(lockMinutes) && lockMinutes >= 0 && lockMinutes <= 60) out.autoLockMinutes = lockMinutes;
 	out.lockWhenHidden = flag(values.lockWhenHidden, false);
 	out.doubleClickToOpen = flag(values.doubleClickToOpen, DEFAULTS.doubleClickToOpen);
+	out.closeTabOnExit = flag(values.closeTabOnExit, DEFAULTS.closeTabOnExit);
 	out.unlockKeysAtStart = flag(values.unlockKeysAtStart, false);
 	out.rightClick = rightClickMode(values.terminalRightClick);
 	out.copyOnSelect = flag(values.terminalCopyOnSelect, false);
@@ -237,6 +240,7 @@ export async function savePrefs(changes: Partial<Prefs>): Promise<void> {
 	if (changes.autoLockMinutes !== undefined) wire.autoLockMinutes = String(changes.autoLockMinutes);
 	if (changes.lockWhenHidden !== undefined) wire.lockWhenHidden = String(changes.lockWhenHidden);
 	if (changes.doubleClickToOpen !== undefined) wire.doubleClickToOpen = String(changes.doubleClickToOpen);
+	if (changes.closeTabOnExit !== undefined) wire.closeTabOnExit = String(changes.closeTabOnExit);
 	if (changes.unlockKeysAtStart !== undefined) wire.unlockKeysAtStart = String(changes.unlockKeysAtStart);
 	if (changes.rightClick !== undefined) wire.terminalRightClick = changes.rightClick;
 	if (changes.copyOnSelect !== undefined) wire.terminalCopyOnSelect = String(changes.copyOnSelect);
