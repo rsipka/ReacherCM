@@ -4,6 +4,17 @@
 
 import { SCANCODES } from '#lib/data/rdp-scancodes.js';
 import { RdpStart, VncStart, WebRdp, WebVnc, type WebTcp } from './ssh';
+import type { H264 } from './h264';
+import type { SoundMessage } from './rdp-sound';
+
+/** A RemoteApp window, as the app's window row shows it. */
+export interface RailWindow {
+	id: number;
+	title: string;
+	state: 'normal' | 'minimized' | 'maximized';
+	listed: boolean;
+	active: boolean;
+}
 
 /** What a protocol tells the page. */
 export interface Screen {
@@ -12,6 +23,14 @@ export interface Screen {
 	/** w 0: no cursor; w -1: the system's arrow. */
 	cursor(w: number, h: number, hotX: number, hotY: number, rgba: Uint8ClampedArray): void;
 	clipboard(text: string): void;
+	/** A picture the remote copied (PNG). */
+	clipboardPicture?(png: Uint8Array): void;
+	/** Remote sound. */
+	sound?(message: SoundMessage): void;
+	/** A RemoteApp's windows changed. */
+	windows?(list: RailWindow[]): void;
+	/** Something to tell (a RemoteApp that did not start). */
+	notice?(message: string): void;
 	/** The connection ended: an error, or null when it simply closed. */
 	closed(error: string | null): void;
 }
@@ -29,6 +48,10 @@ export interface Remote {
 	/** A wheel notch at x, y: up or down. */
 	wheel(x: number, y: number, buttons: number, up: boolean): void;
 	clipboard(text: string): void;
+	/** A local picture (PNG) for the remote clipboard. */
+	clipboardPicture?(png: Uint8Array): void;
+	/** A RemoteApp window's command. */
+	windowCommand?(id: number, command: 'activate' | 'minimize' | 'maximize' | 'restore' | 'close'): void;
 	ctrlAltDel(): void;
 	/** The view is now this size (CSS pixels): the desktop may follow. */
 	fit?(width: number, height: number): void;
@@ -149,13 +172,22 @@ export async function beginRdp(
 	width: number,
 	height: number,
 	options: Record<string, unknown> | undefined,
-	stop?: Promise<string>
+	stop?: Promise<string>,
+	display: RdpDisplay = { gfx: false, thinClient: false, h264: null }
 ): Promise<RdpStart> {
 	try {
-		return (await WebRdp.begin(tcp, host, login.username, login.password, login.domain, width, height, options ? JSON.stringify(options) : '', stop)) as RdpStart;
+		return (await WebRdp.begin(tcp, host, login.username, login.password, login.domain, width, height, options ? JSON.stringify(options) : '', stop, display)) as RdpStart;
 	} catch (e) {
 		throw loginError(e, login.password, 'rdp');
 	}
+}
+
+/** How the picture comes: the graphics pipeline (the app's setting), as a
+ *  thin client (older picture formats only), with the browser's H.264. */
+export interface RdpDisplay {
+	gfx: boolean;
+	thinClient: boolean;
+	h264: H264 | null;
 }
 
 /** How the session's own settings shape an RDP tab. */
@@ -180,7 +212,16 @@ export async function startRdp(
 			(w: number, h: number) => screen.resize(w, h),
 			(x: number, y: number, w: number, h: number, rgba: Uint8ClampedArray) => screen.draw(x, y, w, h, rgba),
 			(w: number, h: number, hx: number, hy: number, rgba: Uint8ClampedArray) => screen.cursor(w, h, hx, hy, rgba),
-			(text: string) => look.clipboard && screen.clipboard(text),
+			(value: string | Uint8Array) => {
+				if (!look.clipboard) return;
+				if (typeof value === 'string') screen.clipboard(value);
+				else screen.clipboardPicture?.(value);
+			},
+			(kind: string, value: unknown) => {
+				if (kind === 'sound') screen.sound?.(value as SoundMessage);
+				else if (kind === 'windows') screen.windows?.(JSON.parse(value as string) as RailWindow[]);
+				else if (kind === 'remote_app_error') screen.notice?.(value as string);
+			},
 			(error: string | null) => screen.closed(error),
 			stop
 		)) as WebRdp;
@@ -233,6 +274,8 @@ export async function startRdp(
 			rdp.wheel(true, up ? 120 : -120);
 		},
 		clipboard: (text) => look.clipboard && rdp.clipboard(text),
+		clipboardPicture: (png) => look.clipboard && rdp.clipboardPicture(png),
+		windowCommand: (id, command) => rdp.windowCommand(id, command),
 		ctrlAltDel() {
 			const keys: [number, boolean][] = [SCANCODES.ControlLeft, SCANCODES.AltLeft, SCANCODES.Delete];
 			for (const [code, ext] of keys) rdp.key(code, ext, true);

@@ -42,6 +42,14 @@ ironrdp-core = { git = "https://github.com/Devolutions/IronRDP", rev = "a8da54ba
 ironrdp-cliprdr = { git = "https://github.com/Devolutions/IronRDP", rev = "a8da54ba4d849370bc92e1d5230cc18e99cf5ff1" }
 ironrdp-dvc = { git = "https://github.com/Devolutions/IronRDP", rev = "a8da54ba4d849370bc92e1d5230cc18e99cf5ff1" }
 ironrdp-displaycontrol = { git = "https://github.com/Devolutions/IronRDP", rev = "a8da54ba4d849370bc92e1d5230cc18e99cf5ff1" }
+# The graphics pipeline (its H.264 is decoded by the browser, see rdp/gfx.rs),
+# remote sound, clipboard pictures and RemoteApp, as in the app.
+ironrdp-egfx = { git = "https://github.com/Devolutions/IronRDP", rev = "a8da54ba4d849370bc92e1d5230cc18e99cf5ff1" }
+ironrdp-rdpsnd = { git = "https://github.com/Devolutions/IronRDP", rev = "a8da54ba4d849370bc92e1d5230cc18e99cf5ff1" }
+ironrdp-rdpdr = { git = "https://github.com/Devolutions/IronRDP", rev = "a8da54ba4d849370bc92e1d5230cc18e99cf5ff1" }
+ironrdp-svc = { git = "https://github.com/Devolutions/IronRDP", rev = "a8da54ba4d849370bc92e1d5230cc18e99cf5ff1" }
+ironrdp-rail = { git = "https://github.com/Devolutions/IronRDP", rev = "a8da54ba4d849370bc92e1d5230cc18e99cf5ff1" }
+ironrdp-cliprdr-format = { git = "https://github.com/Devolutions/IronRDP", rev = "a8da54ba4d849370bc92e1d5230cc18e99cf5ff1" }
 x509-cert = { version = "0.3", default-features = false, features = ["std"] }
 base64 = "0.23"
 # HTTPS sessions: HTTP/1.1, websockets (Proxmox consoles), the public roots

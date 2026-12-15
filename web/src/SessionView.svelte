@@ -11,6 +11,7 @@
 	import FilesView from './FilesView.svelte';
 	import DesktopView from './DesktopView.svelte';
 	import { beginRdp, beginVnc, DesktopLoginError, fixedSize, startRdp, startVnc, type Remote, type Screen } from './lib/remote';
+	import { createH264, h264Supported } from './lib/h264';
 	import { keysymForEvent } from '#lib/vnc/keysym.js';
 	import { prefs, sessionPalette, terminalOptions } from './lib/prefs.svelte';
 	import FindBar from './FindBar.svelte';
@@ -24,21 +25,30 @@
 	import { proxmoxFor, tabKey, unregisterHttps, type HttpsSession } from './lib/https';
 	import { proxmoxError } from '#lib/components/proxmox/proxmox-format.js';
 	import type { ProxmoxConsole } from '#lib/ipc/proxmox.js';
+	import type { Direction } from '#lib/terminal/split.js';
+	import { BROADCAST_ICON, isTerminalReply, TYPED_WINDOW_MS } from '#lib/terminal/broadcast.js';
+	import { broadcastKey, broadcastPaste, broadcastTargets, broadcastTyped, registerTerminal, toggleBroadcast } from './lib/broadcast.svelte';
 
 	interface Props {
 		found: Found;
 		lookup: Lookup;
 		/** The tab is showing. */
 		active: boolean;
+		/** Grows each time this tab is chosen on purpose: the terminal takes the keyboard. */
+		focusRequest?: number;
 		/** The person's snippets. */
 		snippets?: Snippet[];
 		/** A Proxmox console of `found` (a Proxmox session whose tab is open). */
 		consoleOf?: { kind: 'vnc' | 'term'; target: ProxmoxConsole } | null;
 		/** Typed once the SSH shell is quiet after logging in (a BMC's serial console command). */
 		afterLogin?: string;
+		/** The tab's id, for broadcast input. */
+		tabId?: string;
+		/** Split view: whether another tab can come beside this one, and whether this one is in a split. */
+		split?: { can: boolean; inSplit: boolean; onsplit: (dir: Direction) => void; onremove: () => void; onunsplit: () => void };
 		onclose: () => void;
 	}
-	let { found, lookup, active, snippets = [], consoleOf = null, afterLogin = '', onclose }: Props = $props();
+	let { found, lookup, active, focusRequest = 0, snippets = [], tabId = '', split, consoleOf = null, afterLogin = '', onclose }: Props = $props();
 
 	type Step = 'agents' | 'connecting' | 'hostkey' | 'login' | 'terminal' | 'closed' | 'desktop' | 'https' | 'error';
 	let step = $state<Step>('connecting');
@@ -69,6 +79,9 @@
 	/** The login a remote desktop asked for again (wrong or missing password). */
 	let desktopLogin: Login | null = null;
 	let lastAgent = '';
+	/** RDP: the graphics pipeline asked for after a server hung up on an
+	 *  attempt without it (GNOME Remote Desktop), as the app retries. */
+	let forceGfx = false;
 
 	let answer: ((value: any) => void) | null = null;
 	/** Ends the connecting in progress (the tab closed). */
@@ -314,7 +327,9 @@
 	});
 
 	$effect(() => {
-		if (active && step === 'terminal') void tick().then(() => term?.focus());
+		// Not on `active` alone: a pane also turns active when focus moves
+		// into it, maybe onto one of its buttons, which must keep it.
+		if (focusRequest && step === 'terminal' && untrack(() => active)) void tick().then(() => term?.focus());
 	});
 
 	function ask<T>(next: Step): Promise<T> {
@@ -394,7 +409,7 @@
 				await desktopFailed(e);
 				return;
 			}
-			fail(e);
+			if (!(await retryWithGfx(e))) fail(e);
 		} finally {
 			if (connecting === abort) connecting = null;
 		}
@@ -468,6 +483,24 @@
 		}
 	}
 
+	/**
+	 * GNOME Remote Desktop serves only clients that offer the graphics
+	 * pipeline and otherwise hangs up during the capabilities exchange (a
+	 * bare Disconnect Provider Ultimatum). As the app does, try once more
+	 * with it. True when a retry was started.
+	 */
+	async function retryWithGfx(e: unknown): Promise<boolean> {
+		const reason = e instanceof Error ? e.message : String(e);
+		if (kind !== 'rdp' || forceGfx || prefs.rdpGraphicsPipeline || !/disconnect provider ultimatum/i.test(reason)) return false;
+		forceGfx = true;
+		await chain?.close();
+		chain = null;
+		routePlan = planRoute(found, lookup);
+		step = 'connecting';
+		await connect(lastAgent);
+		return true;
+	}
+
 	async function pickAgent(agent: Agent) {
 		agentName = agent.name;
 		await connect(agent.id);
@@ -525,6 +558,7 @@
 			}
 			step = 'closed';
 			term?.blur();
+			if (tabId) registerTerminal(tabId, null);
 			log?.stop();
 			clearInterval(logTimer);
 			logTick++;
@@ -548,13 +582,15 @@
 				onData,
 				onClose
 			);
-			term.onData((data) => send(data));
+			joinBroadcast();
+			term.onData(typedIn);
 			term.onResize(({ cols, rows }) => void telnet?.resize(cols, rows));
 		} else {
 			const ssh = chain?.last;
 			if (!ssh) return;
-			term.onData((data) => send(data));
+			term.onData(typedIn);
 			term.onResize(({ cols, rows }) => void ssh.resize(cols, rows));
+			joinBroadcast();
 			let last = Date.now();
 			await ssh.openShell(termType(), term.cols, term.rows, (data: Uint8Array) => ((last = Date.now()), onData(data)), onClose);
 			if (afterLogin) typeWhenQuiet(afterLogin, () => last);
@@ -595,19 +631,96 @@
 		else void chain?.last?.write(bytes).catch(() => undefined);
 	}
 
+	// ---- Broadcast input (#lib/terminal/broadcast, as the app) ------------
+	// What xterm hands on is passed to the other chosen terminals only when
+	// the person typed or pasted it, never a mouse report or an answer to
+	// the program.
+	let pasting = false;
+	/** Paste text already went to the others as text: hold back its encoded form. */
+	let pasteShared = false;
+	let userInputAt = -Infinity;
+	const markUserInput = () => (userInputAt = performance.now());
+
+	function isTyped(data: string): boolean {
+		return pasting || (performance.now() - userInputAt < TYPED_WINDOW_MS && !isTerminalReply(data));
+	}
+
+	function typedIn(data: string) {
+		const typed = !pasteShared && isTyped(data);
+		send(data);
+		if (typed && tabId) broadcastTyped(tabId, data);
+	}
+
+	/**
+	 * Pasted text goes to the others as text, so each terminal encodes it
+	 * for its own paste mode (bracketed or not), not as this one did.
+	 * xterm hands the paste on synchronously, inside the same event.
+	 */
+	function sharePaste(text: string, local: () => void) {
+		if (tabId && text) broadcastPaste(tabId, text);
+		pasteShared = true;
+		try {
+			local();
+		} finally {
+			pasteShared = false;
+		}
+	}
+
+	function onPasteEvent(e: ClipboardEvent) {
+		markUserInput();
+		const text = e.clipboardData?.getData('text/plain') ?? '';
+		if (!tabId || !text) return;
+		broadcastPaste(tabId, text);
+		// xterm's own paste listener (on its textarea) runs after this one.
+		pasteShared = true;
+		queueMicrotask(() => (pasteShared = false));
+	}
+
+	function writeKey(seq: string) {
+		const bytes = encoder.encode(seq);
+		if (kind === 'telnet') void telnet?.write(bytes).catch(() => undefined);
+		else void chain?.last?.write(bytes).catch(() => undefined);
+	}
+
+	function joinBroadcast() {
+		if (!tabId || !termEl) return;
+		for (const type of ['keydown', 'keypress', 'beforeinput', 'input', 'compositionend']) {
+			termEl.addEventListener(type, markUserInput, { capture: true });
+		}
+		termEl.addEventListener('paste', onPasteEvent, { capture: true });
+		registerTerminal(tabId, {
+			typed: send,
+			key: writeKey,
+			paste: (text) => sharePaste('', () => term?.paste(text)),
+		});
+	}
+
+	/** Others in the broadcast with this tab (0: not in it, or alone). */
+	const broadcastOthers = $derived.by(() => {
+		const ids = broadcastTargets();
+		return tabId && ids.includes(tabId) ? ids.length - 1 : 0;
+	});
+	const inBroadcast = $derived(!!tabId && broadcastTargets().includes(tabId));
+
 	/** A snippet into the terminal; `run` presses Enter after it. */
 	function pickSnippet(command: string, run: boolean) {
 		showSnippets = false;
-		term?.paste(command);
-		if (run) send('\r');
+		sharePaste(command, () => term?.paste(command));
+		if (run) {
+			pasting = true;
+			try {
+				typedIn('\r');
+			} finally {
+				pasting = false;
+			}
+		}
 		term?.focus();
 	}
 
 	/** Bytes from the key row, as typed (no modifiers left to apply). */
 	function sendKey(seq: string) {
-		const bytes = encoder.encode(seq);
-		if (kind === 'telnet') void telnet?.write(bytes).catch(() => undefined);
-		else void chain?.last?.write(bytes).catch(() => undefined);
+		writeKey(seq);
+		if (tabId) broadcastKey(tabId, seq);
 		term?.focus();
 	}
 
@@ -624,6 +737,7 @@
 		const fixed = fixedSize(session.rdp?.resolution);
 		const width = fixed?.width ?? Math.max(640, Math.round(root?.clientWidth ?? 1024));
 		const height = fixed?.height ?? Math.max(480, Math.round((root?.clientHeight ?? 800) - 90));
+		const display = await rdpDisplay();
 		const start = await routeStep(signal, target, (stop) =>
 			beginRdp(
 				tcp,
@@ -632,7 +746,8 @@
 				width,
 				height,
 				session.rdp && typeof session.rdp === 'object' ? session.rdp : undefined,
-				stop
+				stop,
+				display
 			)
 		);
 		const cert = start.certificate() as { algorithm: string; fingerprint: string };
@@ -705,6 +820,14 @@
 	/** How long a remote desktop's login may take once its connection is open. */
 	const DESKTOP_LOGIN_SECONDS = 60;
 
+	/** How an RDP desktop's picture comes, as in the app: the graphics
+	 *  pipeline when the setting says (always for GNOME, which serves only
+	 *  clients that offer it), its H.264 decoded by the browser when it can. */
+	async function rdpDisplay() {
+		const gfx = forceGfx || prefs.rdpGraphicsPipeline || session.detected_os === 'gnome';
+		return { gfx, thinClient: !prefs.rdpNewGraphicsFormats, h264: gfx && (await h264Supported()) ? createH264() : null };
+	}
+
 	/** Starts the remote desktop on DesktopView's screen; `signal` (the
 	 *  view going away) ends the login and drops its connection. */
 	function startDesktop(screen: Screen, signal: AbortSignal): Promise<Remote> {
@@ -759,7 +882,7 @@
 			await connect(lastAgent);
 			return;
 		}
-		fail(e);
+		if (!(await retryWithGfx(e))) fail(e);
 	}
 
 	function desktopClosed(error: string | null) {
@@ -814,6 +937,7 @@
 	}
 
 	onDestroy(() => {
+		if (tabId) registerTerminal(tabId, null);
 		clearInterval(logTimer);
 		if (gutterFrame) cancelAnimationFrame(gutterFrame);
 		observer?.disconnect();
@@ -830,6 +954,27 @@
 			<span class="muted">· {t('web.ssh_via', { agent: [agentName, ...hops].filter(Boolean).join(' → ') })}</span>
 		{/if}
 		<span class="spacer"></span>
+		{#if split?.inSplit}
+			<button class="icon" onclick={split.onremove} title={t('split.remove')} aria-label={t('split.remove')}>
+				<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 10l6 6M15 10l-6 6" /></svg>
+			</button>
+			<button class="icon" onclick={split.onunsplit} title={t('split.unsplit')} aria-label={t('split.unsplit')}>
+				<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /></svg>
+			</button>
+		{/if}
+		{#if split}
+			<button class="icon" onclick={() => split.onsplit('right')} disabled={!split.can} title={split.can ? t('split.right') : t('split.need_second')} aria-label={t('split.right')}>
+				<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M12 4v16" /></svg>
+			</button>
+			<button class="icon" onclick={() => split.onsplit('down')} disabled={!split.can} title={split.can ? t('split.down') : t('split.need_second')} aria-label={t('split.down')}>
+				<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 12h18" /></svg>
+			</button>
+		{/if}
+		{#if step === 'terminal' && tabId}
+			<button class="icon" class:on={inBroadcast} class:live={broadcastOthers > 0} onclick={() => toggleBroadcast(tabId)} aria-pressed={inBroadcast} title={t('broadcast.tab_toggle')} aria-label={t('broadcast.tab_toggle')}>
+				<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={BROADCAST_ICON} /></svg>
+			</button>
+		{/if}
 		{#if step === 'terminal' || step === 'closed'}
 			<button class="icon" class:on={!!finding} onclick={() => (finding ? closeFind() : openFind())} aria-pressed={!!finding} title={`${t('termbar.find')} (Ctrl+Shift+F)`} aria-label={t('termbar.find')}>
 				<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
@@ -949,7 +1094,7 @@
 	{/if}
 	{#if step === 'desktop'}
 		{#key desktopKey}
-			<DesktopView start={startDesktop} {active} onclosed={desktopClosed} onfailed={desktopFailed} />
+			<DesktopView start={startDesktop} {active} {focusRequest} onclosed={desktopClosed} onfailed={desktopFailed} />
 		{/key}
 		{#if desktopEnded}
 			<p class="muted closed">{desktopEnded} <button onclick={onclose}>{t('web.close_tab')}</button></p>
@@ -1103,6 +1248,14 @@
 		align-items: center;
 		justify-content: center;
 		padding: 5px 8px;
+	}
+	button.icon.live {
+		border-color: var(--color-warning);
+		background: color-mix(in srgb, var(--color-warning) 22%, var(--bg-3));
+	}
+	button.icon:disabled {
+		opacity: 0.45;
+		cursor: default;
 	}
 	button.icon.paused {
 		border-color: var(--color-warning);
