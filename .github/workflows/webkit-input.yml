@@ -35,6 +35,8 @@ on:
       - 'src/lib/platform.ts'
       - 'scripts/webkit-input-test.mjs'
       - 'scripts/webkit-live-test.mjs'
+      - 'package.json'
+      - 'package-lock.json'
       - '.github/workflows/webkit-input.yml'
   workflow_dispatch:
 
