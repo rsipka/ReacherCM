@@ -6057,5 +6057,7 @@
   "web.history_unavailable": "Impossibile leggere la cronologia dei comandi del tuo account.",
   "web.history_empty": "Ancora nessun comando. Con la cronologia attiva nell'app (Impostazioni > Sessioni > Cronologia) compaiono i comandi digitati qui e quelli sincronizzati; nelle schede SSH anche la cronologia del server.",
   "web.history_multiline": "Più righe",
-  "web.history_multiline_copied": "Copiato: questo comando ha più righe e il terminale le eseguirebbe una alla volta incollandolo. Incollalo dove ti serve."
+  "web.history_multiline_copied": "Copiato: questo comando ha più righe e il terminale le eseguirebbe una alla volta incollandolo. Incollalo dove ti serve.",
+  "web.history_copy_failed": "Impossibile copiare negli appunti. Seleziona il comando qui sotto e copialo.",
+  "web.history_multiline_copy_failed": "Questo comando ha più righe che il terminale eseguirebbe una alla volta, quindi non viene incollato. Anche la copia non è riuscita: selezionalo qui sotto e copialo."
 }

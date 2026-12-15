@@ -6057,5 +6057,7 @@
   "web.history_unavailable": "No se pudo leer el historial de comandos de tu cuenta.",
   "web.history_empty": "Aún no hay comandos. Con el historial activado en la app (Ajustes > Sesiones > Historial) aparecen los comandos escritos aquí y los sincronizados; en pestañas SSH, también el historial propio del servidor.",
   "web.history_multiline": "Varias líneas",
-  "web.history_multiline_copied": "Copiado: este comando tiene varias líneas y la terminal las ejecutaría una a una al pegarlo. Pégalo donde lo necesites."
+  "web.history_multiline_copied": "Copiado: este comando tiene varias líneas y la terminal las ejecutaría una a una al pegarlo. Pégalo donde lo necesites.",
+  "web.history_copy_failed": "No se pudo copiar al portapapeles. Selecciona el comando de abajo y cópialo.",
+  "web.history_multiline_copy_failed": "Este comando tiene varias líneas y la terminal las ejecutaría una a una, así que no se pega. Tampoco se pudo copiar: selecciónalo abajo y cópialo."
 }

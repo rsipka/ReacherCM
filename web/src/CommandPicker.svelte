@@ -52,6 +52,9 @@
 	/** A first row was chosen for this text and scope (or the user moved). */
 	let chosen = false;
 	let note = $state('');
+	/** A command the clipboard would not take: shown to copy by hand. */
+	let manual = $state<string | null>(null);
+	let manualBox = $state<HTMLTextAreaElement>();
 	let input = $state<HTMLInputElement>();
 	let list = $state<HTMLDivElement>();
 	const mac = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -99,6 +102,8 @@
 		void scope;
 		chosen = false;
 		selectedId = null;
+		note = '';
+		manual = null;
 	});
 	$effect(() => {
 		const first = rows[0]?.text.trim();
@@ -133,8 +138,22 @@
 
 	async function copy(row: Row | undefined, multiline = false) {
 		if (!row) return;
-		await navigator.clipboard?.writeText(row.text).catch(() => undefined);
-		if (multiline) {
+		let copied = false;
+		try {
+			await navigator.clipboard.writeText(row.text);
+			copied = true;
+		} catch {
+			/* no clipboard here, or no permission */
+		}
+		if (!copied) {
+			// Left to copy by hand, selected.
+			note = t(multiline ? 'web.history_multiline_copy_failed' : 'web.history_copy_failed');
+			manual = row.text;
+			await tick();
+			manualBox?.focus();
+			manualBox?.select();
+		} else if (multiline) {
+			manual = null;
 			note = t('web.history_multiline_copied');
 			input?.focus();
 		} else onclose();
@@ -256,9 +275,19 @@
 			{/if}
 		{/each}
 	</div>
-	<div class="foot">
+	<div class="foot" class:noted={!!note || !!historyState.error}>
 		{#if note}
 			<span>{note}</span>
+			{#if manual !== null}
+				<textarea
+					class="manual"
+					bind:this={manualBox}
+					readonly
+					rows={Math.min(6, manual.split('\n').length)}
+					aria-label={t('history.picker_title')}
+					onkeydown={(e) => e.key === 'Escape' && (e.preventDefault(), onclose())}>{manual}</textarea
+				>
+			{/if}
 		{:else if historyState.error}
 			<span class="error">{t(historyState.error)}</span>
 		{:else if historyState.loading && rows.length}
@@ -385,6 +414,14 @@
 		font-size: 11px;
 		color: var(--text-2);
 	}
+	.manual {
+		display: block;
+		width: 100%;
+		margin-top: 6px;
+		font-family: monospace;
+		font-size: 12px;
+		resize: vertical;
+	}
 	.foot .error {
 		color: var(--danger);
 	}
@@ -392,7 +429,8 @@
 		.picker {
 			top: 8px;
 		}
-		.foot {
+		/* The keys line; a note still shows. */
+		.foot:not(.noted) {
 			display: none;
 		}
 	}

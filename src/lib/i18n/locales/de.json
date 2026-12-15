@@ -6057,5 +6057,7 @@
   "web.history_unavailable": "Der Befehlsverlauf Ihres Kontos konnte nicht gelesen werden.",
   "web.history_empty": "Noch keine Befehle. Mit eingeschaltetem Verlauf in der App (Einstellungen > Sitzungen > Verlauf) erscheinen hier eingegebene und synchronisierte Befehle; in SSH-Tabs auch der eigene Verlauf des Servers.",
   "web.history_multiline": "Mehrere Zeilen",
-  "web.history_multiline_copied": "Kopiert: Dieser Befehl hat mehrere Zeilen, und das Terminal würde sie beim Einfügen einzeln ausführen. Fügen Sie ihn dort ein, wo Sie ihn brauchen."
+  "web.history_multiline_copied": "Kopiert: Dieser Befehl hat mehrere Zeilen, und das Terminal würde sie beim Einfügen einzeln ausführen. Fügen Sie ihn dort ein, wo Sie ihn brauchen.",
+  "web.history_copy_failed": "Kopieren in die Zwischenablage fehlgeschlagen. Markieren Sie den Befehl unten und kopieren Sie ihn.",
+  "web.history_multiline_copy_failed": "Dieser Befehl hat mehrere Zeilen, die das Terminal einzeln ausführen würde, daher wird er nicht eingefügt. Auch das Kopieren schlug fehl: Markieren Sie ihn unten und kopieren Sie ihn."
 }

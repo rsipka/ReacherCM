@@ -6057,5 +6057,7 @@
   "web.history_unavailable": "无法读取你账户的命令历史。",
   "web.history_empty": "还没有命令。在应用中开启历史记录（设置 > 会话 > 历史）后，这里会显示在此输入的命令和已同步的命令；在 SSH 标签页中还会显示服务器自己的历史。",
   "web.history_multiline": "多行",
-  "web.history_multiline_copied": "已复制：此命令有多行，粘贴时终端会逐行执行。请把它粘贴到需要的地方。"
+  "web.history_multiline_copied": "已复制：此命令有多行，粘贴时终端会逐行执行。请把它粘贴到需要的地方。",
+  "web.history_copy_failed": "无法复制到剪贴板。请选中下面的命令并复制。",
+  "web.history_multiline_copy_failed": "此命令有多行，终端会逐行执行，因此未粘贴。复制也失败了：请选中下面的命令并复制。"
 }
