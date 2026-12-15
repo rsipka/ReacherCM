@@ -28,6 +28,7 @@ mod rdp;
 mod vnc;
 mod ws;
 mod history;
+mod exec;
 
 mod https;
 mod socket;

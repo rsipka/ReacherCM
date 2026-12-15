@@ -17,13 +17,18 @@ export interface BroadcastInput {
 
 const state = $state<{ chosen: string[]; terminals: string[] }>({ chosen: [], terminals: [] });
 const inputs = new Map<string, BroadcastInput>();
+/** Tabs that join the broadcast once their terminal opens (Open all with
+ *  broadcast input: each tab connects, maybe asking a password, first). */
+const joining = new Set<string>();
 
 /** A terminal is open in tab `id` (or gone, with null). */
 export function registerTerminal(id: string, input: BroadcastInput | null): void {
 	if (input) {
 		inputs.set(id, input);
 		if (!state.terminals.includes(id)) state.terminals.push(id);
+		if (joining.delete(id)) state.chosen = rules.add(broadcastTargets(), [id]);
 	} else {
+		joining.delete(id);
 		inputs.delete(id);
 		state.terminals = state.terminals.filter((x) => x !== id);
 	}
@@ -45,16 +50,31 @@ export function canBroadcast(id: string): boolean {
 
 export function toggleBroadcast(id: string): void {
 	if (!canBroadcast(id)) return;
+	// A choice by hand ends what Open all had still waiting to join.
+	joining.clear();
 	state.chosen = rules.toggle(broadcastTargets(), id);
 }
 
 /** Every open terminal. */
 export function broadcastToAll(): void {
+	joining.clear();
 	state.chosen = rules.add(broadcastTargets(), state.terminals);
 }
 
 export function stopBroadcast(): void {
 	state.chosen = [];
+	joining.clear();
+}
+
+/** A broadcast of these tabs alone (Open all): any broadcast on before
+ *  ends, so typing never reaches unrelated terminals; each tab joins when its
+ *  terminal opens, or is left out if it hasn't within ten minutes. */
+export function broadcastWhenOpen(ids: string[]): void {
+	joining.clear();
+	state.chosen = ids.filter((id) => state.terminals.includes(id));
+	const later = ids.filter((id) => !state.chosen.includes(id));
+	for (const id of later) joining.add(id);
+	setTimeout(() => later.forEach((id) => joining.delete(id)), 10 * 60_000);
 }
 
 /** Input typed into `source` (already sent there) goes to the other chosen terminals. */
