@@ -6016,6 +6016,8 @@
   "web.files_col_modified": "Modifié",
   "web.files_col_size": "Taille",
   "web.files_delete": "Supprimer",
+  "web.files_delete_confirm": "Supprimer {{name}} ?",
+  "web.files_delete_folder_confirm": "Supprimer le dossier {{name}} ? Seul un dossier vide peut être supprimé.",
   "web.files_download": "Télécharger",
   "web.files_drop": "Déposez des fichiers ici pour les téléverser dans ce dossier.",
   "web.files_folder_name": "Nom du nouveau dossier",

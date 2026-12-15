@@ -6016,6 +6016,8 @@
   "web.files_col_modified": "Променен",
   "web.files_col_size": "Размер",
   "web.files_delete": "Изтрий",
+  "web.files_delete_confirm": "Изтриване на {{name}}?",
+  "web.files_delete_folder_confirm": "Изтриване на папката {{name}}? Може да се изтрие само празна папка.",
   "web.files_download": "Изтегли",
   "web.files_drop": "Пуснете файлове тук, за да ги качите в тази папка.",
   "web.files_folder_name": "Име на новата папка",

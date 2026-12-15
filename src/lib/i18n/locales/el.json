@@ -6016,6 +6016,8 @@
   "web.files_col_modified": "Τροποποιήθηκε",
   "web.files_col_size": "Μέγεθος",
   "web.files_delete": "Διαγραφή",
+  "web.files_delete_confirm": "Διαγραφή του {{name}};",
+  "web.files_delete_folder_confirm": "Διαγραφή του φακέλου {{name}}; Μόνο ένας κενός φάκελος μπορεί να διαγραφεί.",
   "web.files_download": "Λήψη",
   "web.files_drop": "Αφήστε αρχεία εδώ για να μεταφορτωθούν σε αυτόν τον φάκελο.",
   "web.files_folder_name": "Όνομα του νέου φακέλου",

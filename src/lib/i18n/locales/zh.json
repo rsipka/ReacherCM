@@ -6016,6 +6016,8 @@
   "web.files_col_modified": "修改时间",
   "web.files_col_size": "大小",
   "web.files_delete": "删除",
+  "web.files_delete_confirm": "删除 {{name}}？",
+  "web.files_delete_folder_confirm": "删除文件夹 {{name}}？只能删除空文件夹。",
   "web.files_download": "下载",
   "web.files_drop": "将文件拖放到此处，即可上传到此文件夹。",
   "web.files_folder_name": "新文件夹名称",

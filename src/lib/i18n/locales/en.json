@@ -6016,6 +6016,8 @@
   "web.files_col_modified": "Modified",
   "web.files_col_size": "Size",
   "web.files_delete": "Delete",
+  "web.files_delete_confirm": "Delete {{name}}?",
+  "web.files_delete_folder_confirm": "Delete the folder {{name}}? Only an empty folder can be deleted.",
   "web.files_download": "Download",
   "web.files_drop": "Drop files here to upload them to this folder.",
   "web.files_folder_name": "Name of the new folder",

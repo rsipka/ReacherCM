@@ -6016,6 +6016,8 @@
   "web.files_col_modified": "Změněno",
   "web.files_col_size": "Velikost",
   "web.files_delete": "Smazat",
+  "web.files_delete_confirm": "Smazat {{name}}?",
+  "web.files_delete_folder_confirm": "Smazat složku {{name}}? Smazat lze jen prázdnou složku.",
   "web.files_download": "Stáhnout",
   "web.files_drop": "Přetáhněte sem soubory a nahrají se do této složky.",
   "web.files_folder_name": "Název nové složky",

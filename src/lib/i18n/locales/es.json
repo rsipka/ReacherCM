@@ -6016,6 +6016,8 @@
   "web.files_col_modified": "Modificado",
   "web.files_col_size": "Tamaño",
   "web.files_delete": "Eliminar",
+  "web.files_delete_confirm": "¿Eliminar {{name}}?",
+  "web.files_delete_folder_confirm": "¿Eliminar la carpeta {{name}}? Solo se puede eliminar una carpeta vacía.",
   "web.files_download": "Descargar",
   "web.files_drop": "Suelta archivos aquí para subirlos a esta carpeta.",
   "web.files_folder_name": "Nombre de la nueva carpeta",

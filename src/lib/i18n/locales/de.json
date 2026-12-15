@@ -6016,6 +6016,8 @@
   "web.files_col_modified": "Geändert",
   "web.files_col_size": "Größe",
   "web.files_delete": "Löschen",
+  "web.files_delete_confirm": "{{name}} löschen?",
+  "web.files_delete_folder_confirm": "Ordner {{name}} löschen? Nur ein leerer Ordner kann gelöscht werden.",
   "web.files_download": "Herunterladen",
   "web.files_drop": "Dateien hier ablegen, um sie in diesen Ordner hochzuladen.",
   "web.files_folder_name": "Name des neuen Ordners",
