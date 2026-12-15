@@ -47,6 +47,7 @@ pub mod drive;
 pub mod kerberos;
 pub mod options;
 pub mod remote_app;
+pub mod rail_windows;
 #[cfg(windows)]
 mod audio_session;
 

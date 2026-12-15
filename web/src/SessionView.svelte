@@ -11,6 +11,7 @@
 	import FilesView from './FilesView.svelte';
 	import DesktopView from './DesktopView.svelte';
 	import { beginRdp, beginVnc, DesktopLoginError, fixedSize, startRdp, startVnc, type Remote, type Screen } from './lib/remote';
+	import { createH264, h264Supported } from './lib/h264';
 	import { keysymForEvent } from '#lib/vnc/keysym.js';
 	import { prefs, sessionPalette, terminalOptions } from './lib/prefs.svelte';
 	import FindBar from './FindBar.svelte';
@@ -70,6 +71,9 @@
 	/** The login a remote desktop asked for again (wrong or missing password). */
 	let desktopLogin: Login | null = null;
 	let lastAgent = '';
+	/** RDP: the graphics pipeline asked for after a server hung up on an
+	 *  attempt without it (GNOME Remote Desktop), as the app retries. */
+	let forceGfx = false;
 
 	let answer: ((value: any) => void) | null = null;
 	/** Ends the connecting in progress (the tab closed). */
@@ -378,10 +382,28 @@
 				await desktopFailed(e);
 				return;
 			}
-			fail(e);
+			if (!(await retryWithGfx(e))) fail(e);
 		} finally {
 			if (connecting === abort) connecting = null;
 		}
+	}
+
+	/**
+	 * GNOME Remote Desktop serves only clients that offer the graphics
+	 * pipeline and otherwise hangs up during the capabilities exchange (a
+	 * bare Disconnect Provider Ultimatum). As the app does, try once more
+	 * with it. True when a retry was started.
+	 */
+	async function retryWithGfx(e: unknown): Promise<boolean> {
+		const reason = e instanceof Error ? e.message : String(e);
+		if (kind !== 'rdp' || forceGfx || prefs.rdpGraphicsPipeline || !/disconnect provider ultimatum/i.test(reason)) return false;
+		forceGfx = true;
+		await chain?.close();
+		chain = null;
+		routePlan = planRoute(found, lookup);
+		step = 'connecting';
+		await connect(lastAgent);
+		return true;
 	}
 
 	async function pickAgent(agent: Agent) {
@@ -599,6 +621,7 @@
 		const fixed = fixedSize(session.rdp?.resolution);
 		const width = fixed?.width ?? Math.max(640, Math.round(root?.clientWidth ?? 1024));
 		const height = fixed?.height ?? Math.max(480, Math.round((root?.clientHeight ?? 800) - 90));
+		const display = await rdpDisplay();
 		const start = await routeStep(signal, target, (stop) =>
 			beginRdp(
 				tcp,
@@ -607,7 +630,8 @@
 				width,
 				height,
 				session.rdp && typeof session.rdp === 'object' ? session.rdp : undefined,
-				stop
+				stop,
+				display
 			)
 		);
 		const cert = start.certificate() as { algorithm: string; fingerprint: string };
@@ -680,6 +704,14 @@
 	/** How long a remote desktop's login may take once its connection is open. */
 	const DESKTOP_LOGIN_SECONDS = 60;
 
+	/** How an RDP desktop's picture comes, as in the app: the graphics
+	 *  pipeline when the setting says (always for GNOME, which serves only
+	 *  clients that offer it), its H.264 decoded by the browser when it can. */
+	async function rdpDisplay() {
+		const gfx = forceGfx || prefs.rdpGraphicsPipeline || session.detected_os === 'gnome';
+		return { gfx, thinClient: !prefs.rdpNewGraphicsFormats, h264: gfx && (await h264Supported()) ? createH264() : null };
+	}
+
 	/** Starts the remote desktop on DesktopView's screen; `signal` (the
 	 *  view going away) ends the login and drops its connection. */
 	function startDesktop(screen: Screen, signal: AbortSignal): Promise<Remote> {
@@ -729,7 +761,7 @@
 			await connect(lastAgent);
 			return;
 		}
-		fail(e);
+		if (!(await retryWithGfx(e))) fail(e);
 	}
 
 	function desktopClosed(error: string | null) {
@@ -933,7 +965,7 @@
 	{/if}
 	{#if step === 'desktop'}
 		{#key desktopKey}
-			<DesktopView start={startDesktop} {active} onclosed={desktopClosed} onfailed={desktopFailed} />
+			<DesktopView start={startDesktop} {active} {focusRequest} onclosed={desktopClosed} onfailed={desktopFailed} />
 		{/key}
 		{#if desktopEnded}
 			<p class="muted closed">{desktopEnded} <button onclick={onclose}>{t('web.close_tab')}</button></p>
