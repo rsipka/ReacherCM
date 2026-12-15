@@ -111,7 +111,8 @@ jobs:
               - 'src-tauri/src/{bmc,ftp,history,k8s,mqtt,proxmox,rdp,s3,telnet,vnc}/**'
               - 'scripts/check-web-inputs.mjs'
               - 'scripts/script-tests.mjs'
-              - 'src/lib/i18n/**'
+              # Shared TypeScript, Svelte components and their transitive imports.
+              - 'src/lib/**'
               - 'scripts/web-*.mjs'
               - 'scripts/resolve-lib.mjs'
               - 'package.json'
