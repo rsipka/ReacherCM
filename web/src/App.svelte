@@ -74,6 +74,8 @@
 	let opening = false;
 	/** The longest the page was hidden during that, then back. */
 	let hiddenWhileOpening = 0;
+	/** Each unlock's number; Lock and Forget this browser move it on. */
+	let unlockAttempt = 0;
 	let hiddenTimer: ReturnType<typeof setTimeout> | undefined;
 
 	/** The dialog over the page: a session or folder being edited, or the preferences. */
@@ -239,30 +241,45 @@
 		hiddenWhileOpening = 0;
 		// Let the page paint "Unlocking..." before Argon2id holds the thread.
 		await new Promise((resolve) => setTimeout(resolve, 30));
+		// Lock or Forget this browser meanwhile ends this attempt: nothing it
+		// opened is shown, and what it holds is dropped.
+		const attempt = ++unlockAttempt;
+		const current = () => attempt === unlockAttempt;
+		let me: WebIdentity | null = null;
+		const drop = () => {
+			me?.free();
+			me = null;
+			// Its preferences, unless a newer unlock has shown its own.
+			if (!identity) resetPrefs();
+		};
 		try {
-			identity = await unlock(transfer, password);
+			me = await unlock(transfer, password);
+			if (!current()) return drop();
 			password = '';
-			vaults = await load(identity, transfer);
-			keepKeys();
+			const loaded = await load(me, transfer);
+			if (!current()) return drop();
 			// The synced Lock when hidden must be known before the vault shows.
 			await loadPrefs();
+			if (!current()) return drop();
 			opening = false;
 			const hiddenFor = Math.max(hiddenWhileOpening, document.hidden && hiddenAt ? Date.now() - hiddenAt : 0);
-			if (prefs.lockWhenHidden && hiddenFor >= HIDDEN_GRACE_MS) {
-				lock();
-				return;
-			}
+			if (prefs.lockWhenHidden && hiddenFor >= HIDDEN_GRACE_MS) return drop();
+			identity = me;
+			me = null;
+			vaults = loaded;
+			keepKeys();
 			stage = 'open';
 			armIdle();
 			// Still hidden: the rest of the grace, counted from hiding.
 			armHiddenLock();
 		} catch (e) {
-			const code = readerError(e);
-			error = code === 'wrong_password' ? t('web.wrong_password') : authMessage(e);
-			identity?.free();
-			identity = null;
+			if (current()) {
+				const code = readerError(e);
+				error = code === 'wrong_password' ? t('web.wrong_password') : authMessage(e);
+			}
+			drop();
 		} finally {
-			opening = false;
+			if (current()) opening = false;
 			busy = false;
 		}
 	}
@@ -315,6 +332,9 @@
 	}
 
 	function lock() {
+		// Ends an unlock still in progress (see onUnlock).
+		unlockAttempt++;
+		opening = false;
 		clearTimeout(idle);
 		clearTimeout(hiddenTimer);
 		tabs = [];
