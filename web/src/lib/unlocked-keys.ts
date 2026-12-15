@@ -53,8 +53,10 @@ export interface LockedKey {
 }
 
 /**
- * The keys to ask for: each once, whichever credentials use it, and only
- * those that need a passphrase that is not saved with them or kept already.
+ * The keys to ask for: each once, whichever credentials use it. A key is
+ * left out when it needs no passphrase, when one is kept already, or when
+ * any credential using it carries a passphrase that opens it (that one is
+ * then kept for the others too), so the credentials' order does not matter.
  * `credentials` are the open vaults' saved credentials (the reader's own
  * included); `keys` the imported SSH keys by id.
  */
@@ -64,7 +66,8 @@ export async function lockedKeys(
 	defaultKey: string | null
 ): Promise<LockedKey[]> {
 	await wasm();
-	const out = new Map<string, LockedKey>();
+	// Every credential's key first, grouped by key text.
+	const groups = new Map<string, { key: string; label: string; usedBy: string[]; given: string[] }>();
 	for (const c of credentials) {
 		const auth = c?.auth_method;
 		if (auth?.type !== 'Key' || auth.passphrase_ref) continue;
@@ -84,13 +87,21 @@ export async function lockedKeys(
 		}
 		const given = (typeof auth.passphrase === 'string' && auth.passphrase) || stored;
 		const text = textOf(key);
-		const found = out.get(text);
-		if (found) {
-			found.usedBy.push(String(c.name ?? ''));
+		let group = groups.get(text);
+		if (!group) groups.set(text, (group = { key, label, usedBy: [], given: [] }));
+		group.usedBy.push(String(c.name ?? ''));
+		if (given) group.given.push(given);
+	}
+	// Then each key once.
+	const out: LockedKey[] = [];
+	for (const [text, group] of groups) {
+		if (kept.has(text) || keyState(group.key) !== 'locked') continue;
+		const opener = group.given.find((p) => opens(group.key, p));
+		if (opener) {
+			keepPassphrase(group.key, opener);
 			continue;
 		}
-		if (kept.has(text) || keyState(key, given || undefined) !== 'locked') continue;
-		out.set(text, { key, label, usedBy: [String(c.name ?? '')] });
+		out.push({ key: group.key, label: group.label, usedBy: group.usedBy });
 	}
-	return [...out.values()];
+	return out;
 }

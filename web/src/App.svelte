@@ -315,30 +315,51 @@
 		}
 	}
 
-	/** Unlock credential keys at start (synced setting): ask for the
-	 *  passphrases of the saved credentials' keys now, once each. */
+	/** Unlock credential keys at start (synced setting): the keys found
+	 *  to ask for, waiting until no other dialog is open. */
+	let pendingKeys = $state<LockedKey[] | null>(null);
+	/** Bumped by locking and by the setting going off: a scan or a queue
+	 *  from before is dropped. */
+	let keysRound = 0;
+
+	/** Find the saved credentials' keys that need a passphrase now. */
 	async function askKeys() {
 		setKeysUnlockEnabled(prefs.unlockKeysAtStart);
 		if (!prefs.unlockKeysAtStart) return;
 		const personal = vaults.find((v) => v.personal && !v.error);
 		const keys = new Map((personal?.sshKeys ?? []).map((k) => [k.id, k]));
 		const credentials = vaults.filter((v) => !v.error).flatMap((v) => [...v.credentials.values()]);
+		const round = keysRound;
 		const attempt = unlockAttempt;
 		const locked = await lockedKeys(credentials, keys, personal?.defaultKey ?? null).catch(() => []);
-		// Locked again meanwhile, or another dialog opened: not now.
-		if (attempt !== unlockAttempt || stage !== 'open' || !locked.length || dialog) return;
-		dialog = { kind: 'unlock-keys', keys: locked };
+		// Locked again meanwhile, or the setting went off: not any more.
+		if (round !== keysRound || attempt !== unlockAttempt || stage !== 'open' || !prefs.unlockKeysAtStart) return;
+		pendingKeys = locked.length ? locked : null;
 	}
 
 	// The setting changed (here or on another device): on asks now, off
-	// forgets what was kept.
+	// forgets what was kept and drops questions not asked yet.
 	let keysSetting = false;
 	$effect(() => {
 		const on = stage === 'open' && prefs.unlockKeysAtStart;
 		if (on === keysSetting) return;
 		keysSetting = on;
 		if (on) void askKeys();
-		else if (stage === 'open') setKeysUnlockEnabled(false);
+		else {
+			keysRound++;
+			pendingKeys = null;
+			if (dialog?.kind === 'unlock-keys') dialog = null;
+			if (stage === 'open') setKeysUnlockEnabled(false);
+		}
+	});
+
+	// The questions wait while another dialog is open, and show once it closes.
+	$effect(() => {
+		if (pendingKeys && !dialog && stage === 'open' && prefs.unlockKeysAtStart) {
+			const keys = pendingKeys;
+			pendingKeys = null;
+			dialog = { kind: 'unlock-keys', keys };
+		}
 	});
 
 	/** The imported SSH keys sessions name by id (the personal vault's). */
@@ -454,6 +475,8 @@
 		setSavedKeys(new Map(), null);
 		setPersonalLogins(new Map(), new Map());
 		setKeysUnlockEnabled(false);
+		keysRound++;
+		pendingKeys = null;
 		clusterLoad++;
 		clusters = [];
 		setClusters([]);
