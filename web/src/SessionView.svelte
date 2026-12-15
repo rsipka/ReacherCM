@@ -3,6 +3,7 @@
 	import { Terminal } from '@xterm/xterm';
 	import { FitAddon } from '@xterm/addon-fit';
 	import { SearchAddon } from '@xterm/addon-search';
+	import { openSizedShell } from './lib/ssh-size';
 	import { LineClock, gutterTime, numberWidth } from '#lib/terminal/gutter.js';
 	import '@xterm/xterm/css/xterm.css';
 	import { t } from '../../src/lib/i18n';
@@ -484,7 +485,7 @@
 			routePlan = planRoute(found, lookup, { replaceWireguard: true });
 			hops = routePlan.hops.map((h) => h.label);
 			wireguardSkipped = !!routePlan.wireguardSkipped;
-			await discoverAgents();
+			await discoverAgents('initial');
 		} catch (e) {
 			fail(e);
 		}
@@ -687,7 +688,7 @@
 		return true;
 	}
 
-	async function discoverAgents() {
+	async function discoverAgents(mode: 'initial' | 'refresh') {
 		if (!routePlan || gone) return;
 		step = 'connecting';
 		progress = '';
@@ -695,13 +696,13 @@
 		try {
 			agentList = await listAgents();
 			if (gone) return;
-			const selected = automaticAgent(routePlan, agentList);
+			const selected = automaticAgent(routePlan, agentList, mode);
 			if (selected) {
 				await pickAgent(selected);
 				return;
 			}
 			const saved = routePlan.agent;
-			if (saved) agentNotice = t('web.ssh_agent_unavailable', { agent: saved.name || saved.id });
+			if (saved && !agentList.some(agent => agent.id === saved.id && agent.online)) agentNotice = t('web.ssh_agent_unavailable', { agent: saved.name || saved.id });
 		} catch (e) {
 			agentList = [];
 			agentNotice = e instanceof SshError ? t(e.key, e.params) : t('web.error');
@@ -815,10 +816,14 @@
 			const ssh = chain?.last;
 			if (!ssh) return;
 			term.onData(typedIn);
-			term.onResize(({ cols, rows }) => void ssh.resize(cols, rows));
 			joinBroadcast();
 			let last = Date.now();
-			await ssh.openShell(termType(), term.cols, term.rows, (data: Uint8Array) => ((last = Date.now()), onData(data)), onClose);
+			await openSizedShell(
+				term,
+				(cols, rows) => ssh.openShell(termType(), cols, rows, (data: Uint8Array) => ((last = Date.now()), onData(data)), onClose),
+				(cols, rows) => void ssh.resize(cols, rows),
+				() => gone
+			);
 			if (afterLogin) typeWhenQuiet(afterLogin, () => last);
 		}
 		if (active) term.focus();
@@ -1376,7 +1381,7 @@
 			{/if}
 			{#if agentNotice || !anyOnline}
 				<div class="row">
-					<button onclick={discoverAgents}>{t('web.retry')}</button>
+					<button onclick={() => discoverAgents('refresh')}>{t('web.retry')}</button>
 					<button onclick={onclose}>{t('web.close_tab')}</button>
 				</div>
 			{/if}
