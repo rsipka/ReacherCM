@@ -420,30 +420,49 @@
 		step = 'https';
 	}
 
-	/** A Proxmox console, through its session's open login. */
+	/** A Proxmox console, through the open login of the tab it came from.
+	 *  Closing this tab while it opens stops it (shutdown), and a stream
+	 *  that still arrives late is dropped. */
 	async function startConsole() {
 		const target = consoleOf?.target;
-		const pve = proxmoxFor(session.id);
+		const pve = target ? proxmoxFor(target.sessionId) : null;
 		if (!target || !pve) {
 			message = t('web.https_console_closed');
 			step = 'error';
 			return;
 		}
+		const abort = new AbortController();
+		connecting = abort;
 		step = 'connecting';
 		desktopEnded = '';
 		try {
 			if (consoleOf?.kind === 'vnc') {
-				const opened = (await pve.vnc(target)) as { tcp: WebTcp; password: string };
+				const opened = (await routeStep(abort.signal, target.vmid ? String(target.vmid) : target.node, (stop) => pve.vnc(target, stop), DESKTOP_LOGIN_SECONDS)) as {
+					tcp: WebTcp;
+					password: string;
+				};
+				if (gone) {
+					opened.tcp.free();
+					return;
+				}
 				desktopTcp = opened.tcp;
 				consolePassword = opened.password;
 				desktopKey++;
 				step = 'desktop';
 			} else {
-				await startTerminal((await pve.term(target)) as WebTcp);
+				const tcp = (await routeStep(abort.signal, target.vmid ? String(target.vmid) : target.node, (stop) => pve.term(target, stop), DESKTOP_LOGIN_SECONDS)) as WebTcp;
+				if (gone) {
+					tcp.free();
+					return;
+				}
+				await startTerminal(tcp);
 			}
 		} catch (e) {
-			message = proxmoxError(e instanceof Error ? e.message : e);
+			if (gone || e instanceof Cancelled) return;
+			message = e instanceof SshError ? t(e.key, e.params) : proxmoxError(e instanceof Error ? e.message : e);
 			step = 'error';
+		} finally {
+			if (connecting === abort) connecting = null;
 		}
 	}
 
@@ -460,6 +479,11 @@
 	async function startTerminal(tcp: import('./lib/ssh').WebTcp | null) {
 		step = 'terminal';
 		await tick();
+		if (gone) {
+			// The tab closed meanwhile: its view is gone.
+			tcp?.free();
+			return;
+		}
 		term = new Terminal({ ...sessionTerminalOptions(), allowProposedApi: true });
 		fit = new FitAddon();
 		term.loadAddon(fit);

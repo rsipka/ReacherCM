@@ -216,12 +216,13 @@ impl WebProxmox {
     }
 
     /// A guest's display: resolves to `{ tcp, password }`, the console's
-    /// stream for `WebVnc.start` and its VNC password.
-    pub fn vnc(&self, target: JsValue) -> Promise {
+    /// stream for `WebVnc.start` and its VNC password. `stop` (see stop.rs)
+    /// ends it while it opens: the tab closed.
+    pub fn vnc(&self, target: JsValue, stop: Option<Promise>) -> Promise {
         let me = self.0.clone();
         future_to_promise(async move {
             let t = console_target(&me, target)?;
-            let (link, password) = me.conn.vnc(&t).await.map_err(err)?;
+            let (link, password) = crate::stop::guarded(async { me.conn.vnc(&t).await.map_err(err) }, stop).await?;
             let out = js_sys::Object::new();
             js_sys::Reflect::set(&out, &"tcp".into(), &stream(link, false).into())?;
             js_sys::Reflect::set(&out, &"password".into(), &password.into())?;
@@ -231,11 +232,12 @@ impl WebProxmox {
 
     /// A text console (a container's, a VM's serial port, a node's shell),
     /// logged in: its stream for `WebTelnet.start` (termproxy framing).
-    pub fn term(&self, target: JsValue) -> Promise {
+    /// `stop` as for `vnc`.
+    pub fn term(&self, target: JsValue, stop: Option<Promise>) -> Promise {
         let me = self.0.clone();
         future_to_promise(async move {
             let t = console_target(&me, target)?;
-            let link = me.conn.term(&t).await.map_err(err)?;
+            let link = crate::stop::guarded(async { me.conn.term(&t).await.map_err(err) }, stop).await?;
             Ok(stream(link, true).into())
         })
     }

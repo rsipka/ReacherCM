@@ -29,6 +29,7 @@
 	import PrefsPanel from './PrefsPanel.svelte';
 	import Toasts from './Toasts.svelte';
 	import { onTabRequest, type TabRequest } from './lib/open-tab';
+	import { savedSessionId } from './lib/https';
 	import { BMC_VNC_PORT, bmcConsoleSession, bmcVncSession } from '#lib/sessions/bmc-console.js';
 	import type { ProxmoxConsole } from '#lib/ipc/proxmox.js';
 
@@ -350,23 +351,25 @@
 	/** A tab a session's page asked for: a Proxmox console, or a server
 	 *  management session's text console, SSH or VNC (to its controller). */
 	function openRequested(r: TabRequest) {
-		const base = lookup(r.sessionId);
+		// Pages name their tab (lib/https.ts tabKey); the list, the saved session.
+		const saved = savedSessionId(r.sessionId);
+		const base = lookup(saved);
 		if (!base) return;
 		const name: string = base.raw.name || base.raw.host || '';
 		const key = nextKey++;
 		if (r.kind === 'proxmox-console') {
-			tabs.push({ key, session: r.sessionId, title: r.title, found: base, color: null, consoleOf: r.console });
+			tabs.push({ key, session: saved, title: r.title, found: base, color: null, consoleOf: r.console });
 		} else if (r.kind === 'bmc-console') {
 			const raw = bmcConsoleSession(base.raw as any, r.port) as unknown as Record<string, any>;
 			const title = `${name} · ${r.command ? t('bmc.text_console') : t('bmc.ssh')}`;
-			tabs.push({ key, session: r.sessionId, title, found: { ...base, raw }, color: null, afterLogin: r.command });
+			tabs.push({ key, session: saved, title, found: { ...base, raw }, color: null, afterLogin: r.command });
 		} else {
 			const vnc = base.raw.bmc?.vnc ?? {};
 			const raw = bmcVncSession(base.raw as any, Number(vnc.port) || BMC_VNC_PORT, vnc.password ?? '') as unknown as Record<string, any>;
 			// An iDRAC with SSL encryption on wraps VNC in TLS; its certificate
 			// is the controller's own, so the ones trusted for it count.
 			if (vnc.tls) raw.vnc = { encryption: 'tls', certs: Array.isArray(base.raw.bmc?.certs) ? base.raw.bmc.certs : [] };
-			tabs.push({ key, session: r.sessionId, title: `${name} · VNC`, found: { ...base, raw }, color: null });
+			tabs.push({ key, session: saved, title: `${name} · VNC`, found: { ...base, raw }, color: null });
 		}
 		active = key;
 	}

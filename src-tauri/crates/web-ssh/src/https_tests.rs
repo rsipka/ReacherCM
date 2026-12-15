@@ -93,3 +93,11 @@ fn authorities_and_encoding() {
     assert_eq!(authority("10.0.0.5", 443), "10.0.0.5:443");
     assert_eq!(encode("PVEVNC:ab+c/d="), "PVEVNC%3Aab%2Bc%2Fd%3D");
 }
+
+#[test]
+fn only_reads_are_sent_twice() {
+    assert!(is_safe("GET") && is_safe("HEAD"));
+    for method in ["POST", "PUT", "PATCH", "DELETE"] {
+        assert!(!is_safe(method), "{method}");
+    }
+}

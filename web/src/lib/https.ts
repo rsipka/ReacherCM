@@ -19,31 +19,49 @@ export interface HttpsSession {
 	opener: () => Promise<WebTcp>;
 }
 
+// Everything here is keyed by the page's tab (`tabKey`), never by the saved
+// session alone: two tabs of one session keep their own logins, closing one
+// leaves the other's alone, and a console goes through the tab it came from.
 const sessions = new Map<string, HttpsSession>();
-const proxmox = new Map<string, { sessionId: string; conn: WebProxmox }>();
-const bmc = new Map<string, { sessionId: string; conn: WebBmc }>();
+const proxmox = new Map<string, { tabKey: string; conn: WebProxmox }>();
+const bmc = new Map<string, { tabKey: string; conn: WebBmc }>();
 
-export function registerHttps(sessionId: string, session: HttpsSession): void {
-	sessions.set(sessionId, session);
+/** The key the app's pages use as their session id in one tab of the web
+ *  app: the saved session's id and the tab's. */
+export function tabKey(sessionId: string, tabId: string): string {
+	return `${sessionId}@${tabId}`;
+}
+
+/** The saved session a tab key (or a plain session id) names. */
+export function savedSessionId(key: string): string {
+	const at = key.lastIndexOf('@');
+	return at < 0 ? key : key.slice(0, at);
+}
+
+export function registerHttps(key: string, session: HttpsSession): void {
+	sessions.set(key, session);
 }
 
 /** The tab closed: its logins go too. */
-export function unregisterHttps(sessionId: string, session: HttpsSession): void {
-	if (sessions.get(sessionId) !== session) return;
-	sessions.delete(sessionId);
-	for (const [id, c] of proxmox) if (c.sessionId === sessionId) dropProxmox(id);
-	for (const [id, c] of bmc) if (c.sessionId === sessionId) void dropBmc(id);
+export function unregisterHttps(key: string): void {
+	sessions.delete(key);
+	for (const [id, c] of proxmox) if (c.tabKey === key) dropProxmox(id);
+	for (const [id, c] of bmc) if (c.tabKey === key) void dropBmc(id);
 }
 
-/** The open Proxmox login of a session, for its consoles. */
-export function proxmoxFor(sessionId: string): WebProxmox | null {
-	for (const c of proxmox.values()) if (c.sessionId === sessionId) return c.conn;
+/** The open Proxmox login of the tab a console came from. */
+export function proxmoxFor(key: string): WebProxmox | null {
+	for (const c of proxmox.values()) if (c.tabKey === key) return c.conn;
 	return null;
 }
 
-/** The session's own tab is open (its consoles and text console go through it). */
-export function httpsSession(sessionId: string): HttpsSession | null {
-	return sessions.get(sessionId) ?? null;
+/** Frees a login once no call holds it (a console may still be opening). */
+function release(conn: { free(): void }): void {
+	try {
+		conn.free();
+	} catch {
+		// Busy: it goes when the call ends and nothing refers to it.
+	}
 }
 
 function dropProxmox(id: string): void {
@@ -51,7 +69,7 @@ function dropProxmox(id: string): void {
 	if (!c) return;
 	proxmox.delete(id);
 	c.conn.close();
-	c.conn.free();
+	release(c.conn);
 }
 
 async function dropBmc(id: string): Promise<void> {
@@ -60,7 +78,7 @@ async function dropBmc(id: string): Promise<void> {
 	bmc.delete(id);
 	// A BMC has only a few login slots: give this one back.
 	await c.conn.close().catch(() => undefined);
-	c.conn.free();
+	release(c.conn);
 }
 
 /* ---- Certificates ---- */
@@ -145,7 +163,7 @@ async function run(command: string, args: Record<string, any>): Promise<unknown>
 			await wasm();
 			const conn = (await WebProxmox.connect(await described('proxmox', s), s.opener, args.password ?? undefined, args.otp ?? undefined)) as WebProxmox;
 			dropProxmox(args.id);
-			proxmox.set(args.id, { sessionId: args.sessionId, conn });
+			proxmox.set(args.id, { tabKey: args.sessionId, conn });
 			return conn.opened();
 		}
 		case 'proxmox_disconnect':
@@ -164,7 +182,7 @@ async function run(command: string, args: Record<string, any>): Promise<unknown>
 			await wasm();
 			const conn = (await WebBmc.connect(await described('bmc', s), s.opener, args.password ?? undefined)) as WebBmc;
 			await dropBmc(args.id);
-			bmc.set(args.id, { sessionId: args.sessionId, conn });
+			bmc.set(args.id, { tabKey: args.sessionId, conn });
 			return conn.opened();
 		}
 		case 'bmc_disconnect':
@@ -181,7 +199,7 @@ async function run(command: string, args: Record<string, any>): Promise<unknown>
 			await c.conn.call(command, args);
 			// Its login is gone with it.
 			bmc.delete(args.connectionId);
-			c.conn.free();
+			release(c.conn);
 			return undefined;
 		}
 	}
