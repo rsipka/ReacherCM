@@ -33,7 +33,9 @@ const KEEP = [
 	'settings.line_numbers',
 	'settings.timestamps',
 	'settings.gutter_phones',
-	'settings.log_'
+	'settings.log_',
+	'split.',
+	'broadcast.'
 ];
 function webStrings(): Plugin {
 	return {
