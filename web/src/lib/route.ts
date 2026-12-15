@@ -63,7 +63,19 @@ export interface Plan {
 	port: number;
 }
 
-const DEFAULT_PORTS: Record<string, number> = { ssh: 22, telnet: 23, vnc: 5900, rdp: 3389, proxmox: 8006, bmc: 443 };
+const DEFAULT_PORTS: Record<string, number> = { ssh: 22, telnet: 23, vnc: 5900, rdp: 3389, proxmox: 8006, bmc: 443, k8s: 443 };
+/** The port each MQTT transport usually listens on (the app's MQTT_PORTS). */
+const MQTT_PORTS: Record<string, number> = { tcp: 1883, tls: 8883, ws: 80, wss: 443 };
+
+/** A saved session's port, or its kind's usual one. */
+export function defaultPort(s: Record<string, any>): number {
+	const own = Number(s.port) || 0;
+	if (own) return own;
+	const kind = s.kind ?? 'ssh';
+	if (kind === 's3') return s.s3?.http ? 80 : 443;
+	if (kind === 'mqtt') return MQTT_PORTS[String(s.mqtt?.transport ?? 'tcp').toLowerCase()] ?? 1883;
+	return DEFAULT_PORTS[kind] || 22;
+}
 
 function unsupported(): never {
 	throw new SshError('web.ssh_route_unsupported');
@@ -153,7 +165,7 @@ function expand(session: Record<string, any>, lookup: Lookup, depth: number, pla
 export function plan(found: Found, lookup: Lookup): Plan {
 	const s = found.raw;
 	const kind = s.kind ?? 'ssh';
-	const out: Plan = { agent: null, hops: [], host: s.host ?? '', port: Number(s.port) || DEFAULT_PORTS[kind] || 22 };
+	const out: Plan = { agent: null, hops: [], host: s.host ?? '', port: defaultPort(s) };
 	expand(s, lookup, 0, out);
 	if (kind === 'ssh') {
 		out.hops.push(...olderProxy(s));
@@ -287,7 +299,7 @@ export async function open(
 	messages: LoginMessages,
 	signal: AbortSignal,
 	tcp_ = true
-): Promise<{ chain: Chain; tcp: WebTcp | null; dial: (() => Promise<WebTcp>) | null }> {
+): Promise<{ chain: Chain; tcp: WebTcp | null; dial: ((host?: string) => Promise<WebTcp>) | null }> {
 	const chain = new Chain();
 	const ways: Way[] = target ? [...p.hops, target] : p.hops;
 	/** Proxies since the last SSH server (or the agent). */
@@ -350,10 +362,11 @@ export async function open(
 			if (signal.aborted) throw new Cancelled();
 		}
 		let tcp: WebTcp | null = null;
-		let dial: (() => Promise<WebTcp>) | null = null;
+		let dial: ((host?: string) => Promise<WebTcp>) | null = null;
 		if (!target && !tcp_) {
 			const last = proxies;
-			dial = () => reach(p.host, p.port, last);
+			// Another host than the session's: an S3 bucket's own name.
+			dial = (host?: string) => reach(host || p.host, p.port, last);
 		} else if (!target) {
 			prompts.progress(hostPort(p.host, p.port));
 			tcp = await reach(p.host, p.port, proxies);

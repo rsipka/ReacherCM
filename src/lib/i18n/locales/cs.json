@@ -5993,7 +5993,7 @@
   "web.ssh_key_unreadable": "Klíč se nepodařilo přečíst. Zkontrolujte heslo ke klíči.",
   "web.ssh_closed": "Spojení bylo ukončeno.",
   "web.ssh_closed_status": "Spojení bylo ukončeno (návratový kód {{status}}).",
-  "web.ssh_only_ssh": "Webová aplikace zatím připojuje jen relace SSH, Telnet, VNC, RDP, Proxmox a správy serverů.",
+  "web.ssh_only_ssh": "Webová aplikace zatím připojuje jen relace SSH, Telnet, VNC, RDP, Proxmox, správy serverů, S3, MQTT a Kubernetes.",
   "web.https_closed": "Karta relace se zavřela; otevřete ji znovu.",
   "web.https_app_only": "Toto se otevírá jen v aplikaci: karta prohlížeče to přes cestu relace otevřít nemůže.",
   "web.https_console_closed": "Nejprve otevřete kartu relace Proxmox: konzole jdou přes ni.",
@@ -6055,5 +6055,12 @@
   "web.log_view_cut": "Log je delší, než prohlížeč pojme: jeho začátek tu chybí. Obrazovka ho ukáže při přehrávání.",
   "web.log_export_cut": "Reacher CM: začátek tohoto logu tu chybí, protože byl na přehrání v prohlížeči příliš dlouhý. Původní log ({{name}}) obsahuje vše.",
   "web.log_export_cut_notice": "Začátek logu chybí (na přehrání zde je příliš dlouhý); text to uvádí na prvním řádku. Původní log obsahuje vše.",
+  "web.retry": "Zkusit znovu",
+  "web.https_cert_refused": "Nepřipojeno: certifikátu serveru nebylo důvěřováno.",
+  "web.s3_share": "Zkopírovat odkaz",
+  "web.s3_delete_folder_confirm": "Smazat složku {{name}} i se vším, co obsahuje?",
+  "web.k8s_open_from_list": "Otevřete cluster ze seznamu Kubernetes vedle Relací.",
+  "web.k8s_edit_in_app": "Clustery přidávejte a upravujte v aplikaci. Webová aplikace otevírá clustery v ní uložené.",
+  "web.k8s_none": "Žádný cluster neodpovídá.",
   "web.broadcast_one": "Pro vysílání je vybrán jeden terminál. Přidejte další jeho tlačítkem vysílání."
 }

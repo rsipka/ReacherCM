@@ -5993,7 +5993,7 @@
   "web.ssh_key_unreadable": "Der Schlüssel konnte nicht gelesen werden. Prüfen Sie die Passphrase.",
   "web.ssh_closed": "Verbindung beendet.",
   "web.ssh_closed_status": "Verbindung beendet (Exit-Status {{status}}).",
-  "web.ssh_only_ssh": "Die Web-App verbindet vorerst nur SSH-, Telnet-, VNC-, RDP-, Proxmox- und Serververwaltungssitzungen.",
+  "web.ssh_only_ssh": "Die Web-App verbindet vorerst nur SSH-, Telnet-, VNC-, RDP-, Proxmox-, Serververwaltungs-, S3-, MQTT- und Kubernetes-Sitzungen.",
   "web.https_closed": "Der Tab der Sitzung wurde geschlossen; öffnen Sie ihn erneut.",
   "web.https_app_only": "Das öffnet sich nur in der App: Ein Browser-Tab kann es nicht über den Weg der Sitzung öffnen.",
   "web.https_console_closed": "Öffnen Sie zuerst den Tab der Proxmox-Sitzung: Ihre Konsolen laufen darüber.",
@@ -6055,5 +6055,12 @@
   "web.log_view_cut": "Das Protokoll ist länger, als der Viewer behält: sein Anfang fehlt hier. Bildschirm zeigt ihn beim Abspielen.",
   "web.log_export_cut": "Reacher CM: Der Anfang dieses Protokolls fehlt hier, weil es zu lang war, um es im Browser abzuspielen. Das Originalprotokoll ({{name}}) enthält alles.",
   "web.log_export_cut_notice": "Der Anfang des Protokolls fehlt (zu lang zum Abspielen hier); der Text sagt es in der ersten Zeile. Das Originalprotokoll enthält alles.",
+  "web.retry": "Erneut versuchen",
+  "web.https_cert_refused": "Nicht verbunden: Dem Zertifikat des Servers wurde nicht vertraut.",
+  "web.s3_share": "Link kopieren",
+  "web.s3_delete_folder_confirm": "Den Ordner {{name}} mit allem Inhalt löschen?",
+  "web.k8s_open_from_list": "Öffnen Sie den Cluster aus der Kubernetes-Liste neben Sitzungen.",
+  "web.k8s_edit_in_app": "Cluster werden in der App hinzugefügt oder geändert. Die Web-App öffnet die dort gespeicherten Cluster.",
+  "web.k8s_none": "Keine passenden Cluster.",
   "web.broadcast_one": "Ein Terminal ist für die Übertragung gewählt. Fügen Sie ein weiteres mit seiner Übertragen-Schaltfläche hinzu."
 }

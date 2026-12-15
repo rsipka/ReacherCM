@@ -36,6 +36,12 @@ mod timer;
 mod proxmox;
 /// Server management (Redfish) sessions.
 mod bmc;
+/// S3 sessions (the file browser).
+mod s3;
+/// MQTT sessions (the broker explorer).
+mod mqtt;
+/// Kubernetes clusters.
+mod k8s;
 
 /// Certificate checks, as the app makes them for HTTPS sessions.
 #[path = "../../../src/ftp/tls.rs"]
@@ -54,6 +60,9 @@ mod tls {
 
 pub use bmc::WebBmc;
 pub use proxmox::WebProxmox;
+pub use k8s::{WebK8s, WebK8sLog};
+pub use mqtt::WebMqtt;
+pub use s3::WebS3;
 pub use sftp::WebSftp;
 pub use tcp::WebTcp;
 pub use telnet::WebTelnet;

@@ -5993,7 +5993,7 @@
   "web.ssh_key_unreadable": "No se pudo leer la clave. Comprueba su frase de contraseña.",
   "web.ssh_closed": "Conexión cerrada.",
   "web.ssh_closed_status": "Conexión cerrada (código de salida {{status}}).",
-  "web.ssh_only_ssh": "Por ahora la aplicación web solo conecta sesiones SSH, Telnet, VNC, RDP, Proxmox y de gestión de servidores.",
+  "web.ssh_only_ssh": "Por ahora la aplicación web solo conecta sesiones SSH, Telnet, VNC, RDP, Proxmox, de gestión de servidores, S3, MQTT y Kubernetes.",
   "web.https_closed": "La pestaña de la sesión se cerró; vuelva a abrirla.",
   "web.https_app_only": "Esto solo se abre en la aplicación: una pestaña del navegador no puede abrirlo por la ruta de la sesión.",
   "web.https_console_closed": "Abra primero la pestaña de la sesión de Proxmox: sus consolas pasan por ella.",
@@ -6055,5 +6055,12 @@
   "web.log_view_cut": "El registro es más largo de lo que guarda el visor: aquí falta su comienzo. Pantalla lo muestra al reproducir.",
   "web.log_export_cut": "Reacher CM: aquí falta el comienzo de este registro, era demasiado largo para reproducirlo en el navegador. El registro original ({{name}}) lo tiene todo.",
   "web.log_export_cut_notice": "Falta el comienzo del registro (demasiado largo para reproducirlo aquí); el texto lo indica en su primera línea. El registro original lo tiene todo.",
+  "web.retry": "Reintentar",
+  "web.https_cert_refused": "Sin conexión: no se confió en el certificado del servidor.",
+  "web.s3_share": "Copiar un enlace",
+  "web.s3_delete_folder_confirm": "¿Eliminar la carpeta {{name}} y todo su contenido?",
+  "web.k8s_open_from_list": "Abra el clúster desde la lista Kubernetes junto a Sesiones.",
+  "web.k8s_edit_in_app": "Los clústeres se añaden o cambian en la aplicación. La aplicación web abre los guardados allí.",
+  "web.k8s_none": "Ningún clúster coincide.",
   "web.broadcast_one": "Hay un terminal elegido para difundir. Añada otro con su botón de difusión."
 }

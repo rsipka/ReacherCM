@@ -11,7 +11,7 @@
 
 pub mod codec;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -445,6 +445,9 @@ struct Run {
     ping_sent: Option<Instant>,
     batch: Vec<Received>,
     publishes: HashMap<u16, oneshot::Sender<Result<(), String>>>,
+    /// QoS 2 messages shown and acknowledged (PUBREC) whose PUBREL has not
+    /// come yet: a resent PUBLISH with one of these ids is the same message.
+    received_qos2: HashSet<u16>,
     subscribes: HashMap<u16, oneshot::Sender<Result<Vec<u8>, String>>>,
     unsubscribes: HashMap<u16, oneshot::Sender<Result<(), String>>>,
 }
@@ -458,6 +461,7 @@ impl Run {
             ping_sent: None,
             batch: Vec::new(),
             publishes: HashMap::new(),
+            received_qos2: HashSet::new(),
             subscribes: HashMap::new(),
             unsubscribes: HashMap::new(),
         }
@@ -582,7 +586,13 @@ impl Run {
             Incoming::Publish(p) => {
                 match p.qos {
                     1 => self.send(tx, codec::ack(codec::PUBACK, p.pkid)).await?,
-                    2 => self.send(tx, codec::ack(codec::PUBREC, p.pkid)).await?,
+                    2 => {
+                        self.send(tx, codec::ack(codec::PUBREC, p.pkid)).await?;
+                        // Shown once: a resend before PUBREL is a duplicate.
+                        if !self.received_qos2.insert(p.pkid) {
+                            return Ok(());
+                        }
+                    }
                     _ => {}
                 }
                 let shown = &p.payload[..p.payload.len().min(PAYLOAD_SHOWN)];
@@ -595,7 +605,10 @@ impl Run {
                     time: chrono::Utc::now().timestamp_millis(),
                 });
             }
-            Incoming::PubRel(id) => self.send(tx, codec::ack(codec::PUBCOMP, id)).await?,
+            Incoming::PubRel(id) => {
+                self.received_qos2.remove(&id);
+                self.send(tx, codec::ack(codec::PUBCOMP, id)).await?
+            }
             Incoming::PubAck(id) | Incoming::PubComp(id) => {
                 if let Some(r) = self.publishes.remove(&id) {
                     let _ = r.send(Ok(()));

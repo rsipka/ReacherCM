@@ -5993,7 +5993,7 @@
   "web.ssh_key_unreadable": "Impossible de lire la clé. Vérifiez sa phrase secrète.",
   "web.ssh_closed": "Connexion fermée.",
   "web.ssh_closed_status": "Connexion fermée (code de sortie {{status}}).",
-  "web.ssh_only_ssh": "Pour l'instant, l'application web ne connecte que les sessions SSH, Telnet, VNC, RDP, Proxmox et de gestion de serveurs.",
+  "web.ssh_only_ssh": "Pour l’instant, l’application web ne connecte que les sessions SSH, Telnet, VNC, RDP, Proxmox, de gestion de serveurs, S3, MQTT et Kubernetes.",
   "web.https_closed": "L'onglet de la session a été fermé ; rouvrez-le.",
   "web.https_app_only": "Ceci ne s'ouvre que dans l'application : un onglet du navigateur ne peut pas l'ouvrir par la route de la session.",
   "web.https_console_closed": "Ouvrez d'abord l'onglet de la session Proxmox : ses consoles passent par lui.",
@@ -6055,5 +6055,12 @@
   "web.log_view_cut": "Le journal est plus long que ce que garde la visionneuse : son début manque ici. Écran le montre pendant la relecture.",
   "web.log_export_cut": "Reacher CM : le début de ce journal manque ici, il était trop long pour être relu dans le navigateur. Le journal original ({{name}}) contient tout.",
   "web.log_export_cut_notice": "Le début du journal manque (trop long pour être relu ici) ; le texte l'indique sur sa première ligne. Le journal original contient tout.",
+  "web.retry": "Réessayer",
+  "web.https_cert_refused": "Non connecté : le certificat du serveur n’a pas été approuvé.",
+  "web.s3_share": "Copier un lien",
+  "web.s3_delete_folder_confirm": "Supprimer le dossier {{name}} et tout son contenu ?",
+  "web.k8s_open_from_list": "Ouvrez le cluster depuis la liste Kubernetes à côté de Sessions.",
+  "web.k8s_edit_in_app": "Les clusters s’ajoutent ou se modifient dans l’application. L’application web ouvre ceux qui y sont enregistrés.",
+  "web.k8s_none": "Aucun cluster ne correspond.",
   "web.broadcast_one": "Un terminal est choisi pour la diffusion. Ajoutez-en un autre avec son bouton de diffusion."
 }
