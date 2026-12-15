@@ -138,7 +138,7 @@
 				<span class="label">{t('web.edit_username')}</span>
 				{@render modes(username, false, 'username', current((r) => r.username))}
 				{#if username.mode === 'set'}
-					<input bind:value={username.value} autocomplete="off" spellcheck="false" />
+					<input bind:value={username.value} autocomplete="off" data-1p-ignore spellcheck="false" />
 					<small class="hint">{t('bulk.applies', { count: String(applying('username')), total: String(total) })}</small>
 				{/if}
 			</div>
@@ -146,7 +146,7 @@
 				<span class="label">{t('web.edit_password')}</span>
 				{@render modes(password, true, 'password', '•••')}
 				{#if password.mode === 'set'}
-					<input type="password" bind:value={password.value} autocomplete="new-password" />
+					<input type="password" bind:value={password.value} autocomplete="off" data-1p-ignore />
 				{/if}
 				{#if password.mode !== 'keep'}
 					<small class="hint">{password.mode === 'clear' ? t('bulk.will_clear') : t('bulk.password_set_on', { count: String(applying('password')), total: String(total) })}</small>

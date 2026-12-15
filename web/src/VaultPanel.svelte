@@ -317,7 +317,7 @@
 		{#if editing}
 			<form class="form" onsubmit={saveCredential}>
 				<label><span>{t('web.edit_name')}</span><input bind:value={cName} /></label>
-				<label><span>{t('web.edit_username')}</span><input bind:value={cUser} autocomplete="off" spellcheck="false" /></label>
+				<label><span>{t('web.edit_username')}</span><input bind:value={cUser} autocomplete="off" data-1p-ignore spellcheck="false" /></label>
 				<label><span>{t('web.edit_domain')}</span><input bind:value={cDomain} autocomplete="off" spellcheck="false" /></label>
 				{#if folderChoices.length}
 					<label>
@@ -346,7 +346,8 @@
 						<input
 							type="password"
 							bind:value={cPassword}
-							autocomplete="new-password"
+							autocomplete="off"
+							data-1p-ignore
 							placeholder={editing.auth_method?.type === 'Password' && editing.auth_method.password ? t('web.edit_password_keep') : ''}
 						/>
 					</label>
@@ -383,7 +384,7 @@
 			<form class="form" onsubmit={importKey}>
 				<label><span>{t('web.edit_name')}</span><input bind:value={keyName} /></label>
 				<label><span>{t('web.keys_private')}</span><textarea rows="6" bind:value={keyText} spellcheck="false" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea></label>
-				<label><span>{t('web.keys_passphrase')}</span><input type="password" bind:value={keyPassphrase} autocomplete="off" /></label>
+				<label><span>{t('web.keys_passphrase')}</span><input type="password" bind:value={keyPassphrase} autocomplete="off" data-1p-ignore /></label>
 				<div class="row">
 					<button class="primary" type="submit" disabled={busy}>{busy ? t('web.edit_saving') : t('web.edit_save')}</button>
 					<button type="button" onclick={() => (importing = false)} disabled={busy}>{t('web.cancel')}</button>

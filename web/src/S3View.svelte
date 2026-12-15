@@ -91,7 +91,7 @@
 			if (secret) void connect(secret);
 		}}
 	>
-		<input bind:this={secretEl} type="password" placeholder={t('s3.secret_key')} aria-label={t('s3.secret_key')} autocomplete="off" bind:value={secret} />
+		<input bind:this={secretEl} type="password" placeholder={t('s3.secret_key')} aria-label={t('s3.secret_key')} autocomplete="off" data-1p-ignore bind:value={secret} />
 		{#if stage.error}<p class="error">{stage.error}</p>{/if}
 		<div class="row">
 			<button class="primary" type="submit" disabled={!secret}>{t('web.connect')}</button>
