@@ -261,7 +261,12 @@
 	}
 
 	/** The clusters the app's DevOps page saved, for the Kubernetes tab. */
+	/** Bumped by every load and by locking: a load that finishes after a
+	 *  newer one, or after the vaults locked, keeps nothing. */
+	let clusterLoad = 0;
+
 	async function keepClusters(saved: NonNullable<VaultView['clusters']>) {
+		const load = ++clusterLoad;
 		let list: K8sCluster[] = saved.map((c) => ({ ...c, server: '', user: '' }));
 		if (list.length) {
 			try {
@@ -278,6 +283,7 @@
 				/* listed without servers */
 			}
 		}
+		if (load !== clusterLoad || !identity) return;
 		clusters = list;
 		setClusters(list);
 		if (!list.length && listTab === 'k8s') listTab = 'sessions';
@@ -353,6 +359,7 @@
 		vaults = [];
 		setSavedKeys(new Map(), null);
 		setPersonalLogins(new Map(), new Map());
+		clusterLoad++;
 		clusters = [];
 		setClusters([]);
 		search = '';
