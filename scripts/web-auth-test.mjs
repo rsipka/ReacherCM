@@ -80,7 +80,9 @@ globalThis.history = { replaceState() {} };
 globalThis.location = {
 	origin: 'https://example.test',
 	assign(url) {
-		const state = new URL(url).searchParams.get('state');
+		const authorize = new URL(url);
+		assert.equal(authorize.pathname, '/oauth/authorize', 'account sign-in uses the Sync login page');
+		const state = authorize.searchParams.get('state');
 		this.search = '?code=test&state=' + state;
 	}
 };

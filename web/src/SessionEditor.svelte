@@ -475,7 +475,7 @@
 		</label>
 		<label>
 			<span>{personal ? t('credential.personal_username') : t('web.edit_username')}</span>
-			<input bind:value={username} autocomplete="off" spellcheck="false" />
+			<input bind:value={username} autocomplete="off" data-1p-ignore spellcheck="false" />
 		</label>
 		{#if kind === 'rdp'}
 			<label>
@@ -543,7 +543,7 @@
 			{#if signIn === ''}
 				<label class="wide">
 					<span>{t('web.edit_password')}</span>
-					<input type="password" bind:value={password} autocomplete="new-password" placeholder={hasPassword ? t('web.edit_password_keep') : ''} />
+					<input type="password" bind:value={password} autocomplete="off" data-1p-ignore placeholder={hasPassword ? t('web.edit_password_keep') : ''} />
 				</label>
 				{#if onclearhistory && history.length}<div class="wide"><PasswordHistory entries={history} onuse={(p) => (password = p)} onclear={clearHistory} disabled={busy} /></div>{/if}
 			{/if}
@@ -592,12 +592,12 @@
 					</label>
 					<label class="grow">
 						<span>{t('web.edit_username')}</span>
-						<input bind:value={proxyForm.username} autocomplete="off" spellcheck="false" />
+						<input bind:value={proxyForm.username} autocomplete="off" data-1p-ignore spellcheck="false" />
 					</label>
 					{#if proxyForm.type !== 'socks4'}
 						<label class="grow">
 							<span>{t('web.edit_password')}</span>
-							<input type="password" bind:value={proxyForm.password} autocomplete="new-password" />
+							<input type="password" bind:value={proxyForm.password} autocomplete="off" data-1p-ignore />
 						</label>
 					{/if}
 				</div>

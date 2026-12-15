@@ -1369,11 +1369,11 @@
 	{:else if step === 'login' && promptHop}
 		<form class="card" onsubmit={submitLogin}>
 			<h2>{t('web.ssh_login_title', { host: promptHop.label })}</h2>
-			<input placeholder={t('web.ssh_username')} aria-label={t('web.ssh_username')} autocomplete="username" bind:value={login.username} />
+			<input placeholder={t('web.ssh_username')} aria-label={t('web.ssh_username')} autocomplete="off" data-1p-ignore bind:value={login.username} />
 			{#if login.key}
-				<input type="password" placeholder={t('web.ssh_key_passphrase')} aria-label={t('web.ssh_key_passphrase')} bind:value={login.passphrase} />
+				<input type="password" placeholder={t('web.ssh_key_passphrase')} aria-label={t('web.ssh_key_passphrase')} autocomplete="off" data-1p-ignore bind:value={login.passphrase} />
 			{:else}
-				<input type="password" placeholder={t('web.ssh_password')} aria-label={t('web.ssh_password')} autocomplete="current-password" bind:value={login.password} />
+				<input type="password" placeholder={t('web.ssh_password')} aria-label={t('web.ssh_password')} autocomplete="off" data-1p-ignore bind:value={login.password} />
 			{/if}
 			{#if loginError}<p class="error">{loginError}</p>{/if}
 			<div class="row">
