@@ -4,6 +4,8 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+- **Web app: command history** — Ctrl+Shift+R (or the new history button) in a browser terminal opens the command picker, as in the desktop app: your synced command history (opened in the browser, the server only stores it encrypted), the commands typed in that page, and on SSH tabs the server's own shell history. Enter pastes, Ctrl+Enter runs, Tab switches between this session and all. Commands typed in the browser are not added to the synced history yet. In all 10 languages.
+
 - **Web app: split view and broadcast input** — The browser app shows two or more open tabs side by side, as the desktop app does: *Split right* / *Split down* in a terminal's header or drag a tab onto an edge of the area, drag the dividers to resize, *Back to one* to go back. Split view needs a wide window and stays off on phones. Broadcast input sends what you type, paste, pick from Snippets or press on the key row to every chosen terminal; each one pastes the text in its own paste mode, and a bar above the terminals shows where typing goes and stops the broadcast. In all 10 languages.
 
 ### v26.12.1-dev.10 · 2026-12-14

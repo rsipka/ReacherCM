@@ -6052,5 +6052,8 @@
   "web.log_view_cut": "El registro es más largo de lo que guarda el visor: aquí falta su comienzo. Pantalla lo muestra al reproducir.",
   "web.log_export_cut": "Reacher CM: aquí falta el comienzo de este registro, era demasiado largo para reproducirlo en el navegador. El registro original ({{name}}) lo tiene todo.",
   "web.log_export_cut_notice": "Falta el comienzo del registro (demasiado largo para reproducirlo aquí); el texto lo indica en su primera línea. El registro original lo tiene todo.",
-  "web.broadcast_one": "Hay un terminal elegido para difundir. Añada otro con su botón de difusión."
+  "web.broadcast_one": "Hay un terminal elegido para difundir. Añada otro con su botón de difusión.",
+  "web.history_loading": "Leyendo el historial de comandos de tu cuenta…",
+  "web.history_unavailable": "No se pudo leer el historial de comandos de tu cuenta.",
+  "web.history_empty": "Aún no hay comandos. Con el historial activado en la app (Ajustes > Sesiones > Historial) aparecen los comandos escritos aquí y los sincronizados; en pestañas SSH, también el historial propio del servidor."
 }

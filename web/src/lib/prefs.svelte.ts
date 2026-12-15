@@ -42,6 +42,14 @@ export interface Prefs {
 	logHeader: boolean;
 	/** The app masks secrets in its text logs; the browser can't, so it then logs only when asked. */
 	logMask: boolean;
+	/** The app's history (Settings > Sessions > History): what it records,
+	 *  whether it syncs, the command picker and its server history, and the
+	 *  user's own secret patterns. */
+	historyMode: 'off' | 'commands' | 'output';
+	historySync: boolean;
+	picker: 'cursor' | 'center' | 'off';
+	pickerServer: boolean;
+	historyPatterns: string[];
 }
 
 export type LogMode = 'off' | 'printable' | 'all';
@@ -67,7 +75,12 @@ const DEFAULTS: Prefs = {
 	logMode: 'off',
 	logName: '',
 	logHeader: true,
-	logMask: false
+	logMask: false,
+	historyMode: 'off',
+	historySync: false,
+	picker: 'cursor',
+	pickerServer: true,
+	historyPatterns: []
 };
 
 /** The preferences in use; terminals follow changes live. */
@@ -109,6 +122,11 @@ function decode(values: Record<string, string>): Prefs {
 	if (typeof values.sessionLogName === 'string') out.logName = values.sessionLogName;
 	out.logHeader = flag(values.sessionLogHeader, true);
 	out.logMask = flag(values.sessionLogMaskSecrets, false);
+	if (['off', 'commands', 'output'].includes(values.historyMode)) out.historyMode = values.historyMode as Prefs['historyMode'];
+	out.historySync = flag(values.historySync, false);
+	if (['cursor', 'center', 'off'].includes(values.commandPicker)) out.picker = values.commandPicker as Prefs['picker'];
+	out.pickerServer = flag(values.commandPickerServer, true);
+	if (typeof values.historyPatterns === 'string') out.historyPatterns = values.historyPatterns.split('\n').map((p) => p.trim()).filter(Boolean);
 	return out;
 }
 

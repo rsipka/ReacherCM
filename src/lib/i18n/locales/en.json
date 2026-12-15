@@ -6052,5 +6052,8 @@
   "web.log_view_cut": "The log is longer than the viewer keeps: its start is left out here. Screen shows it while replaying.",
   "web.log_export_cut": "Reacher CM: the start of this log is left out here, as it was too long to replay in the browser. The original log ({{name}}) has everything.",
   "web.log_export_cut_notice": "The start of the log is left out (too long to replay here); the text says so on its first line. The original log has everything.",
-  "web.broadcast_one": "One terminal is chosen for broadcast. Add another with its broadcast button."
+  "web.broadcast_one": "One terminal is chosen for broadcast. Add another with its broadcast button.",
+  "web.history_loading": "Reading your account's command history…",
+  "web.history_unavailable": "Your account's command history could not be read.",
+  "web.history_empty": "No commands yet. With history on in the app (Settings > Sessions > History), commands typed here and synced ones show up; on SSH tabs, so does the server's own history."
 }
