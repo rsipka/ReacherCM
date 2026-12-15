@@ -3,6 +3,7 @@
 	import { Terminal } from '@xterm/xterm';
 	import { FitAddon } from '@xterm/addon-fit';
 	import { SearchAddon } from '@xterm/addon-search';
+	import { openSizedShell } from './lib/ssh-size';
 	import { LineClock, gutterTime, numberWidth } from '#lib/terminal/gutter.js';
 	import '@xterm/xterm/css/xterm.css';
 	import { t } from '../../src/lib/i18n';
@@ -779,10 +780,14 @@
 			const ssh = chain?.last;
 			if (!ssh) return;
 			term.onData(typedIn);
-			term.onResize(({ cols, rows }) => void ssh.resize(cols, rows));
 			joinBroadcast();
 			let last = Date.now();
-			await ssh.openShell(termType(), term.cols, term.rows, (data: Uint8Array) => ((last = Date.now()), onData(data)), onClose);
+			await openSizedShell(
+				term,
+				(cols, rows) => ssh.openShell(termType(), cols, rows, (data: Uint8Array) => ((last = Date.now()), onData(data)), onClose),
+				(cols, rows) => void ssh.resize(cols, rows),
+				() => gone
+			);
 			if (afterLogin) typeWhenQuiet(afterLogin, () => last);
 		}
 		if (active) term.focus();
