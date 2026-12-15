@@ -6,11 +6,12 @@
 	import { LineClock, gutterTime, numberWidth } from '#lib/terminal/gutter.js';
 	import '@xterm/xterm/css/xterm.css';
 	import { t } from '../../src/lib/i18n';
-	import { agents as listAgents, checkHostKey, hostPort, savedLogin, SshError, trustHostKey, WebCommandCapture, WebTelnet, type Agent, type Login, type RdpStart, type VncStart, type WebSftp } from './lib/ssh';
-	import { Cancelled, Chain, isProxy, open as openRoute, plan as planRoute, step as routeStep, type Found, type Hop, type Lookup, type Plan } from './lib/route';
+	import { agents as listAgents, checkHostKey, hostPort, savedLogin, SshError, trustHostKey, WebCommandCapture, WebTelnet, type Agent, type Login, type RdpStart, type VncStart, type WebSftp, type WebTcp } from './lib/ssh';
+	import { Cancelled, Chain, defaultPort, isProxy, open as openRoute, plan as planRoute, step as routeStep, type Found, type Hop, type Lookup, type Plan } from './lib/route';
 	import FilesView from './FilesView.svelte';
 	import DesktopView from './DesktopView.svelte';
 	import { beginRdp, beginVnc, DesktopLoginError, fixedSize, startRdp, startVnc, type Remote, type Screen } from './lib/remote';
+	import { createH264, h264Supported } from './lib/h264';
 	import { keysymForEvent } from '#lib/vnc/keysym.js';
 	import { prefs, sessionPalette, terminalOptions } from './lib/prefs.svelte';
 	import FindBar from './FindBar.svelte';
@@ -22,6 +23,10 @@
 	import { addLocalCommand, setLocalExit, type ServerCommand } from './lib/history.svelte';
 	import { withModifiers, type Held } from './lib/keybar';
 	import type { Snippet } from './lib/vault';
+	import HttpsPanel from './HttpsPanel.svelte';
+	import { proxmoxFor, tabKey, unregisterHttps, type HttpsKind, type HttpsSession } from './lib/https';
+	import { proxmoxError } from '#lib/components/proxmox/proxmox-format.js';
+	import type { ProxmoxConsole } from '#lib/ipc/proxmox.js';
 	import type { Direction } from '#lib/terminal/split.js';
 	import { BROADCAST_ICON, isTerminalReply, TYPED_WINDOW_MS } from '#lib/terminal/broadcast.js';
 	import { broadcastKey, broadcastPaste, broadcastTargets, broadcastTyped, registerTerminal, toggleBroadcast } from './lib/broadcast.svelte';
@@ -35,15 +40,19 @@
 		focusRequest?: number;
 		/** The person's snippets. */
 		snippets?: Snippet[];
+		/** A Proxmox console of `found` (a Proxmox session whose tab is open). */
+		consoleOf?: { kind: 'vnc' | 'term'; target: ProxmoxConsole } | null;
+		/** Typed once the SSH shell is quiet after logging in (a BMC's serial console command). */
+		afterLogin?: string;
 		/** The tab's id, for broadcast input. */
 		tabId?: string;
 		/** Split view: whether another tab can come beside this one, and whether this one is in a split. */
 		split?: { can: boolean; inSplit: boolean; onsplit: (dir: Direction) => void; onremove: () => void; onunsplit: () => void };
 		onclose: () => void;
 	}
-	let { found, lookup, active, focusRequest = 0, snippets = [], tabId = '', split, onclose }: Props = $props();
+	let { found, lookup, active, focusRequest = 0, snippets = [], tabId = '', split, consoleOf = null, afterLogin = '', onclose }: Props = $props();
 
-	type Step = 'agents' | 'connecting' | 'hostkey' | 'login' | 'terminal' | 'closed' | 'desktop' | 'error';
+	type Step = 'agents' | 'connecting' | 'hostkey' | 'login' | 'terminal' | 'closed' | 'desktop' | 'https' | 'error';
 	let step = $state<Step>('connecting');
 	let message = $state('');
 	let progress = $state('');
@@ -72,6 +81,9 @@
 	/** The login a remote desktop asked for again (wrong or missing password). */
 	let desktopLogin: Login | null = null;
 	let lastAgent = '';
+	/** RDP: the graphics pipeline asked for after a server hung up on an
+	 *  attempt without it (GNOME Remote Desktop), as the app retries. */
+	let forceGfx = false;
 
 	let answer: ((value: any) => void) | null = null;
 	/** Ends the connecting in progress (the tab closed). */
@@ -264,11 +276,20 @@
 	let gone = false;
 
 	const session = $derived(found.raw);
-	const kind: string = $derived(session.kind ?? 'ssh');
+	/** A Proxmox console runs as VNC or a terminal (termproxy, by the Telnet code). */
+	const kind: string = $derived(consoleOf ? (consoleOf.kind === 'term' ? 'telnet' : 'vnc') : (session.kind ?? 'ssh'));
 	const DESKTOPS = new Set(['vnc', 'rdp']);
 	const desktop = $derived(DESKTOPS.has(kind));
-	const DEFAULT_PORT: Record<string, number> = { telnet: 23, vnc: 5900, rdp: 3389 };
-	const port: number = $derived(Number(session.port) || DEFAULT_PORT[kind] || 22);
+	/** Sessions of the app's API pages (HttpsPanel): over HTTPS, or the
+	 *  session's own protocol (MQTT) on connections through the route. */
+	const HTTPS = new Set(['proxmox', 'bmc', 's3', 'mqtt', 'k8s']);
+	let httpsSession = $state<HttpsSession | null>(null);
+	let httpsAbort: AbortController | null = null;
+	/** This tab's key for its HTTPS logins (lib/https.ts). */
+	const httpsKey = tabKey(String(untrack(() => found.raw.id)), crypto.randomUUID());
+	/** A Proxmox console's VNC password (from its ticket). */
+	let consolePassword = '';
+	const port: number = $derived(defaultPort({ ...session, kind }));
 	const target = $derived(hostPort(session.host ?? '', port));
 
 	function fail(e: unknown) {
@@ -283,7 +304,11 @@
 	}
 
 	onMount(async () => {
-		if (kind !== 'ssh' && kind !== 'telnet' && !DESKTOPS.has(kind)) {
+		if (consoleOf) {
+			await startConsole();
+			return;
+		}
+		if (kind !== 'ssh' && kind !== 'telnet' && !DESKTOPS.has(kind) && !HTTPS.has(kind)) {
 			message = t('web.ssh_only_ssh');
 			step = 'error';
 			return;
@@ -334,6 +359,7 @@
 				? { label: session.name || target, host: session.host, port, login: savedLogin(session, found.credentials, found.folders), session }
 				: null;
 		try {
+			const https = HTTPS.has(kind);
 			const opened = await openRoute(
 				routePlan,
 				agent,
@@ -354,7 +380,8 @@
 					}
 				},
 				{ unreadable: t('web.ssh_key_unreadable'), failed: t('web.ssh_auth_failed') },
-				abort.signal
+				abort.signal,
+				!https
 			);
 			chain = opened.chain;
 			if (gone) {
@@ -364,6 +391,10 @@
 				return;
 			}
 			if (kind === 'ssh' && targetHop) login = { username: targetHop.login.username };
+			if (https && opened.dial) {
+				startHttps(opened.dial, abort);
+				return;
+			}
 			if (desktop) {
 				desktopTcp = opened.tcp;
 				if (kind === 'rdp') await beginDesktopRdp(abort.signal);
@@ -380,10 +411,96 @@
 				await desktopFailed(e);
 				return;
 			}
-			fail(e);
+			if (!(await retryWithGfx(e))) fail(e);
 		} finally {
 			if (connecting === abort) connecting = null;
 		}
+	}
+
+	/** An HTTPS session: the app's pages, each request on a connection
+	 *  through the route (the SSH hops stay open; the agent gives a new pass
+	 *  for each connection). */
+	function startHttps(dial: (host?: string) => Promise<WebTcp>, abort: AbortController) {
+		// Ended with the tab (shutdown): a connection still opening stops.
+		httpsAbort = abort;
+		login = { username: savedLogin(session, found.credentials, found.folders).username };
+		httpsSession = {
+			kind: kind as HttpsKind,
+			found,
+			opener: async (host?: string) => {
+				try {
+					return await dial(host);
+				} catch (e) {
+					if (e instanceof SshError) throw new Error(t(e.key, e.params));
+					throw e;
+				}
+			}
+		};
+		step = 'https';
+	}
+
+	/** A Proxmox console, through the open login of the tab it came from.
+	 *  Closing this tab while it opens stops it (shutdown), and a stream
+	 *  that still arrives late is dropped. */
+	async function startConsole() {
+		const target = consoleOf?.target;
+		const pve = target ? proxmoxFor(target.sessionId) : null;
+		if (!target || !pve) {
+			message = t('web.https_console_closed');
+			step = 'error';
+			return;
+		}
+		const abort = new AbortController();
+		connecting = abort;
+		step = 'connecting';
+		desktopEnded = '';
+		try {
+			if (consoleOf?.kind === 'vnc') {
+				const opened = (await routeStep(abort.signal, target.vmid ? String(target.vmid) : target.node, (stop) => pve.vnc(target, stop), DESKTOP_LOGIN_SECONDS)) as {
+					tcp: WebTcp;
+					password: string;
+				};
+				if (gone) {
+					opened.tcp.free();
+					return;
+				}
+				desktopTcp = opened.tcp;
+				consolePassword = opened.password;
+				desktopKey++;
+				step = 'desktop';
+			} else {
+				const tcp = (await routeStep(abort.signal, target.vmid ? String(target.vmid) : target.node, (stop) => pve.term(target, stop), DESKTOP_LOGIN_SECONDS)) as WebTcp;
+				if (gone) {
+					tcp.free();
+					return;
+				}
+				await startTerminal(tcp);
+			}
+		} catch (e) {
+			if (gone || e instanceof Cancelled) return;
+			message = e instanceof SshError ? t(e.key, e.params) : proxmoxError(e instanceof Error ? e.message : e);
+			step = 'error';
+		} finally {
+			if (connecting === abort) connecting = null;
+		}
+	}
+
+	/**
+	 * GNOME Remote Desktop serves only clients that offer the graphics
+	 * pipeline and otherwise hangs up during the capabilities exchange (a
+	 * bare Disconnect Provider Ultimatum). As the app does, try once more
+	 * with it. True when a retry was started.
+	 */
+	async function retryWithGfx(e: unknown): Promise<boolean> {
+		const reason = e instanceof Error ? e.message : String(e);
+		if (kind !== 'rdp' || forceGfx || prefs.rdpGraphicsPipeline || !/disconnect provider ultimatum/i.test(reason)) return false;
+		forceGfx = true;
+		await chain?.close();
+		chain = null;
+		routePlan = planRoute(found, lookup);
+		step = 'connecting';
+		await connect(lastAgent);
+		return true;
 	}
 
 	async function pickAgent(agent: Agent) {
@@ -399,6 +516,11 @@
 	async function startTerminal(tcp: import('./lib/ssh').WebTcp | null) {
 		step = 'terminal';
 		await tick();
+		if (gone) {
+			// The tab closed meanwhile: its view is gone.
+			tcp?.free();
+			return;
+		}
 		term = new Terminal({ ...sessionTerminalOptions(), allowProposedApi: true });
 		fit = new FitAddon();
 		term.loadAddon(fit);
@@ -458,11 +580,12 @@
 		});
 		observer.observe(termEl!);
 		if (kind === 'telnet' && tcp) {
-			const saved = savedLogin(session, found.credentials, found.folders);
+			// A Proxmox console is logged in already: nothing typed for it.
+			const saved = consoleOf ? { username: '', password: '' } : savedLogin(session, found.credentials, found.folders);
 			login = { username: saved.username };
 			telnet = WebTelnet.start(
 				tcp,
-				session.telnet ? JSON.stringify(session.telnet) : '',
+				session.telnet && !consoleOf ? JSON.stringify(session.telnet) : '',
 				term.cols,
 				term.rows,
 				saved.username || undefined,
@@ -479,12 +602,27 @@
 			term.onData(typedIn);
 			term.onResize(({ cols, rows }) => void ssh.resize(cols, rows));
 			joinBroadcast();
-			await ssh.openShell(termType(), term.cols, term.rows, onData, onClose);
+			let last = Date.now();
+			await ssh.openShell(termType(), term.cols, term.rows, (data: Uint8Array) => ((last = Date.now()), onData(data)), onClose);
+			if (afterLogin) typeWhenQuiet(afterLogin, () => last);
 		}
 		if (active) term.focus();
 	}
 
 	const encoder = new TextEncoder();
+
+	/** Type `command` once the shell has been quiet for a moment (its
+	 *  prompt is up), at the latest after five seconds, as the app does. */
+	function typeWhenQuiet(command: string, lastOutput: () => number) {
+		const started = Date.now();
+		const timer = setInterval(() => {
+			if (step !== 'terminal') return clearInterval(timer);
+			if (Date.now() - lastOutput() >= 600 || Date.now() - started >= 5000) {
+				clearInterval(timer);
+				send(`${command}\r`);
+			}
+		}, 150);
+	}
 
 	/** The terminal type the session announces (TERM), as the app does. */
 	function termType(): string {
@@ -682,6 +820,7 @@
 		const fixed = fixedSize(session.rdp?.resolution);
 		const width = fixed?.width ?? Math.max(640, Math.round(root?.clientWidth ?? 1024));
 		const height = fixed?.height ?? Math.max(480, Math.round((root?.clientHeight ?? 800) - 90));
+		const display = await rdpDisplay();
 		const start = await routeStep(signal, target, (stop) =>
 			beginRdp(
 				tcp,
@@ -690,7 +829,8 @@
 				width,
 				height,
 				session.rdp && typeof session.rdp === 'object' ? session.rdp : undefined,
-				stop
+				stop,
+				display
 			)
 		);
 		const cert = start.certificate() as { algorithm: string; fingerprint: string };
@@ -763,6 +903,14 @@
 	/** How long a remote desktop's login may take once its connection is open. */
 	const DESKTOP_LOGIN_SECONDS = 60;
 
+	/** How an RDP desktop's picture comes, as in the app: the graphics
+	 *  pipeline when the setting says (always for GNOME, which serves only
+	 *  clients that offer it), its H.264 decoded by the browser when it can. */
+	async function rdpDisplay() {
+		const gfx = forceGfx || prefs.rdpGraphicsPipeline || session.detected_os === 'gnome';
+		return { gfx, thinClient: !prefs.rdpNewGraphicsFormats, h264: gfx && (await h264Supported()) ? createH264() : null };
+	}
+
 	/** Starts the remote desktop on DesktopView's screen; `signal` (the
 	 *  view going away) ends the login and drops its connection. */
 	function startDesktop(screen: Screen, signal: AbortSignal): Promise<Remote> {
@@ -785,6 +933,11 @@
 			conn.free();
 			return Promise.reject(new Cancelled());
 		}
+		if (consoleOf) {
+			// Proxmox's own console: its ticket's password, never the session's.
+			const ticket = { username: '', password: consolePassword, privatePath: true };
+			return routeStep(signal, target, (stop) => startVnc(conn, ticket, screen, keysymForEvent, stop), DESKTOP_LOGIN_SECONDS);
+		}
 		const saved = desktopLogin ?? savedLogin(session, found.credentials, found.folders);
 		login = { username: saved.username };
 		const vncLogin = { username: saved.username ?? '', password: saved.password ?? '', privatePath: privateWay() };
@@ -792,7 +945,7 @@
 	}
 
 	async function desktopFailed(e: unknown) {
-		if (e instanceof DesktopLoginError) {
+		if (e instanceof DesktopLoginError && !consoleOf) {
 			const saved = desktopLogin ?? savedLogin(session, found.credentials, found.folders);
 			promptHop = { label: session.name || target, host: session.host, port, login: saved, session } as Hop;
 			login = { username: saved.username ?? '', password: '' };
@@ -812,7 +965,7 @@
 			await connect(lastAgent);
 			return;
 		}
-		fail(e);
+		if (!(await retryWithGfx(e))) fail(e);
 	}
 
 	function desktopClosed(error: string | null) {
@@ -837,6 +990,11 @@
 		// Ends a step still waiting on the network; it drops its connection.
 		connecting?.abort();
 		connecting = null;
+		// HTTPS logins end while the route is still open: a controller's
+		// logout is a request of its own (bounded by a few seconds).
+		if (httpsSession) await unregisterHttps(httpsKey);
+		httpsAbort?.abort();
+		httpsAbort = null;
 		if (answer) {
 			const done = answer;
 			answer = null;
@@ -961,7 +1119,7 @@
 		{#if kind === 'ssh' && (step === 'terminal' || step === 'closed')}
 			<button class:on={showFiles} onclick={toggleFiles} aria-pressed={showFiles}>{t('web.files')}</button>
 		{/if}
-		{#if step === 'terminal' || (step === 'desktop' && !desktopEnded)}<button onclick={disconnect}>{t('web.disconnect')}</button>{/if}
+		{#if step === 'terminal' || step === 'https' || (step === 'desktop' && !desktopEnded)}<button onclick={disconnect}>{t('web.disconnect')}</button>{/if}
 	</header>
 
 	{#if step === 'agents'}
@@ -1020,9 +1178,12 @@
 			<button onclick={onclose}>{t('web.close_tab')}</button>
 		</div>
 	{/if}
+	{#if step === 'https' && httpsSession}
+		<HttpsPanel session={httpsSession} loginKey={httpsKey} title={session.name || target} {active} />
+	{/if}
 	{#if step === 'desktop'}
 		{#key desktopKey}
-			<DesktopView start={startDesktop} {active} onclosed={desktopClosed} onfailed={desktopFailed} />
+			<DesktopView start={startDesktop} {active} {focusRequest} onclosed={desktopClosed} onfailed={desktopFailed} />
 		{/key}
 		{#if desktopEnded}
 			<p class="muted closed">{desktopEnded} <button onclick={onclose}>{t('web.close_tab')}</button></p>

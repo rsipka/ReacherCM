@@ -28,6 +28,8 @@
 	let timestamps = $state(prefs.timestamps);
 	let gutterPhones = $state(prefs.gutterPhones);
 	let logMode = $state<LogMode>(prefs.logMode);
+	let rdpGfx = $state(prefs.rdpGraphicsPipeline);
+	let rdpNewFormats = $state(prefs.rdpNewGraphicsFormats);
 	let busy = $state(false);
 	let error = $state('');
 
@@ -55,6 +57,8 @@
 		if (timestamps !== prefs.timestamps) changes.timestamps = timestamps;
 		if (gutterPhones !== prefs.gutterPhones) changes.gutterPhones = gutterPhones;
 		if (logMode !== prefs.logMode) changes.logMode = logMode;
+		if (rdpGfx !== prefs.rdpGraphicsPipeline) changes.rdpGraphicsPipeline = rdpGfx;
+		if (rdpNewFormats !== prefs.rdpNewGraphicsFormats) changes.rdpNewGraphicsFormats = rdpNewFormats;
 		if (Object.keys(changes).length === 0) {
 			onclose();
 			return;
@@ -145,6 +149,15 @@
 			</select>
 			<small class="hint">{t('web.prefs_log_hint')}</small>
 		</label>
+		<h3 class="wide">{t('settings.rdp_section')}</h3>
+		<label class="check wide" title={t('settings.rdp_gfx_desc')}>
+			<input type="checkbox" bind:checked={rdpGfx} />
+			<span>{t('settings.rdp_gfx')}</span>
+		</label>
+		<label class="check wide" title={t('settings.rdp_gfx_new_desc')}>
+			<input type="checkbox" bind:checked={rdpNewFormats} disabled={!rdpGfx} />
+			<span>{t('settings.rdp_gfx_new')}</span>
+		</label>
 	</div>
 	{#if ontags}
 		<p class="small"><button type="button" class="link" onclick={ontags}>{t('web.vault_tags')}…</button></p>
@@ -179,6 +192,10 @@
 	}
 	.wide {
 		grid-column: 1 / -1;
+	}
+	h3 {
+		margin: 6px 0 0;
+		font-size: 13px;
 	}
 	label {
 		display: flex;

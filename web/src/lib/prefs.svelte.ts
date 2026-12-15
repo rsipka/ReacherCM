@@ -50,6 +50,10 @@ export interface Prefs {
 	picker: 'cursor' | 'center' | 'off';
 	pickerServer: boolean;
 	historyPatterns: string[];
+	/** RDP: the graphics pipeline (the app's setting of that name). */
+	rdpGraphicsPipeline: boolean;
+	/** RDP: its newer picture formats (off: announced as a thin client). */
+	rdpNewGraphicsFormats: boolean;
 }
 
 export type LogMode = 'off' | 'printable' | 'all';
@@ -80,7 +84,9 @@ const DEFAULTS: Prefs = {
 	historySync: false,
 	picker: 'cursor',
 	pickerServer: true,
-	historyPatterns: []
+	historyPatterns: [],
+	rdpGraphicsPipeline: false,
+	rdpNewGraphicsFormats: true
 };
 
 /** The preferences in use; terminals follow changes live. */
@@ -127,6 +133,8 @@ function decode(values: Record<string, string>): Prefs {
 	if (['cursor', 'center', 'off'].includes(values.commandPicker)) out.picker = values.commandPicker as Prefs['picker'];
 	out.pickerServer = flag(values.commandPickerServer, true);
 	if (typeof values.historyPatterns === 'string') out.historyPatterns = values.historyPatterns.split('\n').map((p) => p.trim()).filter(Boolean);
+	if (values.rdpGraphicsPipeline === 'true' || values.rdpGraphicsPipeline === 'false') out.rdpGraphicsPipeline = values.rdpGraphicsPipeline === 'true';
+	if (values.rdpNewGraphicsFormats === 'true' || values.rdpNewGraphicsFormats === 'false') out.rdpNewGraphicsFormats = values.rdpNewGraphicsFormats === 'true';
 	return out;
 }
 
@@ -176,6 +184,8 @@ export async function savePrefs(changes: Partial<Prefs>): Promise<void> {
 	if (changes.timestamps !== undefined) wire.terminalTimestamps = String(changes.timestamps);
 	if (changes.gutterPhones !== undefined) wire.terminalGutterPhones = String(changes.gutterPhones);
 	if (changes.logMode !== undefined) wire.sessionLogMode = changes.logMode;
+	if (changes.rdpGraphicsPipeline !== undefined) wire.rdpGraphicsPipeline = String(changes.rdpGraphicsPipeline);
+	if (changes.rdpNewGraphicsFormats !== undefined) wire.rdpNewGraphicsFormats = String(changes.rdpNewGraphicsFormats);
 	for (let attempt = 0; attempt < 2; attempt++) {
 		const response = await api(PATH, {
 			method: 'PATCH',
