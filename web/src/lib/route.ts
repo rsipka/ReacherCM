@@ -1,7 +1,8 @@
 // A session's way to its server in the web app: a Reacher Link agent, then
 // any SOCKS/HTTP proxies and SSH jump hosts (saved SSH sessions or typed-in
 // ones) from its "Connect through" and its own jump hosts, then the server.
-// WireGuard tunnels can't run in a browser.
+// WireGuard tunnels can't run in a browser: a route that starts with one
+// goes through a Reacher Link agent the person picks instead.
 
 import { server } from './auth';
 import { keepPassphrase, keptPassphrase } from './unlocked-keys';
@@ -58,6 +59,10 @@ export function isProxy(way: Way): way is ProxyHop {
 export interface Plan {
 	/** The agent the route starts with; null: the person picks one. */
 	agent: { id: string; name: string } | null;
+	/** The route starts with a WireGuard tunnel, which a browser can't
+	 *  open: left out, and a Reacher Link agent the person picks takes
+	 *  its place (the rest of the route stays). */
+	wireguardSkipped?: boolean;
 	/** SSH servers and proxies, in order. */
 	hops: Way[];
 	host: string;
@@ -124,11 +129,21 @@ function sessionHops(found: Found): Hop[] {
 function expand(session: Record<string, any>, lookup: Lookup, depth: number, plan: Plan): void {
 	if (depth > MAX_DEPTH) throw new SshError('web.route_too_deep');
 	const steps: any[] = Array.isArray(session.route) ? session.route : [];
-	if (!Array.isArray(session.route) && (session.kind ?? 'ssh') !== 'ssh' && session.wireguard_id) unsupported();
+	// Only at the very start of the whole route can an agent stand in for
+	// the tunnel (the app allows WireGuard as the first step only).
+	const atStart = () => !plan.agent && plan.hops.length === 0;
+	if (!Array.isArray(session.route) && session.wireguard_id) {
+		if (!atStart()) unsupported();
+		plan.wireguardSkipped = true;
+	}
 	steps.forEach((step, i) => {
 		switch (step?.type) {
+			case 'wireguard':
+				if (i !== 0 || !atStart()) unsupported();
+				plan.wireguardSkipped = true;
+				break;
 			case 'link': {
-				if (i !== 0 || plan.agent || plan.hops.length > 0) unsupported();
+				if (i !== 0 || plan.agent || plan.hops.length > 0 || plan.wireguardSkipped) unsupported();
 				let origin = '';
 				try {
 					origin = new URL(step.server).origin;

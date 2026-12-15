@@ -6008,6 +6008,7 @@
   "web.https_app_only": "This opens in the app only: a browser tab cannot open it through the session's route.",
   "web.https_console_closed": "Open the Proxmox session's tab first: its consoles go through it.",
   "web.ssh_route_unsupported": "This session's Connect through has a WireGuard tunnel, which only the Reacher CM app can use. In the web app it connects through a Reacher Link agent, proxies and SSH jump hosts.",
+  "web.route_wireguard_instead": "This session goes through a WireGuard tunnel, which only the Reacher CM app can open. Pick a Reacher Link agent that can reach the server to use instead of the tunnel; the rest of its Connect through stays as saved.",
   "web.ssh_other_server": "This session's Reacher Link agent belongs to another Sync server.",
   "web.ssh_error_unavailable": "This Sync server does not offer Reacher Link.",
   "web.ssh_error_connect": "Could not connect: {{reason}}",

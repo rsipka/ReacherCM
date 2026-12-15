@@ -59,6 +59,8 @@
 	let progress = $state('');
 	let agentList = $state<Agent[]>([]);
 	let agentName = $state('');
+	/** The route's WireGuard tunnel is left out: the agent picked replaces it. */
+	let wireguardSkipped = $state(false);
 	let hops = $state<string[]>([]);
 	let promptHop = $state<Hop | null>(null);
 	let hostKey = $state<{ algorithm: string; fingerprint: string } | null>(null);
@@ -325,6 +327,7 @@
 				await connect(routePlan.agent.id);
 				return;
 			}
+			wireguardSkipped = !!routePlan.wireguardSkipped;
 			agentList = await listAgents();
 			step = 'agents';
 		} catch (e) {
@@ -1162,6 +1165,9 @@
 
 	{#if step === 'agents'}
 		<div class="card">
+			{#if wireguardSkipped}
+				<p class="note">{t('web.route_wireguard_instead')}</p>
+			{/if}
 			{#if agentList.length === 0}
 				<p>{t('web.ssh_no_agents')}</p>
 				<button onclick={onclose}>{t('web.close_tab')}</button>
