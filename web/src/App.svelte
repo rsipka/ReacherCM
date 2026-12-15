@@ -25,7 +25,7 @@
 	import VaultPanel from './VaultPanel.svelte';
 	import CredentialList from './CredentialList.svelte';
 	import { EditError, baseWithout, deleteChange, folderChange, newId, personalLoginChange, readRecords, sessionChange, unclearWrite, trashChange, write, type MyLogin } from './lib/edit';
-	import { loadPrefs, prefs, resetPrefs } from './lib/prefs.svelte';
+	import { fetchPrefs, prefs, resetPrefs, usePrefs } from './lib/prefs.svelte';
 	import { folderColorCss } from '#lib/data/palette.js';
 	import { resolveTabColor, type TabColorFolder } from '#lib/sessions/tab-colors.js';
 	import SessionEditor from './SessionEditor.svelte';
@@ -233,37 +233,46 @@
 	async function onUnlock(event: SubmitEvent) {
 		event.preventDefault();
 		if (!transfer || !password) return;
+		// Lock or Forget this browser meanwhile ends this attempt: nothing it
+		// opened is shown, and what it holds is dropped. Numbered before the
+		// first wait, and checked after every one.
+		const attempt = ++unlockAttempt;
+		const current = () => attempt === unlockAttempt;
 		error = '';
 		busy = true;
 		// Time hidden counts from here (the button was just used, so visible).
 		opening = true;
 		hiddenAt = document.hidden ? Date.now() : 0;
 		hiddenWhileOpening = 0;
-		// Let the page paint "Unlocking..." before Argon2id holds the thread.
-		await new Promise((resolve) => setTimeout(resolve, 30));
-		// Lock or Forget this browser meanwhile ends this attempt: nothing it
-		// opened is shown, and what it holds is dropped.
-		const attempt = ++unlockAttempt;
-		const current = () => attempt === unlockAttempt;
 		let me: WebIdentity | null = null;
 		const drop = () => {
 			me?.free();
 			me = null;
-			// Its preferences, unless a newer unlock has shown its own.
+			// Preferences it applied, unless a newer unlock has shown its own.
 			if (!identity) resetPrefs();
 		};
+		// Let the page paint "Unlocking..." before Argon2id holds the thread.
+		await new Promise((resolve) => setTimeout(resolve, 30));
+		if (!current()) {
+			busy = false;
+			return;
+		}
 		try {
 			me = await unlock(transfer, password);
 			if (!current()) return drop();
 			password = '';
 			const loaded = await load(me, transfer);
 			if (!current()) return drop();
-			// The synced Lock when hidden must be known before the vault shows.
-			await loadPrefs();
+			// The synced Lock when hidden must be known before the vault shows;
+			// the preferences are applied only once this attempt still counts.
+			const fetched = await fetchPrefs();
 			if (!current()) return drop();
-			opening = false;
+			await usePrefs(fetched);
+			if (!current()) return drop();
+			// Time hidden while unlocking, up to now (drop resets the preferences).
 			const hiddenFor = Math.max(hiddenWhileOpening, document.hidden && hiddenAt ? Date.now() - hiddenAt : 0);
 			if (prefs.lockWhenHidden && hiddenFor >= HIDDEN_GRACE_MS) return drop();
+			opening = false;
 			identity = me;
 			me = null;
 			vaults = loaded;

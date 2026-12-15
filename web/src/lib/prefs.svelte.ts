@@ -130,20 +130,32 @@ function decode(values: Record<string, string>): Prefs {
 	return out;
 }
 
-/** Read the account's preferences and apply them. Failing is fine: the
- *  page keeps its defaults. */
-export async function loadPrefs(): Promise<void> {
+/** The account's preferences as read, not applied yet. */
+export interface FetchedPrefs {
+	revision: number;
+	values: Prefs;
+}
+
+/** Read the account's preferences without applying them (null: offline or
+ *  an older server, so the page keeps its defaults). */
+export async function fetchPrefs(): Promise<FetchedPrefs | null> {
 	void loadTermThemes();
 	try {
 		const response = await api(PATH);
-		if (!response.ok) return;
+		if (!response.ok) return null;
 		const body = await response.json();
-		revision = typeof body?.revision === 'number' ? body.revision : 0;
-		loaded = true;
-		await apply(decode(body?.values ?? {}));
+		return { revision: typeof body?.revision === 'number' ? body.revision : 0, values: decode(body?.values ?? {}) };
 	} catch {
-		/* offline or an older server: defaults */
+		return null;
 	}
+}
+
+/** Apply what fetchPrefs read; later saves start from its revision. */
+export async function usePrefs(fetched: FetchedPrefs | null): Promise<void> {
+	if (!fetched) return;
+	revision = fetched.revision;
+	loaded = true;
+	await apply(fetched.values);
 }
 
 async function apply(next: Prefs) {
