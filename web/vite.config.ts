@@ -38,7 +38,9 @@ const KEEP = [
 	'titlebar.mute',
 	'titlebar.unmute',
 	'settings.rdp_section',
-	'settings.rdp_gfx'
+	'settings.rdp_gfx',
+	'split.',
+	'broadcast.'
 ];
 function webStrings(): Plugin {
 	return {
