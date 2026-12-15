@@ -10,6 +10,7 @@ use md5::Digest as _;
 use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
 
+use super::shared::{self, need_bucket, Page};
 use super::{split, valid_bucket, xml, Body, S3Conn, S3Error};
 use crate::sftp::browser::RemoteEntry;
 use crate::sftp::local_download::{DownloadTarget, LocalDownload};
@@ -35,16 +36,8 @@ fn q(pairs: &[(&str, &str)]) -> Query {
     pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
 }
 
-fn need_bucket(bucket: Option<String>, what: &str) -> Result<String, S3Error> {
-    bucket.ok_or_else(|| S3Error::Other(format!("{what} needs a bucket: open one first")))
-}
-
 fn base_name(path: &str) -> &str {
     path.trim_end_matches('/').rsplit('/').next().unwrap_or("")
-}
-
-fn modified(text: Option<String>) -> u64 {
-    text.and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok()).map(|d| d.timestamp().max(0) as u64).unwrap_or(0)
 }
 
 fn entry(name: &str, path: String, is_dir: bool, size: u64, modified: u64) -> RemoteEntry {
@@ -64,46 +57,17 @@ fn sort(entries: &mut [RemoteEntry]) {
     entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
 }
 
-/// One page of keys and folders under `prefix`; `delimiter` `/` for one
-/// level, none for everything below.
-struct Page {
-    objects: Vec<(String, u64, u64)>,
-    prefixes: Vec<String>,
-    next: Option<String>,
-}
-
 async fn list_page(conn: &S3Conn, bucket: &str, prefix: &str, delimiter: bool, token: Option<&str>) -> Result<Page, S3Error> {
-    let mut query = q(&[("list-type", "2"), ("encoding-type", "url"), ("prefix", prefix)]);
-    if delimiter {
-        query.push(("delimiter".into(), "/".into()));
-    }
-    if let Some(t) = token {
-        query.push(("continuation-token".into(), t.into()));
-    }
+    let query = shared::list_query(prefix, delimiter, token);
     let body = conn.send(reqwest::Method::GET, Some(bucket), "", &query, Body::Empty, &[]).await?.text().await.map_err(|e| S3Error::Other(e.to_string()))?;
-    let url = xml::text(&body, "EncodingType").is_some_and(|e| e.eq_ignore_ascii_case("url"));
-    let decode = |s: String| if url { xml::url_decode(&s) } else { s };
-    let objects = xml::blocks(&body, "Contents")
-        .into_iter()
-        .filter_map(|c| Some((decode(xml::text(c, "Key")?), xml::text(c, "Size").and_then(|s| s.parse().ok()).unwrap_or(0), modified(xml::text(c, "LastModified")))))
-        .collect();
-    let prefixes = xml::blocks(&body, "CommonPrefixes").into_iter().filter_map(|c| xml::text(c, "Prefix").map(decode)).collect();
-    let truncated = xml::text(&body, "IsTruncated").is_some_and(|t| t == "true");
-    let next = if truncated { xml::text(&body, "NextContinuationToken").filter(|t| !t.is_empty()) } else { None };
-    Ok(Page { objects, prefixes, next })
+    Ok(shared::parse_page(&body))
 }
 
 pub async fn list_dir(conn: &S3Conn, path: &str) -> Result<Vec<RemoteEntry>, S3Error> {
     let (bucket, key) = split(path);
     let Some(bucket) = bucket else {
         let body = conn.send(reqwest::Method::GET, None, "", &[], Body::Empty, &[]).await?.text().await.map_err(|e| S3Error::Other(e.to_string()))?;
-        let mut out: Vec<RemoteEntry> = xml::blocks(&body, "Bucket")
-            .into_iter()
-            .filter_map(|b| {
-                let name = xml::text(b, "Name")?;
-                Some(entry(&name, format!("/{name}"), true, 0, modified(xml::text(b, "CreationDate"))))
-            })
-            .collect();
+        let mut out: Vec<RemoteEntry> = shared::parse_buckets(&body).into_iter().map(|(name, made)| entry(&name, format!("/{name}"), true, 0, made)).collect();
         sort(&mut out);
         return Ok(out);
     };
@@ -113,7 +77,7 @@ pub async fn list_dir(conn: &S3Conn, path: &str) -> Result<Vec<RemoteEntry>, S3E
     loop {
         let page = list_page(conn, &bucket, &prefix, true, token.as_deref()).await?;
         for p in page.prefixes {
-            let name = p[prefix.len().min(p.len())..].trim_end_matches('/').to_string();
+            let name = shared::name_under(&prefix, &p).to_string();
             if !name.is_empty() {
                 out.push(entry(&name, format!("/{bucket}/{}", p.trim_end_matches('/')), true, 0, 0));
             }
@@ -174,10 +138,9 @@ pub async fn make_dir(conn: &S3Conn, path: &str) -> Result<(), S3Error> {
             return Err(S3Error::Other("A bucket name is 3 to 63 lower-case letters, digits, dots and hyphens".into()));
         }
         let region = conn.region();
-        let body = if region == "us-east-1" {
-            Body::Empty
-        } else {
-            Body::Bytes(format!("<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>{}</LocationConstraint></CreateBucketConfiguration>", xml::escape(&region)).into_bytes().into())
+        let body = match shared::create_bucket_body(&region) {
+            None => Body::Empty,
+            Some(b) => Body::Bytes(b.into_bytes().into()),
         };
         return conn.send(reqwest::Method::PUT, Some(&bucket), "", &[], body, &[]).await.map(|_| ());
     }
@@ -187,11 +150,7 @@ pub async fn make_dir(conn: &S3Conn, path: &str) -> Result<(), S3Error> {
 /// Delete keys, a thousand to a request.
 async fn delete_keys(conn: &S3Conn, bucket: &str, keys: &[String]) -> Result<(), S3Error> {
     for chunk in keys.chunks(1000) {
-        let mut body = String::from("<Delete xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Quiet>true</Quiet>");
-        for k in chunk {
-            body.push_str(&format!("<Object><Key>{}</Key></Object>", xml::escape(k)));
-        }
-        body.push_str("</Delete>");
+        let body = shared::delete_body(chunk);
         let md5 = base64::engine::general_purpose::STANDARD.encode(md5::Md5::digest(body.as_bytes()));
         let answer = conn
             .send(reqwest::Method::POST, Some(bucket), "", &q(&[("delete", "")]), Body::Bytes(body.into_bytes().into()), &[("content-md5", md5), ("content-type", "application/xml".into())])
@@ -199,10 +158,8 @@ async fn delete_keys(conn: &S3Conn, bucket: &str, keys: &[String]) -> Result<(),
             .text()
             .await
             .unwrap_or_default();
-        if let Some(err) = xml::blocks(&answer, "Error").first() {
-            let key = xml::text(err, "Key").unwrap_or_default();
-            let msg = xml::text(err, "Message").or_else(|| xml::text(err, "Code")).unwrap_or_default();
-            return Err(S3Error::Other(format!("Could not delete {key}: {msg}")));
+        if let Some(e) = shared::delete_failure(&answer) {
+            return Err(e);
         }
     }
     Ok(())
@@ -223,12 +180,10 @@ pub async fn delete(conn: &S3Conn, path: &str) -> Result<(), S3Error> {
 }
 
 async fn copy(conn: &S3Conn, from_bucket: &str, from: &str, to_bucket: &str, to: &str) -> Result<(), S3Error> {
-    let source = format!("/{}/{}", super::sign::encode(from_bucket, false), super::encode_key(from));
+    let source = shared::copy_source(from_bucket, from);
     let answer = conn.send(reqwest::Method::PUT, Some(to_bucket), to, &[], Body::Empty, &[("x-amz-copy-source", source)]).await?.text().await.unwrap_or_default();
-    // A copy can fail after its 200.
-    if answer.contains("<Error>") {
-        let (code, msg) = (xml::text(&answer, "Code").unwrap_or_default(), xml::text(&answer, "Message").unwrap_or_default());
-        return Err(S3Error::Other(format!("Could not copy {from}: {code} {msg}")));
+    if let Some(e) = shared::copy_failure(&answer, from) {
+        return Err(e);
     }
     Ok(())
 }
@@ -236,15 +191,7 @@ async fn copy(conn: &S3Conn, from_bucket: &str, from: &str, to_bucket: &str, to:
 /// Rename (or move) an object, or a folder and all below it: each object
 /// is copied, then the old ones deleted. Buckets are not renamed.
 pub async fn rename(conn: &S3Conn, from: &str, to: &str) -> Result<(), S3Error> {
-    let (fb, fk) = split(from);
-    let (tb, tk) = split(to);
-    let (fb, tb) = (need_bucket(fb, "Renaming")?, need_bucket(tb, "Renaming")?);
-    if fk.is_empty() || tk.is_empty() {
-        return Err(S3Error::Other("A bucket cannot be renamed".into()));
-    }
-    if fb == tb && (tk == fk || tk.starts_with(&format!("{fk}/"))) {
-        return Err(S3Error::Other("A folder cannot be moved into itself".into()));
-    }
+    let (fb, fk, tb, tk) = shared::check_rename(from, to)?;
     let mut moved = Vec::new();
     if head(conn, &fb, &fk).await?.is_some() {
         copy(conn, &fb, &fk, &tb, &tk).await?;
@@ -388,11 +335,7 @@ async fn send_file(conn: &S3Conn, local: &Path, bucket: &str, key: &str, cancel:
             progress(sent);
             number += 1;
         }
-        let mut body = String::from("<CompleteMultipartUpload xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">");
-        for (n, etag) in &parts {
-            body.push_str(&format!("<Part><PartNumber>{n}</PartNumber><ETag>{}</ETag></Part>", xml::escape(etag)));
-        }
-        body.push_str("</CompleteMultipartUpload>");
+        let body = shared::complete_body(&parts);
         let answer = conn.send(reqwest::Method::POST, Some(bucket), key, &q(&[("uploadId", &upload_id)]), Body::Bytes(body.into_bytes().into()), &[]).await?.text().await.unwrap_or_default();
         if answer.contains("<Error>") {
             return Err(S3Error::Other(format!("The store did not finish the upload: {}", xml::text(&answer, "Message").unwrap_or_default())));

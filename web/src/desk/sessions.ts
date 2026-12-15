@@ -10,3 +10,9 @@ export async function sessionGet(_id: string): Promise<never> {
 export async function sessionUpdate(_session: unknown): Promise<never> {
 	throw new Error('not in the web app');
 }
+
+/** The Kubernetes page names a cluster's SSH route session from this; the
+ *  web app's clusters connect through their tab's route instead. */
+export async function sessionList(): Promise<never[]> {
+	return [];
+}

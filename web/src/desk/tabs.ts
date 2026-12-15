@@ -1,6 +1,7 @@
-// `#lib/state/tabs.svelte.js` in the web app: the app's Proxmox and server
-// management pages keep their login on a tab object; HttpsPanel.svelte
-// makes one for each and lists it here while it is open.
+// `#lib/state/tabs.svelte.js` in the web app: the app's Proxmox, server
+// management, MQTT and Kubernetes pages keep their connection on a tab
+// object; HttpsPanel.svelte makes one for each and lists it here while it
+// is open.
 
 export interface ConnectParams {
 	sessionId: string;
@@ -21,6 +22,10 @@ export interface Tab {
 	proxmoxConnectionId?: string;
 	bmcConnectParams?: ConnectParams;
 	bmcConnectionId?: string;
+	mqttConnectParams?: ConnectParams;
+	mqttConnectionId?: string;
+	/** The Kubernetes page's cluster. */
+	k8sClusterId?: string;
 }
 
 const tabs: Tab[] = [];
@@ -52,3 +57,12 @@ export function setBmcConnection(id: string, connectionId: string | undefined): 
 	const tab = tabs.find((t) => t.id === id);
 	if (tab) tab.bmcConnectionId = connectionId;
 }
+
+export function setMqttConnection(id: string, connectionId: string | undefined): void {
+	const tab = tabs.find((t) => t.id === id);
+	if (tab) tab.mqttConnectionId = connectionId;
+}
+
+/** The Kubernetes page's "another tab shows that cluster": the web app's
+ *  tabs are its own (App.svelte), so this tab is the only one asked about. */
+export function activateTab(_id: string): void {}

@@ -30,6 +30,11 @@ const KEEP = [
 	'termbar.find',
 	'terminal.gutter_',
 	'history.log_',
+	'history.picker_',
+	'history.ago_',
+	'history.this_session',
+	'history.all_sessions',
+	'history.no_results',
 	'settings.line_numbers',
 	'settings.timestamps',
 	'settings.gutter_phones',
@@ -45,6 +50,20 @@ const KEEP = [
 	'explorer.',
 	'proxmox.',
 	'bmc.',
+	's3.',
+	'mqtt.',
+	'ftp.cert_',
+	'ftp.retry',
+	'k8s.',
+	'logsrc.',
+	'logs.',
+	'confirm.',
+	'env.',
+	'help.',
+	'status.',
+	'time.',
+	'nav.kubernetes',
+	'db.route_steps',
 	'common.'
 ];
 function webStrings(): Plugin {
@@ -65,12 +84,19 @@ function webStrings(): Plugin {
 	};
 }
 
-// The app's Proxmox and server management pages run here unchanged; the app
-// modules they use are swapped for the web app's (see src/desk/).
+// The app's Proxmox, server management, MQTT and Kubernetes pages run here
+// unchanged; the app modules they use are swapped for the web app's (see
+// src/desk/).
 const desk = (file: string) => fileURLToPath(new URL(`./src/desk/${file}`, import.meta.url));
 const APP_MODULES = [
 	{ find: /^@tauri-apps\/api\/core$/, replacement: desk('core.ts') },
 	{ find: /^@tauri-apps\/plugin-opener$/, replacement: desk('opener.ts') },
+	{ find: /^@tauri-apps\/api\/event$/, replacement: desk('event.ts') },
+	{ find: /^@tauri-apps\/plugin-clipboard-manager$/, replacement: desk('clipboard.ts') },
+	{ find: /^#lib\/state\/navigation\.svelte\.js$/, replacement: desk('navigation.ts') },
+	{ find: /^#lib\/state\/ask\.svelte\.js$/, replacement: desk('ask.ts') },
+	// The Kubernetes page's own import: clusters are edited in the app.
+	{ find: /^\.\/ClusterEditor\.svelte$/, replacement: desk('ClusterEditor.svelte') },
 	{ find: /^#lib\/state\/i18n\.svelte\.js$/, replacement: desk('i18n.ts') },
 	{ find: /^#lib\/state\/toasts\.svelte\.js$/, replacement: desk('toasts.svelte.ts') },
 	{ find: /^#lib\/state\/tabs\.svelte\.js$/, replacement: desk('tabs.ts') },

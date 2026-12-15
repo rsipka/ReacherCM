@@ -146,22 +146,7 @@ impl S3Target {
 /// The region a well-known endpoint names: `s3.<region>.amazonaws.com`,
 /// `s3.<region>.backblazeb2.com`, `s3.<region>.wasabisys.com`; R2 is
 /// `auto`; anything else (MinIO and most others) `us-east-1`.
-pub fn region_of(host: &str) -> String {
-    let labels: Vec<&str> = host.split('.').collect();
-    if host.ends_with(".r2.cloudflarestorage.com") {
-        return "auto".into();
-    }
-    if labels.len() >= 4 && labels[0] == "s3" && labels[1] != "dualstack" {
-        return labels[1].to_string();
-    }
-    if labels.len() >= 4 && labels[0] == "s3" && labels[1] == "dualstack" {
-        return labels[2].to_string();
-    }
-    if labels.len() >= 3 && labels[0].starts_with("s3-") {
-        return labels[0]["s3-".len()..].to_string();
-    }
-    "us-east-1".into()
-}
+pub use crate::s3::shared::region_of;
 
 /// `%`-encoded as S3 wants a path: all but `A-Z a-z 0-9 - . _ ~` and `/`.
 fn encode_path(s: &str) -> String {
