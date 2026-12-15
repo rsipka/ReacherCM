@@ -70,6 +70,10 @@
 	let idle: ReturnType<typeof setTimeout> | undefined;
 	let lastActivity = Date.now();
 	let hiddenAt = 0;
+	/** Unlocking: the vault is open but not shown until preferences are known. */
+	let opening = false;
+	/** The longest the page was hidden during that, then back. */
+	let hiddenWhileOpening = 0;
 	let hiddenTimer: ReturnType<typeof setTimeout> | undefined;
 
 	/** The dialog over the page: a session or folder being edited, or the preferences. */
@@ -229,6 +233,10 @@
 		if (!transfer || !password) return;
 		error = '';
 		busy = true;
+		// Time hidden counts from here (the button was just used, so visible).
+		opening = true;
+		hiddenAt = document.hidden ? Date.now() : 0;
+		hiddenWhileOpening = 0;
 		// Let the page paint "Unlocking..." before Argon2id holds the thread.
 		await new Promise((resolve) => setTimeout(resolve, 30));
 		try {
@@ -236,16 +244,25 @@
 			password = '';
 			vaults = await load(identity, transfer);
 			keepKeys();
+			// The synced Lock when hidden must be known before the vault shows.
+			await loadPrefs();
+			opening = false;
+			const hiddenFor = Math.max(hiddenWhileOpening, document.hidden && hiddenAt ? Date.now() - hiddenAt : 0);
+			if (prefs.lockWhenHidden && hiddenFor >= HIDDEN_GRACE_MS) {
+				lock();
+				return;
+			}
 			stage = 'open';
 			armIdle();
-			// Hidden while unlocking: the grace counts from then.
-			void loadPrefs().then(armHiddenLock);
+			// Still hidden: the rest of the grace, counted from hiding.
+			armHiddenLock();
 		} catch (e) {
 			const code = readerError(e);
 			error = code === 'wrong_password' ? t('web.wrong_password') : authMessage(e);
 			identity?.free();
 			identity = null;
 		} finally {
+			opening = false;
 			busy = false;
 		}
 	}
@@ -336,7 +353,7 @@
 	 *  and again once a vault opened (and its preferences loaded) while hidden. */
 	function armHiddenLock() {
 		clearTimeout(hiddenTimer);
-		if (!identity || !prefs.lockWhenHidden || !document.hidden || !hiddenAt) return;
+		if (!identity || opening || !prefs.lockWhenHidden || !document.hidden || !hiddenAt) return;
 		const left = HIDDEN_GRACE_MS - (Date.now() - hiddenAt);
 		hiddenTimer = setTimeout(() => document.hidden && identity && lock(), Math.max(0, left));
 	}
@@ -351,7 +368,10 @@
 			armHiddenLock();
 			return;
 		}
-		if (!identity) {
+		if (!identity || opening) {
+			// Back while unlocking: keep the longest time away until the
+			// synced setting is known (onUnlock checks it).
+			if (opening && hiddenAt) hiddenWhileOpening = Math.max(hiddenWhileOpening, Date.now() - hiddenAt);
 			hiddenAt = 0;
 			return;
 		}
