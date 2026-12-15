@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy, onMount, tick } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { Terminal } from '@xterm/xterm';
 	import { FitAddon } from '@xterm/addon-fit';
 	import { SearchAddon } from '@xterm/addon-search';
@@ -29,6 +29,8 @@
 		lookup: Lookup;
 		/** The tab is showing. */
 		active: boolean;
+		/** Grows each time this tab is chosen on purpose: the terminal takes the keyboard. */
+		focusRequest?: number;
 		/** The person's snippets. */
 		snippets?: Snippet[];
 		/** The tab's id, for broadcast input. */
@@ -37,7 +39,7 @@
 		split?: { can: boolean; inSplit: boolean; onsplit: (dir: Direction) => void; onremove: () => void; onunsplit: () => void };
 		onclose: () => void;
 	}
-	let { found, lookup, active, snippets = [], tabId = '', split, onclose }: Props = $props();
+	let { found, lookup, active, focusRequest = 0, snippets = [], tabId = '', split, onclose }: Props = $props();
 
 	type Step = 'agents' | 'connecting' | 'hostkey' | 'login' | 'terminal' | 'closed' | 'desktop' | 'error';
 	let step = $state<Step>('connecting');
@@ -300,7 +302,9 @@
 	});
 
 	$effect(() => {
-		if (active && step === 'terminal') void tick().then(() => term?.focus());
+		// Not on `active` alone: a pane also turns active when focus moves
+		// into it, maybe onto one of its buttons, which must keep it.
+		if (focusRequest && step === 'terminal' && untrack(() => active)) void tick().then(() => term?.focus());
 	});
 
 	function ask<T>(next: Step): Promise<T> {

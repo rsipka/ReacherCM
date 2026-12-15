@@ -358,12 +358,23 @@
 	const splitShown = $derived(wide && !!layout && active !== null && split.contains(layout, keyOf(active)));
 	const geo = $derived(splitShown ? split.geometry(layout) : { panes: [], dividers: [] });
 
+	/**
+	 * The terminal takes the keyboard only when a tab is chosen on purpose
+	 * (tab bar, split, drop, close), never when focus or a click merely
+	 * moves into a pane: that could be on one of the pane's own buttons.
+	 */
+	let focusAsk = $state({ key: -1, n: 0 });
+	function show(key: number | null) {
+		active = key;
+		if (key !== null) focusAsk = { key, n: focusAsk.n + 1 };
+	}
+
 	/** A tab chosen in the bar: with a split on screen, it takes the focused pane. */
 	function selectTab(key: number) {
 		if (layout && active !== null && split.contains(layout, keyOf(active)) && !split.contains(layout, keyOf(key))) {
 			layout = split.activate(layout, keyOf(active), keyOf(key));
 		}
-		active = key;
+		show(key);
 	}
 
 	function splitPartner(key: number): string | null {
@@ -374,13 +385,13 @@
 		const other = splitPartner(key);
 		if (!other) return;
 		layout = split.insert(splitShown ? layout : null, keyOf(key), other, split.sideOf(dir));
-		active = key;
+		show(key);
 	}
 
 	function leaveSplit(key: number) {
 		const next = split.remove(layout, keyOf(key));
 		layout = next.layout;
-		if (active === key && next.focus) active = Number(next.focus);
+		if (active === key && next.focus) show(Number(next.focus));
 	}
 
 	/** Dragging a divider. */
@@ -431,7 +442,7 @@
 		else if (d.zone === 'center') {
 			if (splitShown && layout) layout = split.place(layout, d.target, id);
 		} else layout = split.insert(splitShown ? layout : null, d.target, id, d.zone);
-		active = Number(id);
+		show(Number(id));
 	}
 
 	const DROP_LABEL: Record<split.Zone, string> = {
@@ -448,7 +459,7 @@
 		tabs.splice(at, 1);
 		const next = split.remove(layout, keyOf(key));
 		layout = next.layout;
-		if (active === key) active = next.focus ? Number(next.focus) : (tabs[Math.min(at, tabs.length - 1)]?.key ?? null);
+		if (active === key) show(next.focus ? Number(next.focus) : (tabs[Math.min(at, tabs.length - 1)]?.key ?? null));
 	}
 
 	/** Update only the vault that was written, including each step of a bulk edit. */
@@ -983,6 +994,7 @@
 								found={tab.found}
 								{lookup}
 								active={active === tab.key}
+								focusRequest={focusAsk.key === tab.key ? focusAsk.n : 0}
 								snippets={snippetList}
 								tabId={keyOf(tab.key)}
 								split={wide
