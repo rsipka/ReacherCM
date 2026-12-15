@@ -28,6 +28,7 @@ use zeroize::Zeroizing;
 
 pub mod edit;
 pub mod enrollment;
+pub mod history;
 #[cfg(feature = "wasm")]
 mod wasm;
 

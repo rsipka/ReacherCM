@@ -27,6 +27,7 @@ mod telnet;
 mod rdp;
 mod vnc;
 mod ws;
+mod history;
 
 mod https;
 mod socket;

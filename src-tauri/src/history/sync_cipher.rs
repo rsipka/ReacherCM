@@ -204,4 +204,49 @@ mod tests {
         wire.id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into();
         assert!(b.open(&wire).is_err());
     }
+
+    /// The web app opens these records with the vault reader crate
+    /// (crates/vault-reader/src/history.rs): both must agree on keys and format.
+    #[test]
+    fn the_web_app_opens_what_the_app_seals() {
+        use reachercm_vault_reader::history::{Change as WebChange, Envelope as WebEnvelope, HistoryKey};
+        let master = [9u8; 32];
+        let vault_id = "6f9619ff-8b86-d011-b42d-00cf4fc964ff";
+        let record = crate::vault::sync_record::RecordKey::derive(&crate::vault::types::Dek::new(master), vault_id).unwrap();
+        let app = Cipher::new(&record.subkey("reach-terminal-history-relay-v1").unwrap(), vault_id);
+        let web = HistoryKey::for_master(&master, vault_id);
+        let entry: Entry = serde_json::from_value(serde_json::json!({
+            "syncId": "0123456789abcdef0123456789abcdef",
+            "run": {
+                "syncId": "fedcba9876543210fedcba9876543210",
+                "meta": {"sessionId": "s1", "name": "web", "protocol": "ssh", "host": "10.0.0.5", "user": "admin"},
+                "device": "laptop", "started": 1, "ended": null
+            },
+            "content": {"kind": "command", "at": 1700000000000i64, "text": "uptime", "cwd": "/root", "exit": 0, "redacted": false}
+        }))
+        .unwrap();
+        let wire = |change: &Change| {
+            let sealed = serde_json::to_value(app.seal(change).unwrap()).unwrap();
+            serde_json::from_value::<WebEnvelope>(sealed).unwrap()
+        };
+        let mut sealed = wire(&Change::Entry(Box::new(entry)));
+        match web.open(&sealed).unwrap() {
+            WebChange::Command { sync_id, run, at, text, cwd, exit, session_id, host, device, .. } => {
+                assert_eq!(sync_id, "0123456789abcdef0123456789abcdef");
+                assert_eq!(run, "fedcba9876543210fedcba9876543210");
+                assert_eq!((at, text.as_str(), cwd.as_deref(), exit), (1700000000000, "uptime", Some("/root"), Some(0)));
+                assert_eq!((session_id.as_deref(), host.as_str(), device.as_str()), (Some("s1"), "10.0.0.5", "laptop"));
+            }
+            other => panic!("expected a command, got {other:?}"),
+        }
+        let deletion = wire(&Change::Deletion(Deletion { kind: RecordKind::Run, sync_id: "fedcba9876543210fedcba9876543210".into() }));
+        assert_eq!(
+            web.open(&deletion).unwrap(),
+            WebChange::Deleted { kind: "run".into(), sync_id: "fedcba9876543210fedcba9876543210".into() }
+        );
+        // Filed under another id, or sealed for another vault: refused.
+        sealed.run_id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into();
+        assert!(web.open(&sealed).is_err());
+        assert!(HistoryKey::for_master(&master, "another").open(&deletion).is_err());
+    }
 }

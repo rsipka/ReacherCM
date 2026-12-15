@@ -6,7 +6,7 @@
 	import { LineClock, gutterTime, numberWidth } from '#lib/terminal/gutter.js';
 	import '@xterm/xterm/css/xterm.css';
 	import { t } from '../../src/lib/i18n';
-	import { agents as listAgents, checkHostKey, hostPort, savedLogin, SshError, trustHostKey, WebTelnet, type Agent, type Login, type RdpStart, type VncStart, type WebSftp, type WebTcp } from './lib/ssh';
+	import { agents as listAgents, checkHostKey, hostPort, savedLogin, SshError, trustHostKey, WebCommandCapture, WebTelnet, type Agent, type Login, type RdpStart, type VncStart, type WebSftp, type WebTcp } from './lib/ssh';
 	import { Cancelled, Chain, defaultPort, isProxy, open as openRoute, plan as planRoute, step as routeStep, type Found, type Hop, type Lookup, type Plan } from './lib/route';
 	import FilesView from './FilesView.svelte';
 	import DesktopView from './DesktopView.svelte';
@@ -19,6 +19,8 @@
 	import { expandLogName, download, LOG_LIMIT, SessionLog, type LogKind, type ViewedLog } from './lib/session-log';
 	import KeyBar from './KeyBar.svelte';
 	import SnippetsMenu from './SnippetsMenu.svelte';
+	import CommandPicker from './CommandPicker.svelte';
+	import { addLocalCommand, setLocalExit, type ServerCommand } from './lib/history.svelte';
 	import { withModifiers, type Held } from './lib/keybar';
 	import type { Snippet } from './lib/vault';
 	import HttpsPanel from './HttpsPanel.svelte';
@@ -542,13 +544,21 @@
 				openFind();
 				return false;
 			}
+			// Ctrl+Shift+R: earlier commands, as in the app.
+			if (e.type === 'keydown' && e.ctrlKey && e.shiftKey && !e.altKey && e.code === 'KeyR' && prefs.picker !== 'off') {
+				e.preventDefault();
+				showPicker = true;
+				return false;
+			}
 			return true;
 		});
 		// Masked logs are the app's: the browser starts an unmasked one only when asked.
 		if (prefs.logMode !== 'off' && !prefs.logMask) startLog(prefs.logMode);
+		startCapture();
 		const onData = (data: Uint8Array) => {
 			log?.push(data);
 			term?.write(data);
+			if (capture) foundEvents(capture.output(Date.now(), captureText.decode(data, { stream: true })));
 		};
 		const onClose = (status: unknown) => {
 			if (kind === 'telnet') {
@@ -558,6 +568,7 @@
 			}
 			step = 'closed';
 			term?.blur();
+			stopCapture();
 			if (tabId) registerTerminal(tabId, null);
 			log?.stop();
 			clearInterval(logTimer);
@@ -627,8 +638,79 @@
 		if (held.ctrl || held.alt) held = { ctrl: false, alt: false };
 		if (kind === 'ssh' && session.terminal?.backspace === 'ctrlh') out = out.replaceAll('\x7f', '\b');
 		const bytes = encoder.encode(out);
+		if (capture) foundEvents(capture.input(Date.now(), bytes));
 		if (kind === 'telnet') void telnet?.write(bytes).catch(() => undefined);
 		else void chain?.last?.write(bytes).catch(() => undefined);
+	}
+
+	// ---- Command history (lib/history.svelte.ts) ----------------------------
+	// With the app's history on (Settings > Sessions > History), commands
+	// typed here are found as the app's recorder finds them and listed in
+	// the picker for as long as the page is unlocked.
+	let capture: WebCommandCapture | null = null;
+	let captureTimer: ReturnType<typeof setInterval> | undefined;
+	const captureText = new TextDecoder();
+	const runId = crypto.randomUUID();
+	let showPicker = $state(false);
+	const SERVER_TTL = 60_000;
+	let serverCache: { at: number; list: ServerCommand[] } | null = null;
+
+	function startCapture() {
+		if (prefs.historyMode === 'off' || capture) return;
+		const saved = savedLogin(session, found.credentials, found.folders);
+		capture = new WebCommandCapture(saved.password ? [saved.password] : [], prefs.historyPatterns);
+		captureTimer = setInterval(() => capture && foundEvents(capture.tick(Date.now())), 1000);
+	}
+
+	function stopCapture() {
+		clearInterval(captureTimer);
+		if (!capture) return;
+		foundEvents(capture.finish(Date.now()));
+		capture.free();
+		capture = null;
+	}
+
+	function foundEvents(json: string) {
+		let events: { kind: 'command' | 'exit'; at?: number; text?: string; code?: number }[] = [];
+		try {
+			events = JSON.parse(json);
+		} catch {
+			return;
+		}
+		for (const e of events) {
+			if (e.kind === 'exit' && typeof e.code === 'number') setLocalExit(runId, e.code);
+			else if (e.kind === 'command' && e.text)
+				addLocalCommand({ text: e.text, at: e.at ?? Date.now(), exit: null, sessionId: session.id ?? null, name: session.name ?? '', host: session.host ?? '', run: runId });
+		}
+	}
+
+	/** The server's own shell history (SSH), kept a minute so reopening is instant. */
+	function loadServer(): Promise<ServerCommand[]> {
+		const ssh = chain?.last;
+		if (kind !== 'ssh' || !ssh || !prefs.pickerServer) return Promise.resolve([]);
+		if (serverCache && Date.now() - serverCache.at < SERVER_TTL) return Promise.resolve(serverCache.list);
+		const stop = new Promise<string>((resolve) => setTimeout(() => resolve('timeout'), 8000));
+		return ssh.serverHistory(prefs.historyPatterns, stop).then((json: string) => {
+			const list = JSON.parse(json) as ServerCommand[];
+			serverCache = { at: Date.now(), list };
+			return list;
+		});
+	}
+
+	/**
+	 * A command from the picker into this terminal only: history is one
+	 * session's, so it never goes to the other broadcast terminals (a
+	 * snippet does). Pasted as it was; several lines only as one paste.
+	 */
+	function recallCommand(command: string, run: boolean) {
+		sharePaste('', () => term?.paste(command));
+		if (run) send('\r');
+		term?.focus();
+	}
+
+		function closePicker() {
+		showPicker = false;
+		term?.focus();
 	}
 
 	// ---- Broadcast input (#lib/terminal/broadcast, as the app) ------------
@@ -678,6 +760,7 @@
 
 	function writeKey(seq: string) {
 		const bytes = encoder.encode(seq);
+		if (capture) foundEvents(capture.input(Date.now(), bytes));
 		if (kind === 'telnet') void telnet?.write(bytes).catch(() => undefined);
 		else void chain?.last?.write(bytes).catch(() => undefined);
 	}
@@ -938,6 +1021,7 @@
 
 	onDestroy(() => {
 		if (tabId) registerTerminal(tabId, null);
+		stopCapture();
 		clearInterval(logTimer);
 		if (gutterFrame) cancelAnimationFrame(gutterFrame);
 		observer?.disconnect();
@@ -973,6 +1057,11 @@
 		{#if step === 'terminal' && tabId}
 			<button class="icon" class:on={inBroadcast} class:live={broadcastOthers > 0} onclick={() => toggleBroadcast(tabId)} aria-pressed={inBroadcast} title={t('broadcast.tab_toggle')} aria-label={t('broadcast.tab_toggle')}>
 				<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={BROADCAST_ICON} /></svg>
+			</button>
+		{/if}
+		{#if step === 'terminal' && prefs.picker !== 'off'}
+			<button class="icon" class:on={showPicker} onclick={() => (showPicker = true)} aria-haspopup="dialog" title={`${t('history.picker_title')} (Ctrl+Shift+R)`} aria-label={t('history.picker_title')}>
+				<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /><path d="M12 7v5l3 2" /></svg>
 			</button>
 		{/if}
 		{#if step === 'terminal' || step === 'closed'}
@@ -1148,6 +1237,17 @@
 		{/if}
 	{/if}
 </section>
+
+{#if showPicker && step === 'terminal'}
+	<CommandPicker
+		sessionId={session.id ?? null}
+		sessionName={session.name ?? ''}
+		loadServer={kind === 'ssh' && prefs.pickerServer ? loadServer : undefined}
+		onpick={(command, run) => ((showPicker = false), recallCommand(command, run))}
+		wholePaste={() => !!term?.modes.bracketedPasteMode}
+		onclose={closePicker}
+	/>
+{/if}
 
 {#if viewing}
 	<LogViewer log={viewing} theme={found.raw.terminal_theme} onclose={() => ((viewing = null), term?.focus())} />

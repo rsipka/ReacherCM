@@ -6062,5 +6062,12 @@
   "web.k8s_open_from_list": "Öffnen Sie den Cluster aus der Kubernetes-Liste neben Sitzungen.",
   "web.k8s_edit_in_app": "Cluster werden in der App hinzugefügt oder geändert. Die Web-App öffnet die dort gespeicherten Cluster.",
   "web.k8s_none": "Keine passenden Cluster.",
-  "web.broadcast_one": "Ein Terminal ist für die Übertragung gewählt. Fügen Sie ein weiteres mit seiner Übertragen-Schaltfläche hinzu."
+  "web.broadcast_one": "Ein Terminal ist für die Übertragung gewählt. Fügen Sie ein weiteres mit seiner Übertragen-Schaltfläche hinzu.",
+  "web.history_loading": "Befehlsverlauf Ihres Kontos wird gelesen…",
+  "web.history_unavailable": "Der Befehlsverlauf Ihres Kontos konnte nicht gelesen werden.",
+  "web.history_empty": "Noch keine Befehle. Mit eingeschaltetem Verlauf in der App (Einstellungen > Sitzungen > Verlauf) erscheinen hier eingegebene und synchronisierte Befehle; in SSH-Tabs auch der eigene Verlauf des Servers.",
+  "web.history_multiline": "Mehrere Zeilen",
+  "web.history_multiline_copied": "Kopiert: Dieser Befehl hat mehrere Zeilen, und das Terminal würde sie beim Einfügen einzeln ausführen. Fügen Sie ihn dort ein, wo Sie ihn brauchen.",
+  "web.history_copy_failed": "Kopieren in die Zwischenablage fehlgeschlagen. Markieren Sie den Befehl unten und kopieren Sie ihn.",
+  "web.history_multiline_copy_failed": "Dieser Befehl hat mehrere Zeilen, die das Terminal einzeln ausführen würde, daher wird er nicht eingefügt. Auch das Kopieren schlug fehl: Markieren Sie ihn unten und kopieren Sie ihn."
 }

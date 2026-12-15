@@ -28,6 +28,7 @@
 	import CredentialList from './CredentialList.svelte';
 	import { EditError, baseWithout, deleteChange, folderChange, newId, personalLoginChange, readRecords, sessionChange, unclearWrite, trashChange, write, type MyLogin } from './lib/edit';
 	import { loadPrefs, prefs, resetPrefs } from './lib/prefs.svelte';
+	import { setHistorySource } from './lib/history.svelte';
 	import { folderColorCss } from '#lib/data/palette.js';
 	import { resolveTabColor, type TabColorFolder } from '#lib/sessions/tab-colors.js';
 	import SessionEditor from './SessionEditor.svelte';
@@ -238,6 +239,8 @@
 			identity = await unlock(transfer, password);
 			password = '';
 			vaults = await load(identity, transfer);
+			const personal = vaults.find((v) => v.personal && !v.error);
+			setHistorySource(personal ? { identity, vaultId: personal.id } : null);
 			keepKeys();
 			stage = 'open';
 			armIdle();
@@ -354,6 +357,7 @@
 		active = null;
 		layout = null;
 		stopBroadcast();
+		setHistorySource(null);
 		identity?.free();
 		identity = null;
 		vaults = [];

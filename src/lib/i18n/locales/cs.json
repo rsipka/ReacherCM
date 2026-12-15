@@ -6062,5 +6062,12 @@
   "web.k8s_open_from_list": "Otevřete cluster ze seznamu Kubernetes vedle Relací.",
   "web.k8s_edit_in_app": "Clustery přidávejte a upravujte v aplikaci. Webová aplikace otevírá clustery v ní uložené.",
   "web.k8s_none": "Žádný cluster neodpovídá.",
-  "web.broadcast_one": "Pro vysílání je vybrán jeden terminál. Přidejte další jeho tlačítkem vysílání."
+  "web.broadcast_one": "Pro vysílání je vybrán jeden terminál. Přidejte další jeho tlačítkem vysílání.",
+  "web.history_loading": "Načítám historii příkazů vašeho účtu…",
+  "web.history_unavailable": "Historii příkazů vašeho účtu se nepodařilo načíst.",
+  "web.history_empty": "Zatím žádné příkazy. Se zapnutou historií v aplikaci (Nastavení > Relace > Historie) se tu ukážou příkazy napsané zde i synchronizované; na kartách SSH také vlastní historie serveru.",
+  "web.history_multiline": "Více řádků",
+  "web.history_multiline_copied": "Zkopírováno: příkaz má více řádků a terminál by je při vložení spouštěl jeden po druhém. Vložte ho, kam potřebujete.",
+  "web.history_copy_failed": "Do schránky se nepodařilo kopírovat. Označte příkaz níže a zkopírujte ho.",
+  "web.history_multiline_copy_failed": "Příkaz má více řádků a terminál by je spouštěl jeden po druhém, proto se nevkládá. Ani kopírování se nepodařilo: označte ho níže a zkopírujte."
 }
