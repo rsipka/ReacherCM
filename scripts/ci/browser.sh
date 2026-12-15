@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 npm install --no-save playwright@1.64.1
-node_modules/.bin/playwright install --with-deps chromium --only-shell
+# Hosted Ubuntu already has Chrome runtime libraries. Avoid an apt upgrade of fonts and Mesa.
+node_modules/.bin/playwright install chromium --only-shell
 failed=0
 for suite in workspaces tab-colors search-suggest; do
   echo "::group::$suite"
