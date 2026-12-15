@@ -6015,6 +6015,8 @@
   "web.files_unavailable": "此服务器不提供 SFTP。",
   "web.files_binary": "{{name}} 看起来不是文本，因此不显示。",
   "web.files_cancelled": "已停止。已完成的部分保留。",
+  "web.files_conflict": "{{path}} 在检查之后才出现，因此复制已停止且没有覆盖它。之前已复制的内容保留。",
+  "web.files_move_kept": "已移动，但有 {{count}} 项在移动期间于源位置发生变化或新出现，因此保留在原处。",
   "web.files_copied": "已复制 {{what}}",
   "web.files_deleted": "已删除 {{what}}",
   "web.files_discard": "不保存并关闭",

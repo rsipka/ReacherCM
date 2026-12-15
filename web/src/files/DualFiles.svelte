@@ -12,7 +12,7 @@
 	import { compareFolders } from '#lib/explorer/compare.js';
 	import type { WebSftp } from '../lib/ssh';
 	import { canPickFolder, join, MAX_TRANSFER, pickFolder, reason, SftpFs, size, type Fs, type FsEntry, type LocalFs } from '../lib/files/fs';
-	import { Cancelled, destination, FolderInTheWay, IntoItself, NoFolder, removeTree, SameItem, TooBig, transfer } from '../lib/files/ops';
+	import { Cancelled, Conflict, destination, FolderInTheWay, IntoItself, NoFolder, removeTree, SameItem, TooBig, transfer } from '../lib/files/ops';
 	import { Pane, UP } from '../lib/files/pane.svelte';
 	import { fileSources } from '../lib/files/sources.svelte';
 	import FilePane from './FilePane.svelte';
@@ -204,6 +204,7 @@
 		if (e instanceof IntoItself) return t('web.files_into_itself', { path: e.path });
 		if (e instanceof NoFolder) return t('files.no_such_folder', { path: e.path });
 		if (e instanceof FolderInTheWay) return t('web.files_in_the_way', { path: e.path });
+		if (e instanceof Conflict) return t('web.files_conflict', { path: e.path });
 		return sftpReason(e);
 	}
 
@@ -252,7 +253,8 @@
 			}
 			dialog = null;
 			for (const n of result.done) job.from.marks.delete(n);
-			say(job.move ? t('web.files_moved', { what: whatOf(job.items) }) : t('web.files_copied', { what: whatOf(job.items) }));
+			if (result.kept) say(t('web.files_move_kept', { count: result.kept }), true);
+			else say(job.move ? t('web.files_moved', { what: whatOf(job.items) }) : t('web.files_copied', { what: whatOf(job.items) }));
 			await refreshBoth(job.items.length === 1 && name ? name : undefined, toPane);
 		} catch (e) {
 			if (e instanceof Cancelled) {

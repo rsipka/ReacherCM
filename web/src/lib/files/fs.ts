@@ -298,19 +298,110 @@ export class LocalFs implements Fs {
 			await handle.move(toFolder, toName);
 			return;
 		}
-		// No move in this browser (or a folder): copy, then delete.
-		await copyTree(this, from, this, to);
-		const [fromFolder, fromName] = await this.split(from);
-		await fromFolder.removeEntry(fromName, { recursive: true });
+		// No move in this browser (or a folder): copy, then delete only what
+		// was copied and has not changed since.
+		const copied: Copied[] = [];
+		await copyTree(this, from, this, to, { replace: new Set(there ? [normalize(to)] : []), copied });
+		const kept = await removeCopied(this, copied);
+		if (kept) throw new Error(`${from}: ${kept} items changed or appeared while moving and were left there`);
 	}
 }
 
-/** Copy a file or folder tree from one Fs to another (or the same). */
-export async function copyTree(from: Fs, src: string, to: Fs, dst: string, progress?: Progress): Promise<void> {
-	if (await from.isDir(src)) {
-		if (!(await to.stat(dst))) await to.mkdir(dst);
-		for (const entry of await from.list(src)) await copyTree(from, join(src, entry.name), to, join(dst, entry.name), progress);
+export class Cancelled extends Error {
+	constructor() {
+		super('cancelled');
+	}
+}
+
+/** A file and a folder of one name, where one would replace the other. */
+export class FolderInTheWay extends Error {
+	readonly path: string;
+	constructor(path: string) {
+		super(`${path}: a folder of that name is there`);
+		this.path = path;
+	}
+}
+
+/** Something is at the target that the person was not asked about
+ *  (it appeared after the check): never overwritten. */
+export class Conflict extends Error {
+	readonly path: string;
+	constructor(path: string) {
+		super(`${path}: appeared during the copy`);
+		this.path = path;
+	}
+}
+
+/** What a copy took from its source, as it was when read: a move deletes
+ *  only these, and only while they are still the same. */
+export interface Copied {
+	path: string;
+	/** A folder (deleted only once empty). */
+	dir: boolean;
+	/** A link: deleted as itself (what it points to is left alone). */
+	link: boolean;
+	size: number;
+	mtime: number | null;
+}
+
+export interface CopyOptions {
+	/** Target files the person agreed to replace (normalized paths). Any
+	 *  other file found at a target stops the copy. */
+	replace: ReadonlySet<string>;
+	progress?: (path: string, done: number, total: number | null) => void;
+	cancelled?: () => boolean;
+	/** Filled with what was copied, each folder before what it holds. */
+	copied?: Copied[];
+}
+
+/**
+ * Copy a file or folder tree from one Fs to another (or to another place
+ * on the same one). Folders that exist at the target are merged into;
+ * files there are replaced only when listed in `replace`.
+ */
+export async function copyTree(from: Fs, src: string, to: Fs, dst: string, options: CopyOptions, track = true): Promise<void> {
+	if (options.cancelled?.()) throw new Cancelled();
+	const self = await from.stat(src);
+	if (!self) throw missing(src);
+	const dir = self.dir || (self.link && (await from.isDir(src)));
+	const there = await to.stat(dst);
+	if (there && there.dir !== dir) throw new FolderInTheWay(dst);
+	if (dir) {
+		if (!there) await to.mkdir(dst);
+		// A link to a folder is copied with what it holds, but only the
+		// link itself is ever deleted by a move.
+		if (track) options.copied?.push({ path: src, dir: !self.link, link: self.link, size: 0, mtime: self.mtime });
+		for (const entry of await from.list(src)) await copyTree(from, join(src, entry.name), to, join(dst, entry.name), options, track && !self.link);
 		return;
 	}
-	await to.write(dst, await from.read(src, progress), progress);
+	if (there && !options.replace.has(normalize(dst))) throw new Conflict(dst);
+	const data = await from.read(src, (n, total) => options.progress?.(src, n, total));
+	await to.write(dst, data, (n, total) => options.progress?.(dst, n, total));
+	if (track) options.copied?.push({ path: src, dir: false, link: self.link, size: data.length, mtime: self.mtime });
+}
+
+/**
+ * The delete half of a move: what `copied` lists, deepest first. A file
+ * goes only if it is still the size and time it was when copied; a folder
+ * only once empty (something put in it meanwhile stays). Returns how many
+ * items were left in place.
+ */
+export async function removeCopied(from: Fs, copied: Copied[]): Promise<number> {
+	let kept = 0;
+	for (const item of [...copied].reverse()) {
+		const now = await from.stat(item.path);
+		if (!now) continue;
+		if (item.link) {
+			if (now.link) await from.remove(item.path, false);
+			else kept++;
+		} else if (item.dir) {
+			if (now.dir && (await from.list(item.path)).length === 0) await from.remove(item.path, true);
+			else kept++;
+		} else if (!now.dir && !now.link && now.size === item.size && now.mtime === item.mtime) {
+			await from.remove(item.path, false);
+		} else {
+			kept++;
+		}
+	}
+	return kept;
 }

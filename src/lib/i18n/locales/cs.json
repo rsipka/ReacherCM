@@ -6015,6 +6015,8 @@
   "web.files_unavailable": "Tento server nenabízí SFTP.",
   "web.files_binary": "{{name}} nevypadá jako text, proto se nezobrazí.",
   "web.files_cancelled": "Zastaveno. Co se stihlo, zůstává.",
+  "web.files_conflict": "{{path}} se objevil až po kontrole, proto se kopírování zastavilo a nepřepsalo ho. Co se zkopírovalo předtím, zůstává.",
+  "web.files_move_kept": "Přesunuto, ale {{count}} položek se během přesunu ve zdroji změnilo nebo objevilo, proto tam zůstaly.",
   "web.files_copied": "Zkopírováno: {{what}}",
   "web.files_deleted": "Smazáno: {{what}}",
   "web.files_discard": "Zavřít bez uložení",

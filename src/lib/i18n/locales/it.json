@@ -6015,6 +6015,8 @@
   "web.files_unavailable": "Questo server non offre SFTP.",
   "web.files_binary": "{{name}} non sembra testo, quindi non viene mostrato.",
   "web.files_cancelled": "Interrotto. Ciò che è già stato fatto resta.",
+  "web.files_conflict": "{{path}} è comparso dopo il controllo, quindi la copia si è fermata senza sovrascriverlo. Ciò che è stato copiato prima resta.",
+  "web.files_move_kept": "Spostato, ma {{count}} elementi sono cambiati o comparsi nell’origine durante lo spostamento, quindi sono rimasti lì.",
   "web.files_copied": "Copiato: {{what}}",
   "web.files_deleted": "Eliminato: {{what}}",
   "web.files_discard": "Chiudi senza salvare",

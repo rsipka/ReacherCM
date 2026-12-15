@@ -4,7 +4,9 @@
  * `npm run web-files:test` runs it in Node against folders in memory.
  */
 import { parseTarget } from '#lib/explorer/copy-target.js';
-import { baseName, copyTree, join, MAX_TRANSFER, normalize, type Fs, type FsEntry, type Progress } from './fs.ts';
+import { Cancelled, Conflict, copyTree, FolderInTheWay, join, MAX_TRANSFER, normalize, removeCopied, type Copied, type Fs, type FsEntry } from './fs.ts';
+
+export { Cancelled, Conflict, FolderInTheWay };
 
 /** Where an F5/F6 target goes: a folder and a name in it, per item. */
 export interface Destination {
@@ -24,12 +26,6 @@ export function destination(text: string, sourceDir: string, otherDir: string): 
 	if (!target) return undefined;
 	if (target.kind === 'here') return { here: true, dir: sourceDir, name: target.name };
 	return { here: false, dir: normalize(target.dir), name: target.name };
-}
-
-export class Cancelled extends Error {
-	constructor() {
-		super('cancelled');
-	}
 }
 
 export class TooBig extends Error {
@@ -62,17 +58,20 @@ export interface TransferResult {
 	done: string[];
 	/** Nothing happened: the person said no to overwriting. */
 	declined?: boolean;
+	/** A move: items that changed or appeared in the source while it ran,
+	 *  left there. */
+	kept?: number;
 }
 
-/** A sum of the file sizes under `path` and its largest file. */
-async function measure(fs: Fs, path: string, entry: FsEntry): Promise<{ largest: FsEntry & { path: string } | null }> {
-	if (!entry.dir) return { largest: { ...entry, path } };
-	let largest: (FsEntry & { path: string }) | null = null;
+/** The largest file under `path`. */
+async function largest(fs: Fs, path: string, entry: FsEntry): Promise<FsEntry | null> {
+	if (!entry.dir || entry.link) return entry.dir ? null : entry;
+	let best: FsEntry | null = null;
 	for (const child of await fs.list(path)) {
-		const found = (await measure(fs, join(path, child.name), child)).largest;
-		if (found && (!largest || found.size > largest.size)) largest = found;
+		const found = await largest(fs, join(path, child.name), child);
+		if (found && (!best || found.size > best.size)) best = found;
 	}
-	return { largest };
+	return best;
 }
 
 /** Whether `inner` is `outer` or inside it. */
@@ -106,76 +105,115 @@ export class NoFolder extends Error {
 	}
 }
 
-export class FolderInTheWay extends Error {
-	readonly path: string;
-	constructor(path: string) {
-		super(`${path}: a folder of that name is there`);
-		this.path = path;
+/**
+ * Two connections can reach the same server (two tabs of one session, or
+ * two sessions for one machine): what one writes, the other sees. A
+ * hidden marker written into `dir` through `to` tells whether `from` sees
+ * the same folder at `dir` (one tree: a move is a rename), and whether it
+ * sees it at `fromDir` (the same folder under another path).
+ */
+async function probe(from: Fs, fromDir: string, to: Fs, dir: string): Promise<{ sameTree: boolean; sameDir: boolean }> {
+	if (from === to) return { sameTree: true, sameDir: normalize(fromDir) === normalize(dir) };
+	if (from.kind !== to.kind) return { sameTree: false, sameDir: false };
+	const marker = `.reachercm-probe-${Math.random().toString(36).slice(2, 12)}`;
+	const at = join(dir, marker);
+	await to.write(at, new Uint8Array());
+	try {
+		const sameTree = !!(await from.stat(at));
+		const sameDir = sameTree ? normalize(fromDir) === normalize(dir) : !!(await from.stat(join(fromDir, marker)));
+		return { sameTree, sameDir };
+	} finally {
+		await to.remove(at, false).catch(() => undefined);
 	}
 }
 
 /**
+ * Target files a copy of `src` to `dst` would replace (merging into
+ * folders that exist), as normalized paths; a file where a folder is, or
+ * the other way round, refuses the whole copy.
+ */
+async function clashes(from: Fs, src: string, to: Fs, dst: string, out: string[]): Promise<void> {
+	const there = await to.stat(dst);
+	if (!there) return;
+	const self = await from.stat(src);
+	const dir = !!self && (self.dir || (self.link && (await from.isDir(src))));
+	if (there.dir !== dir) throw new FolderInTheWay(dst);
+	if (!dir) {
+		out.push(normalize(dst));
+		return;
+	}
+	for (const entry of await from.list(src)) await clashes(from, join(src, entry.name), to, join(dst, entry.name), out);
+}
+
+/**
  * Copy or move `items` from one folder to another, on the same tree or
- * across two. A move within one tree renames; across trees it copies and
- * then deletes what was copied. Folders that exist on the target are
- * merged into; files there are overwritten only after `confirmOverwrite`.
+ * across two. A move within one tree (also through two connections to
+ * one server) renames; across trees it copies, then deletes only what it
+ * copied and is unchanged. Folders that exist on the target are merged
+ * into; every file that would be replaced, also deep inside them, is
+ * named in `confirmOverwrite` first, and a file that appears at a target
+ * after that stops the copy rather than being overwritten.
  */
 export async function transfer(job: TransferJob): Promise<TransferResult> {
-	const same = job.from === job.to;
 	const toDir = normalize(job.toDir);
 	const target = (item: FsEntry) => join(toDir, job.items.length === 1 && job.name ? job.name : item.name);
 
 	if (!(await job.to.isDir(toDir).catch(() => false))) throw new NoFolder(toDir);
+	const { sameTree, sameDir } = await probe(job.from, job.fromDir, job.to, toDir);
+	// One tree: work through the source's own connection.
+	const to = sameTree ? job.from : job.to;
+	const rename = sameTree && job.move;
 
-	// What is in the way, and whether anything cannot work at all.
-	const clashes: string[] = [];
+	const replace: string[] = [];
 	for (const item of job.items) {
 		const src = join(job.fromDir, item.name);
 		const dst = target(item);
-		if (same && normalize(src) === normalize(dst)) throw new SameItem(src);
-		if (same && item.dir && within(dst, src)) throw new IntoItself(src);
-		const there = await job.to.stat(dst);
-		if (!there) continue;
-		if (there.dir && !item.dir) throw new FolderInTheWay(dst);
-		if (!there.dir && item.dir) throw new FolderInTheWay(dst);
-		if (same && job.move && there.dir) throw new FolderInTheWay(dst);
-		clashes.push(baseName(dst));
-	}
-	// Whole files pass through the page: refuse one too big before starting.
-	if (!(same && job.move)) {
-		for (const item of job.items) {
-			const { largest } = await measure(job.from, join(job.fromDir, item.name), item);
-			if (largest && largest.size > MAX_TRANSFER) throw new TooBig(largest.name);
+		if ((sameTree && normalize(src) === normalize(dst)) || (sameDir && baseNameOf(dst) === item.name)) throw new SameItem(src);
+		if (sameTree && item.dir && within(dst, src)) throw new IntoItself(src);
+		if (rename) {
+			const there = await to.stat(dst);
+			if (!there) continue;
+			if (there.dir || item.dir) throw new FolderInTheWay(dst);
+			replace.push(normalize(dst));
+		} else {
+			await clashes(job.from, src, to, dst, replace);
 		}
 	}
-	if (clashes.length && !(await job.confirmOverwrite(clashes))) return { done: [], declined: true };
+	// Whole files pass through the page: refuse one too big before starting.
+	if (!rename) {
+		for (const item of job.items) {
+			const big = await largest(job.from, join(job.fromDir, item.name), item);
+			if (big && big.size > MAX_TRANSFER) throw new TooBig(big.name);
+		}
+	}
+	if (replace.length) {
+		const shown = replace.map((p) => (p.startsWith(`${toDir}/`) ? p.slice(toDir.length + 1) : p));
+		if (!(await job.confirmOverwrite(shown))) return { done: [], declined: true };
+	}
 
 	const done: string[] = [];
+	const allowed = new Set(replace);
+	let kept = 0;
 	for (const item of job.items) {
 		if (job.cancelled?.()) throw new Cancelled();
 		const src = join(job.fromDir, item.name);
 		const dst = target(item);
-		if (same && job.move) {
-			await job.from.rename(src, dst, clashes.includes(baseName(dst)));
+		if (rename) {
+			const there = await to.stat(dst);
+			if (there && !allowed.has(normalize(dst))) throw new Conflict(dst);
+			await to.rename(src, dst, !!there);
 		} else {
-			const progress: Progress = (n, total) => job.progress?.(src, n, total);
-			await copyCancellable(job, src, dst, progress);
-			if (job.move) await removeTree(job.from, src, item.dir);
+			const copied: Copied[] = [];
+			await copyTree(job.from, src, to, dst, { replace: allowed, progress: job.progress, cancelled: job.cancelled, copied });
+			if (job.move) kept += await removeCopied(job.from, copied);
 		}
 		done.push(item.name);
 	}
-	return { done };
+	return kept ? { done, kept } : { done };
 }
 
-/** copyTree, checking for Cancel between files. */
-async function copyCancellable(job: TransferJob, src: string, dst: string, progress: Progress): Promise<void> {
-	if (job.cancelled?.()) throw new Cancelled();
-	if (await job.from.isDir(src)) {
-		if (!(await job.to.stat(dst))) await job.to.mkdir(dst);
-		for (const entry of await job.from.list(src)) await copyCancellable(job, join(src, entry.name), join(dst, entry.name), progress);
-		return;
-	}
-	await copyTree(job.from, src, job.to, dst, progress);
+function baseNameOf(path: string): string {
+	return path.slice(path.lastIndexOf('/') + 1);
 }
 
 /** Delete a file, or a folder with all it holds. A link to a folder goes
