@@ -6,7 +6,8 @@
 <script lang="ts">
 	import { t } from '../../src/lib/i18n';
 	import { LANGUAGES } from '../../src/lib/i18n/languages';
-	import { PrefsError, prefs, savePrefs, type CursorStyle, type Theme } from './lib/prefs.svelte';
+	import { PrefsError, prefs, savePrefs, type CursorStyle, type LogMode, type Theme } from './lib/prefs.svelte';
+	import TermThemeSelect from './TermThemeSelect.svelte';
 
 	interface Props {
 		onclose: () => void;
@@ -22,6 +23,11 @@
 	let cursorStyle = $state<CursorStyle>(prefs.cursorStyle);
 	let cursorBlink = $state(prefs.cursorBlink);
 	let scrollback = $state(String(prefs.scrollback));
+	let terminalTheme = $state(prefs.terminalThemeId);
+	let lineNumbers = $state(prefs.lineNumbers);
+	let timestamps = $state(prefs.timestamps);
+	let gutterPhones = $state(prefs.gutterPhones);
+	let logMode = $state<LogMode>(prefs.logMode);
 	let busy = $state(false);
 	let error = $state('');
 
@@ -44,6 +50,11 @@
 		if (cursorStyle !== prefs.cursorStyle) changes.cursorStyle = cursorStyle;
 		if (cursorBlink !== prefs.cursorBlink) changes.cursorBlink = cursorBlink;
 		if (Number(scrollback) !== prefs.scrollback) changes.scrollback = Number(scrollback);
+		if (terminalTheme !== prefs.terminalThemeId) changes.terminalThemeId = terminalTheme;
+		if (lineNumbers !== prefs.lineNumbers) changes.lineNumbers = lineNumbers;
+		if (timestamps !== prefs.timestamps) changes.timestamps = timestamps;
+		if (gutterPhones !== prefs.gutterPhones) changes.gutterPhones = gutterPhones;
+		if (logMode !== prefs.logMode) changes.logMode = logMode;
 		if (Object.keys(changes).length === 0) {
 			onclose();
 			return;
@@ -106,6 +117,33 @@
 		<label class="check wide">
 			<input type="checkbox" bind:checked={cursorBlink} />
 			<span>{t('web.prefs_cursor_blink')}</span>
+		</label>
+		<label class="wide">
+			<span>{t('termtheme.title')}</span>
+			<TermThemeSelect bind:value={terminalTheme} />
+		</label>
+		<label class="check">
+			<input type="checkbox" bind:checked={lineNumbers} />
+			<span>{t('settings.line_numbers')}</span>
+		</label>
+		<label class="check">
+			<input type="checkbox" bind:checked={timestamps} />
+			<span>{t('settings.timestamps')}</span>
+		</label>
+		{#if lineNumbers || timestamps}
+			<label class="check wide">
+				<input type="checkbox" bind:checked={gutterPhones} />
+				<span>{t('settings.gutter_phones')}</span>
+			</label>
+		{/if}
+		<label class="wide">
+			<span>{t('settings.log_mode')}</span>
+			<select bind:value={logMode}>
+				<option value="off">{t('settings.log_off')}</option>
+				<option value="printable">{t('settings.log_printable')}</option>
+				<option value="all">{t('settings.log_all')}</option>
+			</select>
+			<small class="hint">{t('web.prefs_log_hint')}</small>
 		</label>
 	</div>
 	{#if ontags}
@@ -170,6 +208,10 @@
 	}
 	.small {
 		font-size: 12px;
+	}
+	.hint {
+		font-size: 11px;
+		color: var(--text-2);
 	}
 	a {
 		color: var(--accent);

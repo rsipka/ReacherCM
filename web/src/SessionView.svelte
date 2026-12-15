@@ -2,15 +2,20 @@
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { Terminal } from '@xterm/xterm';
 	import { FitAddon } from '@xterm/addon-fit';
+	import { SearchAddon } from '@xterm/addon-search';
+	import { LineClock, gutterTime, numberWidth } from '#lib/terminal/gutter.js';
 	import '@xterm/xterm/css/xterm.css';
 	import { t } from '../../src/lib/i18n';
-	import { agents as listAgents, checkHostKey, connectTcp, hostPort, savedLogin, SshError, trustHostKey, wasmError, WebTcp, WebTelnet, type Agent, type Login, type RdpStart, type WebSftp } from './lib/ssh';
-	import { Cancelled, Chain, open as openRoute, plan as planRoute, type Found, type Hop, type Lookup, type Plan } from './lib/route';
+	import { agents as listAgents, checkHostKey, hostPort, savedLogin, SshError, trustHostKey, WebTelnet, type Agent, type Login, type RdpStart, type VncStart, type WebSftp, type WebTcp } from './lib/ssh';
+	import { Cancelled, Chain, isProxy, open as openRoute, plan as planRoute, step as routeStep, type Found, type Hop, type Lookup, type Plan } from './lib/route';
 	import FilesView from './FilesView.svelte';
 	import DesktopView from './DesktopView.svelte';
-	import { beginRdp, DesktopLoginError, fixedSize, startRdp, startVnc, type Remote, type Screen } from './lib/remote';
+	import { beginRdp, beginVnc, DesktopLoginError, fixedSize, startRdp, startVnc, type Remote, type Screen } from './lib/remote';
 	import { keysymForEvent } from '#lib/vnc/keysym.js';
-	import { prefs, terminalOptions } from './lib/prefs.svelte';
+	import { prefs, sessionPalette, terminalOptions } from './lib/prefs.svelte';
+	import FindBar from './FindBar.svelte';
+	import LogViewer from './LogViewer.svelte';
+	import { expandLogName, download, LOG_LIMIT, SessionLog, type LogKind, type ViewedLog } from './lib/session-log';
 	import KeyBar from './KeyBar.svelte';
 	import SnippetsMenu from './SnippetsMenu.svelte';
 	import { withModifiers, type Held } from './lib/keybar';
@@ -55,6 +60,8 @@
 	let desktopTcp: import('./lib/ssh').WebTcp | null = null;
 	/** RDP: negotiated and encrypted, its certificate accepted; not logged in yet. */
 	let rdpStart: RdpStart | null = null;
+	/** VNC with encryption: TLS running, its certificate accepted; not logged in yet. */
+	let vncStart: VncStart | null = null;
 	let rdpPassword = '';
 	let root: HTMLElement | undefined = $state();
 	let desktopKey = $state(0);
@@ -64,6 +71,10 @@
 	let lastAgent = '';
 
 	let answer: ((value: any) => void) | null = null;
+	/** Ends the connecting in progress (the tab closed). */
+	let connecting: AbortController | null = null;
+	/** The login asks for a user name (a VNC server that wants one). */
+	let needUser = $state(false);
 	let chain: Chain | null = null;
 	let telnet: WebTelnet | null = null;
 	let term: Terminal | null = null;
@@ -75,7 +86,7 @@
 	const keyRow = $derived(prefs.barShow === 'always' || (PHONE && prefs.barShow !== 'never'));
 	/** The synced preferences, with the session's own cursor on top. */
 	function sessionTerminalOptions() {
-		const options = terminalOptions(PHONE);
+		const options = terminalOptions(PHONE, found.raw.terminal_theme);
 		const style = found.raw.cursor_style;
 		if (style === 'block' || style === 'underline' || style === 'bar') options.cursorStyle = style;
 		if (typeof found.raw.cursor_blink === 'boolean') options.cursorBlink = found.raw.cursor_blink;
@@ -88,6 +99,161 @@
 		if (!term) return;
 		term.options = options;
 		fit?.fit();
+		scheduleGutter();
+	});
+	/** The terminal's own colours (the session's theme, else the defaults). */
+	const termBg = $derived(sessionPalette(found.raw.terminal_theme)?.background ?? '#000');
+	const termFg = $derived(sessionPalette(found.raw.terminal_theme)?.foreground ?? '#ccc');
+
+	// ---- Find (as the app's terminal bar) ---------------------------------
+	let search = $state<SearchAddon | null>(null);
+	let finding = $state<{ initial: string } | null>(null);
+	let findBar = $state<ReturnType<typeof FindBar> | undefined>();
+
+	function openFind() {
+		const selected = term?.getSelection() ?? '';
+		const initial = selected && !selected.includes('\n') ? selected : '';
+		if (finding) findBar?.focus(initial);
+		else finding = { initial };
+	}
+
+	function closeFind() {
+		finding = null;
+		term?.clearSelection();
+		term?.focus();
+	}
+
+	// ---- Line numbers and times (#lib/terminal/gutter, as the app) ---------
+	// Times are taken from the start, so showing the column later still
+	// shows when earlier lines came. Phones hide it unless the setting says
+	// otherwise; each tab can show or hide it for itself until it closes.
+	let clock: LineClock | null = null;
+	let gutterChoice = $state<boolean | null>(null);
+	const gutterEnabled = $derived(prefs.lineNumbers || prefs.timestamps);
+	const gutterOn = $derived(gutterEnabled && (gutterChoice ?? (!PHONE || prefs.gutterPhones)));
+	let gutterRows = $state<{ num: string; time: string }[]>([]);
+	let gutterRowHeight = $state(17);
+	let gutterTop = $state(0);
+	let gutterNumWidth = $state(5);
+	let gutterFrame = 0;
+	let termRow: HTMLDivElement | undefined = $state();
+
+	function toggleGutter() {
+		const next = !gutterOn;
+		gutterChoice = next === (!PHONE || prefs.gutterPhones) ? null : next;
+		void tick().then(() => fit?.fit());
+	}
+
+	function scheduleGutter() {
+		if (!gutterOn || gutterFrame) return;
+		gutterFrame = requestAnimationFrame(() => {
+			gutterFrame = 0;
+			drawGutter();
+		});
+	}
+
+	function drawGutter() {
+		if (!term || !clock || !termRow) return;
+		const screen = term.element?.querySelector<HTMLElement>('.xterm-screen');
+		if (screen && term.rows > 0) {
+			const box = screen.getBoundingClientRect();
+			if (box.height > 0) {
+				gutterRowHeight = box.height / term.rows;
+				gutterTop = box.top - termRow.getBoundingClientRect().top;
+			}
+		}
+		gutterNumWidth = numberWidth(clock.lastLine);
+		gutterRows = clock.rows().map((r) => ({
+			num: r ? String(r.line) : '',
+			time: r && r.time !== undefined ? gutterTime(r.time) : ''
+		}));
+	}
+
+	$effect(() => {
+		if (gutterOn && term) {
+			void tick().then(() => {
+				fit?.fit();
+				scheduleGutter();
+			});
+		}
+	});
+
+	$effect(() => {
+		const lines = sessionTerminalOptions().scrollback;
+		clock?.setKeep(lines);
+	});
+
+	// ---- Session logging (Settings > Terminal > Session logging) -----------
+	let log = $state<SessionLog | null>(null);
+	/** Bumped as the log changes, for its size and state. */
+	let logTick = $state(0);
+	let logMenu = $state(false);
+	let viewing = $state<ViewedLog | null>(null);
+	let logTimer: ReturnType<typeof setInterval> | undefined;
+
+	function startLog(kind: LogKind) {
+		log = new SessionLog(kind, prefs.logHeader);
+		clearInterval(logTimer);
+		// The size in the menu, about once a second.
+		logTimer = setInterval(() => logTick++, 1000);
+	}
+
+	function logName(): string {
+		return expandLogName(prefs.logName, session.name ?? '', session.host ?? '', port, log?.started ?? new Date());
+	}
+
+	function viewLog() {
+		logMenu = false;
+		const current = log;
+		if (!current) return;
+		viewing = { name: logName(), bytes: current.data(), reload: () => current.data() };
+	}
+
+	function saveLog() {
+		logMenu = false;
+		if (log) download(logName(), log.data(), 'application/octet-stream');
+	}
+
+	function logAction(action: 'pause' | 'resume' | 'stop') {
+		if (!log) return;
+		log[action]();
+		if (action === 'stop') clearInterval(logTimer);
+		logTick++;
+	}
+
+	let logFile = $state<HTMLInputElement | undefined>();
+	let logNotice = $state('');
+
+	/** A log file from this computer, in the viewer. */
+	async function openLogFile(e: Event) {
+		const input = e.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = '';
+		logNotice = '';
+		if (file && file.size > LOG_LIMIT) {
+			logNotice = t('web.log_file_too_large', { size: sizeLabel(LOG_LIMIT) });
+			return;
+		}
+		if (file) viewing = { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) };
+	}
+
+	function sizeLabel(n: number): string {
+		if (n < 1024) return `${n} B`;
+		if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+		return `${(n / 1024 / 1024).toFixed(1)} MB`;
+	}
+
+	const logStatus = $derived.by(() => {
+		void logTick;
+		if (!log) return '';
+		if (log.full) return t('web.log_full', { size: sizeLabel(log.bytes) });
+		if (log.state === 'stopped') return t('web.log_stopped', { size: sizeLabel(log.bytes) });
+		if (log.state === 'paused') return t('web.log_paused', { size: sizeLabel(log.bytes) });
+		return t('web.log_on', { size: sizeLabel(log.bytes) });
+	});
+	const logState = $derived.by(() => {
+		void logTick;
+		return log?.state ?? null;
 	});
 	let fit: FitAddon | null = null;
 	let observer: ResizeObserver | null = null;
@@ -102,6 +268,7 @@
 	/** Sessions over HTTPS: the app's own pages for them (HttpsPanel). */
 	const HTTPS = new Set(['proxmox', 'bmc']);
 	let httpsSession = $state<HttpsSession | null>(null);
+	let httpsAbort: AbortController | null = null;
 	/** A Proxmox console's VNC password (from its ticket). */
 	let consolePassword = '';
 	const DEFAULT_PORT: Record<string, number> = { telnet: 23, vnc: 5900, rdp: 3389, proxmox: 8006, bmc: 443 };
@@ -109,6 +276,8 @@
 	const target = $derived(hostPort(session.host ?? '', port));
 
 	function fail(e: unknown) {
+		// A tab closed while connecting has nothing left to show.
+		if (gone) return;
 		if (e instanceof Cancelled) {
 			onclose();
 			return;
@@ -159,8 +328,11 @@
 	}
 
 	async function connect(agent: string) {
-		if (!routePlan) return;
+		if (!routePlan || gone) return;
 		lastAgent = agent;
+		connecting?.abort();
+		const abort = new AbortController();
+		connecting = abort;
 		step = 'connecting';
 		desktopEnded = '';
 		const targetHop: Hop | null =
@@ -189,6 +361,7 @@
 					}
 				},
 				{ unreadable: t('web.ssh_key_unreadable'), failed: t('web.ssh_auth_failed') },
+				abort.signal,
 				!https
 			);
 			chain = opened.chain;
@@ -199,42 +372,48 @@
 				return;
 			}
 			if (kind === 'ssh' && targetHop) login = { username: targetHop.login.username };
-			if (https) {
-				startHttps(agent);
+			if (https && opened.dial) {
+				startHttps(opened.dial, abort);
 				return;
 			}
 			if (desktop) {
-				if (kind === 'vnc' && session.vnc?.encryption) throw new SshError('web.desktop_vnc_encryption');
 				desktopTcp = opened.tcp;
-				if (kind === 'rdp') await beginDesktopRdp();
+				if (kind === 'rdp') await beginDesktopRdp(abort.signal);
+				if (kind === 'vnc' && vncEncryption()) await beginDesktopVnc(abort.signal);
+				if (gone) return;
 				desktopKey++;
 				step = 'desktop';
 				return;
 			}
 			await startTerminal(opened.tcp);
 		} catch (e) {
+			// A refused or missing desktop login asks, then connects again.
+			if (e instanceof DesktopLoginError && !gone) {
+				await desktopFailed(e);
+				return;
+			}
 			fail(e);
+		} finally {
+			if (connecting === abort) connecting = null;
 		}
 	}
 
 	/** An HTTPS session: the app's pages, each request on a connection
 	 *  through the route (the SSH hops stay open; the agent gives a new pass
 	 *  for each connection). */
-	function startHttps(agent: string) {
-		const p = routePlan;
-		const opened = chain;
-		if (!p || !opened) return;
+	function startHttps(dial: () => Promise<WebTcp>, abort: AbortController) {
+		// Ended with the tab (shutdown): a connection still opening stops.
+		httpsAbort = abort;
 		login = { username: savedLogin(session, found.credentials, found.folders).username };
 		httpsSession = {
 			kind: kind as 'proxmox' | 'bmc',
 			found,
 			opener: async () => {
-				const via = opened.last;
 				try {
-					return via ? await WebTcp.through(via, p.host, p.port) : await connectTcp(agent, p.host, p.port);
+					return await dial();
 				} catch (e) {
-					const err = wasmError(e);
-					throw new Error(t(err.key, err.params));
+					if (e instanceof SshError) throw new Error(t(e.key, e.params));
+					throw e;
 				}
 			}
 		};
@@ -281,12 +460,37 @@
 	async function startTerminal(tcp: import('./lib/ssh').WebTcp | null) {
 		step = 'terminal';
 		await tick();
-		term = new Terminal(sessionTerminalOptions());
+		term = new Terminal({ ...sessionTerminalOptions(), allowProposedApi: true });
 		fit = new FitAddon();
 		term.loadAddon(fit);
+		search = new SearchAddon();
+		term.loadAddon(search);
 		term.open(termEl!);
 		fit.fit();
-		const onData = (data: Uint8Array) => term?.write(data);
+		clock = new LineClock(term, term.options.scrollback ?? 0);
+		clock.update(Date.now());
+		term.onWriteParsed(() => {
+			clock?.update(Date.now());
+			scheduleGutter();
+		});
+		term.onRender(scheduleGutter);
+		term.onScroll(scheduleGutter);
+		term.onResize(scheduleGutter);
+		// Ctrl+Shift+F finds, as in the app.
+		term.attachCustomKeyEventHandler((e) => {
+			if (e.type === 'keydown' && e.ctrlKey && e.shiftKey && !e.altKey && e.code === 'KeyF') {
+				e.preventDefault();
+				openFind();
+				return false;
+			}
+			return true;
+		});
+		// Masked logs are the app's: the browser starts an unmasked one only when asked.
+		if (prefs.logMode !== 'off' && !prefs.logMask) startLog(prefs.logMode);
+		const onData = (data: Uint8Array) => {
+			log?.push(data);
+			term?.write(data);
+		};
 		const onClose = (status: unknown) => {
 			if (kind === 'telnet') {
 				message = typeof status === 'string' ? t('web.ssh_error_connect', { reason: status }) : t('web.ssh_closed');
@@ -295,6 +499,9 @@
 			}
 			step = 'closed';
 			term?.blur();
+			log?.stop();
+			clearInterval(logTimer);
+			logTick++;
 		};
 		observer = new ResizeObserver(() => {
 			// A hidden tab has no size; fit when it shows again.
@@ -379,7 +586,7 @@
 	}
 
 	/** RDP: TLS to the server, then its certificate checked like an SSH host key. */
-	async function beginDesktopRdp() {
+	async function beginDesktopRdp(signal: AbortSignal) {
 		const tcp = desktopTcp;
 		desktopTcp = null;
 		if (!tcp) throw new Error('no connection');
@@ -391,18 +598,25 @@
 		const fixed = fixedSize(session.rdp?.resolution);
 		const width = fixed?.width ?? Math.max(640, Math.round(root?.clientWidth ?? 1024));
 		const height = fixed?.height ?? Math.max(480, Math.round((root?.clientHeight ?? 800) - 90));
-		const start = await beginRdp(
-			tcp,
-			session.host ?? '',
-			{ username: saved.username ?? '', password: rdpPassword, domain: saved.domain ?? session.domain ?? '' },
-			width,
-			height,
-			session.rdp && typeof session.rdp === 'object' ? session.rdp : undefined
+		const start = await routeStep(signal, target, (stop) =>
+			beginRdp(
+				tcp,
+				session.host ?? '',
+				{ username: saved.username ?? '', password: rdpPassword, domain: saved.domain ?? session.domain ?? '' },
+				width,
+				height,
+				session.rdp && typeof session.rdp === 'object' ? session.rdp : undefined,
+				stop
+			)
 		);
 		const cert = start.certificate() as { algorithm: string; fingerprint: string };
 		// Kept apart from SSH keys of the same host, as the app does.
 		const certTarget = `rdp:${session.host}:${port}`;
 		const check = await checkHostKey(session, certTarget, cert);
+		if (gone) {
+			start.free();
+			throw new Cancelled();
+		}
 		if (check !== 'known') {
 			promptHop = { label: session.name || target, host: session.host, port, login: saved, session } as Hop;
 			hostKey = cert;
@@ -416,29 +630,86 @@
 		rdpStart = start;
 	}
 
-	/** Starts the remote desktop on DesktopView's screen. */
-	function startDesktop(screen: Screen): Promise<Remote> {
+	/** The VNC session's encryption, as the app reads it. */
+	function vncEncryption(): 'vencrypt' | 'tls' | null {
+		const e = session.vnc?.encryption;
+		return e === 'vencrypt' || e === 'tls' ? e : null;
+	}
+
+	/** VNC with encryption: TLS to the server, then its certificate checked
+	 *  against the session's trusted ones (as the app saves them) and the
+	 *  ones this browser trusted before. */
+	async function beginDesktopVnc(signal: AbortSignal) {
+		const tcp = desktopTcp;
+		desktopTcp = null;
+		const encryption = vncEncryption();
+		if (!tcp || !encryption) throw new Error('no connection');
+		const saved = desktopLogin ?? savedLogin(session, found.credentials, found.folders);
+		// The connection is the step's from here: closing the tab drops it.
+		const start = await routeStep(signal, target, (stop) => beginVnc(tcp, encryption, session.host ?? '', !!saved.username, stop));
+		const cert = start.certificate() as { algorithm: string; fingerprint: string };
+		const trusted: string[] = Array.isArray(session.vnc?.certs) ? session.vnc.certs : [];
+		const certTarget = `vnc:${session.host}:${port}`;
+		let check = trusted.includes(cert.fingerprint) ? 'known' : await checkHostKey(null, certTarget, cert);
+		if (gone) {
+			start.free();
+			throw new Cancelled();
+		}
+		// The session trusts another certificate: this one is a change.
+		if (check === 'new' && trusted.length > 0) check = 'changed';
+		if (check !== 'known') {
+			promptHop = { label: session.name || target, host: session.host, port, login: saved, session } as Hop;
+			hostKey = cert;
+			hostCheck = check;
+			if (!(await ask<boolean>('hostkey'))) {
+				start.free();
+				throw new Cancelled();
+			}
+			if (check === 'new') await trustHostKey(certTarget, cert.fingerprint);
+		}
+		vncStart = start;
+	}
+
+	/** Nobody can read the way to the server: its last step is an SSH server. */
+	function privateWay(): boolean {
+		const last = routePlan?.hops.at(-1);
+		return !!last && !isProxy(last);
+	}
+
+	/** How long a remote desktop's login may take once its connection is open. */
+	const DESKTOP_LOGIN_SECONDS = 60;
+
+	/** Starts the remote desktop on DesktopView's screen; `signal` (the
+	 *  view going away) ends the login and drops its connection. */
+	function startDesktop(screen: Screen, signal: AbortSignal): Promise<Remote> {
 		if (kind === 'rdp') {
 			const start = rdpStart;
 			rdpStart = null;
 			if (!start) return Promise.reject(new Error('no connection'));
-			return startRdp(start, rdpPassword, screen, { fixed: !!fixedSize(session.rdp?.resolution), clipboard: session.rdp_clipboard !== 'off' });
+			if (signal.aborted) {
+				start.free();
+				return Promise.reject(new Cancelled());
+			}
+			const look = { fixed: !!fixedSize(session.rdp?.resolution), clipboard: session.rdp_clipboard !== 'off' };
+			return routeStep(signal, target, (stop) => startRdp(start, rdpPassword, screen, look, stop), DESKTOP_LOGIN_SECONDS);
 		}
-		const tcp = desktopTcp;
+		const conn = vncStart ?? desktopTcp;
+		vncStart = null;
 		desktopTcp = null;
-		if (!tcp) return Promise.reject(new Error('no connection'));
+		if (!conn) return Promise.reject(new Error('no connection'));
+		if (signal.aborted) {
+			conn.free();
+			return Promise.reject(new Cancelled());
+		}
 		if (consoleOf) {
 			// Proxmox's own console: its ticket's password, never the session's.
-			return startVnc(tcp, { username: '', password: consolePassword, privatePath: true }, screen, keysymForEvent);
+			const ticket = { username: '', password: consolePassword, privatePath: true };
+			return routeStep(signal, target, (stop) => startVnc(conn, ticket, screen, keysymForEvent, stop), DESKTOP_LOGIN_SECONDS);
 		}
 		const saved = desktopLogin ?? savedLogin(session, found.credentials, found.folders);
 		login = { username: saved.username };
-		return startVnc(
-			tcp,
-			{ username: saved.username ?? '', password: saved.password ?? '', privatePath: (routePlan?.hops.length ?? 0) > 0 },
-			screen,
-			keysymForEvent
-		);
+		const vncLogin = { username: saved.username ?? '', password: saved.password ?? '', privatePath: privateWay() };
+		return routeStep(signal, target, (stop) => startVnc(conn, vncLogin, screen, keysymForEvent, stop), DESKTOP_LOGIN_SECONDS);
 	}
 
 	async function desktopFailed(e: unknown) {
@@ -446,10 +717,12 @@
 			const saved = desktopLogin ?? savedLogin(session, found.credentials, found.folders);
 			promptHop = { label: session.name || target, host: session.host, port, login: saved, session } as Hop;
 			login = { username: saved.username ?? '', password: '' };
-			loginError = e.reason === 'wrong_password' ? t('web.ssh_auth_failed') : '';
+			needUser = e.reason === 'needs_username';
+			loginError = e.reason === 'wrong_password' ? t('web.ssh_auth_failed') : needUser ? t('web.desktop_needs_username') : '';
 			const next = await ask<Login | null>('login');
-			if (!next) {
-				onclose();
+			needUser = false;
+			if (!next || gone) {
+				if (!gone) onclose();
 				return;
 			}
 			desktopLogin = next;
@@ -482,6 +755,11 @@
 
 	async function shutdown() {
 		gone = true;
+		// Ends a step still waiting on the network; it drops its connection.
+		connecting?.abort();
+		connecting = null;
+		httpsAbort?.abort();
+		httpsAbort = null;
 		if (answer) {
 			const done = answer;
 			answer = null;
@@ -489,6 +767,8 @@
 		}
 		rdpStart?.free();
 		rdpStart = null;
+		vncStart?.free();
+		vncStart = null;
 		await sftp?.close().catch(() => undefined);
 		sftp?.free();
 		sftp = null;
@@ -505,6 +785,8 @@
 	}
 
 	onDestroy(() => {
+		clearInterval(logTimer);
+		if (gutterFrame) cancelAnimationFrame(gutterFrame);
 		observer?.disconnect();
 		term?.dispose();
 		void shutdown();
@@ -519,6 +801,47 @@
 			<span class="muted">· {t('web.ssh_via', { agent: [agentName, ...hops].filter(Boolean).join(' → ') })}</span>
 		{/if}
 		<span class="spacer"></span>
+		{#if step === 'terminal' || step === 'closed'}
+			<button class="icon" class:on={!!finding} onclick={() => (finding ? closeFind() : openFind())} aria-pressed={!!finding} title={`${t('termbar.find')} (Ctrl+Shift+F)`} aria-label={t('termbar.find')}>
+				<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+			</button>
+			{#if gutterEnabled}
+				<button class="icon" class:on={gutterOn} onclick={toggleGutter} aria-pressed={gutterOn} title={gutterOn ? t('terminal.gutter_hide') : t('terminal.gutter_show')} aria-label={gutterOn ? t('terminal.gutter_hide') : t('terminal.gutter_show')}>
+					<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h2M4 12h2M4 18h2M10 6h10M10 12h10M10 18h10" /></svg>
+				</button>
+			{/if}
+			<span class="anchor">
+				<button class="icon" class:on={logState === 'on'} class:paused={logState === 'paused'} onclick={() => (logMenu = !logMenu)} aria-haspopup="menu" aria-expanded={logMenu} title={log ? logStatus : t('web.log_button')} aria-label={t('web.log_button')}>
+					<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6v18h12V7z" /><path d="M14 3v4h4M9 12h6M9 16h6" /></svg>
+					{#if logState === 'on'}<span class="dot" aria-hidden="true"></span>{/if}
+				</button>
+				{#if logMenu}
+					<!-- svelte-ignore a11y_no_static_element_interactions -->
+					<div class="menu" role="menu" tabindex="-1" onkeydown={(e) => e.key === 'Escape' && (logMenu = false)}>
+						{#if log}
+							<p class="muted small">{logStatus}</p>
+							<button role="menuitem" onclick={viewLog}>{t('logviewer.open_tab_log')}</button>
+							<button role="menuitem" onclick={saveLog}>{t('web.log_save')}</button>
+							{#if logState === 'on'}
+								<button role="menuitem" onclick={() => logAction('pause')}>{t('history.log_pause')}</button>
+							{:else if logState === 'paused'}
+								<button role="menuitem" onclick={() => logAction('resume')}>{t('history.log_resume')}</button>
+							{/if}
+							{#if logState !== 'stopped'}
+								<button role="menuitem" onclick={() => logAction('stop')}>{t('history.log_stop')}</button>
+							{/if}
+						{:else if step === 'terminal'}
+							<p class="muted small">{prefs.logMode !== 'off' && prefs.logMask ? t('web.log_mask_note') : t('web.log_none')}</p>
+							<button role="menuitem" onclick={() => ((logMenu = false), startLog('all'))}>{prefs.logMask ? t('web.log_start_all_unmasked') : t('web.log_start_all')}</button>
+							<button role="menuitem" onclick={() => ((logMenu = false), startLog('printable'))}>{prefs.logMask ? t('web.log_start_printable_unmasked') : t('web.log_start_printable')}</button>
+						{/if}
+						<button role="menuitem" onclick={() => ((logMenu = false), logFile?.click())}>{t('logviewer.open_file')}</button>
+						<p class="muted small note">{t('web.log_note')}</p>
+					</div>
+				{/if}
+				<input bind:this={logFile} type="file" hidden onchange={openLogFile} />
+			</span>
+		{/if}
 		{#if step === 'terminal'}
 			<span class="anchor">
 				<button class:on={showSnippets} onclick={() => (showSnippets = !showSnippets)} aria-pressed={showSnippets} aria-haspopup="dialog">{t('web.term_snippets')}</button>
@@ -582,7 +905,7 @@
 			{/if}
 			{#if loginError}<p class="error">{loginError}</p>{/if}
 			<div class="row">
-				<button class="primary" type="submit" disabled={!login.username && !desktop}>{t('web.ssh_login')}</button>
+				<button class="primary" type="submit" disabled={!login.username && (!desktop || needUser)}>{t('web.ssh_login')}</button>
 				<button type="button" onclick={() => reply(null)}>{t('web.cancel')}</button>
 			</div>
 		</form>
@@ -604,8 +927,33 @@
 		{/if}
 	{/if}
 	{#if step === 'terminal' || step === 'closed'}
+		{#if logNotice}<p class="error small">{logNotice}</p>{/if}
+		{#if finding && search}
+			<FindBar bind:this={findBar} {search} initial={finding.initial} onclose={closeFind} />
+		{/if}
 		<div class="panes">
-			<div class="term" bind:this={termEl}></div>
+			<div class="term-row" bind:this={termRow} style:background={termBg}>
+				{#if gutterOn}
+					<!-- Line numbers and times, row for row with the terminal's screen. -->
+					<div
+						class="gutter"
+						aria-hidden="true"
+						style:padding-top="{gutterTop}px"
+						style:font-family={sessionTerminalOptions().fontFamily}
+						style:font-size="{Math.max(8, prefs.fontSize - 2)}px"
+						style:--gutter-row="{gutterRowHeight}px"
+						style:color={termFg}
+					>
+						{#each gutterRows as row, i (i)}
+							<div class="gutter-row">
+								{#if prefs.lineNumbers}<span class="gutter-num" style:width="{gutterNumWidth}ch">{row.num}</span>{/if}
+								{#if prefs.timestamps}<span class="gutter-time">{row.time}</span>{/if}
+							</div>
+						{/each}
+					</div>
+				{/if}
+				<div class="term" bind:this={termEl}></div>
+			</div>
 			{#if showFiles}
 				<div class="files">
 					{#if sftp}
@@ -626,6 +974,10 @@
 		{/if}
 	{/if}
 </section>
+
+{#if viewing}
+	<LogViewer log={viewing} theme={found.raw.terminal_theme} onclose={() => ((viewing = null), term?.focus())} />
+{/if}
 
 <style>
 	.session {
@@ -677,12 +1029,98 @@
 		gap: 10px;
 		min-height: 200px;
 	}
+	.term-row {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		border-radius: 8px;
+		overflow: hidden;
+	}
 	.term {
 		flex: 1;
 		min-width: 0;
-		background: #000;
+		padding: 6px;
+	}
+	/* Line numbers and times: dim, out of the way of a selection. */
+	.gutter {
+		flex: none;
+		overflow: hidden;
+		padding-left: 8px;
+		opacity: 0.45;
+		user-select: none;
+		pointer-events: none;
+		font-variant-numeric: tabular-nums;
+		border-right: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+	}
+	.gutter-row {
+		display: flex;
+		gap: 1ch;
+		height: var(--gutter-row);
+		line-height: var(--gutter-row);
+		padding-right: 6px;
+		white-space: pre;
+	}
+	.gutter-num {
+		display: inline-block;
+		text-align: right;
+	}
+	.gutter-time {
+		display: inline-block;
+		width: 8ch;
+	}
+	button.icon {
+		position: relative;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		padding: 5px 8px;
+	}
+	button.icon.paused {
+		border-color: var(--color-warning);
+	}
+	.dot {
+		position: absolute;
+		top: 3px;
+		right: 3px;
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background: var(--danger);
+	}
+	.menu {
+		position: absolute;
+		right: 0;
+		top: calc(100% + 4px);
+		z-index: 20;
+		min-width: 230px;
+		max-width: min(320px, 90vw);
+		background: var(--bg-2);
+		border: 1px solid var(--border);
 		border-radius: 8px;
 		padding: 6px;
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+	}
+	.menu button {
+		text-align: left;
+		border: none;
+		background: none;
+		padding: 6px 8px;
+	}
+	.menu button:hover {
+		background: var(--bg-3);
+	}
+	.menu p {
+		margin: 2px 8px;
+	}
+	.small {
+		font-size: 12px;
+	}
+	.note {
+		border-top: 1px solid var(--border);
+		padding-top: 6px;
 	}
 	.files {
 		flex: 0 0 42%;

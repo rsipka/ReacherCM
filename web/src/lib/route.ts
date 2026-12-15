@@ -1,21 +1,20 @@
 // A session's way to its server in the web app: a Reacher Link agent, then
-// any SSH jump hosts (saved SSH sessions or typed-in ones) from its
-// "Connect through" and its own jump hosts, then the server. Proxies and
+// any SOCKS/HTTP proxies and SSH jump hosts (saved SSH sessions or typed-in
+// ones) from its "Connect through" and its own jump hosts, then the server.
 // WireGuard tunnels can't run in a browser.
 
 import { server } from './auth';
 import {
 	checkHostKey,
-	connect,
 	connectTcp,
 	hostPort,
 	savedLogin,
 	SshError,
 	trustHostKey,
 	wasmError,
+	WebSsh,
 	WebTcp,
-	type Login,
-	type WebSsh
+	type Login
 } from './ssh';
 
 /** How deep saved SSH sessions may lead through each other (as in the app). */
@@ -42,10 +41,24 @@ export interface Hop {
 	session: Record<string, any> | null;
 }
 
+/** A SOCKS5, SOCKS4 or HTTP CONNECT proxy on the way. */
+export interface ProxyHop {
+	/** For the page: the type and where it is. */
+	label: string;
+	proxy: { type: string; host: string; port: number; username?: string; password?: string };
+}
+
+export type Way = Hop | ProxyHop;
+
+export function isProxy(way: Way): way is ProxyHop {
+	return 'proxy' in way;
+}
+
 export interface Plan {
 	/** The agent the route starts with; null: the person picks one. */
 	agent: { id: string; name: string } | null;
-	hops: Hop[];
+	/** SSH servers and proxies, in order. */
+	hops: Way[];
 	host: string;
 	port: number;
 }
@@ -54,6 +67,27 @@ const DEFAULT_PORTS: Record<string, number> = { ssh: 22, telnet: 23, vnc: 5900, 
 
 function unsupported(): never {
 	throw new SshError('web.ssh_route_unsupported');
+}
+
+const PROXY_TYPES = new Set(['socks5', 'socks4', 'http']);
+
+/** A proxy step (or an SSH session's older proxy), as the app saves it. */
+function proxyHop(p: Record<string, any>): ProxyHop {
+	const type = String(p.proxy_type ?? '').toLowerCase();
+	const port = Number(p.port);
+	if (!PROXY_TYPES.has(type) || !p.host || !port) unsupported();
+	const label = `${type === 'http' ? 'HTTP' : type.toUpperCase()} ${hostPort(String(p.host), port)}`;
+	const username = typeof p.username === 'string' && p.username ? p.username : undefined;
+	const password = typeof p.password === 'string' ? p.password : undefined;
+	// A password manager entry is the app's to fetch.
+	if (p.password_ref && !password) throw new SshError('web.route_proxy_password_manager', { proxy: label });
+	return { label, proxy: { type, host: String(p.host), port, username, password } };
+}
+
+/** An SSH session's proxy from before Connect through: used without jump hosts only (as in the app). */
+function olderProxy(s: Record<string, any>): ProxyHop[] {
+	const jumps = Array.isArray(s.jump_chain) ? s.jump_chain.filter((j: any) => j?.host) : [];
+	return !Array.isArray(s.route) && jumps.length === 0 && s.proxy?.host ? [proxyHop(s.proxy)] : [];
 }
 
 function jumpHop(j: Record<string, any>, credentials: Map<string, Record<string, any>>): Hop {
@@ -99,11 +133,15 @@ function expand(session: Record<string, any>, lookup: Lookup, depth: number, pla
 				// The first saved session goes by its own route, the others
 				// through the steps before them (as in the app).
 				if (first && Array.isArray(found.raw.route) && found.raw.route.length > 0) expand({ ...found.raw, jump_chain: [] }, lookup, depth + 1, plan);
+				if (first) plan.hops.push(...olderProxy(found.raw));
 				plan.hops.push(...sessionHops(found));
 				break;
 			}
 			case 'jump':
 				plan.hops.push(jumpHop(step, new Map()));
+				break;
+			case 'proxy':
+				plan.hops.push(proxyHop(step));
 				break;
 			default:
 				unsupported();
@@ -118,6 +156,7 @@ export function plan(found: Found, lookup: Lookup): Plan {
 	const out: Plan = { agent: null, hops: [], host: s.host ?? '', port: Number(s.port) || DEFAULT_PORTS[kind] || 22 };
 	expand(s, lookup, 0, out);
 	if (kind === 'ssh') {
+		out.hops.push(...olderProxy(s));
 		for (const j of Array.isArray(s.jump_chain) ? s.jump_chain : []) {
 			if (j?.host) out.hops.push(jumpHop(j, found.credentials));
 		}
@@ -138,6 +177,38 @@ export interface Prompts {
 export class Cancelled extends Error {
 	constructor() {
 		super('cancelled');
+	}
+}
+
+/** How long one step on the way may take to answer (as the app gives a proxy). */
+const STEP_SECONDS = 20;
+
+/**
+ * Run one network step on the way (`label` names it for a message). The
+ * WebAssembly side gets a promise that says "timeout" after `seconds`
+ * or "cancelled" once `signal` aborts (the tab closed); it then drops the
+ * step and its connection. A timeout becomes an error naming the step, a
+ * cancel `Cancelled`; other failures come back as they are.
+ */
+export async function step<T>(signal: AbortSignal, label: string, run: (stop: Promise<string>) => Promise<T>, seconds = STEP_SECONDS): Promise<T> {
+	if (signal.aborted) throw new Cancelled();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let onAbort = () => {};
+	const stop = new Promise<string>((resolve) => {
+		timer = setTimeout(() => resolve('timeout'), seconds * 1000);
+		onAbort = () => resolve('cancelled');
+		signal.addEventListener('abort', onAbort, { once: true });
+	});
+	try {
+		return await run(stop);
+	} catch (e) {
+		const message = e instanceof Error ? e.message : String(e);
+		if (signal.aborted || message === 'stopped:cancelled') throw new Cancelled();
+		if (message === 'stopped:timeout') throw new SshError('web.route_timeout', { host: label, seconds: String(seconds) });
+		throw e;
+	} finally {
+		clearTimeout(timer);
+		signal.removeEventListener('abort', onAbort);
 	}
 }
 
@@ -202,10 +273,11 @@ export interface LoginMessages {
 }
 
 /**
- * Connect, logged in, to every SSH server on the way; for an SSH session
- * the last is the server itself (`target` true). Returns the chain, and
- * for a Telnet session a byte connection to its server (unless `tcp` is
- * false: HTTPS sessions open their own, as many as they need).
+ * Connect, logged in, to every SSH server on the way, through the proxies
+ * between them; for an SSH session the last is the server itself (`target`
+ * true). Returns the chain, and for any other session a byte connection to
+ * its server (or, with `tcp` false, a way to open as many as it needs:
+ * HTTPS sessions).
  */
 export async function open(
 	p: Plan,
@@ -213,35 +285,84 @@ export async function open(
 	target: Hop | null,
 	prompts: Prompts,
 	messages: LoginMessages,
+	signal: AbortSignal,
 	tcp_ = true
-): Promise<{ chain: Chain; tcp: WebTcp | null }> {
+): Promise<{ chain: Chain; tcp: WebTcp | null; dial: (() => Promise<WebTcp>) | null }> {
 	const chain = new Chain();
-	const hops = target ? [...p.hops, target] : p.hops;
-	try {
-		for (const hop of hops) {
-			prompts.progress(hop.label);
-			const via = chain.last;
-			let ssh: WebSsh;
+	const ways: Way[] = target ? [...p.hops, target] : p.hops;
+	/** Proxies since the last SSH server (or the agent). */
+	let proxies: ProxyHop[] = [];
+
+	/** A byte connection to host:port from where the route has got to. */
+	async function reach(host: string, port: number, proxies: ProxyHop[]): Promise<WebTcp> {
+		const first = proxies[0] ? { ...proxies[0].proxy, label: proxies[0].label } : { host, port, label: hostPort(host, port) };
+		const via = chain.last;
+		let tcp: WebTcp = await step(signal, first.label, async (stop) => {
 			try {
-				ssh = via ? await via.through(hop.host, hop.port) : await connect(agent, hop.host, hop.port);
+				return via ? await WebTcp.through(via, first.host, first.port, stop) : await connectTcp(agent, first.host, first.port, stop);
 			} catch (e) {
+				if (e instanceof Error && e.message.startsWith('stopped:')) throw e;
 				throw wasmError(e);
 			}
+		});
+		for (const [i, hop] of proxies.entries()) {
+			const next = proxies[i + 1]?.proxy ?? { host, port };
+			prompts.progress(hop.label);
+			const asked: WebTcp = tcp;
+			tcp = await step(signal, hop.label, async (stop) => {
+				try {
+					return await WebTcp.proxy(asked, hop.proxy.type, hop.proxy.username, hop.proxy.password, next.host, next.port, stop);
+				} catch (e) {
+					const reason = e instanceof Error ? e.message : String(e);
+					if (reason.startsWith('stopped:')) throw e;
+					throw new SshError('web.route_proxy_failed', { proxy: hop.label, reason });
+				}
+			});
+		}
+		return tcp;
+	}
+
+	try {
+		for (const way of ways) {
+			if (isProxy(way)) {
+				proxies.push(way);
+				continue;
+			}
+			prompts.progress(way.label);
+			const tcp = await reach(way.host, way.port, proxies);
+			proxies = [];
+			if (signal.aborted) {
+				tcp.free();
+				throw new Cancelled();
+			}
+			const ssh: WebSsh = await step(signal, way.label, async (stop) => {
+				try {
+					return await WebSsh.over(tcp, stop);
+				} catch (e) {
+					if (e instanceof Error && e.message.startsWith('stopped:')) throw e;
+					throw wasmError(e);
+				}
+			});
 			chain.hops.push(ssh);
-			await verify(ssh, hop, prompts);
-			await logIn(ssh, hop, prompts, messages.unreadable, messages.failed);
+			await verify(ssh, way, prompts);
+			if (signal.aborted) throw new Cancelled();
+			await logIn(ssh, way, prompts, messages.unreadable, messages.failed);
+			if (signal.aborted) throw new Cancelled();
 		}
 		let tcp: WebTcp | null = null;
-		if (!target && tcp_) {
+		let dial: (() => Promise<WebTcp>) | null = null;
+		if (!target && !tcp_) {
+			const last = proxies;
+			dial = () => reach(p.host, p.port, last);
+		} else if (!target) {
 			prompts.progress(hostPort(p.host, p.port));
-			const via = chain.last;
-			try {
-				tcp = via ? await WebTcp.through(via, p.host, p.port) : await connectTcp(agent, p.host, p.port);
-			} catch (e) {
-				throw wasmError(e);
+			tcp = await reach(p.host, p.port, proxies);
+			if (signal.aborted) {
+				tcp.free();
+				throw new Cancelled();
 			}
 		}
-		return { chain, tcp };
+		return { chain, tcp, dial };
 	} catch (e) {
 		await chain.close();
 		throw e;

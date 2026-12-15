@@ -14,10 +14,20 @@ import { ConflictError, rebase, type Change, type RecordState } from './merge';
 export type { Change } from './merge';
 
 export class EditError extends Error {
-	/** A translation key. */
-	constructor(readonly key: string) {
+	/** A translation key. `unclear`: the write was sent but no answer said
+	 *  whether it was kept (no reply, or a server error from a proxy that
+	 *  may have passed it on), so it may still have gone through. */
+	constructor(
+		readonly key: string,
+		readonly unclear = false
+	) {
 		super(key);
 	}
+}
+
+/** Whether a failed write may still have reached the vault. */
+export function unclearWrite(e: unknown): boolean {
+	return !(e instanceof EditError) || e.unclear;
 }
 
 const DEVICE_KEY = 'reachercm-web-device';
@@ -34,8 +44,17 @@ function device(): string {
 
 const ATTEMPTS = 4;
 
-/** Write `changes` into `vault`. */
-export async function write(identity: WebIdentity, vault: VaultView, changes: Change[]): Promise<void> {
+/**
+ * Write `changes` into `vault`. With `prepare`, the changes are worked out
+ * again from each copy of the vault read for an attempt (the copy the
+ * conditional write goes onto); nothing to change writes nothing.
+ */
+export async function write(
+	identity: WebIdentity,
+	vault: VaultView,
+	changes: Change[],
+	prepare?: (now: Map<string, RecordState>) => Change[]
+): Promise<Uint8Array> {
 	const source = vault.source;
 	if (!source) throw new EditError('web.edit_unavailable');
 	if (vault.readOnly) throw new EditError('web.edit_read_only');
@@ -54,6 +73,10 @@ export async function write(identity: WebIdentity, vault: VaultView, changes: Ch
 					: identity.openVault(bundle)
 			) as Opened;
 			const now = new Map<string, RecordState>(opened.items.map((i) => [i.id, { category: i.category, data: i.data }]));
+			if (prepare) {
+				changes = prepare(now);
+				if (!changes.length) return bundle;
+			}
 			const rebased = vault.records ? rebase(changes, vault.records, now) : changes;
 			next = org
 				? identity.editOrganizationVault(bundle, org.id, vault.id, org.role, org.key_epoch, org.wrapped_key, org.owner, rebased, device(), Date.now())
@@ -69,10 +92,15 @@ export async function write(identity: WebIdentity, vault: VaultView, changes: Ch
 			'X-Reacher-Vault-History': '1'
 		};
 		if (source.organization) headers['X-Reacher-Vault-Key-Epoch'] = String(source.organization.key_epoch);
-		const put = await api(source.path, { method: 'PUT', headers, body: next as BodyInit });
+		let put: Response;
+		try {
+			put = await api(source.path, { method: 'PUT', headers, body: next as BodyInit });
+		} catch {
+			throw new EditError('web.edit_failed', true); // sent, no reply
+		}
 		switch (put.status) {
 			case 204:
-				return;
+				return next;
 			case 412:
 				continue; // written meanwhile: once more on the newer copy
 			case 403:
@@ -85,10 +113,34 @@ export async function write(identity: WebIdentity, vault: VaultView, changes: Ch
 			case 507:
 				throw new EditError('web.edit_too_big');
 			default:
-				throw new EditError('web.edit_failed');
+				// A server error may come from a proxy after Sync kept it.
+				throw new EditError('web.edit_failed', put.status >= 500);
 		}
 	}
 	throw new EditError('web.edit_busy');
+}
+
+/**
+ * The records `vault` holds on the server now, read afresh (not the page's
+ * copy). Throws EditError when they can't be read.
+ */
+export async function readRecords(identity: WebIdentity, vault: VaultView): Promise<Map<string, RecordState>> {
+	const source = vault.source;
+	if (!source) throw new EditError('web.edit_unavailable');
+	const current = await fetchBundle(source.path, { cache: 'no-store' });
+	if (!current.ok) throw new EditError('web.edit_failed');
+	const bundle = new Uint8Array(await current.arrayBuffer());
+	try {
+		const org = source.organization;
+		const opened = (
+			org
+				? identity.openOrganizationVault(bundle, org.id, vault.id, org.role, org.key_epoch, org.wrapped_key, org.owner)
+				: identity.openVault(bundle)
+		) as Opened;
+		return new Map(opened.items.map((i) => [i.id, { category: i.category, data: i.data }]));
+	} catch {
+		throw new EditError('web.edit_failed');
+	}
 }
 
 /** A new id, as the app makes them. */
@@ -123,37 +175,7 @@ export function deleteChange(id: string): Change {
 	return { id, name: '', category: '', data: null };
 }
 
-/** How many replaced passwords an item keeps (the app's default). */
-const HISTORY = 10;
-
-/**
- * The login after a password is typed, as the app keeps it: a new password
- * replaces the saved one, which goes in front of the item's history (each
- * password once). An empty `typed` keeps the login as it is (also a
- * password kept elsewhere, password_ref), unless `toPassword` turns a key
- * login into a password one.
- */
-export function withPassword(raw: Record<string, any>, typed: string, fresh: boolean, toPassword = false): Record<string, any> {
-	const out = { ...raw };
-	const auth = raw.auth_method ?? { type: 'Password' };
-	const before = auth.type === 'Password' ? (auth.password as string | undefined) : undefined;
-	if (typed && typed !== before) {
-		out.auth_method = { type: 'Password', password: typed };
-		if (before && !fresh) {
-			const list = [{ password: before, replaced_at: Math.floor(Date.now() / 1000) }, ...(raw.password_history ?? [])];
-			const seen = new Set<string>();
-			const kept = list.filter((x: { password: string }) => x.password !== typed && !seen.has(x.password) && seen.add(x.password)).slice(0, HISTORY);
-			if (kept.length) out.password_history = kept;
-			else delete out.password_history;
-		}
-	} else if (auth.type !== 'Password' && toPassword) {
-		// A key login switched to a password left empty: asked on connect.
-		out.auth_method = { type: 'Password' };
-	} else if (!raw.auth_method) {
-		out.auth_method = { type: 'Password' };
-	}
-	return out;
-}
+export { withPassword } from './login.ts';
 
 /** A saved credential written under its record. */
 export function credentialChange(credential: Record<string, any>, recordId: string = credential.id): Change {
@@ -225,4 +247,24 @@ export function personalLoginChange(target: string, credentialId: string | null)
 	const id = `personal-login:${target}`;
 	if (!credentialId) return deleteChange(id);
 	return { id, name: id, category: 'custom:personal_login', data: JSON.stringify({ target, credential_id: credentialId }) };
+}
+
+/**
+ * `vault` as if one field of a record had been saved without the rest:
+ * after a change written on its own while an editor stays open (Clear
+ * history), the editor's later save starts from this, so the merge sees
+ * only its own changes and not a clash with that one.
+ */
+export function baseWithout<T extends { records?: Map<string, { category: string; data: string | null }> }>(vault: T, recordId: string, field: string): T {
+	const before = vault.records?.get(recordId);
+	if (!before?.data) return vault;
+	try {
+		const data = JSON.parse(before.data);
+		delete data[field];
+		const records = new Map(vault.records);
+		records.set(recordId, { category: before.category, data: JSON.stringify(data) });
+		return { ...vault, records };
+	} catch {
+		return vault;
+	}
 }

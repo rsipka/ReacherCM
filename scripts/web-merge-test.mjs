@@ -120,6 +120,27 @@ const parsed = (c) => JSON.parse(c.data);
 // Key order does not count as a change.
 check('key order is not a change', mergeFields({ a: { x: 1, y: 2 } }, { a: { y: 2, x: 1 } }, { a: { x: 1, y: 3 } })?.a?.y === 3);
 
+// A folder's own record can be unchanged even though its children moved.
+for (const [folder, item] of [['folder', 'session'], ['custom:credential_folder', 'credential']]) {
+	const a = { id: 'a', name: 'A' };
+	const b = { id: 'b', name: 'B' };
+	const original = new Map([['row-a', record(a, folder)], ['b', record(b, folder)]]);
+	const underB = change({ ...a, parent_id: 'b' }, folder, 'row-a');
+	const dropA = change(null, '', 'row-a');
+	const nested = new Map(original).set('b', record({ ...b, parent_id: 'a' }, folder));
+	check(folder + ' concurrent cycle', conflict(() => rebase([underB], original, nested)));
+	check(folder + ' concurrent subfolder', conflict(() => rebase([dropA], original, nested)));
+	const occupied = new Map(original).set('child', record({ id: 'child', folder_id: 'a' }, item));
+	check(folder + ' concurrent child', conflict(() => rebase([dropA], original, occupied)));
+	const missing = new Map(original);
+	missing.delete('b');
+	check(folder + ' deleted destination', conflict(() => rebase([underB], original, missing)));
+	check(item + ' deleted destination', conflict(() => rebase([change({ folder_id: 'b' }, item, 'new')], original, missing)));
+	check(folder + ' valid move', rebase([underB], original, original).length === 1);
+	check(folder + ' batch reparent', rebase([dropA, change(b, folder, 'b')], nested, nested).length === 2);
+	check(folder + ' empty deletion', rebase([dropA], original, original).length === 1);
+}
+
 if (failures) {
 	console.log(`\n${failures} failed`);
 	process.exit(1);

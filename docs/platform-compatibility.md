@@ -21,7 +21,7 @@ Unsupported saved session types can remain visible in the list so you can edit, 
 
 See the [iOS build and sideloading guide](../src-tauri/ios/README.md) and the [Sync guide](sync.md#add-a-phone-tablet-or-another-computer) for mobile setup.
 
-The [web app](web-app.md) (beta) runs in a browser and opens SSH, Telnet, RDP and VNC sessions through Reacher Link agents.
+The [web app](web-app.md) (beta) runs in a browser and opens SSH, Telnet, RDP, VNC, Proxmox and server management sessions through Reacher Link agents.
 
 ## Connect through limits
 
@@ -30,6 +30,6 @@ The [web app](web-app.md) (beta) runs in a browser and opens SSH, Telnet, RDP an
 - A WireGuard tunnel or a Reacher Link agent can only be the first step. Proxies and SSH jump hosts follow in any order.
 - RDP through an RD Gateway connects to the gateway directly; the route is not used for that connection. *Open in FreeRDP* refuses a session that has both a route and an RD Gateway.
 - Helm needs a saved SSH session as its way in and does not use *Connect through*.
-- The [web app](web-app.md) can follow Reacher Link agents and SSH jump hosts only; sessions whose route has a proxy or WireGuard tunnel can't be opened in a browser.
+- The [web app](web-app.md) follows Reacher Link agents, SOCKS/HTTP proxies and SSH jump hosts; sessions whose route has a WireGuard tunnel, or a proxy whose password is kept only in a password manager, can't be opened in a browser.
 - Older app versions hide sessions whose route has a Reacher Link agent or an unsaved SSH step until they are updated. Nothing is lost.
 

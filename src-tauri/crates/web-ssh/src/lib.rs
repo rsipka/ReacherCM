@@ -6,17 +6,22 @@
 //! from the agent on is end to end between the browser and the server.
 //!
 //! A connection can also run through another one (`WebSsh.through`, like
-//! `ssh -J`), so a route of a Link agent and SSH jump hosts works too. Raw
-//! byte connections (`WebTcp`) carry Telnet (`WebTelnet`); `openSftp` gives
-//! a file browser (`WebSftp`). HTTPS sessions (`WebProxmox`, `WebBmc`)
-//! run the app's own code over HTTPS on such connections.
+//! `ssh -J`) or over a byte connection (`WebSsh.over`), which may have gone
+//! through SOCKS or HTTP proxies first (`WebTcp.proxy`): so a route of a
+//! Link agent, proxies and SSH jump hosts works too. Raw byte connections
+//! (`WebTcp`) carry Telnet (`WebTelnet`) and remote desktops; `openSftp`
+//! gives a file browser (`WebSftp`). HTTPS sessions (`WebProxmox`,
+//! `WebBmc`) run the app's own code over HTTPS on such connections.
 //!
 //! The server's host key is only recorded during the handshake; nothing is
 //! sent to the server (no user name, no password) until the page has checked
 //! it and asks to log in.
 
 mod agent;
+mod cert;
+mod proxy;
 mod sftp;
+mod stop;
 mod tcp;
 mod telnet;
 mod rdp;
@@ -193,6 +198,19 @@ impl WebSsh {
             let stream = open_direct(&via, &host, port).await?;
             let keep: Rc<dyn std::any::Any> = via;
             Ok(handshake(Box::new(stream), Some(keep)).await?.into())
+        })
+    }
+
+    /// SSH over `tcp` (used up), a byte connection to the server made some
+    /// other way (through proxies, say). Resolves to a new `WebSsh`; check
+    /// its `hostKey()`. `stop` ends the handshake (see `stop.rs`).
+    pub fn over(tcp: WebTcp, stop: Option<Promise>) -> Promise {
+        let mut tcp = tcp;
+        let io = tcp.io.take();
+        let keep = tcp.keep.take();
+        future_to_promise(async move {
+            let io = io.ok_or_else(|| js_err("the connection is closed"))?;
+            Ok(stop::guarded(handshake(io, keep), stop).await?.into())
         })
     }
 

@@ -91,7 +91,7 @@ export function rebase(
 	base: Map<string, RecordState>,
 	current: Map<string, RecordState>
 ): Change[] {
-	return changes.map((change) => {
+	const mergedChanges = changes.map((change) => {
 		const before = base.get(change.id);
 		const now = current.get(change.id);
 		if (!before) {
@@ -124,4 +124,59 @@ export function rebase(
 			data: JSON.stringify(merged)
 		};
 	});
+	checkFolders(current, mergedChanges, 'folder', 'session');
+	checkFolders(current, mergedChanges, 'custom:credential_folder', 'credential');
+	return mergedChanges;
+}
+
+/**
+ * A parent and its children are distinct records. Validate the final links
+ * after each rebase, including a retry after a 412. Check only new links and
+ * removed folders so unrelated edits can still repair a damaged vault.
+ */
+function checkFolders(current: Map<string, RecordState>, changes: Change[], folder: string, item: string) {
+	const removed = new Set<string>();
+	const moved = new Map<string, string>();
+	const overrides = new Map<string, Change>();
+	const folderId = (id: string, data: Record<string, unknown>) =>
+		typeof data.id === 'string' ? data.id : id.replace(/^__[a-z_]+?___/, '');
+
+	for (const change of changes) {
+		const old = current.get(change.id);
+		if (old?.category !== folder && change.category !== folder && change.category !== item && old?.category !== item) continue;
+		overrides.set(change.id, change);
+		const before = old && parse(old.data);
+		const after = parse(change.data);
+		if (before && old?.category === folder && (!after || change.category !== folder)) {
+			removed.add(folderId(change.id, before));
+		}
+		if (!after || (change.category !== folder && change.category !== item)) continue;
+		const key = change.category === folder ? 'parent_id' : 'folder_id';
+		const parent = after[key];
+		if (typeof parent === 'string' && parent && (old?.category !== change.category || before?.[key] !== parent)) {
+			moved.set(change.id, parent);
+		}
+	}
+	if (!removed.size && !moved.size) return;
+
+	const parents = new Map<string, string | null>();
+	function inspect(id: string, record: RecordState) {
+		if (record.category !== folder && !(removed.size && record.category === item)) return;
+		const data = parse(record.data);
+		if (!data) return;
+		const parent = record.category === folder ? data.parent_id : data.folder_id;
+		if (typeof parent === 'string' && removed.has(parent)) throw new ConflictError(id);
+		if (record.category === folder) parents.set(folderId(id, data), typeof parent === 'string' ? parent : null);
+	}
+	for (const [id, record] of current) if (!overrides.has(id)) inspect(id, record);
+	for (const [id, record] of overrides) inspect(id, record);
+	for (const [id, destination] of moved) {
+		const seen = new Set<string>();
+		let parent: string | null = destination;
+		while (parent) {
+			if (!parents.has(parent) || seen.has(parent)) throw new ConflictError(id);
+			seen.add(parent);
+			parent = parents.get(parent) ?? null;
+		}
+	}
 }

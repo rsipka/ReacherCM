@@ -1,11 +1,20 @@
-//! VNC in the web app, with the same client as the app (vnc-rs) and the
-//! app's own Mac login (`src-tauri/src/vnc/apple.rs`). The picture is kept
-//! here and each change goes to the page as an RGBA rectangle to draw.
+//! VNC in the web app, with the same client as the app (vnc-rs), the app's
+//! own Mac login (`src-tauri/src/vnc/apple.rs`) and its VeNCrypt steps
+//! (`src-tauri/src/vnc/vencrypt.rs`). The picture is kept here and each
+//! change goes to the page as an RGBA rectangle to draw.
+//!
+//! With encryption (VeNCrypt, or TLS from the first byte as an iDRAC with
+//! SSL encryption wants) it takes two steps, as RDP does: `WebVnc.begin`
+//! runs TLS and hands back the server's certificate for the page to judge,
+//! then `VncStart.finish` logs in.
 
 #[path = "../../../src/vnc/apple.rs"]
 #[allow(dead_code)]
 mod apple;
+#[path = "../../../src/vnc/vencrypt.rs"]
+mod vencrypt;
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use js_sys::{Function, Promise, Uint8ClampedArray};
@@ -14,6 +23,7 @@ use vnc::{PixelFormat, VncConnector, VncEncoding, VncEvent, X11Event};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{future_to_promise, spawn_local};
 
+use crate::cert::{hex_fingerprint, tls, Tls};
 use crate::js_err;
 use crate::tcp::{BoxIo, Keep, WebTcp};
 
@@ -159,7 +169,8 @@ impl WebVnc {
     /// the middle (through SSH). `onResize(width, height)` comes first, then
     /// `onDraw(x, y, w, h, rgba)` for each change; `onCursor(w, h, hotX,
     /// hotY, rgba)` (w 0: hidden), `onClipboard(text)`, and `onClose(error or
-    /// null)` once the connection ends.
+    /// null)` once the connection ends. `stop` ends the login (see
+    /// `stop.rs`), dropping the connection.
     #[allow(clippy::too_many_arguments)]
     pub fn start(
         tcp: WebTcp,
@@ -171,74 +182,191 @@ impl WebVnc {
         on_cursor: Function,
         on_clipboard: Function,
         on_close: Function,
+        stop: Option<Promise>,
     ) -> Promise {
         let mut tcp = tcp;
         let io = tcp.io.take();
         let keep = tcp.keep.take();
         future_to_promise(async move {
             let mut io = io.ok_or_else(|| js_err("the connection is closed"))?;
-            let login = apple::Login { username: &username, password: &password, private_path };
-            let prelude = apple::negotiate(&mut io, &login).await.map_err(js_err)?;
-            let stream = OneThreadIo(Box::new(apple::Shim::new(io, prelude)));
-            let client = VncConnector::new(stream)
-                .set_auth_method(std::future::ready(Ok(password.clone())))
-                .add_encoding(VncEncoding::Tight)
-                .add_encoding(VncEncoding::Zrle)
-                .add_encoding(VncEncoding::Trle)
-                .add_encoding(VncEncoding::CopyRect)
-                .add_encoding(VncEncoding::Raw)
-                .add_encoding(VncEncoding::CursorPseudo)
-                .add_encoding(VncEncoding::DesktopSizePseudo)
-                .add_encoding(VncEncoding::ExtendedDesktopSizePseudo)
-                .add_encoding(VncEncoding::LastRectPseudo)
-                .allow_shared(true)
-                .set_pixel_format(PixelFormat::rgba())
-                .build()
-                .map_err(login_error)?
-                .try_start()
-                .await
-                .map_err(login_error)?
-                .finish()
-                .map_err(login_error)?;
-
-            let (input, mut commands) = mpsc::unbounded_channel::<Input>();
-            let page = Page { on_resize, on_draw, on_cursor, on_clipboard };
-            let client = Rc::new(client);
-            spawn_local(async move {
-                let mut screen = Screen::default();
-                let mut closed_here = false;
-                let error: Option<String> = loop {
-                    tokio::select! {
-                        biased;
-                        cmd = commands.recv() => match cmd {
-                            None | Some(Input::Close) => {
-                                closed_here = true;
-                                break None;
-                            }
-                            Some(Input::Event(event)) => {
-                                if let Err(e) = client.input(event).await {
-                                    break Some(e.to_string());
-                                }
-                            }
-                        },
-                        event = client.recv_event() => match event {
-                            Ok(event) => {
-                                if let Some(e) = absorb(event, &mut screen, &page) {
-                                    break Some(e);
-                                }
-                            }
-                            Err(e) => break Some(e.to_string()),
-                        },
-                    }
-                };
-                let _ = client.close().await;
-                let reason = error.filter(|_| !closed_here).map(JsValue::from).unwrap_or(JsValue::NULL);
-                let _ = on_close.call1(&JsValue::NULL, &reason);
-            });
-            Ok(WebVnc { input, _keep: keep }.into())
+            let started = async move {
+                let login = apple::Login { username: &username, password: &password, private_path };
+                let prelude = apple::negotiate(&mut io, &login).await.map_err(js_err)?;
+                let stream = OneThreadIo(Box::new(apple::Shim::new(io, prelude)));
+                let page = Page { on_resize, on_draw, on_cursor, on_clipboard };
+                run(stream, password, page, on_close, keep).await
+            };
+            Ok(crate::stop::guarded(started, stop).await?.into())
         })
     }
 
+    /// With encryption, the first step over `tcp` (used up): `encryption`
+    /// is the session's `vencrypt` (TLS negotiated inside RFB) or `tls` (the
+    /// whole connection, as an iDRAC with SSL encryption on). Resolves to a
+    /// `VncStart` whose `certificate()` the page checks before `finish`.
+    /// `hasUsername`: a user name will be given (VeNCrypt's X509Plain);
+    /// a server that wants one fails with `vnc_needs_username` without it.
+    /// `stop` ends the attempt (see `stop.rs`), dropping the connection.
+    pub fn begin(tcp: WebTcp, encryption: String, host: String, has_username: bool, stop: Option<Promise>) -> Promise {
+        let mut tcp = tcp;
+        let io = tcp.io.take();
+        let keep = tcp.keep.take();
+        future_to_promise(async move {
+            let mut io = io.ok_or_else(|| js_err("the connection is closed"))?;
+            let begun = async move {
+                let subtype = match encryption.as_str() {
+                    "vencrypt" => Some(vencrypt::before_tls(&mut io, has_username).await.map_err(|e| {
+                        js_err(if e == vencrypt::NEEDS_USERNAME { "vnc_needs_username" } else { e.as_str() })
+                    })?),
+                    "tls" => None,
+                    other => return Err(js_err(format!("unknown VNC encryption: {other}"))),
+                };
+                let (tls, certificate) = tls(io, &host, "vnc-server")
+                    .await
+                    .map_err(|e| js_err(format!("TLS with the VNC server failed: {e}")))?;
+                Ok(Begun { tls, subtype, certificate, keep })
+            };
+            let begun = crate::stop::guarded(begun, stop).await?;
+            Ok(VncStart { inner: RefCell::new(Some(begun)) }.into())
+        })
+    }
+}
+
+/// A VNC connection with TLS running, its certificate not yet accepted.
+struct Begun {
+    tls: Tls,
+    /// VeNCrypt's subtype; None for TLS from the first byte.
+    subtype: Option<u32>,
+    certificate: Vec<u8>,
+    keep: Keep,
+}
+
+/// The first step of an encrypted VNC connection: see `WebVnc.begin`.
+#[wasm_bindgen]
+pub struct VncStart {
+    inner: RefCell<Option<Begun>>,
+}
+
+#[wasm_bindgen]
+impl VncStart {
+    /// The server's certificate: `{ algorithm, fingerprint }`, the
+    /// fingerprint as the app saves a VNC session's trusted ones (SHA-256,
+    /// `AB:CD:..`).
+    pub fn certificate(&self) -> JsValue {
+        let inner = self.inner.borrow();
+        let Some(begun) = inner.as_ref() else { return JsValue::NULL };
+        let out = js_sys::Object::new();
+        let _ = js_sys::Reflect::set(&out, &"algorithm".into(), &"x509 certificate".into());
+        let _ = js_sys::Reflect::set(&out, &"fingerprint".into(), &hex_fingerprint(&begun.certificate).into());
+        out.into()
+    }
+
+    /// The certificate accepted: log in inside TLS and show the desktop.
+    /// The rest as `WebVnc.start`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn finish(
+        &self,
+        username: String,
+        password: String,
+        private_path: bool,
+        on_resize: Function,
+        on_draw: Function,
+        on_cursor: Function,
+        on_clipboard: Function,
+        on_close: Function,
+        stop: Option<Promise>,
+    ) -> Promise {
+        let begun = self.inner.borrow_mut().take();
+        future_to_promise(async move {
+            let Begun { mut tls, subtype, keep, .. } = begun.ok_or_else(|| js_err("the connection is closed"))?;
+            let started = async move {
+                let prelude = match subtype {
+                    Some(subtype) => vencrypt::after_tls(&mut tls, subtype, &username, &password).await.map_err(vencrypt_error)?,
+                    None => {
+                        let login = apple::Login { username: &username, password: &password, private_path };
+                        apple::negotiate(&mut tls, &login).await.map_err(js_err)?
+                    }
+                };
+                let stream = OneThreadIo(Box::new(apple::Shim::new(tls, prelude)));
+                let page = Page { on_resize, on_draw, on_cursor, on_clipboard };
+                run(stream, password, page, on_close, keep).await
+            };
+            Ok(crate::stop::guarded(started, stop).await?.into())
+        })
+    }
+}
+
+/// VeNCrypt's refused login as the page asks again for it.
+fn vencrypt_error(message: String) -> JsValue {
+    if message.starts_with("Wrong VNC user name or password") {
+        js_err("vnc_wrong_password")
+    } else {
+        js_err(message)
+    }
+}
+
+/// vnc-rs over `stream` (logged in, or to log in with `password`), drawing
+/// on the page until the connection ends.
+async fn run(stream: OneThreadIo, password: String, page: Page, on_close: Function, keep: Keep) -> Result<WebVnc, JsValue> {
+    let client = VncConnector::new(stream)
+        .set_auth_method(std::future::ready(Ok(password.clone())))
+        .add_encoding(VncEncoding::Tight)
+        .add_encoding(VncEncoding::Zrle)
+        .add_encoding(VncEncoding::Trle)
+        .add_encoding(VncEncoding::CopyRect)
+        .add_encoding(VncEncoding::Raw)
+        .add_encoding(VncEncoding::CursorPseudo)
+        .add_encoding(VncEncoding::DesktopSizePseudo)
+        .add_encoding(VncEncoding::ExtendedDesktopSizePseudo)
+        .add_encoding(VncEncoding::LastRectPseudo)
+        .allow_shared(true)
+        .set_pixel_format(PixelFormat::rgba())
+        .build()
+        .map_err(login_error)?
+        .try_start()
+        .await
+        .map_err(login_error)?
+        .finish()
+        .map_err(login_error)?;
+
+    let (input, mut commands) = mpsc::unbounded_channel::<Input>();
+    let client = Rc::new(client);
+    spawn_local(async move {
+        let mut screen = Screen::default();
+        let mut closed_here = false;
+        let error: Option<String> = loop {
+            tokio::select! {
+                biased;
+                cmd = commands.recv() => match cmd {
+                    None | Some(Input::Close) => {
+                        closed_here = true;
+                        break None;
+                    }
+                    Some(Input::Event(event)) => {
+                        if let Err(e) = client.input(event).await {
+                            break Some(e.to_string());
+                        }
+                    }
+                },
+                event = client.recv_event() => match event {
+                    Ok(event) => {
+                        if let Some(e) = absorb(event, &mut screen, &page) {
+                            break Some(e);
+                        }
+                    }
+                    Err(e) => break Some(e.to_string()),
+                },
+            }
+        };
+        let _ = client.close().await;
+        let reason = error.filter(|_| !closed_here).map(JsValue::from).unwrap_or(JsValue::NULL);
+        let _ = on_close.call1(&JsValue::NULL, &reason);
+    });
+    Ok(WebVnc { input, _keep: keep })
+}
+
+#[wasm_bindgen]
+impl WebVnc {
     /// Ask for what changed since the last picture. The page calls this on
     /// every animation frame it is visible.
     pub fn refresh(&self) {
