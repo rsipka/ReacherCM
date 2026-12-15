@@ -6061,5 +6061,6 @@
   "web.s3_delete_folder_confirm": "Delete the folder {{name}} and everything in it?",
   "web.k8s_open_from_list": "Open the cluster from the Kubernetes list beside Sessions.",
   "web.k8s_edit_in_app": "Add or change clusters in the app. The web app opens the clusters saved there.",
-  "web.k8s_none": "No clusters match."
+  "web.k8s_none": "No clusters match.",
+  "web.broadcast_one": "One terminal is chosen for broadcast. Add another with its broadcast button."
 }

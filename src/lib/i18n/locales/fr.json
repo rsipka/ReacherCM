@@ -6061,5 +6061,6 @@
   "web.s3_delete_folder_confirm": "Supprimer le dossier {{name}} et tout son contenu ?",
   "web.k8s_open_from_list": "Ouvrez le cluster depuis la liste Kubernetes à côté de Sessions.",
   "web.k8s_edit_in_app": "Les clusters s’ajoutent ou se modifient dans l’application. L’application web ouvre ceux qui y sont enregistrés.",
-  "web.k8s_none": "Aucun cluster ne correspond."
+  "web.k8s_none": "Aucun cluster ne correspond.",
+  "web.broadcast_one": "Un terminal est choisi pour la diffusion. Ajoutez-en un autre avec son bouton de diffusion."
 }

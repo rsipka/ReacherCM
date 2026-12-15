@@ -6061,5 +6061,6 @@
   "web.s3_delete_folder_confirm": "删除文件夹 {{name}} 及其全部内容？",
   "web.k8s_open_from_list": "请从“会话”旁的 Kubernetes 列表打开集群。",
   "web.k8s_edit_in_app": "请在应用中添加或修改集群。网页版会打开应用中保存的集群。",
-  "web.k8s_none": "没有匹配的集群。"
+  "web.k8s_none": "没有匹配的集群。",
+  "web.broadcast_one": "已选择一个终端进行广播。用另一个终端的广播按钮将其加入。"
 }
