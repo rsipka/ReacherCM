@@ -490,12 +490,29 @@ function restore(files) {
 	console.log('Stopped; the files are back as they were.');
 }
 
-/** The newest successful full Build check on main (nightly or Run workflow). */
+// An idle scheduled run succeeds with all builds skipped. Verify the jobs
+// themselves before either the tag or nightly path can use a green run.
+export function fullBuildPassed(jobs) {
+	const required = [
+		'frontend', 'web', 'test (ubuntu-22.04)', 'test (macos)',
+		'test (windows-latest)', 'android', 'android-apk', 'Build check result',
+	];
+	return required.every((name) => jobs.some((job) => job.name === name && job.conclusion === 'success'));
+}
+
+export function latestFullBuild(runs, jobsFor) {
+	return runs.find((run) => run.conclusion === 'success' && fullBuildPassed(jobsFor(run)));
+}
+
 function lastFullBuildCheck(repo) {
-	const out = gh(['run', 'list', '--repo', repo, '--workflow', 'build-check.yml', '--branch', 'main', '--limit', '30', '--json', 'event,headSha,conclusion,status,url,createdAt'], { allowFail: true });
+	const out = gh(['run', 'list', '--repo', repo, '--workflow', 'build-check.yml', '--branch', 'main', '--limit', '30', '--json', 'databaseId,event,headSha,conclusion,status,url,createdAt'], { allowFail: true });
 	if (out === null) return null;
 	const runs = JSON.parse(out).filter((r) => r.event === 'schedule' || r.event === 'workflow_dispatch');
-	return { green: runs.find((r) => r.conclusion === 'success'), running: runs.find((r) => r.status !== 'completed') };
+	const green = latestFullBuild(runs, (run) => {
+		const details = gh(['run', 'view', String(run.databaseId), '--repo', repo, '--json', 'jobs']);
+		return JSON.parse(details).jobs;
+	});
+	return { green, running: runs.find((r) => r.status !== 'completed') };
 }
 
 async function ciCheck(opts, repo, sha) {
