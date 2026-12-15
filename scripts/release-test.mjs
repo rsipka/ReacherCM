@@ -6,6 +6,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
 	FILES,
+	latestFullBuild,
 	unreleasedEntryTitles,
 	checkVersions,
 	compareVersions,
@@ -26,6 +27,22 @@ const test = (name, fn) => {
 	fn();
 	n++;
 };
+
+test('release checks require every platform, even on a green schedule', () => {
+	const jobs = ['frontend', 'web', 'test (ubuntu-22.04)', 'test (macos)', 'test (windows-latest)',
+		'android', 'android-apk', 'Build check result'].map((name) => ({ name, conclusion: 'success' }));
+	const full = { conclusion: 'success', jobs };
+	const idle = { conclusion: 'success', jobs: jobs.slice(-1) };
+	const failed = { ...full, conclusion: 'failure' };
+	const pick = (...runs) => latestFullBuild(runs, (run) => run.jobs);
+	assert.equal(pick(idle, failed), undefined);
+	assert.equal(pick(idle, full), full);
+	for (const job of jobs) {
+		for (const conclusion of ['skipped', 'failure', 'cancelled']) {
+			assert.equal(pick({ ...full, jobs: jobs.map((j) => j === job ? { ...j, conclusion } : j) }), undefined);
+		}
+	}
+});
 
 test('next versions count up within the month', () => {
 	const nov = new Date(2026, 10, 18);

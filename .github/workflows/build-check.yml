@@ -105,13 +105,15 @@ jobs:
               - 'web/**'
               - 'src-tauri/crates/vault-reader/**'
               - 'src-tauri/crates/web-ssh/**'
-              - 'src-tauri/vendor/russh/**'
-              - 'src-tauri/src/telnet/protocol.rs'
+              - 'src-tauri/vendor/**'
+              # web-ssh imports native modules via #[path]. Keep this list
+              # in sync with scripts/check-web-inputs.mjs.
+              - 'src-tauri/src/{bmc,ftp,history,k8s,mqtt,proxmox,rdp,s3,telnet,vnc}/**'
+              - 'scripts/check-web-inputs.mjs'
+              - 'scripts/script-tests.mjs'
               - 'src/lib/i18n/**'
-              - 'scripts/web-vault-test.mjs'
-              - 'scripts/web-merge-test.mjs'
-              - 'scripts/web-wasm.mjs'
-              - 'scripts/web-auth-test.mjs'
+              - 'scripts/web-*.mjs'
+              - 'scripts/resolve-lib.mjs'
               - 'package.json'
               - 'package-lock.json'
               - '!**/*.md'
@@ -237,13 +239,8 @@ jobs:
 
       - name: Test the web app's own rules
         run: |
-          npm run web-vault:test
-          npm run web-merge:test
-          npm run web-rdp-size:test
-          npm run web-bulk:test
-          npm run web-files:test
-          npm run web-strings:test
-          npm run web-auth:test
+          node scripts/check-web-inputs.mjs
+          node scripts/script-tests.mjs --web
 
       - name: Check and build the web app
         run: |
