@@ -60,6 +60,7 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
+      integration: ${{ steps.filter.outputs.integration }}
       frontend: ${{ steps.pick.outputs.frontend }}
       rust: ${{ steps.pick.outputs.rust }}
       mobile: ${{ steps.pick.outputs.mobile }}
@@ -79,6 +80,12 @@ jobs:
           # Markdown never builds into the app.
           predicate-quantifier: some-with-excludes
           filters: |
+            integration:
+              - 'scripts/ci/native-sync.sh'
+              - 'scripts/ci/browser.sh'
+              - 'scripts/ci/vite.mjs'
+              - 'scripts/{workspaces,tab-colors,search-suggest}-live-test.mjs'
+              - '.github/workflows/build-check.yml'
             frontend:
               - '.github/workflows/build-check.yml'
               - 'src/**'
@@ -94,6 +101,7 @@ jobs:
             # (include_bytes!/include_str!).
             rust:
               - '.github/workflows/build-check.yml'
+              - 'scripts/ci/native-sync.sh'
               - 'src-tauri/**'
               - 'static/**'
               - 'registry/**'
@@ -190,6 +198,11 @@ jobs:
           npm run i18n:check
           npm run test:scripts
           npm run build
+
+      - name: Exercise workspaces, tab colours and search in Chromium
+        if: needs.changes.outputs.full == 'true' || needs.changes.outputs.integration == 'true'
+        timeout-minutes: 12
+        run: bash scripts/ci/browser.sh
 
   # The web app (beta): its WebAssembly crates' tests, the type check and
   # the production build, as release.yml's build-web makes it.
@@ -358,6 +371,29 @@ jobs:
       - name: Clippy
         working-directory: src-tauri
         run: cargo clippy --lib --tests -- -D warnings
+
+      # Use the same Linux test executable for the two ignored native
+      # tests. Pin the public server fixture so PRs need no extra token.
+      - name: Check out ReacherCM-Sync fixtures
+        if: matrix.platform == 'ubuntu-22.04' && (needs.changes.outputs.full == 'true' || needs.changes.outputs.integration == 'true')
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: rsipka/ReacherCM-Sync
+          ref: 618d557460b87114784d14f019f2cc9d7b990ded
+          path: .ci-sync
+          persist-credentials: false
+
+      - name: Set up Go for the loopback portal
+        if: matrix.platform == 'ubuntu-22.04' && (needs.changes.outputs.full == 'true' || needs.changes.outputs.integration == 'true')
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .ci-sync/go.mod
+          cache: false
+
+      - name: Test three-client sync and personal vault restore on PostgreSQL
+        if: matrix.platform == 'ubuntu-22.04' && (needs.changes.outputs.full == 'true' || needs.changes.outputs.integration == 'true')
+        timeout-minutes: 15
+        run: bash scripts/ci/native-sync.sh
 
       # GitHub's runner is Apple silicon; Intel Macs get their own release build.
       - name: Build for Intel Macs
