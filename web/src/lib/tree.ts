@@ -2,7 +2,7 @@
 // nested, with the sessions inside in the folder's order.
 
 import { t } from '../../../src/lib/i18n';
-import { sortIn, sortList, type ListSort } from './order';
+import { sortIn, sortList, type ListSort } from './order.ts';
 import type { Folder, Session, VaultView } from './vault';
 
 /** A vault's name as people see it: the personal one is "Private", as in the app. */
