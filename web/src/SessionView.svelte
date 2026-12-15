@@ -6,9 +6,10 @@
 	import { LineClock, gutterTime, numberWidth } from '#lib/terminal/gutter.js';
 	import '@xterm/xterm/css/xterm.css';
 	import { t } from '../../src/lib/i18n';
-	import { agents as listAgents, checkHostKey, hostPort, savedLogin, SshError, trustHostKey, WebTelnet, type Agent, type Login, type RdpStart, type VncStart, type WebSftp } from './lib/ssh';
-	import { Cancelled, Chain, isProxy, open as openRoute, plan as planRoute, step as routeStep, type Found, type Hop, type Lookup, type Plan } from './lib/route';
-	import FilesView from './FilesView.svelte';
+	import { agents as listAgents, checkHostKey, hostPort, savedLogin, SshError, trustHostKey, WebCommandCapture, WebTelnet, type Agent, type Login, type RdpStart, type VncStart, type WebSftp, type WebTcp } from './lib/ssh';
+	import { Cancelled, Chain, defaultPort, isProxy, open as openRoute, plan as planRoute, step as routeStep, type Found, type Hop, type Lookup, type Plan } from './lib/route';
+	import DualFiles from './files/DualFiles.svelte';
+	import { registerSource } from './lib/files/sources.svelte';
 	import DesktopView from './DesktopView.svelte';
 	import { beginRdp, beginVnc, DesktopLoginError, fixedSize, startRdp, startVnc, type Remote, type Screen } from './lib/remote';
 	import { createH264, h264Supported } from './lib/h264';
@@ -19,8 +20,14 @@
 	import { expandLogName, download, LOG_LIMIT, SessionLog, type LogKind, type ViewedLog } from './lib/session-log';
 	import KeyBar from './KeyBar.svelte';
 	import SnippetsMenu from './SnippetsMenu.svelte';
+	import CommandPicker from './CommandPicker.svelte';
+	import { addLocalCommand, setLocalExit, type ServerCommand } from './lib/history.svelte';
 	import { withModifiers, type Held } from './lib/keybar';
 	import type { Snippet } from './lib/vault';
+	import HttpsPanel from './HttpsPanel.svelte';
+	import { proxmoxFor, tabKey, unregisterHttps, type HttpsKind, type HttpsSession } from './lib/https';
+	import { proxmoxError } from '#lib/components/proxmox/proxmox-format.js';
+	import type { ProxmoxConsole } from '#lib/ipc/proxmox.js';
 	import type { Direction } from '#lib/terminal/split.js';
 	import { BROADCAST_ICON, isTerminalReply, TYPED_WINDOW_MS } from '#lib/terminal/broadcast.js';
 	import { broadcastKey, broadcastPaste, broadcastTargets, broadcastTyped, registerTerminal, toggleBroadcast } from './lib/broadcast.svelte';
@@ -34,15 +41,19 @@
 		focusRequest?: number;
 		/** The person's snippets. */
 		snippets?: Snippet[];
+		/** A Proxmox console of `found` (a Proxmox session whose tab is open). */
+		consoleOf?: { kind: 'vnc' | 'term'; target: ProxmoxConsole } | null;
+		/** Typed once the SSH shell is quiet after logging in (a BMC's serial console command). */
+		afterLogin?: string;
 		/** The tab's id, for broadcast input. */
 		tabId?: string;
 		/** Split view: whether another tab can come beside this one, and whether this one is in a split. */
 		split?: { can: boolean; inSplit: boolean; onsplit: (dir: Direction) => void; onremove: () => void; onunsplit: () => void };
 		onclose: () => void;
 	}
-	let { found, lookup, active, focusRequest = 0, snippets = [], tabId = '', split, onclose }: Props = $props();
+	let { found, lookup, active, focusRequest = 0, snippets = [], tabId = '', split, consoleOf = null, afterLogin = '', onclose }: Props = $props();
 
-	type Step = 'agents' | 'connecting' | 'hostkey' | 'login' | 'terminal' | 'closed' | 'desktop' | 'error';
+	type Step = 'agents' | 'connecting' | 'hostkey' | 'login' | 'terminal' | 'closed' | 'desktop' | 'files' | 'https' | 'error';
 	let step = $state<Step>('connecting');
 	let message = $state('');
 	let progress = $state('');
@@ -55,8 +66,9 @@
 	let login = $state<Login>({ username: '' });
 	let loginError = $state('');
 	let showFiles = $state(false);
-	let sftp = $state<WebSftp | null>(null);
-	let filesError = $state('');
+	let sftp: WebSftp | null = null;
+	let sftpOpening: Promise<WebSftp> | null = null;
+	let filesFocus = $state(0);
 	let termEl: HTMLDivElement | undefined = $state();
 	/** A remote desktop's connection, handed to DesktopView. */
 	let desktopTcp: import('./lib/ssh').WebTcp | null = null;
@@ -266,11 +278,22 @@
 	let gone = false;
 
 	const session = $derived(found.raw);
-	const kind: string = $derived(session.kind ?? 'ssh');
+	/** A Proxmox console runs as VNC or a terminal (termproxy, by the Telnet code). */
+	const kind: string = $derived(consoleOf ? (consoleOf.kind === 'term' ? 'telnet' : 'vnc') : (session.kind ?? 'ssh'));
 	const DESKTOPS = new Set(['vnc', 'rdp']);
 	const desktop = $derived(DESKTOPS.has(kind));
-	const DEFAULT_PORT: Record<string, number> = { telnet: 23, vnc: 5900, rdp: 3389 };
-	const port: number = $derived(Number(session.port) || DEFAULT_PORT[kind] || 22);
+	/** An SFTP (or SCP) session: the file manager alone, no shell. */
+	const filesOnly = $derived(kind === 'ssh' && (session.files === 'sftp' || session.files === 'scp'));
+	/** Sessions of the app's API pages (HttpsPanel): over HTTPS, or the
+	 *  session's own protocol (MQTT) on connections through the route. */
+	const HTTPS = new Set(['proxmox', 'bmc', 's3', 'mqtt', 'k8s']);
+	let httpsSession = $state<HttpsSession | null>(null);
+	let httpsAbort: AbortController | null = null;
+	/** This tab's key for its HTTPS logins (lib/https.ts). */
+	const httpsKey = tabKey(String(untrack(() => found.raw.id)), crypto.randomUUID());
+	/** A Proxmox console's VNC password (from its ticket). */
+	let consolePassword = '';
+	const port: number = $derived(defaultPort({ ...session, kind }));
 	const target = $derived(hostPort(session.host ?? '', port));
 
 	function fail(e: unknown) {
@@ -285,7 +308,11 @@
 	}
 
 	onMount(async () => {
-		if (kind !== 'ssh' && kind !== 'telnet' && !DESKTOPS.has(kind)) {
+		if (consoleOf) {
+			await startConsole();
+			return;
+		}
+		if (kind !== 'ssh' && kind !== 'telnet' && !DESKTOPS.has(kind) && !HTTPS.has(kind)) {
 			message = t('web.ssh_only_ssh');
 			step = 'error';
 			return;
@@ -308,7 +335,7 @@
 	$effect(() => {
 		// Not on `active` alone: a pane also turns active when focus moves
 		// into it, maybe onto one of its buttons, which must keep it.
-		if (focusRequest && step === 'terminal' && untrack(() => active)) void tick().then(() => term?.focus());
+		if (focusRequest && step === 'terminal' && !showFiles && untrack(() => active)) void tick().then(() => term?.focus());
 	});
 
 	function ask<T>(next: Step): Promise<T> {
@@ -336,6 +363,7 @@
 				? { label: session.name || target, host: session.host, port, login: savedLogin(session, found.credentials, found.folders), session }
 				: null;
 		try {
+			const https = HTTPS.has(kind);
 			const opened = await openRoute(
 				routePlan,
 				agent,
@@ -356,7 +384,8 @@
 					}
 				},
 				{ unreadable: t('web.ssh_key_unreadable'), failed: t('web.ssh_auth_failed') },
-				abort.signal
+				abort.signal,
+				!https
 			);
 			chain = opened.chain;
 			if (gone) {
@@ -366,6 +395,10 @@
 				return;
 			}
 			if (kind === 'ssh' && targetHop) login = { username: targetHop.login.username };
+			if (https && opened.dial) {
+				startHttps(opened.dial, abort);
+				return;
+			}
 			if (desktop) {
 				desktopTcp = opened.tcp;
 				if (kind === 'rdp') await beginDesktopRdp(abort.signal);
@@ -373,6 +406,12 @@
 				if (gone) return;
 				desktopKey++;
 				step = 'desktop';
+				return;
+			}
+			if (kind === 'ssh') offerFiles();
+			if (filesOnly) {
+				step = 'files';
+				filesFocus++;
 				return;
 			}
 			await startTerminal(opened.tcp);
@@ -383,6 +422,74 @@
 				return;
 			}
 			if (!(await retryWithGfx(e))) fail(e);
+		} finally {
+			if (connecting === abort) connecting = null;
+		}
+	}
+
+	/** An HTTPS session: the app's pages, each request on a connection
+	 *  through the route (the SSH hops stay open; the agent gives a new pass
+	 *  for each connection). */
+	function startHttps(dial: (host?: string) => Promise<WebTcp>, abort: AbortController) {
+		// Ended with the tab (shutdown): a connection still opening stops.
+		httpsAbort = abort;
+		login = { username: savedLogin(session, found.credentials, found.folders).username };
+		httpsSession = {
+			kind: kind as HttpsKind,
+			found,
+			opener: async (host?: string) => {
+				try {
+					return await dial(host);
+				} catch (e) {
+					if (e instanceof SshError) throw new Error(t(e.key, e.params));
+					throw e;
+				}
+			}
+		};
+		step = 'https';
+	}
+
+	/** A Proxmox console, through the open login of the tab it came from.
+	 *  Closing this tab while it opens stops it (shutdown), and a stream
+	 *  that still arrives late is dropped. */
+	async function startConsole() {
+		const target = consoleOf?.target;
+		const pve = target ? proxmoxFor(target.sessionId) : null;
+		if (!target || !pve) {
+			message = t('web.https_console_closed');
+			step = 'error';
+			return;
+		}
+		const abort = new AbortController();
+		connecting = abort;
+		step = 'connecting';
+		desktopEnded = '';
+		try {
+			if (consoleOf?.kind === 'vnc') {
+				const opened = (await routeStep(abort.signal, target.vmid ? String(target.vmid) : target.node, (stop) => pve.vnc(target, stop), DESKTOP_LOGIN_SECONDS)) as {
+					tcp: WebTcp;
+					password: string;
+				};
+				if (gone) {
+					opened.tcp.free();
+					return;
+				}
+				desktopTcp = opened.tcp;
+				consolePassword = opened.password;
+				desktopKey++;
+				step = 'desktop';
+			} else {
+				const tcp = (await routeStep(abort.signal, target.vmid ? String(target.vmid) : target.node, (stop) => pve.term(target, stop), DESKTOP_LOGIN_SECONDS)) as WebTcp;
+				if (gone) {
+					tcp.free();
+					return;
+				}
+				await startTerminal(tcp);
+			}
+		} catch (e) {
+			if (gone || e instanceof Cancelled) return;
+			message = e instanceof SshError ? t(e.key, e.params) : proxmoxError(e instanceof Error ? e.message : e);
+			step = 'error';
 		} finally {
 			if (connecting === abort) connecting = null;
 		}
@@ -419,6 +526,11 @@
 	async function startTerminal(tcp: import('./lib/ssh').WebTcp | null) {
 		step = 'terminal';
 		await tick();
+		if (gone) {
+			// The tab closed meanwhile: its view is gone.
+			tcp?.free();
+			return;
+		}
 		term = new Terminal({ ...sessionTerminalOptions(), allowProposedApi: true });
 		fit = new FitAddon();
 		term.loadAddon(fit);
@@ -442,13 +554,27 @@
 				openFind();
 				return false;
 			}
+			// Ctrl+Shift+S: the file manager, as the app's default key.
+			if (e.type === 'keydown' && e.ctrlKey && e.shiftKey && !e.altKey && e.code === 'KeyS' && kind === 'ssh') {
+				e.preventDefault();
+				toggleFiles();
+				return false;
+			}
+			// Ctrl+Shift+R: earlier commands, as in the app.
+			if (e.type === 'keydown' && e.ctrlKey && e.shiftKey && !e.altKey && e.code === 'KeyR' && prefs.picker !== 'off') {
+				e.preventDefault();
+				showPicker = true;
+				return false;
+			}
 			return true;
 		});
 		// Masked logs are the app's: the browser starts an unmasked one only when asked.
 		if (prefs.logMode !== 'off' && !prefs.logMask) startLog(prefs.logMode);
+		startCapture();
 		const onData = (data: Uint8Array) => {
 			log?.push(data);
 			term?.write(data);
+			if (capture) foundEvents(capture.output(Date.now(), captureText.decode(data, { stream: true })));
 		};
 		const onClose = (status: unknown) => {
 			if (kind === 'telnet') {
@@ -458,7 +584,9 @@
 			}
 			step = 'closed';
 			term?.blur();
+			stopCapture();
 			if (tabId) registerTerminal(tabId, null);
+			if (tabId) registerSource(tabId, null);
 			log?.stop();
 			clearInterval(logTimer);
 			logTick++;
@@ -469,11 +597,12 @@
 		});
 		observer.observe(termEl!);
 		if (kind === 'telnet' && tcp) {
-			const saved = savedLogin(session, found.credentials, found.folders);
+			// A Proxmox console is logged in already: nothing typed for it.
+			const saved = consoleOf ? { username: '', password: '' } : savedLogin(session, found.credentials, found.folders);
 			login = { username: saved.username };
 			telnet = WebTelnet.start(
 				tcp,
-				session.telnet ? JSON.stringify(session.telnet) : '',
+				session.telnet && !consoleOf ? JSON.stringify(session.telnet) : '',
 				term.cols,
 				term.rows,
 				saved.username || undefined,
@@ -490,12 +619,27 @@
 			term.onData(typedIn);
 			term.onResize(({ cols, rows }) => void ssh.resize(cols, rows));
 			joinBroadcast();
-			await ssh.openShell(termType(), term.cols, term.rows, onData, onClose);
+			let last = Date.now();
+			await ssh.openShell(termType(), term.cols, term.rows, (data: Uint8Array) => ((last = Date.now()), onData(data)), onClose);
+			if (afterLogin) typeWhenQuiet(afterLogin, () => last);
 		}
 		if (active) term.focus();
 	}
 
 	const encoder = new TextEncoder();
+
+	/** Type `command` once the shell has been quiet for a moment (its
+	 *  prompt is up), at the latest after five seconds, as the app does. */
+	function typeWhenQuiet(command: string, lastOutput: () => number) {
+		const started = Date.now();
+		const timer = setInterval(() => {
+			if (step !== 'terminal') return clearInterval(timer);
+			if (Date.now() - lastOutput() >= 600 || Date.now() - started >= 5000) {
+				clearInterval(timer);
+				send(`${command}\r`);
+			}
+		}, 150);
+	}
 
 	/** The terminal type the session announces (TERM), as the app does. */
 	function termType(): string {
@@ -511,8 +655,79 @@
 		if (held.ctrl || held.alt) held = { ctrl: false, alt: false };
 		if (kind === 'ssh' && session.terminal?.backspace === 'ctrlh') out = out.replaceAll('\x7f', '\b');
 		const bytes = encoder.encode(out);
+		if (capture) foundEvents(capture.input(Date.now(), bytes));
 		if (kind === 'telnet') void telnet?.write(bytes).catch(() => undefined);
 		else void chain?.last?.write(bytes).catch(() => undefined);
+	}
+
+	// ---- Command history (lib/history.svelte.ts) ----------------------------
+	// With the app's history on (Settings > Sessions > History), commands
+	// typed here are found as the app's recorder finds them and listed in
+	// the picker for as long as the page is unlocked.
+	let capture: WebCommandCapture | null = null;
+	let captureTimer: ReturnType<typeof setInterval> | undefined;
+	const captureText = new TextDecoder();
+	const runId = crypto.randomUUID();
+	let showPicker = $state(false);
+	const SERVER_TTL = 60_000;
+	let serverCache: { at: number; list: ServerCommand[] } | null = null;
+
+	function startCapture() {
+		if (prefs.historyMode === 'off' || capture) return;
+		const saved = savedLogin(session, found.credentials, found.folders);
+		capture = new WebCommandCapture(saved.password ? [saved.password] : [], prefs.historyPatterns);
+		captureTimer = setInterval(() => capture && foundEvents(capture.tick(Date.now())), 1000);
+	}
+
+	function stopCapture() {
+		clearInterval(captureTimer);
+		if (!capture) return;
+		foundEvents(capture.finish(Date.now()));
+		capture.free();
+		capture = null;
+	}
+
+	function foundEvents(json: string) {
+		let events: { kind: 'command' | 'exit'; at?: number; text?: string; code?: number }[] = [];
+		try {
+			events = JSON.parse(json);
+		} catch {
+			return;
+		}
+		for (const e of events) {
+			if (e.kind === 'exit' && typeof e.code === 'number') setLocalExit(runId, e.code);
+			else if (e.kind === 'command' && e.text)
+				addLocalCommand({ text: e.text, at: e.at ?? Date.now(), exit: null, sessionId: session.id ?? null, name: session.name ?? '', host: session.host ?? '', run: runId });
+		}
+	}
+
+	/** The server's own shell history (SSH), kept a minute so reopening is instant. */
+	function loadServer(): Promise<ServerCommand[]> {
+		const ssh = chain?.last;
+		if (kind !== 'ssh' || !ssh || !prefs.pickerServer) return Promise.resolve([]);
+		if (serverCache && Date.now() - serverCache.at < SERVER_TTL) return Promise.resolve(serverCache.list);
+		const stop = new Promise<string>((resolve) => setTimeout(() => resolve('timeout'), 8000));
+		return ssh.serverHistory(prefs.historyPatterns, stop).then((json: string) => {
+			const list = JSON.parse(json) as ServerCommand[];
+			serverCache = { at: Date.now(), list };
+			return list;
+		});
+	}
+
+	/**
+	 * A command from the picker into this terminal only: history is one
+	 * session's, so it never goes to the other broadcast terminals (a
+	 * snippet does). Pasted as it was; several lines only as one paste.
+	 */
+	function recallCommand(command: string, run: boolean) {
+		sharePaste('', () => term?.paste(command));
+		if (run) send('\r');
+		term?.focus();
+	}
+
+		function closePicker() {
+		showPicker = false;
+		term?.focus();
 	}
 
 	// ---- Broadcast input (#lib/terminal/broadcast, as the app) ------------
@@ -562,6 +777,7 @@
 
 	function writeKey(seq: string) {
 		const bytes = encoder.encode(seq);
+		if (capture) foundEvents(capture.input(Date.now(), bytes));
 		if (kind === 'telnet') void telnet?.write(bytes).catch(() => undefined);
 		else void chain?.last?.write(bytes).catch(() => undefined);
 	}
@@ -734,6 +950,11 @@
 			conn.free();
 			return Promise.reject(new Cancelled());
 		}
+		if (consoleOf) {
+			// Proxmox's own console: its ticket's password, never the session's.
+			const ticket = { username: '', password: consolePassword, privatePath: true };
+			return routeStep(signal, target, (stop) => startVnc(conn, ticket, screen, keysymForEvent, stop), DESKTOP_LOGIN_SECONDS);
+		}
 		const saved = desktopLogin ?? savedLogin(session, found.credentials, found.folders);
 		login = { username: saved.username };
 		const vncLogin = { username: saved.username ?? '', password: saved.password ?? '', privatePath: privateWay() };
@@ -741,7 +962,7 @@
 	}
 
 	async function desktopFailed(e: unknown) {
-		if (e instanceof DesktopLoginError) {
+		if (e instanceof DesktopLoginError && !consoleOf) {
 			const saved = desktopLogin ?? savedLogin(session, found.credentials, found.folders);
 			promptHop = { label: session.name || target, host: session.host, port, login: saved, session } as Hop;
 			login = { username: saved.username ?? '', password: '' };
@@ -768,17 +989,35 @@
 		desktopEnded = error ? t('web.ssh_error_connect', { reason: error }) : t('web.ssh_closed');
 	}
 
-	async function toggleFiles() {
-		showFiles = !showFiles;
-		if (showFiles && !sftp && chain?.last) {
-			filesError = '';
-			try {
-				sftp = await chain.last.openSftp();
-			} catch (e) {
-				const reason = e instanceof Error ? e.message : String(e);
-				filesError = reason === 'sftp_unavailable' ? t('web.files_unavailable') : t('web.files_error', { reason });
+	/** This tab's SFTP, opened on first use and shared by both sides of
+	 *  its file manager and other tabs' file managers. */
+	function openOwnSftp(): Promise<WebSftp> {
+		const last = chain?.last;
+		if (!last) return Promise.reject(new Error(t('web.ssh_closed')));
+		sftpOpening ??= last.openSftp().then(
+			(opened) => (sftp = opened),
+			(e) => {
+				sftpOpening = null;
+				throw e;
 			}
-		}
+		);
+		return sftpOpening;
+	}
+
+	/** Who this tab is logged in as, for the file manager. */
+	function sftpAccount(): string {
+		return `${login.username}@${target}`;
+	}
+
+	/** Other tabs' file managers can show this server. */
+	function offerFiles() {
+		if (tabId) registerSource(tabId, { id: tabId, label: session.name || target, account: sftpAccount(), open: openOwnSftp });
+	}
+
+	function toggleFiles() {
+		showFiles = !showFiles;
+		if (showFiles) filesFocus++;
+		else void tick().then(() => term?.focus());
 	}
 
 	async function shutdown() {
@@ -786,6 +1025,11 @@
 		// Ends a step still waiting on the network; it drops its connection.
 		connecting?.abort();
 		connecting = null;
+		// HTTPS logins end while the route is still open: a controller's
+		// logout is a request of its own (bounded by a few seconds).
+		if (httpsSession) await unregisterHttps(httpsKey);
+		httpsAbort?.abort();
+		httpsAbort = null;
 		if (answer) {
 			const done = answer;
 			answer = null;
@@ -795,9 +1039,12 @@
 		rdpStart = null;
 		vncStart?.free();
 		vncStart = null;
-		await sftp?.close().catch(() => undefined);
-		sftp?.free();
+		if (tabId) registerSource(tabId, null);
+		const opened = sftp;
 		sftp = null;
+		sftpOpening = null;
+		await opened?.close().catch(() => undefined);
+		opened?.free();
 		await telnet?.close().catch(() => undefined);
 		telnet?.free();
 		telnet = null;
@@ -812,6 +1059,7 @@
 
 	onDestroy(() => {
 		if (tabId) registerTerminal(tabId, null);
+		stopCapture();
 		clearInterval(logTimer);
 		if (gutterFrame) cancelAnimationFrame(gutterFrame);
 		observer?.disconnect();
@@ -847,6 +1095,11 @@
 		{#if step === 'terminal' && tabId}
 			<button class="icon" class:on={inBroadcast} class:live={broadcastOthers > 0} onclick={() => toggleBroadcast(tabId)} aria-pressed={inBroadcast} title={t('broadcast.tab_toggle')} aria-label={t('broadcast.tab_toggle')}>
 				<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={BROADCAST_ICON} /></svg>
+			</button>
+		{/if}
+		{#if step === 'terminal' && prefs.picker !== 'off'}
+			<button class="icon" class:on={showPicker} onclick={() => (showPicker = true)} aria-haspopup="dialog" title={`${t('history.picker_title')} (Ctrl+Shift+R)`} aria-label={t('history.picker_title')}>
+				<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /><path d="M12 7v5l3 2" /></svg>
 			</button>
 		{/if}
 		{#if step === 'terminal' || step === 'closed'}
@@ -901,10 +1154,10 @@
 				<button class:on={showKeys} onclick={() => (showKeys = !showKeys)} aria-pressed={showKeys}>{t('web.term_keys')}</button>
 			{/if}
 		{/if}
-		{#if kind === 'ssh' && (step === 'terminal' || step === 'closed')}
-			<button class:on={showFiles} onclick={toggleFiles} aria-pressed={showFiles}>{t('web.files')}</button>
+		{#if kind === 'ssh' && step === 'terminal'}
+			<button class:on={showFiles} onclick={toggleFiles} aria-pressed={showFiles} title={`${t('web.files')} (Ctrl+Shift+S)`}>{t('web.files')}</button>
 		{/if}
-		{#if step === 'terminal' || (step === 'desktop' && !desktopEnded)}<button onclick={disconnect}>{t('web.disconnect')}</button>{/if}
+		{#if step === 'terminal' || step === 'files' || step === 'https' || (step === 'desktop' && !desktopEnded)}<button onclick={disconnect}>{t('web.disconnect')}</button>{/if}
 	</header>
 
 	{#if step === 'agents'}
@@ -963,6 +1216,9 @@
 			<button onclick={onclose}>{t('web.close_tab')}</button>
 		</div>
 	{/if}
+	{#if step === 'https' && httpsSession}
+		<HttpsPanel session={httpsSession} loginKey={httpsKey} title={session.name || target} {active} />
+	{/if}
 	{#if step === 'desktop'}
 		{#key desktopKey}
 			<DesktopView start={startDesktop} {active} {focusRequest} onclosed={desktopClosed} onfailed={desktopFailed} />
@@ -970,6 +1226,11 @@
 		{#if desktopEnded}
 			<p class="muted closed">{desktopEnded} <button onclick={onclose}>{t('web.close_tab')}</button></p>
 		{/if}
+	{/if}
+	{#if step === 'files'}
+		<div class="files-only">
+			<DualFiles {tabId} label={session.name || target} account={sftpAccount()} openOwn={openOwnSftp} focusRequest={filesFocus + focusRequest} />
+		</div>
 	{/if}
 	{#if step === 'terminal' || step === 'closed'}
 		{#if logNotice}<p class="error small">{logNotice}</p>{/if}
@@ -999,15 +1260,9 @@
 				{/if}
 				<div class="term" bind:this={termEl}></div>
 			</div>
-			{#if showFiles}
-				<div class="files">
-					{#if sftp}
-						<FilesView {sftp} />
-					{:else if filesError}
-						<p class="error">{filesError}</p>
-					{:else}
-						<p class="muted">{t('web.loading')}</p>
-					{/if}
+			{#if showFiles && step === 'terminal'}
+				<div class="files-full">
+					<DualFiles {tabId} label={session.name || target} account={sftpAccount()} openOwn={openOwnSftp} focusRequest={filesFocus + focusRequest} onterminal={toggleFiles} />
 				</div>
 			{/if}
 		</div>
@@ -1019,6 +1274,17 @@
 		{/if}
 	{/if}
 </section>
+
+{#if showPicker && step === 'terminal'}
+	<CommandPicker
+		sessionId={session.id ?? null}
+		sessionName={session.name ?? ''}
+		loadServer={kind === 'ssh' && prefs.pickerServer ? loadServer : undefined}
+		onpick={(command, run) => ((showPicker = false), recallCommand(command, run))}
+		wholePaste={() => !!term?.modes.bracketedPasteMode}
+		onclose={closePicker}
+	/>
+{/if}
 
 {#if viewing}
 	<LogViewer log={viewing} theme={found.raw.terminal_theme} onclose={() => ((viewing = null), term?.focus())} />
@@ -1073,6 +1339,7 @@
 		display: flex;
 		gap: 10px;
 		min-height: 200px;
+		position: relative;
 	}
 	.term-row {
 		flex: 1;
@@ -1175,11 +1442,16 @@
 		border-top: 1px solid var(--border);
 		padding-top: 6px;
 	}
-	.files {
-		flex: 0 0 42%;
-		min-width: 0;
-		display: flex;
-		flex-direction: column;
+	/* The file manager over the terminal, which stays as it is behind it. */
+	.files-full {
+		position: absolute;
+		inset: 0;
+		z-index: 2;
+		background: var(--bg);
+	}
+	.files-only {
+		flex: 1;
+		min-height: 0;
 	}
 	button.on {
 		border-color: var(--accent, #4c8bf5);
@@ -1197,12 +1469,5 @@
 	.closed {
 		margin: 0;
 	}
-	@media (max-width: 800px) {
-		.panes {
-			flex-direction: column;
-		}
-		.files {
-			flex: 1 1 50%;
-		}
-	}
+
 </style>

@@ -42,6 +42,14 @@ export interface Prefs {
 	logHeader: boolean;
 	/** The app masks secrets in its text logs; the browser can't, so it then logs only when asked. */
 	logMask: boolean;
+	/** The app's history (Settings > Sessions > History): what it records,
+	 *  whether it syncs, the command picker and its server history, and the
+	 *  user's own secret patterns. */
+	historyMode: 'off' | 'commands' | 'output';
+	historySync: boolean;
+	picker: 'cursor' | 'center' | 'off';
+	pickerServer: boolean;
+	historyPatterns: string[];
 	/** RDP: the graphics pipeline (the app's setting of that name). */
 	rdpGraphicsPipeline: boolean;
 	/** RDP: its newer picture formats (off: announced as a thin client). */
@@ -76,6 +84,11 @@ const DEFAULTS: Prefs = {
 	logName: '',
 	logHeader: true,
 	logMask: false,
+	historyMode: 'off',
+	historySync: false,
+	picker: 'cursor',
+	pickerServer: true,
+	historyPatterns: [],
 	rdpGraphicsPipeline: false,
 	rdpNewGraphicsFormats: true,
 	// Unset on the account: the web app's own default.
@@ -122,6 +135,11 @@ function decode(values: Record<string, string>): Prefs {
 	if (typeof values.sessionLogName === 'string') out.logName = values.sessionLogName;
 	out.logHeader = flag(values.sessionLogHeader, true);
 	out.logMask = flag(values.sessionLogMaskSecrets, false);
+	if (['off', 'commands', 'output'].includes(values.historyMode)) out.historyMode = values.historyMode as Prefs['historyMode'];
+	out.historySync = flag(values.historySync, false);
+	if (['cursor', 'center', 'off'].includes(values.commandPicker)) out.picker = values.commandPicker as Prefs['picker'];
+	out.pickerServer = flag(values.commandPickerServer, true);
+	if (typeof values.historyPatterns === 'string') out.historyPatterns = values.historyPatterns.split('\n').map((p) => p.trim()).filter(Boolean);
 	if (values.rdpGraphicsPipeline === 'true' || values.rdpGraphicsPipeline === 'false') out.rdpGraphicsPipeline = values.rdpGraphicsPipeline === 'true';
 	if (values.rdpNewGraphicsFormats === 'true' || values.rdpNewGraphicsFormats === 'false') out.rdpNewGraphicsFormats = values.rdpNewGraphicsFormats === 'true';
 	const lockMinutes = Number(values.autoLockMinutes);

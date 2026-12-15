@@ -214,7 +214,7 @@ impl WebTcp {
                     .map_err(js_err)
             };
             crate::stop::guarded(asked, stop).await?;
-            Ok(WebTcp { io: Some(io), keep }.into())
+            Ok(WebTcp { io: Some(io), keep, proxmox_console: false }.into())
         })
     }
 }

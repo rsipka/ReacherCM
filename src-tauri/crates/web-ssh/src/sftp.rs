@@ -256,6 +256,53 @@ impl WebSftp {
         })
     }
 
+    /// Write `data` to `path` only if nothing is there, also at the moment
+    /// it is put in place: the data goes to a hidden file beside it, which
+    /// is then renamed with SFTP's plain rename, which never replaces an
+    /// existing name. Fails with `exists` when something took the name.
+    pub fn create(&self, path: String, data: Vec<u8>, on_progress: Option<Function>) -> Promise {
+        let s = self.session.clone();
+        future_to_promise(async move {
+            match s.0.symlink_metadata(path.clone()).await {
+                Ok(_) => return Err(js_err("exists")),
+                Err(e) if is_status(&e, StatusCode::NoSuchFile) => {}
+                Err(e) => return Err(sftp_err(e)),
+            }
+            let staged = staging_path(&path, "part");
+            let mut file = s
+                .0
+                .open_with_flags_and_attributes(
+                    staged.clone(),
+                    OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE,
+                    FileAttributes::empty(),
+                )
+                .await
+                .map_err(sftp_err)?;
+            let written = match write_all(&mut file, &data, &on_progress).await {
+                Ok(()) => file.shutdown().await.map_err(sftp_err),
+                Err(e) => {
+                    let _ = file.shutdown().await;
+                    Err(e)
+                }
+            };
+            let result = match written {
+                Ok(()) => match s.0.rename(staged.clone(), path.clone()).await {
+                    Ok(()) => Ok(()),
+                    // Something took the name meanwhile: say so, untouched.
+                    Err(e) => match s.0.symlink_metadata(path).await {
+                        Ok(_) => Err(js_err("exists")),
+                        Err(_) => Err(sftp_err(e)),
+                    },
+                },
+                Err(e) => Err(e),
+            };
+            if result.is_err() {
+                let _ = s.0.remove_file(staged).await;
+            }
+            result.map(|()| JsValue::UNDEFINED)
+        })
+    }
+
     pub fn mkdir(&self, path: String) -> Promise {
         let s = self.session.clone();
         future_to_promise(async move {
@@ -282,6 +329,45 @@ impl WebSftp {
         future_to_promise(async move {
             s.0.rename(from, to).await.map_err(sftp_err)?;
             Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// Move `from` onto `to`, replacing the plain file there (a move or
+    /// rename the person confirmed would overwrite): atomically where the
+    /// server has posix-rename, else the old file steps aside first and
+    /// comes back if `from` cannot take its place. Never a folder.
+    pub fn replace(&self, from: String, to: String) -> Promise {
+        let s = self.session.clone();
+        future_to_promise(async move {
+            let there = match s.0.symlink_metadata(to.clone()).await {
+                Ok(meta) => Some(meta),
+                Err(e) if is_status(&e, StatusCode::NoSuchFile) => None,
+                Err(e) => return Err(sftp_err(e)),
+            };
+            if there.as_ref().and_then(file_kind).is_some_and(|k| k != S_IFREG && k != S_IFLNK) {
+                return Err(not_a_file(&to));
+            }
+            publish(&s.0, &from, &to, there.is_some()).await?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// `{ dir, link, size, mtime }` of `path` (the link itself, not where
+    /// it points), or null when nothing is there.
+    pub fn stat(&self, path: String) -> Promise {
+        let s = self.session.clone();
+        future_to_promise(async move {
+            let meta = match s.0.symlink_metadata(path).await {
+                Ok(meta) => meta,
+                Err(e) if is_status(&e, StatusCode::NoSuchFile) => return Ok(JsValue::NULL),
+                Err(e) => return Err(sftp_err(e)),
+            };
+            let obj = Object::new();
+            set(&obj, "dir", meta.is_dir().into());
+            set(&obj, "link", meta.is_symlink().into());
+            set(&obj, "size", (meta.size.unwrap_or(0) as f64).into());
+            set(&obj, "mtime", meta.mtime.map(JsValue::from).unwrap_or(JsValue::NULL));
+            Ok(obj.into())
         })
     }
 

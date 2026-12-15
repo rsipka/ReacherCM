@@ -58,6 +58,19 @@
 	// svelte-ignore state_referenced_locally
 	let name = $state(duplicate ? `${raw.name ?? ''} (${t('web.edit_copy')})` : (raw.name ?? ''));
 	let kind = $state<string>(raw.kind ?? 'ssh');
+	/** An SSH session that opens the file manager alone (the app's Transfers
+	 *  tab): 'sftp', 'scp', or '' for a terminal. */
+	const savedFiles: string = (raw.kind ?? 'ssh') === 'ssh' && (raw.files === 'sftp' || raw.files === 'scp') ? raw.files : '';
+	let files = $state<string>(savedFiles);
+	/** The kind picked in the list: a kind, or a files protocol. */
+	let choice = $state<string>(savedFiles || (raw.kind ?? 'ssh'));
+	/** The list, grouped as the app's editor tabs. SCP is kept for a
+	 *  session saved with it (the web app opens it over SFTP). */
+	const KIND_GROUPS: [string, string[]][] = [
+		['session.category_terminal', ['ssh', 'telnet']],
+		['session.category_desktop', ['rdp', 'vnc']],
+		['session.category_transfer', savedFiles === 'scp' ? ['sftp', 'scp'] : ['sftp']]
+	];
 	let host = $state<string>(raw.host ?? '');
 	let port = $state<string>(raw.port ? String(raw.port) : '');
 	let username = $state<string>(raw.username ?? '');
@@ -217,6 +230,8 @@
 	let lastKind = kind;
 	/** A port that was the old type's default follows the new type. */
 	function kindChanged() {
+		files = choice === 'sftp' || choice === 'scp' ? choice : '';
+		kind = files ? 'ssh' : choice;
 		if (Number(port) === PORTS[lastKind]) port = '';
 		lastKind = kind;
 	}
@@ -324,6 +339,8 @@
 		if (!otherKind) {
 			if (kind === 'ssh') delete out.kind;
 			else out.kind = kind;
+			if (kind === 'ssh' && files) out.files = files;
+			else delete out.files;
 		}
 		out.host = host.trim();
 		const p = Number(port);
@@ -437,8 +454,12 @@
 			{#if otherKind}
 				<input value={t('web.edit_other_kind', { kind: String(raw.kind).toUpperCase() })} disabled />
 			{:else}
-				<select bind:value={kind} onchange={kindChanged}>
-					{#each KINDS as k (k)}<option value={k}>{k.toUpperCase()}</option>{/each}
+				<select bind:value={choice} onchange={kindChanged}>
+					{#each KIND_GROUPS as [group, list] (group)}
+						<optgroup label={t(group)}>
+							{#each list as k (k)}<option value={k}>{k === 'sftp' || k === 'scp' ? t(`session.protocol_${k}`) : k.toUpperCase()}</option>{/each}
+						</optgroup>
+					{/each}
 				</select>
 			{/if}
 		</label>
@@ -602,7 +623,7 @@
 			<input bind:value={tags} placeholder={t('web.edit_tags_hint')} />
 		</label>
 		<div class="wide"><TabColors bind:value={tabColor} inherited={inheritedColor} /></div>
-		{#if shownKind === 'ssh' || shownKind === 'telnet'}
+		{#if (shownKind === 'ssh' && !files) || shownKind === 'telnet'}
 			<details class="wide more">
 				<summary>{t('web.edit_terminal')}</summary>
 				<div class="grid">

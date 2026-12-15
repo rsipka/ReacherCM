@@ -13,8 +13,11 @@
 //! stores.
 
 pub mod ops;
+pub mod shared;
 pub mod sign;
 pub mod xml;
+
+pub use shared::{encode_key, region_of, split, valid_bucket, S3Error};
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -58,29 +61,6 @@ impl S3Options {
     }
 }
 
-#[derive(Debug)]
-pub enum S3Error {
-    /// The store's certificate is trusted by neither the system nor the
-    /// session: its fingerprint.
-    UntrustedCert(String),
-    /// The store refused the keys.
-    Login(String),
-    /// Not there (404).
-    NotFound(String),
-    Cancelled,
-    Other(String),
-}
-
-impl std::fmt::Display for S3Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            S3Error::UntrustedCert(fp) => write!(f, "The store's certificate is not trusted ({fp})"),
-            S3Error::Cancelled => f.write_str("Transfer cancelled"),
-            S3Error::Login(m) | S3Error::NotFound(m) | S3Error::Other(m) => f.write_str(m),
-        }
-    }
-}
-
 /// What a connect needs.
 pub struct Params {
     pub host: String,
@@ -106,12 +86,8 @@ impl Drop for Params {
 /// One open S3 session.
 pub struct S3Conn {
     http: reqwest::Client,
-    scheme: &'static str,
-    /// `host[:port]`, as requests name it.
-    authority: String,
-    host_lower: String,
+    addr: shared::Address,
     region: Mutex<String>,
-    path_style: Option<bool>,
     pub bucket: Option<String>,
     access_key: String,
     secret_key: String,
@@ -124,36 +100,6 @@ pub struct S3Conn {
 pub enum Body {
     Empty,
     Bytes(bytes::Bytes),
-}
-
-/// The `<Code>` and `<Message>` of an S3 error answer.
-fn error_parts(body: &str) -> (String, String) {
-    (xml::text(body, "Code").unwrap_or_default(), xml::text(body, "Message").unwrap_or_default())
-}
-
-/// The `/`-encoded path of a key, with `.` and `..` segments escaped so no
-/// URL handling folds them away.
-pub fn encode_key(key: &str) -> String {
-    key.split('/')
-        .map(|seg| if seg == "." || seg == ".." { seg.replace('.', "%2E") } else { sign::encode(seg, false) })
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
-/// `/bucket/a/b` as its bucket and key; the root has neither.
-pub fn split(path: &str) -> (Option<String>, String) {
-    let p = path.trim_matches('/');
-    if p.is_empty() {
-        return (None, String::new());
-    }
-    match p.split_once('/') {
-        Some((b, k)) => (Some(b.to_string()), k.trim_end_matches('/').to_string()),
-        None => (Some(p.to_string()), String::new()),
-    }
-}
-
-pub fn valid_bucket(b: &str) -> bool {
-    (3..=63).contains(&b.len()) && b.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.') && !b.starts_with(['-', '.'])
 }
 
 impl S3Conn {
@@ -169,20 +115,12 @@ impl S3Conn {
         };
         // A redirect would need signing again for another host.
         let http = http.redirect(reqwest::redirect::Policy::none()).build().map_err(|e| S3Error::Other(format!("HTTPS setup failed: {e}")))?;
-        let host = p.host.trim().trim_end_matches('/');
-        let host = host.strip_prefix("https://").or_else(|| host.strip_prefix("http://")).unwrap_or(host).to_ascii_lowercase();
-        let scheme = if p.http { "http" } else { "https" };
-        let default_port = if p.http { 80 } else { 443 };
-        let bracketed = if host.contains(':') && !host.starts_with('[') { format!("[{host}]") } else { host.clone() };
-        let authority = if p.port == 0 || p.port == default_port { bracketed } else { format!("{bracketed}:{}", p.port) };
-        let region = p.region.clone().map(|r| r.trim().to_string()).filter(|r| !r.is_empty()).unwrap_or_else(|| crate::vault::sync_s3::region_of(&host));
+        let addr = shared::Address::new(&p.host, p.port, p.http, p.path_style);
+        let region = p.region.clone().map(|r| r.trim().to_string()).filter(|r| !r.is_empty()).unwrap_or_else(|| region_of(&addr.host_lower));
         Ok(S3Conn {
             http,
-            scheme,
-            authority,
-            host_lower: host,
+            addr,
             region: Mutex::new(region),
-            path_style: p.path_style,
             bucket: p.bucket.clone().map(|b| b.trim().to_string()).filter(|b| !b.is_empty()),
             access_key: p.access_key.trim().to_string(),
             secret_key: p.secret_key.clone(),
@@ -199,23 +137,6 @@ impl S3Conn {
 
     fn region(&self) -> String {
         self.region.lock().map(|r| r.clone()).unwrap_or_else(|_| "us-east-1".into())
-    }
-
-    fn virtual_host(&self, bucket: &str) -> bool {
-        match self.path_style {
-            Some(path) => !path,
-            None => self.host_lower.ends_with(".amazonaws.com") && !bucket.contains('.'),
-        }
-    }
-
-    /// The Host a request is signed for and its encoded path.
-    fn target(&self, bucket: Option<&str>, key: &str) -> (String, String) {
-        match bucket {
-            None => (self.authority.clone(), "/".into()),
-            Some(b) if self.virtual_host(b) => (format!("{b}.{}", self.authority), format!("/{}", encode_key(key))),
-            Some(b) if key.is_empty() => (self.authority.clone(), format!("/{}", sign::encode(b, false))),
-            Some(b) => (self.authority.clone(), format!("/{}/{}", sign::encode(b, false), encode_key(key))),
-        }
     }
 
     fn net_error(&self, e: reqwest::Error) -> S3Error {
@@ -246,11 +167,7 @@ impl S3Conn {
         body: Body,
         headers: &[(&str, String)],
     ) -> Result<reqwest::Response, S3Error> {
-        // Web addresses fold `.` and `..` (even written %2E), so such a key
-        // would reach another object: refused.
-        if key.split('/').any(|s| s == "." || s == "..") {
-            return Err(S3Error::Other(format!("Names \".\" and \"..\" cannot be used in S3 here: {key}")));
-        }
+        shared::check_key(key)?;
         let bytes = match body {
             Body::Empty => None,
             Body::Bytes(b) => Some(b),
@@ -263,9 +180,9 @@ impl S3Conn {
                 return Ok(response);
             }
             let text = response.text().await.unwrap_or_default();
-            let (code, message) = error_parts(&text);
-            if !retried && matches!(code.as_str(), "AuthorizationHeaderMalformed" | "PermanentRedirect" | "IllegalLocationConstraintException") {
-                if let Some(region) = xml::text(&text, "Region").filter(|r| !r.is_empty() && *r != self.region()) {
+            let (code, message) = shared::error_parts(&text);
+            if !retried {
+                if let Some(region) = shared::other_region(&code, &text, &self.region()) {
                     if let Ok(mut r) = self.region.lock() {
                         *r = region;
                     }
@@ -273,7 +190,7 @@ impl S3Conn {
                     continue;
                 }
             }
-            return Err(self.explain(status, &code, &message, bucket, key));
+            return Err(self.addr.explain(status.as_u16(), &code, &message, bucket, key, &self.region()));
         }
     }
 
@@ -286,7 +203,7 @@ impl S3Conn {
         body: Option<bytes::Bytes>,
         headers: &[(&str, String)],
     ) -> Result<reqwest::Response, S3Error> {
-        let (host, path) = self.target(bucket, key);
+        let (host, path) = self.addr.target(bucket, key);
         let q = sign::canonical_query(query);
         let payload = match &body {
             Some(b) => sign::sha256_hex(b),
@@ -301,7 +218,7 @@ impl S3Conn {
         let region = self.region();
         let creds = sign::Credentials { access_key: &self.access_key, secret_key: &self.secret_key, region: &region };
         let auth = sign::authorization(&creds, method.as_str(), &path, &q, &pairs, &payload, &amz_date);
-        let url = if q.is_empty() { format!("{}://{host}{path}", self.scheme) } else { format!("{}://{host}{path}?{q}", self.scheme) };
+        let url = if q.is_empty() { format!("{}://{host}{path}", self.addr.scheme) } else { format!("{}://{host}{path}?{q}", self.addr.scheme) };
         let mut request = self.http.request(method, &url).header("authorization", auth);
         for (k, v) in &signed {
             if k != "host" {
@@ -314,36 +231,14 @@ impl S3Conn {
         request.send().await.map_err(|e| self.net_error(e))
     }
 
-    fn explain(&self, status: reqwest::StatusCode, code: &str, message: &str, bucket: Option<&str>, key: &str) -> S3Error {
-        let what = match bucket {
-            Some(b) if key.is_empty() => b.to_string(),
-            Some(b) => format!("{b}/{key}"),
-            None => self.authority.clone(),
-        };
-        match code {
-            "InvalidAccessKeyId" => S3Error::Login("The store does not know that access key".into()),
-            "SignatureDoesNotMatch" => S3Error::Login("The secret key is wrong".into()),
-            "RequestTimeTooSkewed" => S3Error::Other("This computer's clock is too far off for the store".into()),
-            "NoSuchBucket" => S3Error::NotFound(format!("The bucket {} does not exist", bucket.unwrap_or_default())),
-            "NoSuchKey" => S3Error::NotFound(format!("{what} does not exist")),
-            "AccessDenied" | "AllAccessDisabled" => S3Error::Other(format!("Access denied to {what}{}", if message.is_empty() { String::new() } else { format!(": {message}") })),
-            "BucketNotEmpty" => S3Error::Other(format!("The bucket {what} is not empty")),
-            "AuthorizationHeaderMalformed" | "PermanentRedirect" => S3Error::Other(format!("The bucket is in another region than {}: set its region", self.region())),
-            _ if status == reqwest::StatusCode::NOT_FOUND => S3Error::NotFound(format!("{what} does not exist")),
-            _ if status == reqwest::StatusCode::FORBIDDEN && code.is_empty() => S3Error::Other(format!("Access denied to {what}")),
-            "" => S3Error::Other(format!("The store answered {status} for {what}")),
-            other => S3Error::Other(format!("The store answered {status} ({other}{}) for {what}", if message.is_empty() { String::new() } else { format!(": {message}") })),
-        }
-    }
-
     /// A link anyone can download `bucket/key` with for `expires` seconds.
     pub fn presign(&self, bucket: &str, key: &str, expires: u32) -> String {
-        let (host, path) = self.target(Some(bucket), key);
+        let (host, path) = self.addr.target(Some(bucket), key);
         let amz_date = chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
         let region = self.region();
         let creds = sign::Credentials { access_key: &self.access_key, secret_key: &self.secret_key, region: &region };
         let q = sign::presigned_query(&creds, &host, &path, expires, &amz_date);
-        format!("{}://{host}{path}?{q}", self.scheme)
+        format!("{}://{host}{path}?{q}", self.addr.scheme)
     }
 
     /// Check the keys: list the buckets, or the session's bucket.

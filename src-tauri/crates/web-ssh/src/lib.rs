@@ -10,7 +10,8 @@
 //! through SOCKS or HTTP proxies first (`WebTcp.proxy`): so a route of a
 //! Link agent, proxies and SSH jump hosts works too. Raw byte connections
 //! (`WebTcp`) carry Telnet (`WebTelnet`) and remote desktops; `openSftp`
-//! gives a file browser (`WebSftp`).
+//! gives a file browser (`WebSftp`). HTTPS sessions (`WebProxmox`,
+//! `WebBmc`) run the app's own code over HTTPS on such connections.
 //!
 //! The server's host key is only recorded during the handshake; nothing is
 //! sent to the server (no user name, no password) until the page has checked
@@ -26,22 +27,43 @@ mod telnet;
 mod rdp;
 mod vnc;
 mod ws;
+mod history;
 
-/// The Telnet code shared with the app expects the Proxmox console framing
-/// here; the web app never uses that mode, but the code must build.
-mod proxmox {
-    pub mod ws {
-        pub fn term_input(data: &[u8]) -> Vec<u8> {
-            let mut out = format!("0:{}:", data.len()).into_bytes();
-            out.extend_from_slice(data);
-            out
-        }
-        pub fn term_resize(cols: u16, rows: u16) -> Vec<u8> {
-            format!("1:{cols}:{rows}:").into_bytes()
-        }
+mod https;
+mod socket;
+mod timer;
+
+/// Proxmox sessions (and the Proxmox console framing Telnet shares).
+mod proxmox;
+/// Server management (Redfish) sessions.
+mod bmc;
+/// S3 sessions (the file browser).
+mod s3;
+/// MQTT sessions (the broker explorer).
+mod mqtt;
+/// Kubernetes clusters.
+mod k8s;
+
+/// Certificate checks, as the app makes them for HTTPS sessions.
+#[path = "../../../src/ftp/tls.rs"]
+#[allow(dead_code)]
+mod ftp_tls;
+mod ftp {
+    pub(crate) use super::ftp_tls as tls;
+}
+
+mod tls {
+    #[allow(deprecated)]
+    pub fn ring_provider() -> rustls::crypto::CryptoProvider {
+        rustls::crypto::ring::default_provider()
     }
 }
 
+pub use bmc::WebBmc;
+pub use proxmox::WebProxmox;
+pub use k8s::{WebK8s, WebK8sLog};
+pub use mqtt::WebMqtt;
+pub use s3::WebS3;
 pub use sftp::WebSftp;
 pub use tcp::WebTcp;
 pub use telnet::WebTelnet;

@@ -34,6 +34,9 @@ pub(crate) fn agent_key(agent_key: &str) -> Result<[u8; 32], JsValue> {
 pub struct WebTcp {
     pub(crate) io: Option<BoxIo>,
     pub(crate) keep: Keep,
+    /// A Proxmox text console (termproxy framing, not Telnet): only ever
+    /// made by `WebProxmox.term`.
+    pub(crate) proxmox_console: bool,
 }
 
 #[wasm_bindgen]
@@ -44,7 +47,7 @@ impl WebTcp {
         future_to_promise(async move {
             let key = self::agent_key(&agent_key)?;
             let stream = crate::stop::guarded(async { agent::connect(&hub_url, &pass, &key).await.map_err(js_err) }, stop).await?;
-            Ok(WebTcp { io: Some(Box::new(stream)), keep: None }.into())
+            Ok(WebTcp { io: Some(Box::new(stream)), keep: None, proxmox_console: false }.into())
         })
     }
 
@@ -55,7 +58,7 @@ impl WebTcp {
         future_to_promise(async move {
             let stream = crate::stop::guarded(crate::open_direct(&via, &host, port), stop).await?;
             let keep: Rc<dyn std::any::Any> = via;
-            Ok(WebTcp { io: Some(Box::new(stream)), keep: Some(keep) }.into())
+            Ok(WebTcp { io: Some(Box::new(stream)), keep: Some(keep), proxmox_console: false }.into())
         })
     }
 }

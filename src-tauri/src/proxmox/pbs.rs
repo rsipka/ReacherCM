@@ -504,7 +504,7 @@ impl ProxmoxConn {
         if !ns.is_empty() {
             body["ns"] = json!(ns);
         }
-        self.client.send_as(None, reqwest::Method::PUT, &format!("{base}/protected"), &[], Some(&body)).await.map(|_| ())
+        self.client.send_as(None, super::client::Method::PUT, &format!("{base}/protected"), &[], Some(&body)).await.map(|_| ())
     }
 
     /// Forget (delete) a backup.
@@ -512,7 +512,7 @@ impl ProxmoxConn {
         let base = self.check_store(store).await?;
         check_backup(ns, kind, id)?;
         let q = snapshot_query(ns, kind, id, time);
-        self.client.send_as(None, reqwest::Method::DELETE, &format!("{base}/snapshots"), &q, None).await.map(|_| ())
+        self.client.send_as(None, super::client::Method::DELETE, &format!("{base}/snapshots"), &q, None).await.map(|_| ())
     }
     /// Preview (`dry_run`) or run a prune of one backup group; what it keeps
     /// and removes.
