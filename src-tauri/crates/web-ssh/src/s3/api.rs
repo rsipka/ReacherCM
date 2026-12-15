@@ -122,7 +122,6 @@ fn amz_date() -> String {
 struct Head {
     size: u64,
     etag: Option<String>,
-    version: Option<String>,
 }
 
 /// `Content-Range: bytes first-last/total` as numbers.
@@ -290,7 +289,6 @@ impl Conn {
             Ok(r) => Ok(Some(Head {
                 size: r.header("content-length").and_then(|l| l.trim().parse().ok()).unwrap_or(0),
                 etag: r.header("etag").map(str::to_string).filter(|e| !e.is_empty()),
-                version: r.header("x-amz-version-id").map(str::to_string).filter(|v| !v.is_empty() && v != "null"),
             })),
             Err(S3Error::NotFound(_)) => Ok(None),
             Err(e) => Err(e),
@@ -381,13 +379,9 @@ impl Conn {
         let bucket = need_bucket(bucket, "Downloading")?;
         let head = self.head(&bucket, &key).await?.ok_or_else(|| S3Error::NotFound(format!("{path} does not exist")))?;
         let total = head.size;
-        // Every range from the very version measured: its version id where
-        // the bucket keeps versions, else If-Match on its ETag (a replaced
-        // object then fails with 412 instead of mixing two versions).
-        let query = match &head.version {
-            Some(v) => q(&[("versionId", v)]),
-            None => Vec::new(),
-        };
+        // Every range from the very object measured: If-Match on its ETag (a
+        // replaced object then fails with 412 instead of mixing two). No
+        // versionId: that would need s3:GetObjectVersion as well.
         let changed = || S3Error::Other(format!("{path} changed while it was downloading; download it again"));
         let tell = |done: u64| {
             if let Some(f) = progress {
@@ -406,7 +400,7 @@ impl Conn {
             if let Some(etag) = &head.etag {
                 headers.push(("if-match", etag.clone()));
             }
-            let r = match self.send("GET", Some(&bucket), &key, &query, None, &headers).await {
+            let r = match self.send("GET", Some(&bucket), &key, &[], None, &headers).await {
                 Ok(r) => r,
                 Err(e) if e.to_string().contains("412 Precondition Failed") => return Err(changed()),
                 Err(e) => return Err(e),
