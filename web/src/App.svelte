@@ -31,6 +31,11 @@
 	import SessionEditor from './SessionEditor.svelte';
 	import FolderEditor from './FolderEditor.svelte';
 	import PrefsPanel from './PrefsPanel.svelte';
+	import Toasts from './Toasts.svelte';
+	import { onTabRequest, type TabRequest } from './lib/open-tab';
+	import { savedSessionId } from './lib/https';
+	import { BMC_VNC_PORT, bmcConsoleSession, bmcVncSession } from '#lib/sessions/bmc-console.js';
+	import type { ProxmoxConsole } from '#lib/ipc/proxmox.js';
 
 	type Stage = 'loading' | 'signed-out' | 'approve' | 'locked' | 'open';
 
@@ -60,6 +65,10 @@
 		found: Found;
 		/** The tab's colour (the app's tab colours), if any. */
 		color: string | null;
+		/** A Proxmox console of the session (its own tab holds the login). */
+		consoleOf?: { kind: 'vnc' | 'term'; target: ProxmoxConsole };
+		/** Typed once logged in (a BMC's serial console command). */
+		afterLogin?: string;
 	}
 	let tabs = $state<Tab[]>([]);
 	/** The tab showing; null: the session list. */
@@ -124,10 +133,12 @@
 		};
 		addEventListener('dragover', keepPage);
 		addEventListener('drop', keepPage);
+		onTabRequest(openRequested);
 		// The split shows with room for it; below, the focused pane alone.
 		const resized = () => (wide = innerWidth >= split.SPLIT_MIN_WIDTH);
 		addEventListener('resize', resized);
 		return () => {
+			onTabRequest(null);
 			for (const name of ['pointerdown', 'keydown']) removeEventListener(name, activity, true);
 			removeEventListener('dragover', keepPage);
 			removeEventListener('drop', keepPage);
@@ -345,6 +356,32 @@
 			color: tabColor(session, vault)
 		});
 		selectTab(key);
+	}
+
+	/** A tab a session's page asked for: a Proxmox console, or a server
+	 *  management session's text console, SSH or VNC (to its controller). */
+	function openRequested(r: TabRequest) {
+		// Pages name their tab (lib/https.ts tabKey); the list, the saved session.
+		const saved = savedSessionId(r.sessionId);
+		const base = lookup(saved);
+		if (!base) return;
+		const name: string = base.raw.name || base.raw.host || '';
+		const key = nextKey++;
+		if (r.kind === 'proxmox-console') {
+			tabs.push({ key, session: saved, title: r.title, found: base, color: null, consoleOf: r.console });
+		} else if (r.kind === 'bmc-console') {
+			const raw = bmcConsoleSession(base.raw as any, r.port) as unknown as Record<string, any>;
+			const title = `${name} · ${r.command ? t('bmc.text_console') : t('bmc.ssh')}`;
+			tabs.push({ key, session: saved, title, found: { ...base, raw }, color: null, afterLogin: r.command });
+		} else {
+			const vnc = base.raw.bmc?.vnc ?? {};
+			const raw = bmcVncSession(base.raw as any, Number(vnc.port) || BMC_VNC_PORT, vnc.password ?? '') as unknown as Record<string, any>;
+			// An iDRAC with SSL encryption on wraps VNC in TLS; its certificate
+			// is the controller's own, so the ones trusted for it count.
+			if (vnc.tls) raw.vnc = { encryption: 'tls', certs: Array.isArray(base.raw.bmc?.certs) ? base.raw.bmc.certs : [] };
+			tabs.push({ key, session: saved, title: `${name} · VNC`, found: { ...base, raw }, color: null });
+		}
+		show(key);
 	}
 
 	// ---- Split view (the app's rules, #lib/terminal/split) -----------------
@@ -824,7 +861,7 @@
 		}
 	}
 
-	const CONNECTABLE = new Set(['ssh', 'telnet', 'vnc', 'rdp']);
+	const CONNECTABLE = new Set(['ssh', 'telnet', 'vnc', 'rdp', 'proxmox', 'bmc']);
 
 	/** The person's snippets (their own vault). */
 	const snippetList = $derived(vaults.find((v) => v.personal)?.snippets ?? []);
@@ -997,6 +1034,8 @@
 								focusRequest={focusAsk.key === tab.key ? focusAsk.n : 0}
 								snippets={snippetList}
 								tabId={keyOf(tab.key)}
+								consoleOf={tab.consoleOf}
+								afterLogin={tab.afterLogin}
 								split={wide
 									? {
 											can: !!splitPartner(tab.key),
@@ -1092,6 +1131,7 @@
 	{:else if stage === 'loading'}
 		<p class="muted">{t('web.loading')}</p>
 	{/if}
+	<Toasts />
 </main>
 
 <style>
