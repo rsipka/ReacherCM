@@ -71,7 +71,11 @@ const KEEP = [
 	'security.unlock_keys_at_start',
 	'authprompt.unlock_',
 	'authprompt.title_unlock',
-	'settings.double_click_open'
+	'settings.double_click_open',
+	'compare.',
+	'tags.',
+	'start.recent',
+	'quick_connect.'
 ];
 function webStrings(): Plugin {
 	return {

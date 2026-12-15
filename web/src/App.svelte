@@ -14,7 +14,7 @@
 	import icon from '../../static/app-icon.png';
 	import SessionView from './SessionView.svelte';
 	import BroadcastBar from './BroadcastBar.svelte';
-	import { broadcastTargets, stopBroadcast } from './lib/broadcast.svelte';
+	import { broadcastTargets, broadcastWhenOpen, stopBroadcast } from './lib/broadcast.svelte';
 	import { BROADCAST_ICON } from '#lib/terminal/broadcast.js';
 	import * as split from '#lib/terminal/split.js';
 	import SessionTree from './SessionTree.svelte';
@@ -25,6 +25,11 @@
 	import BulkEditor from './BulkEditor.svelte';
 	import CredentialFolderEditor from './CredentialFolderEditor.svelte';
 	import MoveToVault from './MoveToVault.svelte';
+	import SessionCompare from './SessionCompare.svelte';
+	import RunCommand from './RunCommand.svelte';
+	import QuickConnect from './QuickConnect.svelte';
+	import { noteSessionUsed } from '#lib/state/recents.svelte.js';
+	import type { Change } from './lib/edit';
 	import type { FolderFields } from './FolderEditor.svelte';
 	import VaultPanel from './VaultPanel.svelte';
 	import CredentialList from './CredentialList.svelte';
@@ -103,6 +108,10 @@
 		| { kind: 'bulk'; picked: Picked[] }
 		| { kind: 'cred-folder'; vault: VaultView; folder: CredentialFolder | null; parentId: string | null }
 		| { kind: 'vault-move'; picked: Picked[] }
+		| { kind: 'compare'; picked: Picked[] }
+		| { kind: 'run'; picked: Picked[]; tag: string }
+		| { kind: 'quick' }
+		| { kind: 'open-all'; picked: Picked[]; from: { tag: string } | { folder: string }; broadcast: boolean }
 		| { kind: 'vault'; vaultId: string; tab: VaultTab; edit?: string | null; folderId?: string | null }
 		| { kind: 'unlock-keys'; keys: LockedKey[] };
 	let dialog = $state<Dialog | null>(null);
@@ -540,11 +549,24 @@
 
 	/** A saved session by id in any open vault, with its vault's credentials. */
 	function lookup(id: string): Found | undefined {
-		for (const vault of vaults) {
-			const s = vault.sessions.find((x) => x.id === id);
-			if (s) return { raw: s.raw, credentials: vault.credentials, folders: folderMap(vault) };
-		}
-		return undefined;
+		return lookupFrom(null)(id);
+	}
+
+	/** Saved sessions by id, those of `first` before other vaults' (a route
+	 *  step names a session of its own vault; ids may repeat across vaults). */
+	function lookupFrom(first: VaultView | null): (id: string) => Found | undefined {
+		return (id) => {
+			for (const vault of first ? [first, ...vaults.filter((v) => v.id !== first.id)] : vaults) {
+				const s = vault.sessions.find((x) => x.id === id);
+				if (s) return { raw: s.raw, credentials: vault.credentials, folders: folderMap(vault) };
+			}
+			return undefined;
+		};
+	}
+
+	/** The one saved session picked, in its own vault: what runs is what was shown. */
+	function foundOf(p: Picked): Found {
+		return { raw: p.session.raw, credentials: p.vault.credentials, folders: folderMap(p.vault) };
 	}
 
 	/** A session's tab colour, as the app picks it: its own, its folders',
@@ -566,7 +588,7 @@
 		return resolveTabColor({ tab_color: session.raw.tab_color, folder_id: session.folderId, tags: session.tags }, folders, prefs.tabColors, tagColor)?.css ?? null;
 	}
 
-	function openTab(session: Session, vault: VaultView) {
+	function openTab(session: Session, vault: VaultView, focus = true): number {
 		// By id: the tab keeps a proxied copy, never the same object.
 		const same = tabs.filter((tab) => tab.session === session.id).length;
 		const key = nextKey++;
@@ -577,7 +599,52 @@
 			found: { raw: session.raw, credentials: vault.credentials, folders: folderMap(vault) },
 			color: tabColor(session, vault)
 		});
+		// For the list's Recent and its Recently used sort (this browser only).
+		noteSessionUsed(session.id);
+		if (focus) selectTab(key);
+		return key;
+	}
+
+	/** Quick Connect: a host that is not saved, in a tab of its own. */
+	function openQuick(raw: Record<string, any>) {
+		dialog = null;
+		const key = nextKey++;
+		tabs.push({ key, session: raw.id, title: raw.name, found: { raw, credentials: new Map(), folders: new Map() }, color: null });
 		selectTab(key);
+	}
+
+	// ---- Open all (a tag's or a folder's sessions), Run a command, Compare ----
+
+	function askOpenAll(picked: Picked[], from: { tag: string } | { folder: string }) {
+		if (!picked.length) {
+			if ('tag' in from) tell(t('tags.open_none', { tag: from.tag }));
+			return;
+		}
+		dialog = { kind: 'open-all', picked, from, broadcast: false };
+	}
+
+	function openAll(picked: Picked[], broadcast: boolean) {
+		dialog = null;
+		const keys = picked.map((p, i) => openTab(p.session, p.vault, i === picked.length - 1));
+		if (broadcast) broadcastWhenOpen(keys.map((k) => keyOf(k)));
+	}
+
+	function askRun(picked: Picked[], tag: string) {
+		if (!picked.length) {
+			if (tag) tell(t('tags.run_none', { tag }));
+			return;
+		}
+		dialog = { kind: 'run', picked, tag };
+	}
+
+	/** Records for the list's order (Move up/down, a folder's sort, Sort by name once). */
+	async function saveOrder(vault: VaultView, changes: Change[]) {
+		error = '';
+		try {
+			await change(vault, changes);
+		} catch (e) {
+			error = t(e instanceof EditError ? e.key : 'web.edit_failed');
+		}
 	}
 
 	/** A tab a session's page asked for: a Proxmox console, or a server
@@ -1240,6 +1307,11 @@
 						{onbulk}
 						ondropsessions={dropSessions}
 						ondropfolder={dropFolder}
+						onorder={saveOrder}
+						oncompare={(picked) => (dialog = { kind: 'compare', picked })}
+						onopenall={askOpenAll}
+						onrun={askRun}
+						onquick={() => (dialog = { kind: 'quick' })}
 					/>
 				{/if}
 				<p class="muted note">{t('web.read_only_note')}</p>
@@ -1292,7 +1364,10 @@
 						</div>
 					{/if}
 					{#if active === null}
-						<p class="muted empty">{t('web.list_pick')}</p>
+						<div class="muted empty">
+							<p>{t('web.list_pick')}</p>
+							<button onclick={() => (dialog = { kind: 'quick' })}>{t('session.quick_connect')}…</button>
+						</div>
 					{/if}
 				</div>
 			</section>
@@ -1300,7 +1375,7 @@
 		{#if dialog}
 			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 			<div class="overlay" onclick={(e) => e.target === e.currentTarget && (dialog = null)}>
-				<div class="dialog" role="dialog" aria-modal="true">
+				<div class="dialog" class:wide={dialog.kind === 'compare' || dialog.kind === 'run'} role="dialog" aria-modal="true">
 					{#if dialog.kind === 'session'}
 						{@const d = dialog}
 						<SessionEditor
@@ -1363,6 +1438,35 @@
 								if (count) tell(t('web.keys_unlocked', { count: String(count) }));
 							}}
 						/>
+					{:else if dialog.kind === 'compare'}
+						{@const d = dialog}
+						<SessionCompare
+							picked={d.picked}
+							{vaults}
+							onedit={(p) => (dialog = { kind: 'session', vault: p.vault, session: p.session, folderId: p.session.folderId, duplicate: false })}
+							onclose={() => (dialog = null)}
+						/>
+					{:else if dialog.kind === 'run'}
+						{@const d = dialog}
+						<RunCommand picked={d.picked} tag={d.tag} {foundOf} {lookupFrom} onclose={() => (dialog = null)} />
+					{:else if dialog.kind === 'quick'}
+						<QuickConnect onconnect={openQuick} oncancel={() => (dialog = null)} />
+					{:else if dialog.kind === 'open-all'}
+						{@const d = dialog}
+						{@const count = String(d.picked.length)}
+						{@const terminals = d.picked.filter((p) => p.session.kind === 'ssh' || p.session.kind === 'telnet').length}
+						<div class="editor card">
+							<h2>{'tag' in d.from ? t('tags.open_title', { count, tag: d.from.tag }) : t('folder.open_all_title', { count })}</h2>
+							<p>{'tag' in d.from ? t('tags.open_message', { tag: d.from.tag }) : t('folder.open_all_message', { name: d.from.folder })}</p>
+							{#if terminals > 1}
+								<label class="check"><input type="checkbox" bind:checked={d.broadcast} /> {t('tags.open_broadcast', { count: String(terminals) })}</label>
+								{#if d.broadcast && broadcastTargets().length}<p class="muted note-small">{t('web.broadcast_replaces')}</p>{/if}
+							{/if}
+							<div class="row">
+								<button class="primary" onclick={() => openAll(d.picked, d.broadcast)}>{t('folder.open_all_confirm', { count })}</button>
+								<button onclick={() => (dialog = null)}>{t('web.cancel')}</button>
+							</div>
+						</div>
 					{:else}
 						<PrefsPanel onclose={() => (dialog = null)} ontags={() => openVaultPage('tags')} />
 					{/if}
@@ -1597,6 +1701,9 @@
 		margin-top: 40px;
 		text-align: center;
 	}
+	.empty button {
+		width: auto;
+	}
 	.tabs .list-tab {
 		display: none;
 	}
@@ -1689,6 +1796,29 @@
 	}
 	.dialog {
 		width: min(640px, 100%);
+	}
+	.dialog.wide {
+		width: min(1100px, 100%);
+	}
+	.dialog h2,
+	.dialog p {
+		margin: 0;
+	}
+	.dialog .row {
+		display: flex;
+		gap: 8px;
+	}
+	.dialog label.check {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 13px;
+	}
+	.dialog label.check input {
+		width: auto;
+	}
+	.note-small {
+		font-size: 12px;
 	}
 	.pane[hidden] {
 		display: none;

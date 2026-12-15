@@ -9,9 +9,12 @@
 	import DistroIcon from '#lib/components/sessions/DistroIcon.svelte';
 	import TagMarker from '#lib/components/tags/TagMarker.svelte';
 	import { getDistroIcon } from '#lib/data/distro-icons.js';
-	import { MAX_MARKERS, markersFor, type VaultTagStyles } from '#lib/sessions/tags.js';
+	import { hasTag, MAX_MARKERS, markersFor, uniqueTags, type VaultTagStyles } from '#lib/sessions/tags.js';
+	import { recentSessionIds } from '#lib/state/recents.svelte.js';
 	import { buildTree, matcher, vaultLabel, type Action, type BulkAction, type Node, type Picked, type Target } from './lib/tree';
 	import { canMoveFolder, placeAt } from './lib/bulk';
+	import { canReorder, FOLDER_SORTS, folderSortChange, LIST_SORTS, sortByNameChanges, stepChanges, type FolderSort, type ListSort } from './lib/order';
+	import type { Change } from './lib/edit';
 	import type { Folder, Session, VaultView } from './lib/vault';
 	import { prefs } from './lib/prefs.svelte';
 
@@ -33,9 +36,134 @@
 		ondropsessions?: (vault: VaultView, sessions: Session[], folderId: string | null, order?: string[]) => void;
 		/** A folder dropped on another (null: the top). */
 		ondropfolder?: (vault: VaultView, folder: Folder, parentId: string | null) => void;
+		/** Records to write for the order: Move up/down, a folder's sort, Sort by name once. */
+		onorder?: (vault: VaultView, changes: Change[]) => void;
+		/** Compare these sessions side by side. */
+		oncompare?: (picked: Picked[]) => void;
+		/** Open these sessions, each in a tab (after asking): those with a tag, or in a folder. */
+		onopenall?: (picked: Picked[], from: { tag: string } | { folder: string }) => void;
+		/** Run a command on these SSH sessions without tabs: those with a tag, or the selected ones ('' tag). */
+		onrun?: (picked: Picked[], tag: string) => void;
+		/** Connect to a host that is not saved. */
+		onquick?: () => void;
 	}
 
-	let { vaults, search = $bindable(), connectable, open, current, onopen, onaction, onbulk, ondropsessions, ondropfolder }: Props = $props();
+	let { vaults, search = $bindable(), connectable, open, current, onopen, onaction, onbulk, ondropsessions, ondropfolder, onorder, oncompare, onopenall, onrun, onquick }: Props = $props();
+
+	// ---- The list's sort (kept in this browser, as the app keeps it per device) ----
+
+	const SORT_KEY = 'reachercm-web-sort';
+	let sort = $state<ListSort>(readSort());
+
+	function readSort(): ListSort {
+		try {
+			const v = localStorage.getItem(SORT_KEY);
+			return LIST_SORTS.some(([k]) => k === v) ? (v as ListSort) : 'default';
+		} catch {
+			return 'default';
+		}
+	}
+
+	function setSort(next: ListSort) {
+		sort = next;
+		try {
+			localStorage.setItem(SORT_KEY, next);
+		} catch {
+			// Not remembered; the list still sorts.
+		}
+	}
+
+	/** A folder's own sort (null: it follows the list). */
+	function folderSort(vault: VaultView, folderId: string | null): FolderSort {
+		return folderId ? (vault.folders.find((f) => f.id === folderId)?.session_sort ?? null) : null;
+	}
+
+	/** The sessions shown beside this one (its folder's, or those in none), in the order on screen. */
+	function siblingsOf(vault: VaultView, s: Session): Session[] {
+		const tree = shown.find((x) => x.vault.id === vault.id)?.tree;
+		if (!tree) return [];
+		if (tree.loose.some((x) => x.id === s.id)) return tree.loose;
+		const walk = (nodes: Node[]): Session[] | undefined => {
+			for (const node of nodes) {
+				if (node.sessions.some((x) => x.id === s.id)) return node.sessions;
+				const found = walk(node.children);
+				if (found) return found;
+			}
+			return undefined;
+		};
+		return walk(tree.roots) ?? [];
+	}
+
+	/** Can this session move a step in its folder (Move up/down)? */
+	function steppable(vault: VaultView, s: Session): boolean {
+		return !!onorder && writable(vault) && canReorder(folderSort(vault, s.folderId), sort, !!keep);
+	}
+
+	function moveStep(target: Target, step: -1 | 1) {
+		menu = null;
+		const { vault, session } = target;
+		if (!session || !steppable(vault, session)) return;
+		const changes = stepChanges(siblingsOf(vault, session), session.id, step, session.folderId ?? null);
+		if (changes.length) onorder?.(vault, changes);
+	}
+
+	function setFolderSort(vault: VaultView, folder: Folder, next: FolderSort) {
+		menu = null;
+		if ((folder.session_sort ?? null) === next) return;
+		onorder?.(vault, [folderSortChange(folder, next)]);
+	}
+
+	function sortFolderByName(vault: VaultView, folder: Folder) {
+		menu = null;
+		const changes = sortByNameChanges(vault.folders, vault.sessions, folder.id);
+		// The list then shows the saved order, as in the app.
+		setSort('default');
+		if (changes.length) onorder?.(vault, changes);
+	}
+
+	// ---- Sessions with a tag (Open all, Run a command) ----
+
+	/** Sessions with this tag in every vault that the browser can open, in the list's order. */
+	function tagged(tag: string, sshOnly = false): Picked[] {
+		const out: Picked[] = [];
+		for (const vault of vaults) {
+			if (vault.error) continue;
+			const list = vault.sessions.filter((s) => hasTag(s.tags, tag) && connectable.has(s.kind) && (!sshOnly || isSsh(s)));
+			for (const session of buildTree([], list, undefined, sort, recentSessionIds()).loose) out.push({ vault, session });
+		}
+		return out;
+	}
+
+	/** An SSH terminal session (not a files-only one): a command can run on it. */
+	function isSsh(s: Session): boolean {
+		return s.kind === 'ssh' && s.raw?.files !== 'sftp' && s.raw?.files !== 'scp';
+	}
+
+	function openTagged(tag: string) {
+		menu = null;
+		onopenall?.(tagged(tag), { tag });
+	}
+
+	function runTagged(tag: string) {
+		menu = null;
+		onrun?.(tagged(tag, true), tag);
+	}
+
+	/** Every session inside a folder that the browser can open, as the list shows them. */
+	function openableInside(vault: VaultView, folderId: string): Picked[] {
+		const tree = shown.find((x) => x.vault.id === vault.id)?.tree;
+		const out: Picked[] = [];
+		const walk = (node: Node, inside: boolean) => {
+			const here = inside || node.folder.id === folderId;
+			node.children.forEach((c) => walk(c, here));
+			if (here) for (const session of node.sessions) if (connectable.has(session.kind)) out.push({ vault, session });
+		};
+		tree?.roots.forEach((n) => walk(n, false));
+		return out;
+	}
+
+	/** What the menu shows: its main list, a session's tags, or a folder's sort. */
+	let menuPage = $state<'main' | 'tags' | 'sort'>('main');
 
 	// ---- Selecting several (Ctrl/Cmd+click, Shift+click, or Select sessions) ----
 
@@ -242,9 +370,8 @@
 	/** Sessions dropped beside a session: into its folder at that place,
 	 *  where the folder keeps its own order and no search is on. */
 	function reorderable(vault: VaultView, folderId: string | null): boolean {
-		if (!drag?.sessions || drag.vault.id !== vault.id || keep) return false;
-		const sort = folderId ? vault.folders.find((f) => f.id === folderId)?.session_sort : null;
-		return !sort || sort === 'manual';
+		if (!drag?.sessions || drag.vault.id !== vault.id) return false;
+		return canReorder(folderSort(vault, folderId), sort, !!keep);
 	}
 
 	function overRow(event: DragEvent, s: Session, vault: VaultView, folderId: string | null) {
@@ -294,6 +421,7 @@
 	function openMenu(event: MouseEvent, target: Target) {
 		if (!menuable(target)) return;
 		event.preventDefault();
+		menuPage = 'main';
 		menu = { x: Math.min(event.clientX, innerWidth - 220), y: Math.min(event.clientY, innerHeight - 340), target };
 	}
 
@@ -317,6 +445,7 @@
 				press = null;
 				pressed = true;
 				heldAt = Date.now();
+				menuPage = 'main';
 				menu = { x: Math.min(x, innerWidth - 220), y: Math.min(y, innerHeight - 340), target };
 			}, 500)
 		};
@@ -378,8 +507,23 @@
 	);
 
 	const shown = $derived(
-		vaults.map((vault) => ({ vault, tree: vault.error ? null : buildTree(vault.folders, vault.sessions, keep) }))
+		vaults.map((vault) => ({ vault, tree: vault.error ? null : buildTree(vault.folders, vault.sessions, keep, sort, recentSessionIds()) }))
 	);
+
+	/** Sessions connected to lately in this browser, newest first. */
+	const recents = $derived.by(() => {
+		const out: Picked[] = [];
+		for (const id of recentSessionIds()) {
+			for (const vault of vaults) {
+				const session = vault.error ? undefined : vault.sessions.find((s) => s.id === id);
+				if (session && (!keep || keep(session))) {
+					out.push({ vault, session });
+					break;
+				}
+			}
+		}
+		return out;
+	});
 
 	const favorites = $derived(
 		vaults.flatMap((vault) => vault.sessions.filter((s) => s.favorite && (!keep || keep(s))).map((session) => ({ session, vault })))
@@ -515,7 +659,17 @@
 {/snippet}
 
 <div class="tree">
-	<input class="search" type="search" placeholder={t('web.search')} aria-label={t('web.search')} bind:value={search} />
+	<div class="toolbar">
+		<input class="search" type="search" placeholder={t('web.search')} aria-label={t('web.search')} bind:value={search} />
+		<select class="sort" title={t('session.sort_by')} aria-label={t('session.sort_by')} value={sort} onchange={(e) => setSort(e.currentTarget.value as ListSort)}>
+			{#each LIST_SORTS as [key, label] (key)}<option value={key}>{t(label)}</option>{/each}
+		</select>
+		{#if onquick}
+			<button class="tool" title={t('session.quick_connect')} aria-label={t('session.quick_connect')} onclick={onquick}>
+				<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z" /></svg>
+			</button>
+		{/if}
+	</div>
 	{#if onbulk && (selecting || selected.size > 0)}
 		<div class="bulk-bar" role="toolbar" aria-label={t('session.selection')}>
 			<span class="bulk-count">{t('session.selected_n', { count: String(picked.length) })}</span>
@@ -523,6 +677,8 @@
 			<button class="small" onclick={stopSelecting}>{t('session.done_selecting')}</button>
 			<div class="bulk-actions">
 				<button class="small" disabled={!picked.length} onclick={() => bulk('edit', picked)}>{t('bulk.edit')}</button>
+				{#if oncompare}<button class="small" disabled={picked.length < 2} title={t('compare.hint')} onclick={() => oncompare(picked)}>{t('compare.action')}</button>{/if}
+				{#if onrun}<button class="small" disabled={!picked.some((p) => isSsh(p.session))} onclick={() => onrun(picked.filter((p) => isSsh(p.session)), '')}>{t('tags.menu_run')}</button>{/if}
 				<select
 					class="small"
 					aria-label={t('session.move_to_folder')}
@@ -557,6 +713,18 @@
 			{#if isOpen(id)}
 				{#each favorites as f (f.vault.id + f.session.id)}
 					{@render row(f.session, f.vault, 0)}
+				{/each}
+			{/if}
+		{/if}
+		{#if recents.length}
+			{@const id = 'recent'}
+			<button class="vault" aria-expanded={isOpen(id)} onclick={() => toggle(id)}>
+				<svg class="chevron" class:turned={isOpen(id)} width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+				<span class="name">{t('start.recent')}</span>
+			</button>
+			{#if isOpen(id)}
+				{#each recents as r (r.vault.id + r.session.id)}
+					{@render row(r.session, r.vault, 0)}
 				{/each}
 			{/if}
 		{/if}
@@ -612,7 +780,27 @@
 	<!-- A sheet from the bottom on phones (style.css), named by what it acts on. -->
 	<div class="menu sheetable" role="menu" style:left="{menu.x}px" style:top="{menu.y}px">
 		<div class="sheet-title">{target.session ? target.session.name : target.folder ? target.folder.name : vaultLabel(target.vault)}</div>
-		{#if target.session}
+		{#if target.session && menuPage === 'tags'}
+			<button role="menuitem" class="back" onclick={() => (menuPage = 'main')}>‹ {t('tags.page')}</button>
+			{#each uniqueTags(target.session.tags) as tag (tag)}
+				<hr />
+				<div class="label">{tag}</div>
+				<button role="menuitem" title={t('tags.open_all_tagged', { tag })} onclick={() => openTagged(tag)}>{t('tags.open')}</button>
+				{#if onrun && tagged(tag, true).length}
+					<button role="menuitem" title={t('tags.run_on_tagged', { tag })} onclick={() => runTagged(tag)}>{t('tags.menu_run')}</button>
+				{/if}
+			{/each}
+		{:else if target.folder && menuPage === 'sort'}
+			{@const f = target.folder}
+			<button role="menuitem" class="back" onclick={() => (menuPage = 'main')}>‹ {t('folder.sort_sessions')}</button>
+			{#each FOLDER_SORTS as [value, label] (value ?? 'list')}
+				<button role="menuitem" class:current-choice={(f.session_sort ?? null) === value} onclick={() => setFolderSort(target.vault, f, value)}>{t(label)}</button>
+			{/each}
+			{#if f.session_sort !== 'name' && f.session_sort !== 'host'}
+				<hr />
+				<button role="menuitem" disabled={!inside(target.vault, f.id).length} onclick={() => sortFolderByName(target.vault, f)}>{t('folder.sort_by_name')}</button>
+			{/if}
+		{:else if target.session}
 			{#if connectable.has(target.session.kind)}
 				<button role="menuitem" onclick={() => act('connect')}>{t('web.connect')}</button>
 			{/if}
@@ -620,11 +808,19 @@
 				{@const many = pickedFor(target)}
 				{#if many.length > 1}
 					<button role="menuitem" onclick={() => bulk('edit', many)}>{t('bulk.edit_n', { count: String(many.length) })}</button>
+					{#if oncompare}<button role="menuitem" title={t('compare.hint')} onclick={() => { oncompare(many); menu = null; }}>{t('compare.action_n', { count: String(many.length) })}</button>{/if}
+					{#if onrun && many.some((p) => isSsh(p.session))}<button role="menuitem" onclick={() => { onrun(many.filter((p) => isSsh(p.session)), ''); menu = null; }}>{t('tags.menu_run')}</button>{/if}
 					<button role="menuitem" onclick={() => bulk('vault', many)}>{t('session.vault_move_menu')}</button>
 					<button role="menuitem" class="danger" onclick={() => bulk('trash', many)}>{t('web.edit_trash')} ({many.length})</button>
 				{:else}
 					<button role="menuitem" onclick={() => act('edit')}>{t('web.edit_session')}</button>
-					<button role="menuitem" onclick={() => act('duplicate')}>{t('web.edit_duplicate')}</button>
+					<button role="menuitem" onclick={() => act('duplicate')}>{t('session.clone')}</button>
+					{#if steppable(target.vault, target.session)}
+						{@const sib = siblingsOf(target.vault, target.session)}
+						{@const at = sib.findIndex((x) => x.id === target.session!.id)}
+						<button role="menuitem" disabled={at <= 0} onclick={() => moveStep(target, -1)}>{t('session.move_up')}</button>
+						<button role="menuitem" disabled={at < 0 || at >= sib.length - 1} onclick={() => moveStep(target, 1)}>{t('session.move_down')}</button>
+					{/if}
 					{#if onbulk}<button role="menuitem" onclick={() => bulk('vault', many)}>{t('session.vault_move_menu')}</button>{/if}
 					{#if onbulk}
 						<button role="menuitem" onclick={() => { const k = keyOf(target.vault, target.session!); menu = null; selecting = true; selected = new Set([k]); anchor = k; }}>{t('session.select_sessions')}</button>
@@ -632,13 +828,24 @@
 					<button role="menuitem" class="danger" onclick={() => act('trash')}>{t('web.edit_trash')}</button>
 				{/if}
 			{/if}
+			{#if onopenall && uniqueTags(target.session.tags).length}
+				<button role="menuitem" onclick={() => (menuPage = 'tags')}>{t('tags.page')} ›</button>
+			{/if}
 		{:else}
 			{#if canWrite}
 				<button role="menuitem" onclick={() => act('new-session')}>{t('web.edit_new_session')}</button>
 				<button role="menuitem" onclick={() => act('new-folder')}>{t('web.edit_new_folder')}</button>
 			{/if}
+			{#if target.folder && onopenall}
+				{@const openable = openableInside(target.vault, target.folder.id)}
+				{@const fname = target.folder.name}
+				<button role="menuitem" disabled={!openable.length} onclick={() => { onopenall(openable, { folder: fname }); menu = null; }}>{t('folder.open_all', { count: String(openable.length) })}</button>
+			{/if}
 			{#if target.folder && canWrite}
 				<button role="menuitem" onclick={() => act('rename')}>{t('web.edit_folder_menu')}</button>
+				{#if onorder}
+					<button role="menuitem" onclick={() => (menuPage = 'sort')}>{t('folder.sort_sessions')} ›</button>
+				{/if}
 				{#if onbulk}
 					{@const all = inside(target.vault, target.folder.id)}
 					<button role="menuitem" disabled={!all.length} onclick={() => { const v = target.vault; menu = null; selecting = true; selected = new Set(all.map((x) => keyOf(v, x))); }}>{t('bulk.select_folder')}</button>
@@ -738,8 +945,43 @@
 		min-height: 0;
 		height: 100%;
 	}
-	.search {
+	.toolbar {
+		display: flex;
+		gap: 4px;
 		margin: 0 0 8px;
+		align-items: center;
+	}
+	.search {
+		flex: 1;
+		min-width: 0;
+		margin: 0;
+	}
+	.sort {
+		width: auto;
+		max-width: 120px;
+		font-size: 12px;
+	}
+	.toolbar .tool {
+		width: auto;
+		flex-shrink: 0;
+		padding: 5px 7px;
+		color: var(--text-2);
+	}
+	.toolbar .tool:hover {
+		color: inherit;
+	}
+	.menu .label {
+		padding: 4px 10px 2px;
+		font-size: 11px;
+		font-weight: 600;
+		color: var(--text-2);
+	}
+	.menu .back {
+		font-weight: 600;
+	}
+	.menu .current-choice::after {
+		content: ' ✓';
+		color: var(--accent);
 	}
 	.list {
 		overflow-y: auto;
