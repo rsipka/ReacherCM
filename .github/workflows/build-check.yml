@@ -241,6 +241,7 @@ jobs:
           npm run web-merge:test
           npm run web-rdp-size:test
           npm run web-bulk:test
+          npm run web-order:test
           npm run web-files:test
           npm run web-strings:test
           npm run web-auth:test

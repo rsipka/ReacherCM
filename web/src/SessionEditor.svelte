@@ -56,7 +56,7 @@
 	const DEFAULT_KEY = '@default';
 
 	// svelte-ignore state_referenced_locally
-	let name = $state(duplicate ? `${raw.name ?? ''} (${t('web.edit_copy')})` : (raw.name ?? ''));
+	let name = $state(duplicate ? t('session.clone_name', { name: raw.name ?? '' }) : (raw.name ?? ''));
 	let kind = $state<string>(raw.kind ?? 'ssh');
 	/** An SSH session that opens the file manager alone (the app's Transfers
 	 *  tab): 'sftp', 'scp', or '' for a terminal. */
@@ -330,6 +330,8 @@
 			delete out.host_keys;
 			delete out.host_keys_removed;
 			delete out.password_history;
+			// A clone comes after the sessions placed in its folder, as in the app.
+			delete out.order;
 			// A shared vault's items say which vault they are in; the personal
 			// vault's do not.
 			if (vault.personal) delete out.vault_id;

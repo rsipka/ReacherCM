@@ -17,13 +17,18 @@ export interface BroadcastInput {
 
 const state = $state<{ chosen: string[]; terminals: string[] }>({ chosen: [], terminals: [] });
 const inputs = new Map<string, BroadcastInput>();
+/** Tabs that join the broadcast once their terminal opens (Open all with
+ *  broadcast input: each tab connects, maybe asking a password, first). */
+const joining = new Set<string>();
 
 /** A terminal is open in tab `id` (or gone, with null). */
 export function registerTerminal(id: string, input: BroadcastInput | null): void {
 	if (input) {
 		inputs.set(id, input);
 		if (!state.terminals.includes(id)) state.terminals.push(id);
+		if (joining.delete(id)) state.chosen = rules.add(broadcastTargets(), [id]);
 	} else {
+		joining.delete(id);
 		inputs.delete(id);
 		state.terminals = state.terminals.filter((x) => x !== id);
 	}
@@ -55,6 +60,17 @@ export function broadcastToAll(): void {
 
 export function stopBroadcast(): void {
 	state.chosen = [];
+	joining.clear();
+}
+
+/** These tabs join the broadcast when their terminals open (or now, if open);
+ *  one that has not opened within ten minutes is left out. */
+export function broadcastWhenOpen(ids: string[]): void {
+	const open = ids.filter((id) => state.terminals.includes(id));
+	if (open.length) state.chosen = rules.add(broadcastTargets(), open);
+	const later = ids.filter((id) => !open.includes(id));
+	for (const id of later) joining.add(id);
+	setTimeout(() => later.forEach((id) => joining.delete(id)), 10 * 60_000);
 }
 
 /** Input typed into `source` (already sent there) goes to the other chosen terminals. */

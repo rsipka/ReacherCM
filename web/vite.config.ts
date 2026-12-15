@@ -67,7 +67,11 @@ const KEEP = [
 	'db.route_steps',
 	'common.',
 	'security.auto_lock',
-	'security.lock_when_hidden'
+	'security.lock_when_hidden',
+	'compare.',
+	'tags.',
+	'start.recent',
+	'quick_connect.'
 ];
 function webStrings(): Plugin {
 	return {

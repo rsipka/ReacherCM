@@ -26,6 +26,7 @@
     "web-vault:test": "node --experimental-transform-types scripts/web-vault-test.mjs",
     "web-files:test": "node --experimental-strip-types --import ./scripts/resolve-lib.mjs scripts/web-files-test.mjs",
     "web-strings:test": "node scripts/web-strings-test.mjs",
+    "web-order:test": "node --experimental-strip-types --import ./scripts/resolve-lib.mjs scripts/web-order-test.mjs",
     "web-merge:test": "node --experimental-strip-types scripts/web-merge-test.mjs",
     "test:scripts": "node scripts/script-tests.mjs",
     "release": "node scripts/release.mjs",

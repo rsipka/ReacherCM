@@ -2,7 +2,7 @@
 // nested, with the sessions inside in the folder's order.
 
 import { t } from '../../../src/lib/i18n';
-import { byHost, byName, bySavedOrder } from '#lib/sessions/folder-tree.js';
+import { sortIn, sortList, type ListSort } from './order';
 import type { Folder, Session, VaultView } from './vault';
 
 /** A vault's name as people see it: the personal one is "Private", as in the app. */
@@ -16,6 +16,7 @@ export type Action =
 	| 'connect'
 	| 'edit'
 	| 'duplicate'
+	| 'compare'
 	| 'trash'
 	| 'new-session'
 	| 'new-folder'
@@ -60,15 +61,17 @@ export interface Tree {
 	loose: Session[];
 }
 
-function ordered(list: Session[], sort: Folder['session_sort']): Session[] {
-	if (sort === 'name') return byName(list);
-	if (sort === 'host') return byHost(list);
-	return bySavedOrder(list);
-}
-
-/** The tree of one vault, every folder as the app shows it. With `keep`
- *  (a search), only the sessions it accepts and the folders holding them. */
-export function buildTree(folders: Folder[], sessions: Session[], keep?: (s: Session) => boolean): Tree {
+/** The tree of one vault, every folder as the app shows it: each folder in
+ *  its own sort, else the list's (`sort`; Recent by `recent`, this
+ *  browser's connect history). With `keep` (a search), only the sessions
+ *  it accepts and the folders holding them. */
+export function buildTree(
+	folders: Folder[],
+	sessions: Session[],
+	keep?: (s: Session) => boolean,
+	sort: ListSort = 'default',
+	recent: readonly string[] = []
+): Tree {
 	const nodes = new Map<string, Node>(folders.map((folder) => [folder.id, { folder, sessions: [], children: [], total: 0 }]));
 	const loose: Session[] = [];
 	for (const s of sessions) {
@@ -89,11 +92,11 @@ export function buildTree(folders: Folder[], sessions: Session[], keep?: (s: Ses
 		const total = node.sessions.length + children.reduce((sum, c) => sum + c.total, 0);
 		// A search shows only where its matches are.
 		if (total === 0 && keep) return null;
-		return { ...node, sessions: ordered(node.sessions, node.folder.session_sort), children, total };
+		return { ...node, sessions: sortIn(node.sessions, node.folder.session_sort, sort, recent), children, total };
 	}
 	return {
 		roots: roots.map(finish).filter((n): n is Node => n !== null),
-		loose: bySavedOrder(loose)
+		loose: sortList(loose, sort, recent)
 	};
 }
 
