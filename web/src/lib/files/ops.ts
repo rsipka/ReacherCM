@@ -4,7 +4,7 @@
  * `npm run web-files:test` runs it in Node against folders in memory.
  */
 import { parseTarget } from '#lib/explorer/copy-target.js';
-import { Cancelled, Conflict, copyTree, FolderInTheWay, join, MAX_TRANSFER, normalize, removeCopied, type Copied, type Fs, type FsEntry } from './fs.ts';
+import { Cancelled, Conflict, copyTree, FolderInTheWay, join, MAX_TRANSFER, normalize, type Fs, type FsEntry } from './fs.ts';
 
 export { Cancelled, Conflict, FolderInTheWay };
 
@@ -58,11 +58,9 @@ export interface TransferResult {
 	done: string[];
 	/** Nothing happened: the person said no to overwriting. */
 	declined?: boolean;
-	/** A move: items that changed or appeared in the source while it ran,
-	 *  left there (so they are copied, not moved). */
-	kept?: number;
-	/** Changed files that something new pushed off their name: where they are. */
-	aside?: string[];
+	/** A move between two different places was done as a copy: the
+	 *  originals are all still there (see `transfer`). */
+	copiedOnly?: boolean;
 }
 
 /** The largest file under `path`. */
@@ -150,8 +148,7 @@ async function clashes(from: Fs, src: string, to: Fs, dst: string, out: string[]
 /**
  * Copy or move `items` from one folder to another, on the same tree or
  * across two. A move within one tree (also through two connections to
- * one server) renames; across trees it copies, then deletes only what it
- * copied and is unchanged. Folders that exist on the target are merged
+ * one server) renames; across trees it only copies (`copiedOnly`). Folders that exist on the target are merged
  * into; every file that would be replaced, also deep inside them, is
  * named in `confirmOverwrite` first, and a file that appears at a target
  * after that stops the copy rather than being overwritten.
@@ -195,8 +192,6 @@ export async function transfer(job: TransferJob): Promise<TransferResult> {
 
 	const done: string[] = [];
 	const allowed = new Set(replace);
-	let kept = 0;
-	const aside: string[] = [];
 	for (const item of job.items) {
 		if (job.cancelled?.()) throw new Cancelled();
 		const src = join(job.fromDir, item.name);
@@ -206,17 +201,15 @@ export async function transfer(job: TransferJob): Promise<TransferResult> {
 			if (there && !allowed.has(normalize(dst))) throw new Conflict(dst);
 			await to.rename(src, dst, !!there);
 		} else {
-			const copied: Copied[] = [];
-			await copyTree(job.from, src, to, dst, { replace: allowed, progress: job.progress, cancelled: job.cancelled, copied });
-			if (job.move) {
-				const left = await removeCopied(job.from, copied);
-				kept += left.kept;
-				aside.push(...left.aside);
-			}
+			await copyTree(job.from, src, to, dst, { replace: allowed, progress: job.progress, cancelled: job.cancelled });
 		}
 		done.push(item.name);
 	}
-	return kept ? { done, kept, aside } : { done };
+	// Between two different places a move only copies. Deleting the
+	// originals afterwards can't be made safe from the browser (another
+	// program may still be writing to one after it was checked), so that
+	// is left to the person (F8), with the originals marked.
+	return job.move && !rename ? { done, copiedOnly: true } : { done };
 }
 
 function baseNameOf(path: string): string {

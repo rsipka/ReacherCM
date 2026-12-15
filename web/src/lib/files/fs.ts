@@ -143,6 +143,7 @@ interface DirHandle {
 	getDirectoryHandle(name: string, options?: { create?: boolean }): Promise<DirHandle>;
 	getFileHandle(name: string, options?: { create?: boolean }): Promise<FileHandle>;
 	removeEntry(name: string, options?: { recursive?: boolean }): Promise<void>;
+	move?(parent: DirHandle, name: string): Promise<void>;
 	queryPermission?(options: { mode: 'read' | 'readwrite' }): Promise<PermissionState>;
 	requestPermission?(options: { mode: 'read' | 'readwrite' }): Promise<PermissionState>;
 }
@@ -287,8 +288,9 @@ export class LocalFs implements Fs {
 		progress?.(data.length, data.length);
 	}
 
-	/** The browser has no create-only write: the name is checked just
-	 *  before the write, which is as close as File System Access gets. */
+	/** File System Access has no create-only write, so this is not one:
+	 *  the name is checked just before writing, and a file another program
+	 *  puts there in between can still be replaced. Callers say so. */
 	async create(path: string, data: Uint8Array, progress?: Progress) {
 		if (await this.entry(path)) throw new Conflict(path);
 		await this.write(path, data, progress);
@@ -311,16 +313,10 @@ export class LocalFs implements Fs {
 		const there = await this.entry(to);
 		if (there && (!replace || there.kind === 'directory' || handle.kind === 'directory')) throw new Error(`${to}: already exists`);
 		const [toFolder, toName] = await this.split(to);
-		if (handle.kind === 'file' && handle.move) {
-			await handle.move(toFolder, toName);
-			return;
-		}
-		// No move in this browser (or a folder): copy, then delete only what
-		// was copied and has not changed since.
-		const copied: Copied[] = [];
-		await copyTree(this, from, this, to, { replace: new Set(there ? [normalize(to)] : []), copied });
-		const { kept } = await removeCopied(this, copied);
-		if (kept) throw new Error(`${from}: ${kept} items changed or appeared while moving and were left there`);
+		// Only the browser's own move: never a copy and a delete, which could
+		// lose what another program writes to the original meanwhile.
+		if (!handle.move) throw new Error(`${from}: this browser cannot move or rename this here; copy it and delete the original`);
+		await handle.move(toFolder, toName);
 	}
 }
 
@@ -349,33 +345,12 @@ export class Conflict extends Error {
 	}
 }
 
-/** What a copy took from its source, as it was when read: a move deletes
- *  only these, and only while they are still the same. */
-export interface Copied {
-	path: string;
-	/** A folder (deleted only once empty). */
-	dir: boolean;
-	/** A link: deleted as itself (what it points to is left alone). */
-	link: boolean;
-	size: number;
-	mtime: number | null;
-	/** SHA-256 of what was copied (files). */
-	hash?: string;
-}
-
-async function digest(data: Uint8Array): Promise<string> {
-	const sum = new Uint8Array(await crypto.subtle.digest('SHA-256', data as Uint8Array<ArrayBuffer>));
-	return Array.from(sum, (b) => b.toString(16).padStart(2, '0')).join('');
-}
-
 export interface CopyOptions {
 	/** Target files the person agreed to replace (normalized paths). Any
 	 *  other file found at a target stops the copy. */
 	replace: ReadonlySet<string>;
 	progress?: (path: string, done: number, total: number | null) => void;
 	cancelled?: () => boolean;
-	/** Filled with what was copied, each folder before what it holds. */
-	copied?: Copied[];
 }
 
 /**
@@ -383,7 +358,7 @@ export interface CopyOptions {
  * on the same one). Folders that exist at the target are merged into;
  * files there are replaced only when listed in `replace`.
  */
-export async function copyTree(from: Fs, src: string, to: Fs, dst: string, options: CopyOptions, track = true): Promise<void> {
+export async function copyTree(from: Fs, src: string, to: Fs, dst: string, options: CopyOptions): Promise<void> {
 	if (options.cancelled?.()) throw new Cancelled();
 	const self = await from.stat(src);
 	if (!self) throw missing(src);
@@ -392,10 +367,7 @@ export async function copyTree(from: Fs, src: string, to: Fs, dst: string, optio
 	if (there && there.dir !== dir) throw new FolderInTheWay(dst);
 	if (dir) {
 		if (!there) await to.mkdir(dst);
-		// A link to a folder is copied with what it holds, but only the
-		// link itself is ever deleted by a move.
-		if (track) options.copied?.push({ path: src, dir: !self.link, link: self.link, size: 0, mtime: self.mtime });
-		for (const entry of await from.list(src)) await copyTree(from, join(src, entry.name), to, join(dst, entry.name), options, track && !self.link);
+		for (const entry of await from.list(src)) await copyTree(from, join(src, entry.name), to, join(dst, entry.name), options);
 		return;
 	}
 	const approved = options.replace.has(normalize(dst));
@@ -406,67 +378,4 @@ export async function copyTree(from: Fs, src: string, to: Fs, dst: string, optio
 	// overwritten, also if something took it while the source was read.
 	if (approved) await to.write(dst, data, report);
 	else await to.create(dst, data, report);
-	if (track) options.copied?.push({ path: src, dir: false, link: self.link, size: data.length, mtime: self.mtime, hash: self.link ? undefined : await digest(data) });
-}
-
-export interface Cleanup {
-	/** Items left in place: changed, or a folder that is not empty. */
-	kept: number;
-	/** A changed file that could not go back under its own name (something
-	 *  new took it): where it is now. */
-	aside: string[];
-}
-
-/**
- * The delete half of a move: what `copied` lists, deepest first. A file
- * goes only once it is proven to be what was copied: on a server it is
- * first renamed aside (writers to its name no longer reach it), then read
- * again and compared byte for byte (SHA-256); if it differs it goes back.
- * A folder goes only once empty; a link as itself. Size and time alone
- * never decide.
- */
-export async function removeCopied(from: Fs, copied: Copied[]): Promise<Cleanup> {
-	const out: Cleanup = { kept: 0, aside: [] };
-	for (const item of [...copied].reverse()) {
-		const now = await from.stat(item.path);
-		if (!now) continue;
-		if (item.link) {
-			if (now.link) await from.remove(item.path, false);
-			else out.kept++;
-			continue;
-		}
-		if (item.dir) {
-			if (now.dir && (await from.list(item.path)).length === 0) await from.remove(item.path, true);
-			else out.kept++;
-			continue;
-		}
-		if (now.dir || now.link || now.size !== item.size || now.mtime !== item.mtime || !item.hash) {
-			out.kept++;
-			continue;
-		}
-		if (from.kind === 'remote') {
-			const dir = item.path.slice(0, item.path.lastIndexOf('/')) || '/';
-			const aside = join(dir, `.reachercm-${Math.random().toString(36).slice(2, 14)}.moving`);
-			try {
-				await from.rename(item.path, aside, false);
-			} catch {
-				out.kept++;
-				continue;
-			}
-			if ((await digest(await from.read(aside))) === item.hash) {
-				await from.remove(aside, false);
-				continue;
-			}
-			out.kept++;
-			try {
-				await from.rename(aside, item.path, false);
-			} catch {
-				out.aside.push(aside);
-			}
-			continue;
-		}
-		if ((await digest(await from.read(item.path))) === item.hash) await from.remove(item.path, false);
-		else out.kept++;
-	}
-	return out;
 }

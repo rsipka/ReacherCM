@@ -161,8 +161,8 @@ console.log('move');
 {
 	const a = new MemFs({ '/src/a.txt': 'A', '/src/dir/b.txt': 'B' });
 	const b = new MemFs({ '/dst/x': null });
-	await transfer({ from: a, fromDir: '/src', items: [entry(a, '/src/a.txt'), entry(a, '/src/dir')], to: b, toDir: '/dst', move: true, confirmOverwrite: no });
-	check('across trees: copied, then removed from the source', b.text('/dst/dir/b.txt') === 'B' && !a.items.has('/src/dir') && !a.items.has('/src/a.txt'));
+	const across = await transfer({ from: a, fromDir: '/src', items: [entry(a, '/src/a.txt'), entry(a, '/src/dir')], to: b, toDir: '/dst', move: true, confirmOverwrite: no });
+	check('across trees: only copied, the originals stay', b.text('/dst/dir/b.txt') === 'B' && a.text('/src/dir/b.txt') === 'B' && a.text('/src/a.txt') === 'A' && across.copiedOnly === true);
 	const one = new MemFs({ '/s/a.txt': 'A', '/s/b.txt': 'B' });
 	await transfer({ from: one, fromDir: '/s', items: [entry(one, '/s/a.txt')], to: one, toDir: '/s', name: 'c.txt', move: true, confirmOverwrite: no });
 	check('within one tree: a rename', one.text('/s/c.txt') === 'A' && !one.items.has('/s/a.txt'));
@@ -217,42 +217,8 @@ console.log('nested files that would be replaced');
 	src.onRead = () => dst.put('/d/n.txt', 'theirs');
 	const during = await transfer({ from: src, fromDir: '/s', items: [entry(src, '/s/n.txt')], to: dst, toDir: '/d', move: true, confirmOverwrite: yes }).catch((e) => e);
 	check('a file that appeared during the read is not replaced', during instanceof Conflict && dst.text('/d/n.txt') === 'theirs' && src.text('/s/n.txt') === 'mine');
+	check('a move that stopped leaves the source', src.text('/s/n.txt') === 'mine');
 	check('and is not overwritten', b.text('/d/dir/z.txt') === 'theirs');
-}
-
-console.log('a move deletes only what it copied, unchanged');
-{
-	const a = new MemFs({ '/s/dir/x.txt': 'X', '/s/dir/y.txt': 'Y' });
-	const b = new MemFs({ '/d': null });
-	a.onRead = (p) => {
-		if (p === '/s/dir/y.txt') {
-			a.put('/s/dir/late.txt', 'new file');
-			a.put('/s/dir/x.txt', 'changed after copy');
-		}
-	};
-	// The same size and time as when copied, other bytes: still kept.
-	const sameTick = new MemFs({ '/s/f.txt': 'AAAA' });
-	sameTick.onRead = (p) => {
-		if (p === '/s/f.txt' && !sameTick.edited) {
-			sameTick.edited = true;
-			const time = sameTick.times.get(p);
-			sameTick.afterCopy = () => {
-				sameTick.items.set(p, new TextEncoder().encode('BBBB'));
-				sameTick.times.set(p, time);
-			};
-		}
-	};
-	const target = new MemFs({ '/d': null });
-	target.onCreate = () => sameTick.afterCopy?.();
-	const st = await transfer({ from: sameTick, fromDir: '/s', items: [entry(sameTick, '/s/f.txt')], to: target, toDir: '/d', move: true, confirmOverwrite: yes });
-	check('a same-size edit in the same time tick is kept, not deleted', sameTick.text('/s/f.txt') === 'BBBB' && st.kept === 1, `${sameTick.text('/s/f.txt')} kept=${st.kept}`);
-	check('no hidden move file is left', ![...sameTick.items.keys()].some((p) => p.includes('.moving')));
-	const r = await transfer({ from: a, fromDir: '/s', items: [entry(a, '/s/dir')], to: b, toDir: '/d', move: true, confirmOverwrite: yes });
-	check('copied what was there', b.text('/d/dir/x.txt') === 'X' && b.text('/d/dir/y.txt') === 'Y');
-	check('a file created meanwhile stays', a.text('/s/dir/late.txt') === 'new file');
-	check('a file changed after its copy stays', a.text('/s/dir/x.txt') === 'changed after copy');
-	check('an unchanged copied file goes', !a.items.has('/s/dir/y.txt'));
-	check('the folder stays, not empty', a.items.get('/s/dir') === null && r.kept > 0, String(r.kept));
 }
 
 console.log('delete');

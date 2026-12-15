@@ -252,10 +252,15 @@
 				return;
 			}
 			dialog = null;
-			for (const n of result.done) job.from.marks.delete(n);
-			if (result.aside?.length) say(t('web.files_move_aside', { paths: result.aside.join(', ') }), true);
-			else if (result.kept) say(t('web.files_move_kept', { count: result.kept }), true);
-			else say(job.move ? t('web.files_moved', { what: whatOf(job.items) }) : t('web.files_copied', { what: whatOf(job.items) }));
+			if (result.copiedOnly) {
+				// The originals stay, marked, for F8 if they should go.
+				job.from.marks.clear();
+				for (const n of result.done) job.from.marks.add(n);
+				say(t('web.files_move_copied', { what: whatOf(job.items), to: toPane.label }));
+			} else {
+				for (const n of result.done) job.from.marks.delete(n);
+				say(job.move ? t('web.files_moved', { what: whatOf(job.items) }) : t('web.files_copied', { what: whatOf(job.items) }));
+			}
 			await refreshBoth(job.items.length === 1 && name ? name : undefined, toPane);
 		} catch (e) {
 			if (e instanceof Cancelled) {
