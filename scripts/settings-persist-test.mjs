@@ -121,6 +121,7 @@ const CHANGED = {
 	devopsTools: ['ansible'],
 	autoLockMinutes: 15,
 	lockOnSystemLock: true,
+	lockWhenHidden: true,
 	unlockKeysAtStart: true,
 	unlockKeysWithBiometrics: true,
 	keyboardShortcuts: { 'tab.new': ['Mod+Alt+T'], 'app.aiPanel': [] }

@@ -322,8 +322,9 @@
 	{@const m = menu}
 	{@const target = m.target}
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-	<div class="backdrop" onclick={() => Date.now() - heldAt > 600 && (menu = null)} oncontextmenu={(e) => { e.preventDefault(); menu = null; }}></div>
-	<div class="menu" role="menu" style:left="{m.x}px" style:top="{m.y}px">
+	<div class="backdrop sheetable" onclick={() => Date.now() - heldAt > 600 && (menu = null)} oncontextmenu={(e) => { e.preventDefault(); menu = null; }}></div>
+	<div class="menu sheetable" role="menu" style:left="{m.x}px" style:top="{m.y}px">
+		<div class="sheet-title">{target.credential ? String(target.credential.name) : target.folder ? target.folder.name : vaultLabel(target.vault)}</div>
 		{#if m.page === 'move'}
 			{@const moving = target.folder ?? null}
 			<button role="menuitem" class="back" onclick={() => (m.page = 'main')}>‹ {target.credential ? t('credential.move_title', { name: String(target.credential.name) }) : `${t('folder.move')} ${moving?.name ?? ''}`}</button>

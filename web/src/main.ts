@@ -3,6 +3,8 @@ import './style.css';
 import App from './App.svelte';
 import { LANGUAGES } from '../../src/lib/i18n/languages';
 import { loadLocale } from '../../src/lib/i18n';
+import { followViewport } from './lib/viewport';
+import { setupInstall } from './lib/install.svelte';
 
 /** The browser's first language that Reacher CM ships, else English. */
 function language(): string {
@@ -20,4 +22,6 @@ const locale = language();
 await loadLocale('en');
 if (locale !== 'en') await loadLocale(locale).catch(() => loadLocale('en'));
 document.documentElement.lang = locale;
+followViewport();
+setupInstall();
 mount(App, { target: document.getElementById('app')! });

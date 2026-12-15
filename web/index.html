@@ -2,7 +2,16 @@
 <html lang="en">
 	<head>
 		<meta charset="utf-8" />
-		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<!-- viewport-fit: the page reaches under notches and home bars (style.css
+		     pads with the safe areas); resizes-content: Android shrinks the page
+		     for the on-screen keyboard instead of covering it. -->
+		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+		<meta name="theme-color" content="#0e0f12" media="(prefers-color-scheme: dark)" />
+		<meta name="theme-color" content="#f7f7f8" media="(prefers-color-scheme: light)" />
+		<meta name="mobile-web-app-capable" content="yes" />
+		<meta name="apple-mobile-web-app-capable" content="yes" />
+		<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+		<meta name="apple-mobile-web-app-title" content="Reacher CM" />
 		<meta name="referrer" content="no-referrer" />
 		<link rel="icon" href="../static/favicon.png" />
 		<title>Reacher CM</title>

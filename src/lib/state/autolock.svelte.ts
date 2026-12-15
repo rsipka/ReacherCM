@@ -1,6 +1,7 @@
 /**
- * Locking Reach by itself: after a stretch without keyboard or mouse use, and
- * when the computer's own session locks or sleeps. Both are off until switched
+ * Locking Reach by itself: after a stretch without keyboard or mouse use,
+ * when the computer's own session locks or sleeps, and when the window is
+ * hidden (minimized, in the background on a phone). All are off until switched
  * on in Settings → Security. A lock holds the vault (see `vaultState.held`), so
  * it stays locked until the user opens it from the lock screen; terminals and
  * remote desktops that are already open keep running behind it.
@@ -11,10 +12,14 @@ import { lock, vaultState } from './vault.svelte';
 
 const ACTIVITY = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'] as const;
 const CHECK_EVERY_MS = 15_000;
+/** Lock when hidden waits this long, so a file dialog or a glance elsewhere does not lock. */
+export const HIDDEN_GRACE_MS = 15_000;
 
 const settings = getSettings();
 let lastActivity = Date.now();
 let started = false;
+let hiddenAt = 0;
+let hiddenTimer: ReturnType<typeof setTimeout> | undefined;
 
 export function noteActivity(): void {
 	lastActivity = Date.now();
@@ -59,12 +64,30 @@ export function startAutoLock(): void {
 	// Timers may not run while Reach is in the background, so on the way back
 	// the time away is checked before it counts as activity.
 	document.addEventListener('visibilitychange', () => {
-		if (document.hidden) return;
+		if (document.hidden) {
+			hiddenAt = Date.now();
+			clearTimeout(hiddenTimer);
+			// Lock when hidden: after a short grace, so a file picker or a
+			// quick look at another window does not lock. Use of a floating
+			// session window meanwhile is use of the app.
+			if (settings.lockWhenHidden) {
+				const since = hiddenAt;
+				hiddenTimer = setTimeout(() => {
+					if (document.hidden && lastActivity <= since) void lockNow('hidden');
+				}, HIDDEN_GRACE_MS);
+			}
+			return;
+		}
+		clearTimeout(hiddenTimer);
+		const away = Date.now() - hiddenAt;
 		const minutes = settings.autoLockMinutes;
-		if (minutes > 0 && Date.now() - lastActivity >= minutes * 60_000) {
+		if (settings.lockWhenHidden && hiddenAt > 0 && away >= HIDDEN_GRACE_MS && lastActivity <= hiddenAt) {
+			void lockNow('hidden');
+		} else if (minutes > 0 && Date.now() - lastActivity >= minutes * 60_000) {
 			void lockNow(`away for more than ${minutes} minutes`);
 		} else {
 			noteActivity();
 		}
+		hiddenAt = 0;
 	});
 }

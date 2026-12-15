@@ -3,6 +3,7 @@
 // to build/web. See docs/web-app.md.
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig, type Plugin } from 'vite';
+import { createHash } from 'crypto';
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { brand } from '../src/lib/brand';
@@ -40,7 +41,9 @@ const KEEP = [
 	'settings.rdp_section',
 	'settings.rdp_gfx',
 	'split.',
-	'broadcast.'
+	'broadcast.',
+	'security.auto_lock',
+	'security.lock_when_hidden'
 ];
 function webStrings(): Plugin {
 	return {
@@ -76,11 +79,71 @@ function buildInfo(): Plugin {
 	};
 }
 
+// Installable app (PWA): the manifest, its icons, the page's tags for them,
+// and the service worker (web/sw.js) that keeps only these files and the
+// built assets. See docs/web-app.md.
+const ICONS = ['icon-192.png', 'icon-512.png', 'maskable-512.png', 'apple-touch-icon.png'];
+function installable(): Plugin {
+	return {
+		name: 'reachercm-web-installable',
+		apply: 'build',
+		transformIndexHtml() {
+			return [
+				{ tag: 'link', attrs: { rel: 'manifest', href: '/web/manifest.json' }, injectTo: 'head' },
+				{ tag: 'link', attrs: { rel: 'apple-touch-icon', href: '/web/icons/apple-touch-icon.png' }, injectTo: 'head' }
+			];
+		},
+		generateBundle(_options, bundle) {
+			for (const name of ICONS) {
+				this.emitFile({ type: 'asset', fileName: `icons/${name}`, source: readFileSync(new URL(`./icons/${name}`, import.meta.url)) });
+			}
+			const manifest = {
+				id: '/web/',
+				name: 'Reacher CM',
+				short_name: 'Reacher CM',
+				description: 'Terminals, remote desktops and files from your Reacher CM vaults.',
+				start_url: '/web/',
+				scope: '/web/',
+				display: 'standalone',
+				background_color: '#0e0f12',
+				theme_color: '#0e0f12',
+				icons: [
+					{ src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+					{ src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+					{ src: 'icons/maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }
+				]
+			};
+			this.emitFile({ type: 'asset', fileName: 'manifest.json', source: JSON.stringify(manifest, null, '\t') + '\n' });
+			// The shell: what the first page needs (entry script, its static
+			// imports and styles). Everything else is kept when first used.
+			const shell = new Set<string>(['manifest.json', ...ICONS.map((n) => `icons/${n}`)]);
+			const add = (fileName: string) => {
+				const chunk = bundle[fileName];
+				if (!chunk || shell.has(fileName)) return;
+				shell.add(fileName);
+				if (chunk.type !== 'chunk') return;
+				chunk.imports.forEach(add);
+				chunk.viteMetadata?.importedCss.forEach((css) => shell.add(css));
+			};
+			for (const chunk of Object.values(bundle)) if (chunk.type === 'chunk' && chunk.isEntry) add(chunk.fileName);
+			// A new build is a new worker, which replaces the old copies.
+			const build = createHash('sha256')
+				.update(pkg.version + '\n' + Object.keys(bundle).sort().join('\n'))
+				.digest('hex')
+				.slice(0, 16);
+			const source = readFileSync(new URL('./sw.js', import.meta.url), 'utf-8')
+				.replace("'__BUILD__'", JSON.stringify(build))
+				.replace('__SHELL__', JSON.stringify([...shell].sort()));
+			this.emitFile({ type: 'asset', fileName: 'sw.js', source });
+		}
+	};
+}
+
 export default defineConfig({
 	root: fileURLToPath(new URL('.', import.meta.url)),
 	base: '/web/',
 	publicDir: false,
-	plugins: [webStrings(), svelte(), buildInfo()],
+	plugins: [webStrings(), svelte(), buildInfo(), installable()],
 	define: { APP_VERSION: JSON.stringify(pkg.version) },
 	build: {
 		outDir: fileURLToPath(new URL('../build/web', import.meta.url)),

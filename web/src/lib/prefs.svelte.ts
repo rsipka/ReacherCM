@@ -1,6 +1,6 @@
 // The account's synced preferences (Sync's /api/v1/preferences, the same
 // ones every app device follows) that make sense in a browser: language,
-// light or dark, and how terminals look. Read after unlock; a change made
+// light or dark, how terminals look, and when the page locks. Read after unlock; a change made
 // here is written back with the revision it was read at, so a newer one
 // from another device is never overwritten unseen.
 
@@ -46,6 +46,10 @@ export interface Prefs {
 	rdpGraphicsPipeline: boolean;
 	/** RDP: its newer picture formats (off: announced as a thin client). */
 	rdpNewGraphicsFormats: boolean;
+	/** Auto-lock: minutes without use (0: Never, which a browser caps at 60). */
+	autoLockMinutes: number;
+	/** Lock when the page is hidden (another tab, the app in the background). */
+	lockWhenHidden: boolean;
 }
 
 export type LogMode = 'off' | 'printable' | 'all';
@@ -73,7 +77,10 @@ const DEFAULTS: Prefs = {
 	logHeader: true,
 	logMask: false,
 	rdpGraphicsPipeline: false,
-	rdpNewGraphicsFormats: true
+	rdpNewGraphicsFormats: true,
+	// Unset on the account: the web app's own default.
+	autoLockMinutes: 15,
+	lockWhenHidden: false
 };
 
 /** The preferences in use; terminals follow changes live. */
@@ -117,6 +124,9 @@ function decode(values: Record<string, string>): Prefs {
 	out.logMask = flag(values.sessionLogMaskSecrets, false);
 	if (values.rdpGraphicsPipeline === 'true' || values.rdpGraphicsPipeline === 'false') out.rdpGraphicsPipeline = values.rdpGraphicsPipeline === 'true';
 	if (values.rdpNewGraphicsFormats === 'true' || values.rdpNewGraphicsFormats === 'false') out.rdpNewGraphicsFormats = values.rdpNewGraphicsFormats === 'true';
+	const lockMinutes = Number(values.autoLockMinutes);
+	if (values.autoLockMinutes && Number.isInteger(lockMinutes) && lockMinutes >= 0 && lockMinutes <= 60) out.autoLockMinutes = lockMinutes;
+	out.lockWhenHidden = flag(values.lockWhenHidden, false);
 	return out;
 }
 
@@ -168,6 +178,8 @@ export async function savePrefs(changes: Partial<Prefs>): Promise<void> {
 	if (changes.logMode !== undefined) wire.sessionLogMode = changes.logMode;
 	if (changes.rdpGraphicsPipeline !== undefined) wire.rdpGraphicsPipeline = String(changes.rdpGraphicsPipeline);
 	if (changes.rdpNewGraphicsFormats !== undefined) wire.rdpNewGraphicsFormats = String(changes.rdpNewGraphicsFormats);
+	if (changes.autoLockMinutes !== undefined) wire.autoLockMinutes = String(changes.autoLockMinutes);
+	if (changes.lockWhenHidden !== undefined) wire.lockWhenHidden = String(changes.lockWhenHidden);
 	for (let attempt = 0; attempt < 2; attempt++) {
 		const response = await api(PATH, {
 			method: 'PATCH',

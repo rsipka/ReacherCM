@@ -380,6 +380,21 @@
 
 	<div class="setting-row">
 		<div class="setting-info">
+			<span class="setting-label">{t('security.lock_when_hidden')}</span>
+			<span class="setting-description">{t('security.lock_when_hidden_desc')}</span>
+		</div>
+		<div class="setting-control">
+			<Toggle
+				hideLabel
+				checked={settings.lockWhenHidden}
+				label={t('security.lock_when_hidden')}
+				onchange={(checked) => updateSetting('lockWhenHidden', checked)}
+			/>
+		</div>
+	</div>
+
+	<div class="setting-row">
+		<div class="setting-info">
 			<span class="setting-label">{t('security.unlock_keys_at_start')}</span>
 			<span class="setting-description">{t('security.unlock_keys_at_start_desc')}</span>
 		</div>

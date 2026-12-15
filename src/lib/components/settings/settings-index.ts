@@ -138,6 +138,7 @@ export const SETTINGS_INDEX: IndexedRow[] = [
 	{ page: 'security', label: 'security.lock_status' },
 	{ page: 'security', label: 'security.auto_lock', desc: 'security.auto_lock_desc', words: 'timeout lock' },
 	{ page: 'security', label: 'security.lock_on_system_lock', desc: 'security.lock_on_system_lock_desc' },
+	{ page: 'security', label: 'security.lock_when_hidden', desc: 'security.lock_when_hidden_desc', words: 'minimize background tab' },
 	{ page: 'security', label: 'security.unlock_keys_at_start', desc: 'security.unlock_keys_at_start_desc' },
 	{ page: 'security', label: 'pqc.setting', desc: 'pqc.setting_desc', words: 'post-quantum quantum pqc ml-kem mlkem kex key exchange' },
 	{ page: 'security', label: 'security.host_keys_remove_all', desc: 'security.host_keys_remove_all_desc', words: 'known hosts fingerprint server key' },

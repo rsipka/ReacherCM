@@ -307,6 +307,9 @@ export interface Settings {
 	autoLockMinutes: number;
 	/** Lock when the computer's own session locks or goes to sleep. */
 	lockOnSystemLock: boolean;
+	/** Lock when the window is hidden (minimized, an app in the background on a
+	 *  phone, a browser tab out of view) for more than a few seconds. */
+	lockWhenHidden: boolean;
 	/** Ask for the passphrases of the saved credentials' keys once the vault
 	 *  opens, and keep them in memory until it locks or the app quits. */
 	unlockKeysAtStart: boolean;
@@ -423,6 +426,7 @@ export const defaults: Settings = {
 	devopsTools: [],
 	autoLockMinutes: 0,
 	lockOnSystemLock: false,
+	lockWhenHidden: false,
 	unlockKeysAtStart: false,
 	unlockKeysWithBiometrics: false,
 	keyboardShortcuts: {}
@@ -566,6 +570,7 @@ export function readStoredSettings(parsed: Partial<Settings>): Settings {
 	settings.devopsTools = parsed.devopsTools ?? ['ansible', 'tofu'];
 	settings.autoLockMinutes = parsed.autoLockMinutes ?? defaults.autoLockMinutes;
 	settings.lockOnSystemLock = parsed.lockOnSystemLock ?? defaults.lockOnSystemLock;
+	settings.lockWhenHidden = parsed.lockWhenHidden === true;
 	settings.unlockKeysAtStart = parsed.unlockKeysAtStart ?? defaults.unlockKeysAtStart;
 	settings.unlockKeysWithBiometrics = parsed.unlockKeysWithBiometrics ?? defaults.unlockKeysWithBiometrics;
 	settings.keyboardShortcuts = readOverrides(parsed.keyboardShortcuts);

@@ -31,10 +31,12 @@
 	import SessionEditor from './SessionEditor.svelte';
 	import FolderEditor from './FolderEditor.svelte';
 	import PrefsPanel from './PrefsPanel.svelte';
+	import { install, promptInstall } from './lib/install.svelte';
 
 	type Stage = 'loading' | 'signed-out' | 'approve' | 'locked' | 'open';
 
-	const IDLE_LOCK_MS = 15 * 60 * 1000;
+	/** Lock when hidden waits this long (a file picker, a glance at another app). */
+	const HIDDEN_GRACE_MS = 15_000;
 
 	let stage = $state<Stage>('loading');
 	let error = $state('');
@@ -66,6 +68,9 @@
 	let active = $state<number | null>(null);
 	let nextKey = 1;
 	let idle: ReturnType<typeof setTimeout> | undefined;
+	let lastActivity = Date.now();
+	let hiddenAt = 0;
+	let hiddenTimer: ReturnType<typeof setTimeout> | undefined;
 
 	/** The dialog over the page: a session or folder being edited, or the preferences. */
 	type Dialog =
@@ -117,6 +122,7 @@
 		// session must keep the page from locking.
 		const activity = () => armIdle();
 		for (const name of ['pointerdown', 'keydown']) addEventListener(name, activity, true);
+		document.addEventListener('visibilitychange', visibility);
 		// A file dropped outside the file browser would make the browser
 		// open it in place of the page, ending every session.
 		const keepPage = (event: DragEvent) => {
@@ -132,10 +138,17 @@
 			removeEventListener('dragover', keepPage);
 			removeEventListener('drop', keepPage);
 			removeEventListener('resize', resized);
+			document.removeEventListener('visibilitychange', visibility);
 			clearTimeout(poll);
 			clearTimeout(idle);
+			clearTimeout(hiddenTimer);
 		};
 	});
+
+	/** Install as an app: the browser's prompt, or (iOS) the steps for it. */
+	async function onInstall() {
+		if (!(await promptInstall())) tell(t('web.install_ios'));
+	}
 
 	async function onSignIn() {
 		busy = true;
@@ -285,6 +298,7 @@
 
 	function lock() {
 		clearTimeout(idle);
+		clearTimeout(hiddenTimer);
 		tabs = [];
 		active = null;
 		layout = null;
@@ -300,9 +314,40 @@
 		if (stage === 'open') stage = 'locked';
 	}
 
+	/** The synced Auto-lock time; a browser locks after an hour at most. */
+	function idleMs(): number {
+		const minutes = prefs.autoLockMinutes > 0 ? prefs.autoLockMinutes : 60;
+		return Math.min(minutes, 60) * 60_000;
+	}
+
 	function armIdle() {
+		lastActivity = Date.now();
 		clearTimeout(idle);
-		if (identity) idle = setTimeout(lock, IDLE_LOCK_MS);
+		if (identity) idle = setTimeout(lock, idleMs());
+	}
+	// A changed (or just loaded) Auto-lock time counts from now.
+	$effect(() => {
+		void prefs.autoLockMinutes;
+		armIdle();
+	});
+
+	/** Time in the background: timers may not run there (phones), so the
+	 *  way back checks it too. Lock when hidden locks after a short grace. */
+	function visibility() {
+		clearTimeout(hiddenTimer);
+		if (!identity) return;
+		if (document.hidden) {
+			hiddenAt = Date.now();
+			if (prefs.lockWhenHidden) hiddenTimer = setTimeout(() => document.hidden && lock(), HIDDEN_GRACE_MS);
+			return;
+		}
+		const now = Date.now();
+		if ((prefs.lockWhenHidden && hiddenAt && now - hiddenAt >= HIDDEN_GRACE_MS) || now - lastActivity >= idleMs()) {
+			lock();
+		} else {
+			armIdle();
+		}
+		hiddenAt = 0;
 	}
 
 	/** A saved session by id in any open vault, with its vault's credentials. */
@@ -842,6 +887,12 @@
 		<h1>Reacher CM</h1>
 		<span class="beta">{t('web.beta')}</span>
 		<span class="spacer"></span>
+		{#if install.available}
+			<button class="install" onclick={onInstall} title={t('web.install_title')} aria-label={t('web.install')}>
+				<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14" /></svg>
+				<span>{t('web.install')}</span>
+			</button>
+		{/if}
 		{#if stage === 'open'}
 			<button onclick={reload} disabled={busy}>{t('web.refresh')}</button>
 			<button onclick={() => (dialog = { kind: 'prefs' })}>{t('web.prefs_title')}</button>
@@ -1098,14 +1149,26 @@
 	main {
 		max-width: 520px;
 		margin: 0 auto;
-		padding: 16px;
+		padding: max(16px, var(--safe-top)) max(16px, var(--safe-right)) max(16px, var(--safe-bottom)) max(16px, var(--safe-left));
 	}
+	/* The open app fills the screen; on touch screens the part above an
+	   on-screen keyboard (lib/viewport.ts), so the terminal and its key row
+	   stay in view. Safe areas keep it clear of notches and the home bar. */
 	main.full {
 		max-width: none;
-		height: 100dvh;
+		position: fixed;
+		left: 0;
+		right: 0;
+		top: var(--vv-top, 0px);
+		height: var(--vv-height, 100dvh);
 		display: flex;
 		flex-direction: column;
-		padding: 10px 12px 12px;
+		padding: max(10px, var(--safe-top)) max(12px, var(--safe-right)) max(12px, var(--safe-bottom)) max(12px, var(--safe-left));
+	}
+	.install {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
 	}
 	header {
 		display: flex;
@@ -1334,6 +1397,9 @@
 			padding: 5px 10px;
 			white-space: nowrap;
 		}
+		main.full .install span {
+			display: none;
+		}
 	}
 	.tabs {
 		grid-area: tabs;
@@ -1387,8 +1453,9 @@
 		display: flex;
 		align-items: flex-start;
 		justify-content: center;
-		padding: 6vh 12px 12px;
+		padding: calc(6vh + var(--safe-top)) max(12px, var(--safe-right)) calc(12px + var(--safe-bottom)) max(12px, var(--safe-left));
 		overflow-y: auto;
+		overscroll-behavior: contain;
 	}
 	.dialog {
 		width: min(640px, 100%);
