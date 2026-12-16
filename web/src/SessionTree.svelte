@@ -952,6 +952,8 @@
 		height: 100%;
 	}
 	.toolbar {
+		container-type: inline-size;
+		flex-wrap: wrap;
 		display: flex;
 		gap: 4px;
 		margin: 0 0 8px;
@@ -967,11 +969,33 @@
 		max-width: 120px;
 		font-size: 12px;
 	}
+	.toolbar > * {
+		min-height: 32px;
+	}
 	.toolbar .tool {
 		width: auto;
+		display: grid;
+		place-items: center;
+		min-width: 32px;
+		background: transparent;
+		border-color: transparent;
 		flex-shrink: 0;
 		padding: 5px 7px;
 		color: var(--text-2);
+	}
+	@container (max-width: 380px) {
+		.search {
+			flex-basis: 100%;
+		}
+		.sort {
+			flex: 1;
+			max-width: none;
+			font-size: 13px;
+		}
+	}
+	.search::placeholder {
+		color: var(--text-2);
+		opacity: 1;
 	}
 	.toolbar .tool:hover {
 		color: inherit;
@@ -1071,13 +1095,24 @@
 		min-height: 24px;
 	}
 	@media (pointer: coarse) {
-		.session.compact { min-height: 44px; }
+		.session.compact,
+		.row-btn,
+		.toolbar > * {
+			min-height: 44px;
+		}
+		.sort {
+			font-size: 16px;
+		}
+		.toolbar .tool {
+			min-width: 44px;
+		}
 	}
 	.session.open {
 		background: color-mix(in srgb, var(--accent) 10%, transparent);
 	}
 	.session.current {
-		background: color-mix(in srgb, var(--accent) 22%, transparent);
+		background: var(--color-accent-subtle);
+		box-shadow: inset 3px 0 var(--accent);
 	}
 	.session.selected {
 		background: color-mix(in srgb, var(--accent) 30%, transparent);
