@@ -688,6 +688,7 @@
   "monitoring.you": "(you)",
   "monitoring.off": "Мониторинг сервера выключен",
   "monitoring.unavailable": "Мониторинг сервера недоступен в этом сеансе",
+  "monitoring.retrying": "Повторная попытка мониторинга…",
   "monitoring.temperature": "Температура",
   "monitoring.temp_short": "Темп.",
   "monitoring.voltage": "Напряжение",

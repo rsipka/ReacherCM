@@ -688,6 +688,7 @@
   "monitoring.you": "(du)",
   "monitoring.off": "Serverüberwachung aus",
   "monitoring.unavailable": "Serverüberwachung in dieser Sitzung nicht verfügbar",
+  "monitoring.retrying": "Erneuter Überwachungsversuch…",
   "monitoring.temperature": "Temperatur",
   "monitoring.temp_short": "Temp.",
   "monitoring.voltage": "Spannung",

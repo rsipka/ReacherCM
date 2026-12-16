@@ -64,6 +64,7 @@ export interface Prefs {
 	 *  (the app's Open sessions with a double click). */
 	doubleClickToOpen: boolean;
 	closeTabOnExit: boolean;
+	serverMonitoring: boolean;
 	/** Ask the saved credentials' key passphrases right after unlock and
 	 *  keep them until the page locks (Unlock credential keys at start). */
 	unlockKeysAtStart: boolean;
@@ -113,6 +114,7 @@ const DEFAULTS: Prefs = {
 	lockWhenHidden: false,
 	doubleClickToOpen: true,
 	closeTabOnExit: true,
+	serverMonitoring: true,
 	unlockKeysAtStart: false,
 	rightClick: 'menu',
 	copyOnSelect: false,
@@ -182,6 +184,7 @@ function decode(values: Record<string, string>): Prefs {
 	out.lockWhenHidden = flag(values.lockWhenHidden, false);
 	out.doubleClickToOpen = flag(values.doubleClickToOpen, DEFAULTS.doubleClickToOpen);
 	out.closeTabOnExit = flag(values.closeTabOnExit, DEFAULTS.closeTabOnExit);
+	out.serverMonitoring = flag(values.serverMonitoring, DEFAULTS.serverMonitoring);
 	out.unlockKeysAtStart = flag(values.unlockKeysAtStart, false);
 	out.rightClick = rightClickMode(values.terminalRightClick);
 	out.copyOnSelect = flag(values.terminalCopyOnSelect, false);
@@ -261,6 +264,7 @@ export async function savePrefs(changes: Partial<Prefs>): Promise<void> {
 	if (changes.lockWhenHidden !== undefined) wire.lockWhenHidden = String(changes.lockWhenHidden);
 	if (changes.doubleClickToOpen !== undefined) wire.doubleClickToOpen = String(changes.doubleClickToOpen);
 	if (changes.closeTabOnExit !== undefined) wire.closeTabOnExit = String(changes.closeTabOnExit);
+	if (changes.serverMonitoring !== undefined) wire.serverMonitoring = String(changes.serverMonitoring);
 	if (changes.unlockKeysAtStart !== undefined) wire.unlockKeysAtStart = String(changes.unlockKeysAtStart);
 	if (changes.rightClick !== undefined) wire.terminalRightClick = changes.rightClick;
 	if (changes.copyOnSelect !== undefined) wire.terminalCopyOnSelect = String(changes.copyOnSelect);

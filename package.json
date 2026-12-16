@@ -21,6 +21,7 @@
     "sync-vault-setup:test": "node scripts/sync-vault-setup-live-test.mjs",
     "web-agent-choice:test": "node --experimental-strip-types scripts/web-agent-choice-test.mjs",
     "web-password-fields:test": "node scripts/web-password-fields-test.mjs",
+    "web-monitoring:test": "node --experimental-strip-types --import ./scripts/resolve-lib.mjs scripts/web-monitoring-test.mjs",
     "web-ssh-size:test": "node --experimental-strip-types scripts/web-ssh-size-test.mjs",
     "web-terminal-exit:test": "node --experimental-strip-types scripts/web-terminal-exit-test.mjs",
     "web-rdp-size:test": "node --experimental-strip-types scripts/web-rdp-size-test.mjs",

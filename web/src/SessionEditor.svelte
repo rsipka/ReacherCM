@@ -11,6 +11,7 @@
 	import { agents as listAgents, SshError, type Agent } from './lib/ssh';
 	import { server } from './lib/auth';
 	import { prefs } from './lib/prefs.svelte';
+	import { monitoringWanted } from './lib/monitoring';
 	import TermThemeSelect from './TermThemeSelect.svelte';
 	import type { Folder, Session, VaultView } from './lib/vault';
 	import { inheritedTabColor, type TabColorFolder } from '#lib/sessions/tab-colors.js';
@@ -175,6 +176,8 @@
 	/** Terminal (SSH, Telnet): '' is the app's default. */
 	const TERMINAL_TYPES = ['xterm-256color', 'xterm', 'vt100', 'vt220', 'linux', 'screen-256color', 'tmux-256color', 'ansi', 'dumb'];
 	const terminal: Record<string, any> = raw.terminal && typeof raw.terminal === 'object' ? raw.terminal : {};
+	const monitoringDefault = $derived(monitoringWanted(String(raw.detected_os ?? '').toLowerCase(), null, prefs.serverMonitoring));
+	let monitoring = $state<boolean | null>(typeof raw.monitoring === 'boolean' ? raw.monitoring : null);
 	let termType = $state<string>(typeof terminal.term === 'string' ? terminal.term : '');
 	let backspace = $state<string>(terminal.backspace === 'ctrlh' ? 'ctrlh' : '');
 	let cursorStyle = $state<string>(['block', 'underline', 'bar'].includes(raw.cursor_style) ? raw.cursor_style : '');
@@ -373,6 +376,10 @@
 		else delete out.tab_color;
 		const kindNow = otherKind ? String(raw.kind) : kind;
 		if (kindNow === 'ssh' || kindNow === 'telnet') {
+			if (kindNow === 'ssh' && !files && monitoring !== (raw.monitoring ?? null)) {
+				if (monitoring === null) delete out.monitoring;
+				else out.monitoring = monitoring;
+			}
 			const term = termType.trim();
 			if (kindNow === 'ssh' && term && (term.length > 64 || !/^[\x21-\x7e]+$/.test(term))) {
 				error = t('session.term_type_invalid');
@@ -643,6 +650,14 @@
 							</select>
 						</label>
 						<small class="hint wide">{t('session.term_type_hint')}</small>
+						<label>
+							<span>{t('session.monitoring')}</span>
+							<select bind:value={monitoring}>
+								<option value={null}>{t(monitoringDefault ? 'session.monitoring_default_on' : 'session.monitoring_default_off')}</option>
+								<option value={true}>{t('session.monitoring_on')}</option>
+								<option value={false}>{t('session.monitoring_off')}</option>
+							</select>
+						</label>
 					{:else}
 						<label class="wide">
 							<span>{t('session.telnet_mode')}</span>

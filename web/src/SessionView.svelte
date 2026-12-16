@@ -3,6 +3,8 @@
 	import { Terminal } from '@xterm/xterm';
 	import { FitAddon } from '@xterm/addon-fit';
 	import { SearchAddon } from '@xterm/addon-search';
+	import MonitoringBar from './MonitoringBar.svelte';
+	import { monitoringWanted } from './lib/monitoring';
 	import { openSizedShell } from './lib/ssh-size';
 	import { LineClock, gutterTime, numberWidth } from '#lib/terminal/gutter.js';
 	import '@xterm/xterm/css/xterm.css';
@@ -107,6 +109,7 @@
 	/** The login asks for a user name (a VNC server that wants one). */
 	let needUser = $state(false);
 	let chain: Chain | null = null;
+	let monitorSsh = $state.raw<import('./lib/ssh').WebSsh | null>(null);
 	let telnet: WebTelnet | null = null;
 	let term: Terminal | null = null;
 	const PHONE = matchMedia('(pointer: coarse)').matches;
@@ -452,6 +455,8 @@
 	const kind: string = $derived(consoleOf ? (consoleOf.kind === 'term' ? 'telnet' : 'vnc') : (session.kind ?? 'ssh'));
 	const DESKTOPS = new Set(['vnc', 'rdp']);
 	const desktop = $derived(DESKTOPS.has(kind));
+	const os = $derived(typeof session.detected_os === 'string' ? session.detected_os.toLowerCase() : '');
+	const monitoring = $derived(monitoringWanted(os, session.monitoring, prefs.serverMonitoring));
 	/** An SFTP (or SCP) session: the file manager alone, no shell. */
 	const filesOnly = $derived(kind === 'ssh' && (session.files === 'sftp' || session.files === 'scp'));
 	/** Sessions of the app's API pages (HttpsPanel): over HTTPS, or the
@@ -815,6 +820,7 @@
 			else if (kind === 'ssh' && typeof status === 'number' && status !== 0) {
 				message = t('web.ssh_closed_status', { status: String(status) });
 			} else message = '';
+			monitorSsh = null;
 			step = 'closed';
 			term?.blur();
 			stopCapture();
@@ -862,6 +868,7 @@
 				(cols, rows) => void ssh.resize(cols, rows),
 				() => gone
 			);
+			if (!gone && step === 'terminal' && !afterLogin) monitorSsh = ssh;
 			if (afterLogin) typeWhenQuiet(afterLogin, () => last);
 		}
 		if (gone) return;
@@ -1267,6 +1274,7 @@
 
 	async function shutdown() {
 		gone = true;
+		monitorSsh = null;
 		// Ends a step still waiting on the network; it drops its connection.
 		connecting?.abort();
 		connecting = null;
@@ -1555,6 +1563,10 @@
 		</div>
 		{#if step === 'terminal' && keyRow && showKeys}
 			<KeyBar bind:held appCursor={() => term?.modes.applicationCursorKeysMode ?? false} send={sendKey} />
+		{/if}
+		{#if kind === 'ssh' && !afterLogin && !consoleOf && !showFiles}
+			<MonitoringBar ssh={monitorSsh} enabled={monitoring} routerOS={os === 'mikrotik' || os === 'routeros'}
+				title={session.name || target} username={login.username} closed={step === 'closed'} />
 		{/if}
 	{/if}
 </section>
