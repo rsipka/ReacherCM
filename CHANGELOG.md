@@ -4,6 +4,8 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+### v26.12.1-dev.11 · 2026-12-16
+
 - **Web workspace** — The sidebar, tabs and dialogs now follow the desktop app’s light and dark themes. Session controls have larger touch targets on phones.
 - **Web app: choosing a Reacher Link agent** — Sessions without a saved agent now use your only registered agent automatically when it is online. With several agents, you choose. When a saved agent is unavailable, the web app asks before using another one. Replacing a WireGuard tunnel still requires a choice.
 - **Compact session list in the web app** — Turn on *Compact layout* in Preferences to show a single line per session, including Favorites and Recent. Hover over a row for its address, protocol and tags. The setting follows the desktop preference on supported Sync servers and stays in this browser on older servers.

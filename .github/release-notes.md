@@ -1,32 +1,26 @@
-Reacher CM Dev 26.12.1-dev.10, a pre-release built from the fork's main.
+Reacher CM Dev 26.12.1-dev.11, a pre-release built from the fork's main.
 
-New since v26.12.1-dev.9:
+New since v26.12.1-dev.10:
 
-- Joining your vaults after Sync sign-in, simpler
-- Web app: terminal colours, Find, line numbers and session logs
-- Web app: proxies in Connect through, and encrypted VNC
-- Browser sign-in and SSH typing
-- Web app: folders, many sessions at once and credential folders
-- Safer uploads and web vault edits
-- Faster vaults and safer folder edits
-- Web app: session editor and terminal like the app's
-- Web app: credentials, keys and Trash in plain sight
-- Web app: logins from folders and your own choices
-- Web app: saved credentials, SSH keys, Trash, tag looks and routes
-- Web app fixes
-- No more "(conflict copy)" of every session
-- Web app: edit your vaults and preferences
-- Remote desktops in the web app: RDP and VNC
-- Web app: session list like the desktop
-- Web app fixes
-- Web app: tabs, Telnet, files and jump hosts
-- Web app builds in every release
-- SSH in the web app
-- Reacher Link agent check fixed
-- Web app (beta): your sessions in a browser
-- Line numbers and times hidable, hidden on phones
-- Reacher Link agents in Connect through
-- Documentation sorted out
+- Web workspace
+- Web app: choosing a Reacher Link agent
+- Compact session list in the web app
+- Web SSH monitoring
+- Web app password prompts
+- Web SSH terminal size
+- Web terminal sessions
+- Web app: unlock keys after sign-in, open sessions with a double click
+- Web app: session sorting, Compare, Run a command and Quick Connect
+- Web app: install it, lock it, use it on a phone
+- Lock when hidden
+- Web app: loading screen
+- Web app: command history
+- Web app: Proxmox VE and server management sessions
+- Web app: S3, MQTT and Kubernetes
+- In-app updates on Fedora and other RPM installs
+- Web app: full-pane file manager and SFTP sessions
+- Web app: better RDP
+- Web app: split view and broadcast input
 
 iPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.
 Full list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md
