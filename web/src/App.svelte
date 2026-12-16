@@ -72,7 +72,12 @@
 	/** The saved Kubernetes clusters, with the server and user their
 	 *  kubeconfigs name. */
 	let clusters = $state<K8sCluster[]>([]);
+	interface Attempt { id: string; name: string }
 	interface Tab {
+		/** Keep the disconnected terminal mounted until its replacement opens. */
+		current?: Attempt;
+		pending?: Attempt;
+		reconnectError?: string;
 		key: number;
 		/** The saved session's id, for the list's marks. */
 		session: string;
@@ -1333,26 +1338,49 @@
 							onpointerdowncapture={() => rect && (active = tab.key)}
 							onfocusincapture={() => rect && (active = tab.key)}
 						>
-							<SessionView
-								found={tab.found}
-								{lookup}
-								active={active === tab.key}
-								focusRequest={focusAsk.key === tab.key ? focusAsk.n : 0}
-								snippets={snippetList}
-								tabId={keyOf(tab.key)}
-								consoleOf={tab.consoleOf}
-								afterLogin={tab.afterLogin}
-								split={wide
-									? {
-											can: !!splitPartner(tab.key),
-											inSplit: !!rect,
-											onsplit: (dir) => splitTab(tab.key, dir),
-											onremove: () => leaveSplit(tab.key),
-											onunsplit: () => (layout = null)
-										}
-									: undefined}
-								onclose={() => closeTab(tab.key)}
-							/>
+							{#each tab.pending ? [tab.current, tab.pending] : [tab.current] as attempt (attempt)}
+								{@const retained = !!tab.pending && attempt !== tab.pending}
+								<div hidden={retained} style:height="100%">
+									<SessionView
+										retry={attempt}
+										reconnectError={tab.reconnectError}
+										onready={() => {
+											if (attempt && tab.pending === attempt) {
+												tab.current = attempt;
+												tab.pending = undefined;
+											}
+										}}
+										onfailed={(reason) => {
+											if (attempt && tab.pending === attempt) {
+												tab.pending = undefined;
+												tab.reconnectError = reason;
+											}
+										}}
+										onreconnect={(id, name) => {
+											tab.reconnectError = '';
+											tab.pending = { id, name };
+										}}
+										found={tab.found}
+										{lookup}
+										active={active === tab.key && !retained}
+										focusRequest={focusAsk.key === tab.key ? focusAsk.n : 0}
+										snippets={snippetList}
+										tabId={keyOf(tab.key)}
+										consoleOf={tab.consoleOf}
+										afterLogin={tab.afterLogin}
+										split={wide
+											? {
+													can: !!splitPartner(tab.key),
+													inSplit: !!rect,
+													onsplit: (dir) => splitTab(tab.key, dir),
+													onremove: () => leaveSplit(tab.key),
+													onunsplit: () => (layout = null)
+												}
+											: undefined}
+										onclose={() => closeTab(tab.key)}
+									/>
+								</div>
+							{/each}
 						</div>
 					{/each}
 					{#each geo.dividers as d (d.path)}

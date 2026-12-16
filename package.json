@@ -21,6 +21,7 @@
     "sync-vault-setup:test": "node scripts/sync-vault-setup-live-test.mjs",
     "web-password-fields:test": "node scripts/web-password-fields-test.mjs",
     "web-ssh-size:test": "node --experimental-strip-types scripts/web-ssh-size-test.mjs",
+    "web-terminal-exit:test": "node --experimental-strip-types scripts/web-terminal-exit-test.mjs",
     "web-rdp-size:test": "node --experimental-strip-types scripts/web-rdp-size-test.mjs",
     "web-compact:test": "svelte-kit sync && node scripts/web-compact-test.mjs",
     "web-auth:test": "node --experimental-transform-types scripts/web-auth-test.mjs",

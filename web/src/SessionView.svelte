@@ -15,7 +15,8 @@
 	import { beginRdp, beginVnc, DesktopLoginError, fixedSize, startRdp, startVnc, type Remote, type Screen } from './lib/remote';
 	import { createH264, h264Supported } from './lib/h264';
 	import { keysymForEvent } from '#lib/vnc/keysym.js';
-	import { prefs, sessionPalette, terminalOptions } from './lib/prefs.svelte';
+	import { terminalExit } from './lib/terminal-exit';
+	import { PrefsError, savePrefs, prefs, sessionPalette, terminalOptions } from './lib/prefs.svelte';
 	import FindBar from './FindBar.svelte';
 	import LogViewer from './LogViewer.svelte';
 	import { expandLogName, download, LOG_LIMIT, SessionLog, type LogKind, type ViewedLog } from './lib/session-log';
@@ -52,9 +53,14 @@
 		tabId?: string;
 		/** Split view: whether another tab can come beside this one, and whether this one is in a split. */
 		split?: { can: boolean; inSplit: boolean; onsplit: (dir: Direction) => void; onremove: () => void; onunsplit: () => void };
+		retry?: { id: string; name: string };
+		reconnectError?: string;
+		onready: () => void;
+		onfailed: (reason: string) => void;
+		onreconnect: (id: string, name: string) => void;
 		onclose: () => void;
 	}
-	let { found, lookup, active, focusRequest = 0, snippets = [], tabId = '', split, consoleOf = null, afterLogin = '', onclose }: Props = $props();
+	let { found, lookup, active, focusRequest = 0, snippets = [], tabId = '', split, consoleOf = null, afterLogin = '', retry, reconnectError, onready, onfailed, onreconnect, onclose }: Props = $props();
 
 	type Step = 'agents' | 'connecting' | 'hostkey' | 'login' | 'terminal' | 'closed' | 'desktop' | 'files' | 'https' | 'error';
 	let step = $state<Step>('connecting');
@@ -457,11 +463,18 @@
 	const port: number = $derived(defaultPort({ ...session, kind }));
 	const target = $derived(hostPort(session.host ?? '', port));
 
+	let openingReplacement = !!untrack(() => retry);
+
+	$effect(() => {
+		if (step === 'error' && openingReplacement && !gone) onfailed(message);
+	});
+
 	function fail(e: unknown) {
 		// A tab closed while connecting has nothing left to show.
 		if (gone) return;
 		if (e instanceof Cancelled) {
-			onclose();
+			if (openingReplacement) onfailed('');
+			else onclose();
 			return;
 		}
 		message = e instanceof SshError ? t(e.key, e.params) : t('web.ssh_error_connect', { reason: String(e) });
@@ -480,6 +493,9 @@
 		}
 		try {
 			routePlan = planRoute(found, lookup, { replaceWireguard: true });
+			// Reconnect through the agent used by this tab, even if the saved
+			// agent has come back online. Only the newly validated plan changes.
+			if (retry && !routePlan.wireguardSkipped) routePlan.agent = retry;
 			hops = routePlan.hops.map((h) => h.label);
 			if (routePlan.agent) {
 				agentName = routePlan.agent.name;
@@ -685,6 +701,22 @@
 		reply({ ...login });
 	}
 
+	let cleanExit = $state(false);
+	let savingExit = $state(false);
+	let reconnectButton = $state<HTMLButtonElement>();
+
+	async function saveExitPreference(input: HTMLInputElement) {
+		savingExit = true;
+		try {
+			await savePrefs({ closeTabOnExit: input.checked });
+		} catch (error) {
+			addToast(t(error instanceof PrefsError ? error.message : 'web.prefs_failed'), 'error');
+		} finally {
+			input.checked = prefs.closeTabOnExit;
+			savingExit = false;
+		}
+	}
+
 	async function startTerminal(tcp: import('./lib/ssh').WebTcp | null) {
 		step = 'terminal';
 		await tick();
@@ -740,11 +772,13 @@
 			if (capture) foundEvents(capture.output(Date.now(), captureText.decode(data, { stream: true })));
 		};
 		const onClose = (status: unknown) => {
-			if (kind === 'telnet') {
-				message = typeof status === 'string' ? t('web.ssh_error_connect', { reason: status }) : t('web.ssh_closed');
-			} else {
-				message = status === null || status === undefined ? t('web.ssh_closed') : t('web.ssh_closed_status', { status: String(status) });
-			}
+			if (gone) return;
+			const action = terminalExit(kind, status, prefs.closeTabOnExit);
+			cleanExit = action === 'ended';
+			if (typeof status === 'string') message = t('web.ssh_error_connect', { reason: status });
+			else if (kind === 'ssh' && typeof status === 'number' && status !== 0) {
+				message = t('web.ssh_closed_status', { status: String(status) });
+			} else message = '';
 			step = 'closed';
 			term?.blur();
 			stopCapture();
@@ -753,6 +787,10 @@
 			log?.stop();
 			clearInterval(logTimer);
 			logTick++;
+			if (action === 'close') onclose();
+			else void tick().then(() => {
+				if (active && !gone) reconnectButton?.focus({ preventScroll: true });
+			});
 		};
 		observer = new ResizeObserver(() => {
 			// A hidden tab has no size; fit when it shows again.
@@ -790,6 +828,9 @@
 			);
 			if (afterLogin) typeWhenQuiet(afterLogin, () => last);
 		}
+		if (gone) return;
+		openingReplacement = false;
+		onready();
 		if (active) term.focus();
 	}
 
@@ -818,6 +859,7 @@
 	 *  applies, and Backspace sends what the session says (SSH; Telnet's
 	 *  own settings do that for it). */
 	function send(data: string) {
+		if (gone || step !== 'terminal') return;
 		let out = withModifiers(data, held);
 		if (held.ctrl || held.alt) held = { ctrl: false, alt: false };
 		if (kind === 'ssh' && session.terminal?.backspace === 'ctrlh') out = out.replaceAll('\x7f', '\b');
@@ -1206,7 +1248,9 @@
 		rdpStart = null;
 		vncStart?.free();
 		vncStart = null;
-		if (tabId) registerSource(tabId, null);
+		// A closed terminal already unregistered on exit. Its replacement
+		// can now own the same tab's registrations.
+		if (tabId && step !== 'closed') registerSource(tabId, null);
 		const opened = sftp;
 		sftp = null;
 		sftpOpening = null;
@@ -1226,7 +1270,7 @@
 
 	onDestroy(() => {
 		undoMouse?.();
-		if (tabId) registerTerminal(tabId, null);
+		if (tabId && step !== 'closed') registerTerminal(tabId, null);
 		stopCapture();
 		clearInterval(logTimer);
 		if (gutterFrame) cancelAnimationFrame(gutterFrame);
@@ -1445,6 +1489,24 @@
 					</div>
 				{/if}
 			</div>
+			{#if step === 'closed'}
+				<div class="reconnect-overlay">
+					<div class="card reconnect-card">
+						<strong role="status">{t(cleanExit ? 'terminal.session_ended' : 'terminal.connection_lost')}</strong>
+						{#if message}<p>{message}</p>{/if}
+						{#if reconnectError}<p role="alert" class="error">{reconnectError}</p>{/if}
+						<button class="primary" bind:this={reconnectButton} onclick={() => onreconnect(lastAgent, agentName)}>{t('terminal.reconnect')}</button>
+						<button onclick={onclose}>{t('web.close_tab')}</button>
+						{#if cleanExit}
+							<label>
+								<input type="checkbox" checked={prefs.closeTabOnExit} disabled={savingExit}
+									onchange={(e) => saveExitPreference(e.currentTarget)} />
+								{t('terminal.always_close_tab')}
+							</label>
+						{/if}
+					</div>
+				</div>
+			{/if}
 			{#if showFiles && step === 'terminal'}
 				<div class="files-full">
 					<DualFiles {tabId} label={session.name || target} account={sftpAccount()} openOwn={openOwnSftp} focusRequest={filesFocus + focusRequest} onterminal={toggleFiles} />
@@ -1453,9 +1515,6 @@
 		</div>
 		{#if step === 'terminal' && keyRow && showKeys}
 			<KeyBar bind:held appCursor={() => term?.modes.applicationCursorKeysMode ?? false} send={sendKey} />
-		{/if}
-		{#if step === 'closed'}
-			<p class="muted closed">{message} <button onclick={onclose}>{t('web.close_tab')}</button></p>
 		{/if}
 	{/if}
 </section>
@@ -1650,6 +1709,25 @@
 	}
 	.error {
 		color: var(--danger);
+	}
+	.reconnect-overlay {
+		position: absolute;
+		inset: 0;
+		z-index: 3;
+		display: grid;
+		place-items: center;
+		overflow: auto;
+		background: rgb(0 0 0 / 35%);
+		pointer-events: none;
+	}
+	.reconnect-card {
+		align-items: center;
+		text-align: center;
+		overflow-wrap: anywhere;
+		min-width: 0;
+		max-height: 100%;
+		overflow: auto;
+		pointer-events: auto;
 	}
 	.closed {
 		margin: 0;

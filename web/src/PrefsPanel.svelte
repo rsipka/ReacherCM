@@ -35,6 +35,7 @@
 	let autoLock = $state(String(prefs.autoLockMinutes));
 	let lockWhenHidden = $state(prefs.lockWhenHidden);
 	let doubleClick = $state(prefs.doubleClickToOpen);
+	let closeTabOnExit = $state(prefs.closeTabOnExit);
 	let unlockKeys = $state(prefs.unlockKeysAtStart);
 	let rightClick = $state(prefs.rightClick);
 	let copyOnSelect = $state(prefs.copyOnSelect);
@@ -75,6 +76,7 @@
 		if (Number(autoLock) !== prefs.autoLockMinutes) changes.autoLockMinutes = Number(autoLock);
 		if (lockWhenHidden !== prefs.lockWhenHidden) changes.lockWhenHidden = lockWhenHidden;
 		if (doubleClick !== prefs.doubleClickToOpen) changes.doubleClickToOpen = doubleClick;
+		if (closeTabOnExit !== prefs.closeTabOnExit) changes.closeTabOnExit = closeTabOnExit;
 		if (unlockKeys !== prefs.unlockKeysAtStart) changes.unlockKeysAtStart = unlockKeys;
 		if (rightClick !== prefs.rightClick) changes.rightClick = rightClick;
 		if (copyOnSelect !== prefs.copyOnSelect) changes.copyOnSelect = copyOnSelect;
@@ -207,6 +209,10 @@
 			<span>{t('settings.double_click_open')}</span>
 		</label>
 		<small class="hint wide">{t('settings.double_click_open_desc')}</small>
+		<label class="check wide">
+			<input type="checkbox" bind:checked={closeTabOnExit} />
+			<span>{t('settings.close_tab_on_exit')}</span>
+		</label>
 		<h3 class="wide">{t('settings.rdp_section')}</h3>
 		<label class="check wide" title={t('settings.rdp_gfx_desc')}>
 			<input type="checkbox" bind:checked={rdpGfx} />
