@@ -1225,7 +1225,8 @@
 			<p>{t('web.unlock_body')}</p>
 			<input
 				type="password"
-				autocomplete="current-password"
+				autocomplete="off"
+				data-1p-ignore
 				placeholder={t('web.master_password')}
 				aria-label={t('web.master_password')}
 				bind:value={password}

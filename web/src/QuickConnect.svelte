@@ -90,12 +90,12 @@
 	{#if kind !== 'vnc'}
 		<label>
 			<span class="label">{t('session.username_optional')}</span>
-			<input bind:value={username} autocapitalize="off" autocomplete="off" spellcheck="false" />
+			<input bind:value={username} autocapitalize="off" autocomplete="off" data-1p-ignore spellcheck="false" />
 		</label>
 	{/if}
 	<label>
 		<span class="label">{t('session.password_optional')}</span>
-		<input type="password" bind:value={password} autocomplete="off" />
+		<input type="password" bind:value={password} autocomplete="off" data-1p-ignore />
 	</label>
 	{#if kind === 'rdp'}
 		<label>
