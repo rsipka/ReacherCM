@@ -75,7 +75,8 @@ export function setHistorySource(next: Source | null): void {
 	relayAvailable = false;
 	key?.free();
 	key = null;
-	source = next;
+	// Each unlock has a distinct generation even if the caller reuses the object.
+	source = next && { ...next };
 	cursor = { revision: 0, anchor: '' };
 	synced = new Map();
 	local = [];
@@ -98,70 +99,102 @@ interface Opened {
 	kind?: string;
 }
 
+// Bound the entire pull (including auth, body reads and pagination) and
+// each POST. Race cancellation too: auth may still be waiting for a token
+// before it can pass the signal to fetch.
+const RELAY_TIMEOUT_MS = 10_000;
+
+async function bounded<T>(parent: AbortSignal, request: (signal: AbortSignal) => Promise<T>): Promise<T> {
+	parent.throwIfAborted();
+	const controller = new AbortController();
+	const abort = () => controller.abort();
+	parent.addEventListener('abort', abort, { once: true });
+	const timer = setTimeout(abort, RELAY_TIMEOUT_MS);
+	const signal = controller.signal;
+	try {
+		const cancelled = new Promise<never>((_, reject) => {
+			signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+		});
+		return await Promise.race([request(signal), cancelled]);
+	} finally {
+		clearTimeout(timer);
+		parent.removeEventListener('abort', abort);
+	}
+}
+
 /** Read what is new on Sync (all of it the first time). */
-export function refreshSynced(): Promise<void> {
+export function refreshSynced(owner?: AbortSignal): Promise<void> {
 	if (!source) return Promise.resolve();
+	if (loading) return loading;
 	const from = source;
-	loading ??= pull(from).finally(() => {
+	const controller = new AbortController();
+	active.add(controller);
+	const abort = () => controller.abort();
+	owner?.addEventListener('abort', abort, { once: true });
+	historyState.loading = true;
+	relayAvailable = false;
+	loading = bounded(controller.signal, (signal) => pull(from, signal)).catch((e) => {
+		if (source === from && !controller.signal.aborted)
+			historyState.error = e instanceof Error && e.message.startsWith('web.') ? e.message : 'web.history_unavailable';
+	}).finally(() => {
+		active.delete(controller);
+		owner?.removeEventListener('abort', abort);
 		if (from !== source) return;
 		loading = null;
 		historyState.loading = false;
+		historyState.version++;
 	});
 	return loading;
 }
 
-async function pull(from: Source): Promise<void> {
-	historyState.loading = true;
-	relayAvailable = false;
-	try {
-		if (!key) {
-			const response = await fetchBundle(`/api/v1/vaults/${encodeURIComponent(from.vaultId)}/bundle`);
-			if (!response.ok) throw new Error('web.history_unavailable');
-			const bundle = new Uint8Array(await response.arrayBuffer());
-			if (source !== from) return;
-			const made = from.identity.historyKey(bundle, from.vaultId);
-			if (source !== from) return made.free();
-			key = made;
-		}
-		let reset = false;
-		for (let pages = 0; pages < 100_000; pages++) {
-			const query = new URLSearchParams({ after: String(cursor.revision), anchor: cursor.anchor });
-			const response = await api(`/api/v1/vaults/${encodeURIComponent(from.vaultId)}/terminal-history?${query}`);
-			if (source !== from) return;
-			if (response.status === 409) {
-				// The stream started over (another device reset it): read it all again.
-				if (reset) throw new Error('web.history_unavailable');
-				reset = true;
-				cursor = { revision: 0, anchor: '' };
-				synced = new Map();
-				continue;
-			}
-			// An older server, or history sync never used: nothing to show.
-			if (response.status === 404) {
-				historyState.error = '';
-				return;
-			}
-			if (!response.ok) throw new Error('web.history_unavailable');
-			const page = await response.json();
-			if (source !== from || !key) return;
-			const records = page?.records;
-			if (!Array.isArray(records) || !validCursor(page?.cursor) || (page.has_more && !records.length))
-				throw new Error('web.history_unavailable');
-			for (const change of key.open(records) as Opened[]) apply(change);
-			cursor = { revision: page.cursor.revision, anchor: page.cursor.anchor };
-			if (page.has_more === false) {
-				relayAvailable = true;
-				break;
-			}
-			if (page.has_more !== true) throw new Error('web.history_unavailable');
-		}
-		trim();
-		historyState.error = '';
-	} catch (e) {
-		if (source === from) historyState.error = e instanceof Error && e.message.startsWith('web.') ? e.message : 'web.history_unavailable';
-	} finally {
-		if (source === from) historyState.version++;
+async function pull(from: Source, signal: AbortSignal): Promise<void> {
+	if (!key) {
+		const response = await fetchBundle(`/api/v1/vaults/${encodeURIComponent(from.vaultId)}/bundle`, { signal });
+		signal.throwIfAborted();
+		if (!response.ok) throw new Error('web.history_unavailable');
+		const bundle = new Uint8Array(await response.arrayBuffer());
+		signal.throwIfAborted();
+		if (source !== from) return;
+		const made = from.identity.historyKey(bundle, from.vaultId);
+		if (source !== from) return made.free();
+		key = made;
 	}
+	let reset = false;
+	for (let pages = 0; pages < 100_000; pages++) {
+		const query = new URLSearchParams({ after: String(cursor.revision), anchor: cursor.anchor });
+		const response = await api(`/api/v1/vaults/${encodeURIComponent(from.vaultId)}/terminal-history?${query}`, { signal });
+		signal.throwIfAborted();
+		if (source !== from) return;
+		if (response.status === 409) {
+			// The stream started over (another device reset it): read it all again.
+			if (reset) throw new Error('web.history_unavailable');
+			reset = true;
+			cursor = { revision: 0, anchor: '' };
+			synced = new Map();
+			continue;
+		}
+		// An older server, or history sync never used: nothing to show.
+		if (response.status === 404) {
+			historyState.error = '';
+			return;
+		}
+		if (!response.ok) throw new Error('web.history_unavailable');
+		const page = await response.json();
+		signal.throwIfAborted();
+		if (source !== from || !key) return;
+		const records = page?.records;
+		if (!Array.isArray(records) || !validCursor(page?.cursor) || (page.has_more && !records.length))
+			throw new Error('web.history_unavailable');
+		for (const change of key.open(records) as Opened[]) apply(change);
+		cursor = { revision: page.cursor.revision, anchor: page.cursor.anchor };
+		if (page.has_more === false) {
+			relayAvailable = true;
+			break;
+		}
+		if (page.has_more !== true) throw new Error('web.history_unavailable');
+	}
+	trim();
+	historyState.error = '';
 }
 
 function apply(change: Opened): void {
@@ -272,13 +305,13 @@ export function beginHistory(policy: Policy, ssh: boolean, override?: unknown) {
 			// Serialize across tabs. Never use a conflict response as a download cursor.
 			lastWrite = writes = writes.then(async () => {
 				for (let attempt = 0; attempt < 3 && writable(); attempt++) {
-					await refreshSynced();
+					await refreshSynced(controller.signal);
 					if (!writable() || !key || !relayAvailable || historyState.error) return;
 					const record = key.sealCommand(command);
-					const response = await api(`/api/v1/vaults/${encodeURIComponent(from.vaultId)}/terminal-history`, {
-						method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json' },
+					const response = await bounded(controller.signal, (signal) => api(`/api/v1/vaults/${encodeURIComponent(from.vaultId)}/terminal-history`, {
+						method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
 						body: JSON.stringify({ cursor, records: [record] })
-					});
+					}));
 					if (!writable()) return;
 					if (response.status === 409) continue;
 					if (!response.ok) break;

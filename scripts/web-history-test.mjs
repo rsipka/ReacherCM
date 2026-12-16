@@ -38,11 +38,33 @@ registerHooks({
 });
 const records = [];
 let conflict = true, pending, posts = 0;
-globalThis.fetchBundle = async () => new Response(bytes);
+// Deliberately ignore cancellation like a stalled token refresh or body
+// decoder. The queue must advance even before the transport returns.
+let stall, stalledSignal, releaseLate;
+function hold(signal) {
+	stall = null;
+	stalledSignal = signal;
+	return new Promise(resolve => releaseLate = resolve);
+}
+globalThis.fetchBundle = async (_, { signal }) => {
+	if (stall === 'bundle') await hold(signal);
+	return new Response(bytes);
+};
 globalThis.api = async (url, init) => {
 	assert(url.startsWith('/api/v1/vaults/' + vaultId + '/terminal-history'));
 	const cursor = { revision: records.length, anchor: records.length ? 'a'.repeat(32) : '' };
-	if (!init) return Response.json({ cursor, records: records.slice(Number(new URL(url, 'http://fixture').searchParams.get('after'))), has_more: false });
+	if (init.method !== 'POST') {
+		assert.equal(Number(new URL(url, 'http://fixture').searchParams.get('after')) <= records.length, true);
+		if (stall === 'page') return { ok: true, json: async () => {
+			await hold(init.signal);
+			return { records: [], cursor: { revision: 999, anchor: 'b'.repeat(32) }, has_more: false };
+		} };
+		return Response.json({ cursor, records: records.slice(Number(new URL(url, 'http://fixture').searchParams.get('after'))), has_more: false });
+	}
+	if (stall === 'post') {
+		await hold(init.signal);
+		return new Response(null, { status: 409 });
+	}
 	posts++;
 	const body = JSON.parse(init.body);
 	assert.deepEqual(body.cursor, cursor);
@@ -181,5 +203,37 @@ await sleep(20);
 assert.equal(posts, 8);
 assert.deepEqual(h.searchCommands('', null), []);
 for (const s of [a, d, tab]) s.close();
+function submit(id) {
+	const pane = shell(id);
+	pane.output(prompt);
+	pane.typed('uptime\r');
+	pane.output('uptime\r\n');
+	return pane;
+}
+for (const phase of ['bundle', 'page', 'post']) {
+	unlock();
+	stall = phase;
+	stalledSignal = null;
+	const before = records.length;
+	const first = submit('stalled');
+	const second = submit('next');
+	for (let i = 0; i < 260 && records.length === before; i++) await sleep(50);
+	assert(stalledSignal?.aborted, phase);
+	assert.equal(records.length, before + 1, phase);
+	await h.refreshSynced();
+	assert.equal(h.searchCommands('uptime', 'next').length, 1);
+	assert.equal(h.searchCommands('uptime', 'stalled').length, 1); // Local only.
+	unlock();
+	await h.refreshSynced();
+	assert.equal(h.searchCommands('uptime', 'stalled').length, 0);
+	releaseLate();
+	await sleep(20);
+	await h.refreshSynced();
+	assert.equal(h.historyState.error, '');
+	assert.equal(records.length, before + 1);
+	first.close();
+	second.close();
+}
+h.setHistorySource(null);
 identity.free();
-console.log('Web history round-trip, policy, masking, broadcast, conflict, EOF, close, policy and lock passed');
+console.log('Web history round-trip, policy, masking, broadcast, conflict, EOF, close, policy, lock and stalled relay recovery passed');
