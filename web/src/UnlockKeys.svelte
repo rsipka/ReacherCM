@@ -52,7 +52,7 @@
 		<label>
 			<span>{current.label}</span>
 			<!-- svelte-ignore a11y_autofocus -->
-			{#key index}<input type="password" bind:value={passphrase} autocomplete="off" autofocus aria-invalid={tries > 0} />{/key}
+			{#key index}<input type="password" bind:value={passphrase} autocomplete="off" data-1p-ignore autofocus aria-invalid={tries > 0} />{/key}
 		</label>
 		{#if tries > 0}<p class="error" role="alert">{t('authprompt.unlock_retry')}</p>{/if}
 		<p class="muted small">{t('authprompt.unlock_hint')}</p>

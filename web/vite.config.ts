@@ -37,6 +37,7 @@ const KEEP = [
 	'history.this_session',
 	'history.all_sessions',
 	'history.no_results',
+	'settings.compact_layout',
 	'settings.line_numbers',
 	'settings.timestamps',
 	'settings.gutter_phones',
