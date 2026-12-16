@@ -1540,7 +1540,21 @@
 		margin-bottom: 20px;
 	}
 	main.full header {
-		margin-bottom: 10px;
+		flex-wrap: wrap;
+		gap: 6px;
+		padding-bottom: 8px;
+		margin-bottom: 0;
+		border-bottom: 1px solid var(--border);
+	}
+	main.full header button {
+		background: transparent;
+		border-color: transparent;
+		font-size: 13px;
+		font-weight: 500;
+	}
+	main.full header button:enabled:hover,
+	.side-bar .icon:hover {
+		background: var(--color-surface-hover);
 	}
 	h1 {
 		font-size: 18px;
@@ -1610,7 +1624,6 @@
 		grid-template-columns: 300px minmax(0, 1fr);
 		grid-template-rows: auto minmax(0, 1fr);
 		grid-template-areas: 'side tabs' 'side work';
-		column-gap: 12px;
 	}
 	.sidebar {
 		grid-area: side;
@@ -1618,7 +1631,9 @@
 		flex-direction: column;
 		min-height: 0;
 		border-right: 1px solid var(--border);
-		padding-right: 10px;
+		background: var(--bg-2);
+		padding: 8px;
+		min-width: 0;
 	}
 	.side-bar {
 		display: flex;
@@ -1630,7 +1645,9 @@
 		display: flex;
 		flex: 1;
 		gap: 2px;
-		background: var(--bg-2, rgba(127, 127, 127, 0.1));
+		min-width: 0;
+		overflow-x: auto;
+		background: var(--bg-3);
 		border-radius: 8px;
 		padding: 2px;
 	}
@@ -1641,10 +1658,11 @@
 		border-radius: 6px;
 		padding: 4px 8px;
 		font-size: 13px;
-		color: var(--muted);
+		color: var(--text-2);
 	}
 	.list-tabs button.on {
-		background: var(--bg, #fff);
+		background: var(--bg);
+		font-weight: 500;
 		color: inherit;
 		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
 	}
@@ -1653,7 +1671,7 @@
 		border: none;
 		background: none;
 		padding: 5px 6px;
-		color: var(--muted);
+		color: var(--text-2);
 		display: inline-flex;
 		align-items: center;
 		gap: 3px;
@@ -1669,6 +1687,7 @@
 	}
 	.work {
 		grid-area: work;
+		padding: 8px 0 0 8px;
 		min-height: 0;
 		min-width: 0;
 		display: flex;
@@ -1750,7 +1769,9 @@
 		}
 		.sidebar {
 			border-right: none;
-			padding-right: 0;
+		}
+		.work {
+			padding-left: 0;
 		}
 		.tabs .list-tab {
 			display: inline-flex;
@@ -1770,46 +1791,70 @@
 	.tabs {
 		grid-area: tabs;
 		display: flex;
-		gap: 4px;
 		overflow-x: auto;
+		background: var(--bg-2);
 		border-bottom: 1px solid var(--border);
-		margin-bottom: 12px;
 	}
 	.tab {
 		display: inline-flex;
 		align-items: center;
-		border: 1px solid var(--border);
-		border-bottom: none;
-		border-radius: 8px 8px 0 0;
-		background: var(--bg-2);
+		min-height: 36px;
+		flex: 0 0 auto;
+		border: none;
+		border-right: 1px solid var(--border);
+		background: transparent;
+		color: var(--text-2);
 		white-space: nowrap;
 	}
-	button.tab,
+	.tab,
 	.tab button {
+		border-radius: 0;
+		font-size: 13px;
+	}
+	.tab button {
+		align-self: stretch;
 		border: none;
-		background: none;
-		border-radius: 8px 8px 0 0;
+		background: transparent;
+		color: inherit;
+		font-weight: inherit;
 	}
-	button.tab {
-		border: 1px solid var(--border);
-		border-bottom: none;
-		background: var(--bg-2);
-	}
-	.tab.colored {
-		box-shadow: inset 0 3px 0 var(--tab-color);
+	.tab:hover,
+	.tab .tab-close:hover {
+		background: var(--color-surface-hover);
+		color: var(--text);
 	}
 	.tab.active {
-		background: var(--bg-3);
-		border-color: var(--accent);
+		background: var(--bg);
+		color: var(--text);
+		font-weight: 500;
+		box-shadow: inset 0 2px var(--accent);
+	}
+	.tab.colored {
+		box-shadow: inset 0 3px var(--tab-color);
 	}
 	.tab-name {
-		max-width: 220px;
+		max-width: min(220px, 60vw);
+		padding: 6px 4px 6px 12px;
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
-	.tab-close {
-		padding: 6px 10px 6px 2px;
+	.tab .tab-close {
+		min-width: 32px;
+		padding: 4px;
+		font-size: 16px;
 		color: var(--text-2);
+	}
+	@media (pointer: coarse) {
+		main.full header button,
+		.side-bar button,
+		.tab {
+			min-height: 44px;
+		}
+		.side-bar .icon,
+		.tab .tab-close {
+			min-width: 44px;
+			justify-content: center;
+		}
 	}
 	.overlay {
 		position: fixed;

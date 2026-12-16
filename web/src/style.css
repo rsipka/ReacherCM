@@ -1,3 +1,10 @@
+@font-face {
+	font-family: 'Inter';
+	src: url('../../static/fonts/Inter-Variable.woff2') format('woff2');
+	font-weight: 100 900;
+	font-display: swap;
+}
+
 /* The app's dark and light tokens (src/app.css), without Tailwind. */
 :root {
 	--bg: #0e0f12;
@@ -18,12 +25,13 @@
 	/* The rest the app's Proxmox and server management pages use. */
 	--color-bg-primary: var(--bg);
 	--color-bg-secondary: var(--bg-2);
-	--color-bg-elevated: var(--bg-2);
+	--color-bg-elevated: var(--bg-3);
 	--color-bg-hover: var(--bg-3);
 	--color-border: var(--border);
-	--color-border-strong: color-mix(in srgb, var(--text-2) 55%, var(--border));
+	--color-border-strong: #555963;
 	--color-accent: var(--accent);
-	--color-accent-fill: var(--accent);
+	--color-accent-fill: #2563eb;
+	--color-accent-subtle: rgba(76, 157, 255, 0.16);
 	--color-danger: var(--danger);
 	--color-success: var(--success);
 	--color-text-tertiary: color-mix(in srgb, var(--text-2) 80%, var(--bg));
@@ -33,7 +41,7 @@
 	--radius-btn: 8px;
 	--radius-modal: 16px;
 	--shadow-elevated: 0 8px 32px rgba(0, 0, 0, 0.25);
-	--font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+	--font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 	--font-mono: ui-monospace, 'SF Mono', 'Cascadia Code', monospace;
 	--ease-default: cubic-bezier(0.25, 0.1, 0.25, 1);
 	--duration-default: 200ms;
@@ -41,40 +49,48 @@
 	--safe-bottom: env(safe-area-inset-bottom, 0px);
 	--safe-left: env(safe-area-inset-left, 0px);
 	--safe-right: env(safe-area-inset-right, 0px);
-	font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+	font-family: var(--font-sans);
 	font-size: 14px;
 }
 
 /* The synced theme picks one (data-theme); "system" follows the OS. */
 @media (prefers-color-scheme: light) {
 	:root:not([data-theme='dark']) {
-		--bg: #f7f7f8;
-		--bg-2: #ffffff;
-		--bg-3: #eeeef1;
-		--border: #d9dae0;
-		--text: #17181c;
-		--text-2: #5b5e66;
-		--accent: #0a6cff;
-		--accent-hover: #3d8bff;
-		--danger: #d93025;
-		--success: #188038;
+		--bg: #ffffff;
+		--bg-2: #eff1f4;
+		--bg-3: #e6e9ee;
+		--border: #d5d9df;
+		--text: #17191c;
+		--text-2: #50565f;
+		--accent: #0b63ce;
+		--accent-hover: #0a56b3;
+		--danger: #cf222e;
+		--success: #1a7f37;
 		--color-warning: #9a6700;
+		--color-bg-elevated: var(--bg);
+		--color-border-strong: #8c929c;
+		--color-accent-fill: var(--accent);
+		--color-accent-subtle: rgba(11, 99, 206, 0.1);
 		color-scheme: light;
 	}
 }
 
 :root[data-theme='light'] {
-	--bg: #f7f7f8;
-	--bg-2: #ffffff;
-	--bg-3: #eeeef1;
-	--border: #d9dae0;
-	--text: #17181c;
-	--text-2: #5b5e66;
-	--accent: #0a6cff;
-	--accent-hover: #3d8bff;
-	--danger: #d93025;
-	--success: #188038;
+	--bg: #ffffff;
+	--bg-2: #eff1f4;
+	--bg-3: #e6e9ee;
+	--border: #d5d9df;
+	--text: #17191c;
+	--text-2: #50565f;
+	--accent: #0b63ce;
+	--accent-hover: #0a56b3;
+	--danger: #cf222e;
+	--success: #1a7f37;
 	--color-warning: #9a6700;
+	--color-bg-elevated: var(--bg);
+	--color-border-strong: #8c929c;
+	--color-accent-fill: var(--accent);
+	--color-accent-subtle: rgba(11, 99, 206, 0.1);
 	color-scheme: light;
 }
 
@@ -90,8 +106,8 @@ body {
 
 button {
 	font: inherit;
-	border-radius: 6px;
-	border: 1px solid var(--border);
+	border-radius: var(--radius-btn);
+	border: 1px solid var(--color-border-strong);
 	background: var(--bg-3);
 	color: var(--text);
 	padding: 6px 14px;
@@ -99,13 +115,13 @@ button {
 }
 
 button.primary {
-	background: var(--accent);
-	border-color: var(--accent);
+	background: var(--color-accent-fill);
+	border-color: var(--color-accent-fill);
 	color: #fff;
 }
 
-button.primary:hover {
-	background: var(--accent-hover);
+button.primary:enabled:hover {
+	background: color-mix(in srgb, var(--color-accent-fill) 88%, black);
 }
 
 button:disabled {
@@ -117,12 +133,13 @@ input {
 	font: inherit;
 	color: var(--text);
 	background: var(--bg);
-	border: 1px solid var(--border);
-	border-radius: 6px;
+	border: 1px solid var(--color-border-strong);
+	border-radius: var(--radius-btn);
 	padding: 7px 10px;
 	width: 100%;
 }
 
+button:focus-visible,
 input:focus {
 	outline: 2px solid var(--accent);
 	outline-offset: -1px;
@@ -133,8 +150,8 @@ textarea {
 	font: inherit;
 	color: var(--text);
 	background: var(--bg);
-	border: 1px solid var(--border);
-	border-radius: 6px;
+	border: 1px solid var(--color-border-strong);
+	border-radius: var(--radius-btn);
 	padding: 7px 10px;
 }
 
@@ -146,9 +163,10 @@ textarea:focus {
 
 /* Shared by the page's cards and dialogs. */
 .card {
-	background: var(--bg-2);
+	background: var(--color-bg-elevated);
 	border: 1px solid var(--border);
-	border-radius: 10px;
+	border-radius: var(--radius-modal);
+	box-shadow: var(--shadow-elevated);
 	padding: 20px;
 	display: flex;
 	flex-direction: column;
@@ -193,6 +211,9 @@ button.link {
 	select,
 	textarea {
 		font-size: 16px;
+	}
+	.card > .row > button {
+		min-height: 44px;
 	}
 	.xterm .xterm-helper-textarea {
 		font-size: 16px !important;
