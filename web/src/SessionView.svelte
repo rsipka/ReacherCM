@@ -7,6 +7,7 @@
 	import { LineClock, gutterTime, numberWidth } from '#lib/terminal/gutter.js';
 	import '@xterm/xterm/css/xterm.css';
 	import { t } from '../../src/lib/i18n';
+	import { automaticAgent } from './lib/agent-choice';
 	import { agents as listAgents, checkHostKey, hostPort, savedLogin, SshError, trustHostKey, WebCommandCapture, WebTelnet, type Agent, type Login, type RdpStart, type VncStart, type WebSftp, type WebTcp } from './lib/ssh';
 	import { Cancelled, Chain, defaultPort, isProxy, open as openRoute, plan as planRoute, step as routeStep, type Found, type Hop, type Lookup, type Plan } from './lib/route';
 	import DualFiles from './files/DualFiles.svelte';
@@ -68,6 +69,8 @@
 	let progress = $state('');
 	let agentList = $state<Agent[]>([]);
 	let agentName = $state('');
+	let agentNotice = $state('');
+	const anyOnline = $derived(agentList.some(agent => agent.online));
 	/** The route's WireGuard tunnel is left out: the agent picked replaces it. */
 	let wireguardSkipped = $state(false);
 	let hops = $state<string[]>([]);
@@ -497,14 +500,8 @@
 			// agent has come back online. Only the newly validated plan changes.
 			if (retry && !routePlan.wireguardSkipped) routePlan.agent = retry;
 			hops = routePlan.hops.map((h) => h.label);
-			if (routePlan.agent) {
-				agentName = routePlan.agent.name;
-				await connect(routePlan.agent.id);
-				return;
-			}
 			wireguardSkipped = !!routePlan.wireguardSkipped;
-			agentList = await listAgents();
-			step = 'agents';
+			await discoverAgents('initial');
 		} catch (e) {
 			fail(e);
 		}
@@ -594,6 +591,7 @@
 			}
 			await startTerminal(opened.tcp);
 		} catch (e) {
+			if (!gone && !chain && e instanceof SshError && await offerAlternatives(agent, e)) return;
 			// A refused or missing desktop login asks, then connects again.
 			if (e instanceof DesktopLoginError && !gone) {
 				await desktopFailed(e);
@@ -691,7 +689,45 @@
 		return true;
 	}
 
+	// A pass can be refused after discovery or the agent can go offline
+	// before the hub connects. Refresh once and leave the choice to the user.
+	async function offerAlternatives(id: string, error: SshError): Promise<boolean> {
+		const refused = error.key === 'web.ssh_error_access' || error.key === 'web.ssh_error_not_linked';
+		if (!refused && error.key !== 'web.ssh_error_connect' && error.key !== 'web.route_timeout') return false;
+		const refreshed = await listAgents().catch(() => null);
+		if (gone) return true;
+		if (!refused && (!refreshed || refreshed.some(agent => agent.id === id && agent.online))) return false;
+		agentList = refreshed ?? [];
+		agentNotice = t('web.ssh_agent_unavailable', { agent: agentName || id });
+		agentName = '';
+		step = 'agents';
+		return true;
+	}
+
+	async function discoverAgents(mode: 'initial' | 'refresh') {
+		if (!routePlan || gone) return;
+		step = 'connecting';
+		progress = '';
+		agentNotice = '';
+		try {
+			agentList = await listAgents();
+			if (gone) return;
+			const selected = automaticAgent(routePlan, agentList, mode);
+			if (selected) {
+				await pickAgent(selected);
+				return;
+			}
+			const saved = routePlan.agent;
+			if (saved && !agentList.some(agent => agent.id === saved.id && agent.online)) agentNotice = t('web.ssh_agent_unavailable', { agent: saved.name || saved.id });
+		} catch (e) {
+			agentList = [];
+			agentNotice = e instanceof SshError ? t(e.key, e.params) : t('web.error');
+		}
+		if (!gone) step = 'agents';
+	}
+
 	async function pickAgent(agent: Agent) {
+		agentNotice = '';
 		agentName = agent.name;
 		await connect(agent.id);
 	}
@@ -1377,17 +1413,21 @@
 			{#if wireguardSkipped}
 				<p class="note">{t('web.route_wireguard_instead')}</p>
 			{/if}
-			{#if agentList.length === 0}
-				<p>{t('web.ssh_no_agents')}</p>
-				<button onclick={onclose}>{t('web.close_tab')}</button>
-			{:else}
-				<p>{t('web.ssh_pick_agent')}</p>
+			{#if agentNotice}<p role="status">{agentNotice}</p>{/if}
+			{#if agentList.length || !agentNotice}
+				<p>{anyOnline ? t('web.ssh_pick_agent') : t(agentList.length ? 'route.no_link' : 'web.ssh_no_agents')}</p>
 				{#each agentList as agent (agent.id)}
 					<button class="agent" onclick={() => pickAgent(agent)} disabled={!agent.online}>
 						<span>{agent.name}</span>
 						<span class="muted">{agent.organization_name}{agent.online ? '' : ` · ${t('web.ssh_agent_offline')}`}</span>
 					</button>
 				{/each}
+			{/if}
+			{#if agentNotice || !anyOnline}
+				<div class="row">
+					<button onclick={() => discoverAgents('refresh')}>{t('web.retry')}</button>
+					<button onclick={onclose}>{t('web.close_tab')}</button>
+				</div>
 			{/if}
 		</div>
 	{:else if step === 'connecting'}

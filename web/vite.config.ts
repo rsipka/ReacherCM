@@ -17,6 +17,7 @@ const sync = process.env.SYNC_URL ?? 'http://127.0.0.1:8080';
 // session editor and terminal share with it (so they read the same).
 const KEEP = [
 	'web.',
+	'route.no_link',
 	'sync_account.link_',
 	'session.',
 	'credential.',
