@@ -55,14 +55,17 @@ function traffic(sample: Sample, rx: number, tx: number) {
 	sample.tx = (sample.tx ?? 0) + tx;
 }
 
+class UnsupportedHost extends Error {}
+
 function parseLinux(output: string, time: number): Sample {
 	const sections = output.split(/^REACH_SECTION$/m);
-	if (sections.length !== 5) throw new Error('Missing Linux stats');
+	if (sections.length !== 5) throw new UnsupportedHost('Missing Linux stats');
 	const [stat, network, memory, disk, users] = sections;
 	const sample: Sample = { time };
 	const cpu = /^cpu\s+([\d \t]+)$/m.exec(stat)?.[1].trim().split(/\s+/).map(Number);
 	if (cpu && cpu.length >= 5) {
-		sample.total = cpu.reduce((sum, value) => sum + value, 0);
+		// Linux already counts guest and guest_nice in user and nice.
+		sample.total = cpu.slice(0, 8).reduce((sum, value) => sum + value, 0);
 		sample.idle = cpu[3] + cpu[4];
 	}
 	for (const line of network.split('\n')) {
@@ -108,8 +111,10 @@ export function readStats(output: string, routerOS: boolean, time: number, previ
 	const text = output.replaceAll('\r', '').trimEnd();
 	if (text.length > 65536 || !text.endsWith('\nREACH_END')) throw new Error('Incomplete monitoring output');
 	const next: Reading = routerOS ? parseRouter(text, time) : parseLinux(text, time);
-	if (next.total === undefined && next.cpu === undefined && next.ram === undefined && next.disk === undefined && next.rx === undefined) {
-		throw new Error('Unsupported host');
+	// A valid memory pair is the desktop collector's RouterOS success check.
+	if (routerOS && next.ram === undefined) throw new Error('Missing RouterOS memory');
+	if (!routerOS && next.total === undefined && next.ram === undefined && next.rx === undefined) {
+		throw new UnsupportedHost('Missing Linux counters');
 	}
 	if (!previous || time <= previous.time) return next;
 	if (next.total !== undefined && next.idle !== undefined && previous.total !== undefined && previous.idle !== undefined) {
@@ -123,9 +128,13 @@ export function readStats(output: string, routerOS: boolean, time: number, previ
 
 // Only one request per visible pane, and at most four across the page.
 // WebSsh.exec caps each stream at 64 KiB and drops its channel on stop.
+const interval = 3000;
+const linuxRetryDelays = [3000, 6000, 12000, 24000];
+const routerFailureLimit = 3;
 let running = 0;
 export function monitor(ssh: Pick<WebSsh, 'exec'>, routerOS: boolean, publish: (reading: Reading | null) => void) {
 	let stopped = false;
+	let failures = 0;
 	let timer: ReturnType<typeof setTimeout>;
 	let cancel: ((reason: string) => void) | undefined;
 	let previous: Reading | undefined;
@@ -141,12 +150,27 @@ export function monitor(ssh: Pick<WebSsh, 'exec'>, routerOS: boolean, publish: (
 		try {
 			const result = JSON.parse(await ssh.exec(routerOS ? router : linux, stop));
 			if (stopped) return;
+			if (!routerOS && (result.exitCode === 127 || /bad command name|syntax error|not recognized as an internal or external command/i.test(result.stderr))) {
+				throw new UnsupportedHost('Unsupported command');
+			}
 			if (result.exitCode !== 0 || result.exitSignal) throw new Error('Probe failed');
 			previous = readStats(result.stdout, routerOS, performance.now(), previous);
+			failures = 0;
 			publish(previous);
-			timer = setTimeout(poll, 3000);
-		} catch {
-			if (!stopped) publish(null);
+			if (!stopped) timer = setTimeout(poll, interval);
+		} catch (error) {
+			if (stopped) return;
+			failures++;
+			// Stay on the selected protocol. RouterOS gives up on the third
+			// consecutive failure. Linux backs off only for transient errors.
+			if (routerOS) {
+				if (failures >= routerFailureLimit) return publish(null);
+				timer = setTimeout(poll, interval);
+			} else {
+				const delay = linuxRetryDelays[failures - 1];
+				if (error instanceof UnsupportedHost || delay === undefined) return publish(null);
+				timer = setTimeout(poll, delay);
+			}
 		} finally {
 			clearTimeout(deadline);
 			cancel = undefined;

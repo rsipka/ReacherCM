@@ -16,6 +16,10 @@ const linux = [
 	'/dev/sda 100 50 50 50% /',
 	'admin pts/2 10.0.0.8 0.00s bash\nREACH_USERS_OK\nREACH_END'
 ].join('\nREACH_SECTION\n');
+// Guest time rises by 30 ticks, already in the 50 busy user/nice ticks.
+const guestStart = linux.replace('10 0 20 60 10', '10 0 20 60 10 0 0 0 0 0');
+const guestEnd = linux.replace('10 0 20 60 10', '50 10 20 110 10 0 0 0 20 10');
+assert.equal(readStats(guestEnd, false, 3000, readStats(guestStart, false, 0)).cpu, 50);
 const first = readStats(linux, false, 1000);
 assert.equal(first.cpu, undefined);
 assert.equal(first.down, undefined);
@@ -39,7 +43,7 @@ assert.equal(router.cpu, 7);
 assert.equal(router.disk, 20);
 assert.equal(router.tx, 300);
 assert.deepEqual(router.users, ['joe@ssh (::1)']);
-assert.equal(readStats('cpu=5\nREACH_END', true, 0).disk, undefined);
+assert.equal(readStats('cpu=5\nmem=10/40\nREACH_END', true, 0).disk, undefined);
 
 mock.timers.enable({ apis: ['setTimeout'] });
 const readings = [];
@@ -71,13 +75,77 @@ cancel();
 await setImmediate();
 assert.deepEqual(reasons, ['cancelled']);
 assert.equal(readings.length, 2);
-monitor(slow, false, publish);
-mock.timers.tick(8000);
-await setImmediate();
+async function advance(ms) {
+	mock.timers.tick(ms);
+	await setImmediate();
+}
+
+let attempts = 0;
+const recovered = monitor({ exec(command, cancelled) {
+	attempts++;
+	return attempts === 1 ? slow.exec(command, cancelled) : Promise.resolve(success);
+} }, false, publish);
+await advance(8000);
 assert.deepEqual(reasons, ['cancelled', 'timeout']);
-assert.equal(readings.at(-1), null);
-mock.timers.tick(30000);
-assert.equal(readings.length, 3);
+assert.equal(readings.length, 2);
+await advance(3000);
+assert.equal(readings.at(-1).ram, 70);
+recovered();
+
+const failures = [];
+let requests = 0;
+const transient = { async exec() {
+	requests++;
+	throw new Error('temporary');
+} };
+monitor(transient, false, value => failures.push(value));
+await setImmediate();
+for (const delay of [3000, 6000, 12000, 24000]) {
+	const before = requests;
+	await advance(delay - 1);
+	assert.equal(requests, before);
+	await advance(1);
+	assert.equal(requests, before + 1);
+}
+assert.deepEqual(failures, [null]);
+await advance(60000);
+assert.equal(requests, 5);
+const stopRetry = monitor(transient, false, publish);
+await setImmediate();
+stopRetry();
+await advance(60000);
+assert.equal(requests, 6);
+
+const unsupported = [];
+monitor({ async exec() {
+	return JSON.stringify({ exitCode: 0, stdout: 'REACH_SECTION\n'.repeat(4) + 'REACH_END' });
+} }, false, value => unsupported.push(value));
+await setImmediate();
+assert.deepEqual(unsupported, [null]);
+
+const routerCommands = [];
+const routerReadings = [];
+const routerHost = { async exec(command) {
+	routerCommands.push(command);
+	const valid = routerCommands.length === 3;
+	return JSON.stringify({ exitCode: 0, stdout: valid ? 'cpu=12\nmem=10/40\nREACH_END' : 'cpu=12\nREACH_END' });
+} };
+monitor(routerHost, true, value => routerReadings.push(value));
+await setImmediate();
+for (let i = 0; i < 4; i++) await advance(3000);
+assert.equal(routerReadings.length, 1);
+assert.equal(routerReadings[0].cpu, 12);
+await advance(3000);
+assert.equal(routerReadings.at(-1), null);
+await advance(60000);
+assert.equal(routerCommands.length, 6);
+const reconnect = monitor(routerHost, true, value => routerReadings.push(value));
+await setImmediate();
+await advance(3000);
+assert.equal(routerReadings.length, 2);
+assert.equal(routerCommands.length, 8);
+assert(routerCommands.every(command => command.includes('/system resource') && !command.includes('/proc')));
+reconnect();
 const blocked = Promise.withResolvers();
 let pending = 0;
 const stops = Array.from({ length: 5 }, () => monitor({ exec() {
