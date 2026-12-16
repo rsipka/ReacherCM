@@ -4,6 +4,7 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+- **Web SSH monitoring** — A bottom bar shows CPU, memory, root disk use, traffic rates and logged-in users on Linux, and corresponding readings on sessions marked MikroTik or RouterOS. Preferences → Server monitoring and each session’s Terminal settings follow the desktop choices. Missing readings show a dash. Other systems without Linux /proc and RouterOS health sensors are unsupported.
 - **Web app: choosing a Reacher Link agent** — Sessions without a saved agent now use your only registered agent automatically when it is online. With several agents, you choose. When a saved agent is unavailable, the web app asks before using another one. Replacing a WireGuard tunnel still requires a choice.
 - **Compact session list in the web app** — Turn on *Compact layout* in Preferences to show a single line per session, including Favorites and Recent. Hover over a row for its address, protocol and tags. The setting follows the desktop preference on supported Sync servers and stays in this browser on older servers.
 - **Web app password prompts** — Vault unlock, SSH key passphrases and remote credentials ask 1Password to skip save and fill offers. Sync account sign-in still supports password managers.

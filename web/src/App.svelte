@@ -81,6 +81,7 @@
 		key: number;
 		/** The saved session's id, for the list's marks. */
 		session: string;
+		vaultId?: string;
 		title: string;
 		found: Found;
 		/** The tab's colour (the app's tab colours), if any. */
@@ -600,6 +601,7 @@
 		tabs.push({
 			key,
 			session: session.id,
+			vaultId: vault.id,
 			title: same ? `${session.name} (${same + 1})` : session.name,
 			found: { raw: session.raw, credentials: vault.credentials, folders: folderMap(vault) },
 			color: tabColor(session, vault)
@@ -894,6 +896,15 @@
 				}
 			} else {
 				await change(vault, [sessionChange(raw, recordId), ...(mine ? [personalLoginChange(mine.target, mine.credentialId)] : [])]);
+			}
+			// Apply the saved monitoring choice to this vault's open tabs only.
+			// A session edited to point elsewhere must not enable probes on its old host.
+			for (const tab of tabs) {
+				const opened = tab.found.raw;
+				if (tab.vaultId !== vault.id || tab.session !== raw.id) continue;
+				if (opened.host === raw.host && (opened.port ?? 22) === (raw.port ?? 22)) {
+					opened.monitoring = raw.monitoring ?? null;
+				}
 			}
 		});
 	}
