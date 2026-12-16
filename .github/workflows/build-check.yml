@@ -261,6 +261,9 @@ jobs:
           npm run web:check
           npm run web:build
 
+      - name: Test encrypted web history and lock cancellation
+        run: node scripts/web-history-test.mjs
+
   test:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
