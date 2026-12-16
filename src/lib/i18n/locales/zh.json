@@ -688,6 +688,7 @@
   "monitoring.you": "（你）",
   "monitoring.off": "服务器监控已关闭",
   "monitoring.unavailable": "此会话无法进行服务器监控",
+  "monitoring.retrying": "正在重试监控…",
   "monitoring.temperature": "温度",
   "monitoring.temp_short": "温度",
   "monitoring.voltage": "电压",

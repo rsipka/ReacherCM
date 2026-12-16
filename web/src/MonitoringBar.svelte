@@ -18,7 +18,8 @@
 	let bar: HTMLElement;
 	let visible = $state(false);
 	let hidden = $state(document.hidden);
-	let reading = $state.raw<Reading>();
+	let sample = $state.raw<Reading | 'retrying'>();
+	const reading = $derived(sample === 'retrying' ? undefined : sample);
 	let unavailable = $state(false);
 
 	onMount(() => {
@@ -31,11 +32,11 @@
 	$effect(() => {
 		if (!enabled) unavailable = false;
 		if (!enabled || !ssh || !visible || hidden || unavailable || closed) {
-			reading = undefined;
+			sample = undefined;
 			return;
 		}
 		return monitor(ssh, routerOS, value => {
-			reading = value ?? undefined;
+			sample = value ?? undefined;
 			unavailable = value === null;
 		});
 	});
@@ -72,6 +73,8 @@
 		<span>{t('monitoring.off')}</span>
 	{:else if unavailable}
 		<span>{t('monitoring.unavailable')}</span>
+	{:else if sample === 'retrying'}
+		<span role="status">{t('monitoring.retrying')}</span>
 	{:else if reading}
 		{@render gauge(t('monitoring.cpu'), reading.cpu)}
 		{@render gauge(t('monitoring.ram'), reading.ram)}

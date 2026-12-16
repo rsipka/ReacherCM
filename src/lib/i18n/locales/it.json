@@ -688,6 +688,7 @@
   "monitoring.you": "(tu)",
   "monitoring.off": "Monitoraggio del server disattivato",
   "monitoring.unavailable": "Monitoraggio del server non disponibile in questa sessione",
+  "monitoring.retrying": "Nuovo tentativo di monitoraggio…",
   "monitoring.temperature": "Temperatura",
   "monitoring.temp_short": "Temp.",
   "monitoring.voltage": "Tensione",

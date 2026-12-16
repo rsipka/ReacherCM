@@ -688,6 +688,7 @@
   "monitoring.you": "(vous)",
   "monitoring.off": "Surveillance du serveur désactivée",
   "monitoring.unavailable": "Surveillance du serveur indisponible pour cette session",
+  "monitoring.retrying": "Nouvelle tentative de surveillance…",
   "monitoring.temperature": "Température",
   "monitoring.temp_short": "Temp.",
   "monitoring.voltage": "Tension",

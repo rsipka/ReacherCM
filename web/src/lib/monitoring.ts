@@ -132,7 +132,7 @@ const interval = 3000;
 const linuxRetryDelays = [3000, 6000, 12000, 24000];
 const routerFailureLimit = 3;
 let running = 0;
-export function monitor(ssh: Pick<WebSsh, 'exec'>, routerOS: boolean, publish: (reading: Reading | null) => void) {
+export function monitor(ssh: Pick<WebSsh, 'exec'>, routerOS: boolean, publish: (reading: Reading | 'retrying' | null) => void) {
 	let stopped = false;
 	let failures = 0;
 	let timer: ReturnType<typeof setTimeout>;
@@ -171,6 +171,7 @@ export function monitor(ssh: Pick<WebSsh, 'exec'>, routerOS: boolean, publish: (
 				if (error instanceof UnsupportedHost || delay === undefined) return publish(null);
 				timer = setTimeout(poll, delay);
 			}
+			publish('retrying');
 		} finally {
 			clearTimeout(deadline);
 			cancel = undefined;

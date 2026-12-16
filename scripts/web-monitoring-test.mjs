@@ -83,13 +83,17 @@ async function advance(ms) {
 let attempts = 0;
 const recovered = monitor({ exec(command, cancelled) {
 	attempts++;
-	return attempts === 1 ? slow.exec(command, cancelled) : Promise.resolve(success);
+	if (attempts === 2) return slow.exec(command, cancelled);
+	return Promise.resolve(attempts === 1 ? success : success.replace('MemAvailable: 30', 'MemAvailable: 10'));
 } }, false, publish);
+await setImmediate();
+assert.equal(readings.at(-1).ram, 70);
+await advance(3000);
 await advance(8000);
 assert.deepEqual(reasons, ['cancelled', 'timeout']);
-assert.equal(readings.length, 2);
+assert.equal(readings.at(-1), 'retrying');
 await advance(3000);
-assert.equal(readings.at(-1).ram, 70);
+assert.equal(readings.at(-1).ram, 90);
 recovered();
 
 const failures = [];
@@ -107,7 +111,7 @@ for (const delay of [3000, 6000, 12000, 24000]) {
 	await advance(1);
 	assert.equal(requests, before + 1);
 }
-assert.deepEqual(failures, [null]);
+assert.deepEqual(failures, ['retrying', 'retrying', 'retrying', 'retrying', null]);
 await advance(60000);
 assert.equal(requests, 5);
 const stopRetry = monitor(transient, false, publish);
@@ -133,8 +137,7 @@ const routerHost = { async exec(command) {
 monitor(routerHost, true, value => routerReadings.push(value));
 await setImmediate();
 for (let i = 0; i < 4; i++) await advance(3000);
-assert.equal(routerReadings.length, 1);
-assert.equal(routerReadings[0].cpu, 12);
+assert.deepEqual(routerReadings.map(value => value?.cpu ?? value), ['retrying', 'retrying', 12, 'retrying', 'retrying']);
 await advance(3000);
 assert.equal(routerReadings.at(-1), null);
 await advance(60000);
@@ -142,10 +145,11 @@ assert.equal(routerCommands.length, 6);
 const reconnect = monitor(routerHost, true, value => routerReadings.push(value));
 await setImmediate();
 await advance(3000);
-assert.equal(routerReadings.length, 2);
+assert.deepEqual(routerReadings.slice(6), ['retrying', 'retrying']);
 assert.equal(routerCommands.length, 8);
 assert(routerCommands.every(command => command.includes('/system resource') && !command.includes('/proc')));
 reconnect();
+const beforeBlocked = readings.length;
 const blocked = Promise.withResolvers();
 let pending = 0;
 const stops = Array.from({ length: 5 }, () => monitor({ exec() {
@@ -157,7 +161,7 @@ for (const dispose of stops) dispose();
 blocked.resolve(success);
 await setImmediate();
 mock.timers.tick(10000);
-assert.equal(readings.length, 3);
+assert.equal(readings.length, beforeBlocked);
 assert.equal(pending, 4);
 mock.timers.reset();
 console.log('Linux and RouterOS metrics, scheduling, timeout, concurrency and cleanup passed');

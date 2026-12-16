@@ -688,6 +688,7 @@
   "monitoring.you": "(вие)",
   "monitoring.off": "Наблюдението на сървъра е изключено",
   "monitoring.unavailable": "Наблюдението на сървъра не е достъпно за тази сесия",
+  "monitoring.retrying": "Нов опит за наблюдение…",
   "monitoring.temperature": "Температура",
   "monitoring.temp_short": "Темп.",
   "monitoring.voltage": "Напрежение",
