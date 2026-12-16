@@ -11,6 +11,7 @@
 // - a server's own shell history, read over SSH when the picker opens.
 
 import { api } from './auth';
+import { cancelHistoryRuns, trackHistoryRun } from './history-runs.ts';
 import { fetchBundle } from './vault';
 import type { WebHistoryKey, WebIdentity } from './wasm';
 
@@ -56,16 +57,9 @@ let local: HistoryCommand[] = [];
 let writes = Promise.resolve();
 let queued = 0;
 let relayAvailable = false;
-const active = new Set<AbortController>();
 
 /** Bumped when the lists change, for the picker to read them again. */
 export const historyState = $state({ version: 0, loading: false, error: '' });
-
-/** Invalidate captures and outstanding requests before a privacy change. */
-export function cancelHistoryRuns(): void {
-	for (const controller of active) controller.abort();
-	active.clear();
-}
 
 /** The unlocked identity and its personal vault, or null at lock (all is forgotten). */
 export function setHistorySource(next: Source | null): void {
@@ -127,8 +121,7 @@ export function refreshSynced(owner?: AbortSignal): Promise<void> {
 	if (!source) return Promise.resolve();
 	if (loading) return loading;
 	const from = source;
-	const controller = new AbortController();
-	active.add(controller);
+	const controller = trackHistoryRun();
 	const abort = () => controller.abort();
 	owner?.addEventListener('abort', abort, { once: true });
 	historyState.loading = true;
@@ -137,7 +130,7 @@ export function refreshSynced(owner?: AbortSignal): Promise<void> {
 		if (source === from && !controller.signal.aborted)
 			historyState.error = e instanceof Error && e.message.startsWith('web.') ? e.message : 'web.history_unavailable';
 	}).finally(() => {
-		active.delete(controller);
+		controller.abort();
 		owner?.removeEventListener('abort', abort);
 		if (from !== source) return;
 		loading = null;
@@ -248,8 +241,7 @@ export function beginHistory(policy: Policy, ssh: boolean, override?: unknown) {
 	};
 	const from = source;
 	if (!from || !recording()) return null;
-	const controller = new AbortController();
-	active.add(controller);
+	const controller = trackHistoryRun();
 	const started = Date.now();
 	const run = newId();
 	const sync = ssh && policy.historyPatternsKnown && policy.historySync === true;
@@ -263,7 +255,6 @@ export function beginHistory(policy: Policy, ssh: boolean, override?: unknown) {
 	function close() {
 		ended = true;
 		controller.abort();
-		active.delete(controller);
 	}
 
 	return {

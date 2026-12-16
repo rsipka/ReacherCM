@@ -83,6 +83,7 @@ globalThis.api = async (url, init) => {
 	return Response.json({});
 };
 const h = await import('../web/src/lib/history.svelte.ts');
+const { cancelHistoryRuns } = await import('../web/src/lib/history-runs.ts');
 const b = await import('../web/src/lib/broadcast.svelte.ts');
 const unlock = () => h.setHistorySource({ identity, vaultId });
 unlock();
@@ -184,7 +185,7 @@ for (const reason of ['explicit', 'policy', 'timeout']) {
 	const item = await waiting(reason);
 	const done = item.tab.eof();
 	if (reason === 'explicit') item.tab.close();
-	if (reason === 'policy') h.cancelHistoryRuns();
+	if (reason === 'policy') cancelHistoryRuns();
 	await done;
 	assert(item.signal.aborted);
 	if (reason !== 'explicit') item.tab.close();

@@ -5,7 +5,7 @@
 // from another device is never overwritten unseen.
 
 import { api } from './auth';
-import { cancelHistoryRuns } from './history.svelte';
+import { cancelHistoryRuns } from './history-runs.ts';
 import { loadLocale } from '../../../src/lib/i18n';
 import { LANGUAGES } from '../../../src/lib/i18n/languages';
 import { scrollbackLines } from '#lib/terminal/scrollback.js';
