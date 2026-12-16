@@ -30,7 +30,7 @@ const RECORD_OVERHEAD: usize = 1 + NONCE_BYTES + TAG_BYTES;
 const RELAY_LABEL: &[u8] = b"reach-terminal-history-relay-v1";
 
 /// A record as the server lists it.
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub struct Envelope {
     pub id: String,
     #[serde(default)]
@@ -121,6 +121,21 @@ enum WireContent {
     Output {},
 }
 
+/// Only scrubbed commands can be written by the web client.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserCommand {
+    id: String,
+    run: String,
+    started: i64,
+    at: i64,
+    text: String,
+    session_id: Option<String>,
+    name: String,
+    host: String,
+    redacted: bool,
+}
+
 /// The keys for one personal vault's history stream.
 pub struct HistoryKey {
     encryption: Zeroizing<[u8; 32]>,
@@ -157,6 +172,45 @@ impl HistoryKey {
         let record = derive(master.as_ref(), None, b"reach-sync-record-v1");
         let relay = derive(record.as_ref(), None, RELAY_LABEL);
         Self::new(&relay, vault_id)
+    }
+
+    pub fn seal_command(&self, command: BrowserCommand) -> Result<Envelope> {
+        let c = command;
+        if !valid_id(&c.id) || !valid_id(&c.run) || c.text.trim().is_empty() {
+            return Err(format("history command"));
+        }
+        let mut envelope = Envelope {
+            id: self.opaque_id("command", &c.id),
+            run_id: self.opaque_id("run", &c.run),
+            deleted: false,
+            ciphertext: String::new(),
+        };
+        // Include the desktop Run fields even though the picker ignores them.
+        let plain = Zeroizing::new(serde_json::to_vec(&serde_json::json!({
+            "type": "entry",
+            "record": {
+                "syncId": c.id,
+                "run": {
+                    "syncId": c.run, "device": "Web", "started": c.started, "ended": null,
+                    "meta": {"sessionId": c.session_id, "name": c.name, "protocol": "ssh", "host": c.host, "user": ""}
+                },
+                "content": {"kind": "command", "at": c.at, "text": c.text, "redacted": c.redacted,
+                            "cwd": null, "exit": null}
+            }
+        })).map_err(|_| format("history command"))?);
+        if plain.len() + RECORD_OVERHEAD > MAX_RECORD_BYTES {
+            return Err(format("history record"));
+        }
+        let mut nonce = [0; NONCE_BYTES];
+        getrandom::fill(&mut nonce).map_err(|_| format("history nonce"))?;
+        let sealed = XChaCha20Poly1305::new((&*self.encryption).into())
+            .encrypt(&XNonce::from(nonce), Payload { msg: &plain, aad: &aad(&envelope) })
+            .map_err(|_| format("history encryption"))?;
+        let mut bytes = vec![VERSION];
+        bytes.extend_from_slice(&nonce);
+        bytes.extend_from_slice(&sealed);
+        envelope.ciphertext = BASE64.encode(bytes);
+        Ok(envelope)
     }
 
     /// Open one record; a record that does not authenticate is an error.

@@ -5,6 +5,7 @@
 // from another device is never overwritten unseen.
 
 import { api } from './auth';
+import { cancelHistoryRuns } from './history-runs.ts';
 import { loadLocale } from '../../../src/lib/i18n';
 import { LANGUAGES } from '../../../src/lib/i18n/languages';
 import { scrollbackLines } from '#lib/terminal/scrollback.js';
@@ -52,6 +53,7 @@ export interface Prefs {
 	picker: 'cursor' | 'center' | 'off';
 	pickerServer: boolean;
 	historyPatterns: string[];
+	historyPatternsKnown: boolean;
 	/** RDP: the graphics pipeline (the app's setting of that name). */
 	rdpGraphicsPipeline: boolean;
 	/** RDP: its newer picture formats (off: announced as a thin client). */
@@ -107,6 +109,7 @@ const DEFAULTS: Prefs = {
 	picker: 'cursor',
 	pickerServer: true,
 	historyPatterns: [],
+	historyPatternsKnown: false,
 	rdpGraphicsPipeline: false,
 	rdpNewGraphicsFormats: true,
 	// Unset on the account: the web app's own default.
@@ -176,6 +179,7 @@ function decode(values: Record<string, string>): Prefs {
 	out.historySync = flag(values.historySync, false);
 	if (['cursor', 'center', 'off'].includes(values.commandPicker)) out.picker = values.commandPicker as Prefs['picker'];
 	out.pickerServer = flag(values.commandPickerServer, true);
+	out.historyPatternsKnown = typeof values.historyPatterns === 'string';
 	if (typeof values.historyPatterns === 'string') out.historyPatterns = values.historyPatterns.split('\n').map((p) => p.trim()).filter(Boolean);
 	if (values.rdpGraphicsPipeline === 'true' || values.rdpGraphicsPipeline === 'false') out.rdpGraphicsPipeline = values.rdpGraphicsPipeline === 'true';
 	if (values.rdpNewGraphicsFormats === 'true' || values.rdpNewGraphicsFormats === 'false') out.rdpNewGraphicsFormats = values.rdpNewGraphicsFormats === 'true';
@@ -229,6 +233,9 @@ export async function usePrefs(fetched: FetchedPrefs | null): Promise<void> {
 
 async function apply(next: Prefs) {
 	const language = next.locale !== prefs.locale && next.locale ? next.locale : null;
+	if (prefs.historyMode !== next.historyMode || prefs.historySync !== next.historySync ||
+		prefs.historyPatternsKnown !== next.historyPatternsKnown ||
+		JSON.stringify(prefs.historyPatterns) !== JSON.stringify(next.historyPatterns)) cancelHistoryRuns();
 	Object.assign(prefs, next);
 	document.documentElement.dataset.theme = next.theme === 'system' ? '' : next.theme;
 	if (!next.theme || next.theme === 'system') delete document.documentElement.dataset.theme;

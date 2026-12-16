@@ -35,7 +35,7 @@ const MAX_LINE: usize = 16 * 1024;
 /// What the capture hands on to be stored.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    Command { at: i64, text: String, cwd: Option<String>, redacted: bool },
+    Command { at: i64, text: String, cwd: Option<String>, redacted: bool, confirmed: bool },
     /// The exit code of the last command, from shell integration.
     Exit { code: i64 },
     Output { first: i64, last: i64, text: String, redacted: bool },
@@ -52,6 +52,7 @@ struct Typed {
     /// Keys that change the line in ways the text above cannot follow
     /// (arrows, Tab, history recall): the echo cannot be compared.
     edited: bool,
+    shell_prompt: bool,
 }
 
 /// An Enter waiting for its line to end on screen.
@@ -95,6 +96,8 @@ struct Perf {
     /// Lines finished since the last call, in order.
     done: Vec<String>,
     alt: bool,
+    bracketed: bool,
+    prompt_mark: bool,
     /// Entered or left the alternate screen during the last call.
     alt_changed: bool,
     /// From OSC 633;E: the command line the shell is about to run.
@@ -157,6 +160,7 @@ impl vte::Perform for Perf {
         match byte {
             b'\r' => self.screen.cursor = 0,
             b'\n' => {
+                self.prompt_mark = false;
                 let line = std::mem::take(&mut self.screen);
                 self.done.push(line.text().trim_end().to_string());
             }
@@ -173,10 +177,15 @@ impl vte::Perform for Perf {
 
     fn csi_dispatch(&mut self, params: &vte::Params, intermediates: &[u8], _ignore: bool, action: char) {
         if intermediates == b"?" {
+            if matches!(action, 'h' | 'l') && params.iter().any(|p| p.first() == Some(&2004)) {
+                self.bracketed = action == 'h';
+            }
             if matches!(action, 'h' | 'l') && params.iter().any(|p| matches!(p.first(), Some(1049 | 1047 | 47))) {
                 let on = action == 'h';
                 if on != self.alt {
                     self.alt = on;
+                    self.bracketed = false;
+                    self.prompt_mark = false;
                     self.alt_changed = true;
                     if on {
                         self.screen = Screen::default();
@@ -230,7 +239,10 @@ impl vte::Perform for Perf {
         match params.first().copied() {
             Some(b"133") => match get(1).as_deref() {
                 Some("A") => self.osc_prompt_end = None,
-                Some("B") => self.osc_prompt_end = Some(self.screen.cursor),
+                Some("B") => {
+                    self.osc_prompt_end = Some(self.screen.cursor);
+                    self.prompt_mark = true;
+                }
                 Some("D") => {
                     if let Some(code) = get(2).and_then(|c| c.parse().ok()) {
                         self.exits.push(code);
@@ -240,7 +252,10 @@ impl vte::Perform for Perf {
             },
             Some(b"633") => match get(1).as_deref() {
                 Some("A") => self.osc_prompt_end = None,
-                Some("B") => self.osc_prompt_end = Some(self.screen.cursor),
+                Some("B") => {
+                    self.osc_prompt_end = Some(self.screen.cursor);
+                    self.prompt_mark = true;
+                }
                 Some("D") => {
                     if let Some(code) = get(2).and_then(|c| c.parse().ok()) {
                         self.exits.push(code);
@@ -295,6 +310,7 @@ fn percent_decode(s: &str) -> String {
 pub struct Capture {
     parser: vte::Parser,
     perf: Perf,
+    pub check_shell_prompt: bool,
     scrub: Scrubber,
     typed: Typed,
     pending: Option<Pending>,
@@ -315,6 +331,7 @@ impl Capture {
         Capture {
             parser: vte::Parser::new(),
             perf: Perf::default(),
+            check_shell_prompt: false,
             scrub,
             typed: Typed::default(),
             pending: None,
@@ -425,6 +442,14 @@ impl Capture {
     /// The first key of a line: what is left of the cursor is the prompt.
     fn mark_prompt(&mut self) {
         if self.typed.prompt.is_none() {
+            // For browser uploads, require an explicit shell mark or a
+            // readline-style prompt with bracketed paste enabled.
+            if self.check_shell_prompt {
+                let visible = self.perf.screen.left_of_cursor();
+                self.typed.shell_prompt = !is_secret_prompt(&visible)
+                    && (self.perf.prompt_mark
+                        || (self.perf.bracketed && ["$ ", "# ", "% "].iter().any(|s| visible.ends_with(s))));
+            }
             self.typed.prompt = Some(match self.perf.osc_prompt_end {
                 Some(end) => self.perf.screen.line[..end.min(self.perf.screen.line.len())].iter().collect(),
                 None => self.perf.screen.left_of_cursor(),
@@ -465,6 +490,14 @@ impl Capture {
         if is_secret_prompt(&prompt) {
             return;
         }
+        // This extra proof gates browser uploads only. Keep desktop and
+        // page-local recall on the original echo and scrubbing rules.
+        let typed = p.typed.text.trim();
+        let confirmed = p.typed.shell_prompt
+            && !typed.is_empty()
+            && !p.typed.edited
+            && line.strip_prefix(&prompt).map(str::trim) == Some(typed)
+            && osc.as_ref().is_none_or(|s| s.trim() == typed);
         let cmd = match osc {
             Some(cmd) => cmd,
             None => {
@@ -486,7 +519,7 @@ impl Capture {
         // Output before the command belongs before it.
         self.flush(events);
         let (text, redacted) = self.scrub.scrub(cmd);
-        events.push(Event::Command { at: p.at, text, cwd: self.perf.cwd.clone(), redacted });
+        events.push(Event::Command { at: p.at, text, cwd: self.perf.cwd.clone(), redacted, confirmed });
     }
 
     fn add_line(&mut self, events: &mut Vec<Event>, now: i64, line: &str) {

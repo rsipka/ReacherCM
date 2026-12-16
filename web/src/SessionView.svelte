@@ -26,7 +26,7 @@
 	import KeyBar from './KeyBar.svelte';
 	import SnippetsMenu from './SnippetsMenu.svelte';
 	import CommandPicker from './CommandPicker.svelte';
-	import { addLocalCommand, setLocalExit, type ServerCommand } from './lib/history.svelte';
+	import { beginHistory, type ServerCommand } from './lib/history.svelte';
 	import { withModifiers, type Held } from './lib/keybar';
 	import type { Snippet } from './lib/vault';
 	import HttpsPanel from './HttpsPanel.svelte';
@@ -538,6 +538,7 @@
 		connecting = abort;
 		step = 'connecting';
 		desktopEnded = '';
+		const mask: string[] = [];
 		const targetHop: Hop | null =
 			kind === 'ssh'
 				? { label: session.name || target, host: session.host, port, login: savedLogin(session, found.credentials, found.folders), session }
@@ -555,6 +556,9 @@
 						hostKey = key;
 						hostCheck = check;
 						return ask<boolean>('hostkey');
+					},
+					maskLogin: (hop, secret) => {
+						if (hop === targetHop) mask.push(secret);
 					},
 					login: (hop, current, failed) => {
 						promptHop = hop;
@@ -594,7 +598,7 @@
 				filesFocus++;
 				return;
 			}
-			await startTerminal(opened.tcp);
+			await startTerminal(opened.tcp, mask);
 		} catch (e) {
 			if (!gone && !chain && e instanceof SshError && await offerAlternatives(agent, e)) return;
 			// A refused or missing desktop login asks, then connects again.
@@ -742,6 +746,7 @@
 		reply({ ...login });
 	}
 
+	let reconnecting = false;
 	let cleanExit = $state(false);
 	let savingExit = $state(false);
 	let reconnectButton = $state<HTMLButtonElement>();
@@ -758,7 +763,7 @@
 		}
 	}
 
-	async function startTerminal(tcp: import('./lib/ssh').WebTcp | null) {
+	async function startTerminal(tcp: import('./lib/ssh').WebTcp | null, mask: string[] = []) {
 		step = 'terminal';
 		await tick();
 		if (gone) {
@@ -806,14 +811,14 @@
 		});
 		// Masked logs are the app's: the browser starts an unmasked one only when asked.
 		if (prefs.logMode !== 'off' && !prefs.logMask) startLog(prefs.logMode);
-		startCapture();
+		startCapture(mask);
 		const onData = (data: Uint8Array) => {
 			log?.push(data);
 			term?.write(data);
 			if (capture) foundEvents(capture.output(Date.now(), captureText.decode(data, { stream: true })));
 		};
 		const onClose = (status: unknown) => {
-			if (gone) return;
+			if (gone || step === 'closed') return;
 			const action = terminalExit(kind, status, prefs.closeTabOnExit);
 			cleanExit = action === 'ended';
 			if (typeof status === 'string') message = t('web.ssh_error_connect', { reason: status });
@@ -823,14 +828,18 @@
 			monitorSsh = null;
 			step = 'closed';
 			term?.blur();
-			stopCapture();
+			releaseCapture();
+			const draining = history?.eof();
 			if (tabId) registerTerminal(tabId, null);
 			if (tabId) registerSource(tabId, null);
 			log?.stop();
 			clearInterval(logTimer);
 			logTick++;
-			if (action === 'close') onclose();
-			else void tick().then(() => {
+			if (action === 'close') {
+				void Promise.resolve(draining).then(() => {
+					if (!gone && step === 'closed' && !reconnecting) onclose();
+				});
+			} else void tick().then(() => {
 				if (active && !gone) reconnectButton?.focus({ preventScroll: true });
 			});
 		};
@@ -919,37 +928,52 @@
 	let capture: WebCommandCapture | null = null;
 	let captureTimer: ReturnType<typeof setInterval> | undefined;
 	const captureText = new TextDecoder();
-	const runId = crypto.randomUUID();
+	let history: ReturnType<typeof beginHistory> = null;
 	let showPicker = $state(false);
 	const SERVER_TTL = 60_000;
 	let serverCache: { at: number; list: ServerCommand[] } | null = null;
 
-	function startCapture() {
-		if (prefs.historyMode === 'off' || capture) return;
+	function startCapture(mask: string[]) {
+		if (capture) return;
+		history = beginHistory(prefs, kind === 'ssh' && !afterLogin, session.history);
+		if (!history) return;
 		const saved = savedLogin(session, found.credentials, found.folders);
-		capture = new WebCommandCapture(saved.password ? [saved.password] : [], prefs.historyPatterns);
+		try {
+			const secrets = [...mask, saved.password, saved.passphrase].filter((s): s is string => !!s);
+			capture = new WebCommandCapture(secrets, prefs.historyPatterns, history.sync);
+			history.signal.addEventListener('abort', stopCapture, { once: true });
+		} catch {
+			stopCapture();
+			return;
+		}
 		captureTimer = setInterval(() => capture && foundEvents(capture.tick(Date.now())), 1000);
 	}
 
 	function stopCapture() {
+		history?.signal.removeEventListener('abort', stopCapture);
+		history?.close();
+		history = null;
+		releaseCapture();
+	}
+
+	function releaseCapture() {
 		clearInterval(captureTimer);
 		if (!capture) return;
-		foundEvents(capture.finish(Date.now()));
 		capture.free();
 		capture = null;
 	}
 
 	function foundEvents(json: string) {
-		let events: { kind: 'command' | 'exit'; at?: number; text?: string; code?: number }[] = [];
+		let events: { kind: 'command' | 'exit'; at?: number; text?: string; redacted?: boolean; confirmed?: boolean; code?: number }[] = [];
 		try {
 			events = JSON.parse(json);
 		} catch {
 			return;
 		}
 		for (const e of events) {
-			if (e.kind === 'exit' && typeof e.code === 'number') setLocalExit(runId, e.code);
-			else if (e.kind === 'command' && e.text)
-				addLocalCommand({ text: e.text, at: e.at ?? Date.now(), exit: null, sessionId: session.id ?? null, name: session.name ?? '', host: session.host ?? '', run: runId });
+			if (e.kind === 'exit' && typeof e.code === 'number') history?.exit(e.code);
+			else if (e.kind === 'command' && e.text && typeof e.redacted === 'boolean')
+				history?.command({ confirmed: e.confirmed === true, redacted: e.redacted, text: e.text, at: e.at ?? Date.now(), sessionId: session.id ?? null, name: session.name ?? '', host: session.host ?? '' });
 		}
 	}
 
@@ -1274,6 +1298,7 @@
 
 	async function shutdown() {
 		gone = true;
+		stopCapture();
 		monitorSsh = null;
 		// Ends a step still waiting on the network; it drops its connection.
 		connecting?.abort();
@@ -1543,8 +1568,8 @@
 						<strong role="status">{t(cleanExit ? 'terminal.session_ended' : 'terminal.connection_lost')}</strong>
 						{#if message}<p>{message}</p>{/if}
 						{#if reconnectError}<p role="alert" class="error">{reconnectError}</p>{/if}
-						<button class="primary" bind:this={reconnectButton} onclick={() => onreconnect(lastAgent, agentName)}>{t('terminal.reconnect')}</button>
-						<button onclick={onclose}>{t('web.close_tab')}</button>
+						<button class="primary" bind:this={reconnectButton} onclick={() => { reconnecting = true; stopCapture(); onreconnect(lastAgent, agentName); }}>{t('terminal.reconnect')}</button>
+						<button onclick={() => { gone = true; stopCapture(); onclose(); }}>{t('web.close_tab')}</button>
 						{#if cleanExit}
 							<label>
 								<input type="checkbox" checked={prefs.closeTabOnExit} disabled={savingExit}

@@ -199,6 +199,8 @@ export function plan(found: Found, lookup: Lookup, options: { replaceWireguard?:
 
 /** What the page asks the person on the way. */
 export interface Prompts {
+	/** Offer the successful login to the terminal scrubber before discarding it. */
+	maskLogin?(hop: Hop, secret: string): void;
 	/** Connecting to (or through) `label`. */
 	progress(label: string): void;
 	/** A new or changed host key: true to go on (a new key is then trusted). */
@@ -294,6 +296,8 @@ async function logIn(ssh: WebSsh, hop: Hop, prompts: Prompts, unreadable: string
 				: await ssh.authPassword(login.username, login.password ?? '');
 			if (ok) {
 				if (login.key) keepPassphrase(login.key, passphrase);
+				const secret = login.key ? passphrase : login.password;
+				if (secret) prompts.maskLogin?.(hop, secret);
 				hop.login = { username: login.username };
 				return;
 			}

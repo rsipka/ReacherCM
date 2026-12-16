@@ -83,7 +83,7 @@ impl WebSsh {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 enum Found {
-    Command { at: f64, text: String, cwd: Option<String>, redacted: bool },
+    Command { at: f64, text: String, cwd: Option<String>, redacted: bool, confirmed: bool },
     Exit { code: i64 },
 }
 
@@ -91,7 +91,7 @@ fn found(events: Vec<Event>) -> Result<String, JsValue> {
     let list: Vec<Found> = events
         .into_iter()
         .filter_map(|event| match event {
-            Event::Command { at, text, cwd, redacted } => Some(Found::Command { at: at as f64, text, cwd, redacted }),
+            Event::Command { at, text, cwd, redacted, confirmed } => Some(Found::Command { at: at as f64, text, cwd, redacted, confirmed }),
             Event::Exit { code } => Some(Found::Exit { code }),
             Event::Output { .. } => None,
         })
@@ -110,8 +110,14 @@ impl WebCommandCapture {
     /// `secrets`: what the session logs in with, masked if typed;
     /// `patterns`: the user's secret patterns.
     #[wasm_bindgen(constructor)]
-    pub fn new(secrets: Vec<String>, patterns: Vec<String>) -> WebCommandCapture {
-        WebCommandCapture(Capture::new(Scrubber::new(secrets, &patterns).0))
+    pub fn new(secrets: Vec<String>, patterns: Vec<String>, syncing: bool) -> Result<WebCommandCapture, JsError> {
+        let (scrubber, bad) = Scrubber::new(secrets, &patterns);
+        if !bad.is_empty() {
+            return Err(JsError::new("invalid history patterns"));
+        }
+        let mut capture = Capture::new(scrubber);
+        capture.check_shell_prompt = syncing;
+        Ok(WebCommandCapture(capture))
     }
 
     /// Text the terminal printed.

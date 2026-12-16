@@ -264,13 +264,24 @@ pub struct WebHistoryKey(crate::history::HistoryKey);
 impl WebIdentity {
     /// The history keys of the personal vault in `bundle`.
     #[wasm_bindgen(js_name = historyKey)]
-    pub fn history_key(&self, bundle: &[u8]) -> Result<WebHistoryKey, JsError> {
+    pub fn history_key(&self, bundle: &[u8], expected: &str) -> Result<WebHistoryKey, JsError> {
+        let info = crate::read_info(bundle).map_err(fail)?;
+        if info.id != expected || info.vault_type != "Private" {
+            return Err(JsError::new("vault mismatch"));
+        }
         crate::history::HistoryKey::for_bundle(bundle, &self.0).map(WebHistoryKey).map_err(fail)
     }
 }
 
 #[wasm_bindgen]
 impl WebHistoryKey {
+    #[wasm_bindgen(js_name = sealCommand)]
+    pub fn seal_command(&self, value: JsValue) -> Result<JsValue, JsError> {
+        let command = serde_wasm_bindgen::from_value(value).map_err(|_| JsError::new("format"))?;
+        let record = self.0.seal_command(command).map_err(fail)?;
+        serde_wasm_bindgen::to_value(&record).map_err(|_| JsError::new("format"))
+    }
+
     /// Open a page of records (`[{id, run_id, deleted, ciphertext}]`, as the
     /// server lists them): `[{type: "command", ...} | {type: "deleted", kind,
     /// syncId}]`, in the same order. A record that does not open fails all.
