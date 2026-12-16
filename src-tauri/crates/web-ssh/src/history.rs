@@ -110,8 +110,14 @@ impl WebCommandCapture {
     /// `secrets`: what the session logs in with, masked if typed;
     /// `patterns`: the user's secret patterns.
     #[wasm_bindgen(constructor)]
-    pub fn new(secrets: Vec<String>, patterns: Vec<String>) -> WebCommandCapture {
-        WebCommandCapture(Capture::new(Scrubber::new(secrets, &patterns).0))
+    pub fn new(secrets: Vec<String>, patterns: Vec<String>, syncing: bool) -> Result<WebCommandCapture, JsError> {
+        let (scrubber, bad) = Scrubber::new(secrets, &patterns);
+        if !bad.is_empty() {
+            return Err(JsError::new("invalid history patterns"));
+        }
+        let mut capture = Capture::new(scrubber);
+        capture.require_shell_prompt = syncing;
+        Ok(WebCommandCapture(capture))
     }
 
     /// Text the terminal printed.

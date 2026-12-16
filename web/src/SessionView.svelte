@@ -26,7 +26,7 @@
 	import KeyBar from './KeyBar.svelte';
 	import SnippetsMenu from './SnippetsMenu.svelte';
 	import CommandPicker from './CommandPicker.svelte';
-	import { addLocalCommand, setLocalExit, type ServerCommand } from './lib/history.svelte';
+	import { beginHistory, type ServerCommand } from './lib/history.svelte';
 	import { withModifiers, type Held } from './lib/keybar';
 	import type { Snippet } from './lib/vault';
 	import HttpsPanel from './HttpsPanel.svelte';
@@ -538,6 +538,7 @@
 		connecting = abort;
 		step = 'connecting';
 		desktopEnded = '';
+		const mask: string[] = [];
 		const targetHop: Hop | null =
 			kind === 'ssh'
 				? { label: session.name || target, host: session.host, port, login: savedLogin(session, found.credentials, found.folders), session }
@@ -555,6 +556,9 @@
 						hostKey = key;
 						hostCheck = check;
 						return ask<boolean>('hostkey');
+					},
+					maskLogin: (hop, secret) => {
+						if (hop === targetHop) mask.push(secret);
 					},
 					login: (hop, current, failed) => {
 						promptHop = hop;
@@ -594,7 +598,7 @@
 				filesFocus++;
 				return;
 			}
-			await startTerminal(opened.tcp);
+			await startTerminal(opened.tcp, mask);
 		} catch (e) {
 			if (!gone && !chain && e instanceof SshError && await offerAlternatives(agent, e)) return;
 			// A refused or missing desktop login asks, then connects again.
@@ -758,7 +762,7 @@
 		}
 	}
 
-	async function startTerminal(tcp: import('./lib/ssh').WebTcp | null) {
+	async function startTerminal(tcp: import('./lib/ssh').WebTcp | null, mask: string[] = []) {
 		step = 'terminal';
 		await tick();
 		if (gone) {
@@ -806,7 +810,7 @@
 		});
 		// Masked logs are the app's: the browser starts an unmasked one only when asked.
 		if (prefs.logMode !== 'off' && !prefs.logMask) startLog(prefs.logMode);
-		startCapture();
+		startCapture(mask);
 		const onData = (data: Uint8Array) => {
 			log?.push(data);
 			term?.write(data);
@@ -919,37 +923,48 @@
 	let capture: WebCommandCapture | null = null;
 	let captureTimer: ReturnType<typeof setInterval> | undefined;
 	const captureText = new TextDecoder();
-	const runId = crypto.randomUUID();
+	let history: ReturnType<typeof beginHistory> = null;
 	let showPicker = $state(false);
 	const SERVER_TTL = 60_000;
 	let serverCache: { at: number; list: ServerCommand[] } | null = null;
 
-	function startCapture() {
-		if (prefs.historyMode === 'off' || capture) return;
+	function startCapture(mask: string[]) {
+		if (capture) return;
+		history = beginHistory(prefs, kind === 'ssh' && !afterLogin, session.history);
+		if (!history) return;
 		const saved = savedLogin(session, found.credentials, found.folders);
-		capture = new WebCommandCapture(saved.password ? [saved.password] : [], prefs.historyPatterns);
+		try {
+			const secrets = [...mask, saved.password, saved.passphrase].filter((s): s is string => !!s);
+			capture = new WebCommandCapture(secrets, prefs.historyPatterns, history.sync);
+			history.signal.addEventListener('abort', stopCapture, { once: true });
+		} catch {
+			stopCapture();
+			return;
+		}
 		captureTimer = setInterval(() => capture && foundEvents(capture.tick(Date.now())), 1000);
 	}
 
 	function stopCapture() {
+		history?.signal.removeEventListener('abort', stopCapture);
+		history?.close();
+		history = null;
 		clearInterval(captureTimer);
 		if (!capture) return;
-		foundEvents(capture.finish(Date.now()));
 		capture.free();
 		capture = null;
 	}
 
 	function foundEvents(json: string) {
-		let events: { kind: 'command' | 'exit'; at?: number; text?: string; code?: number }[] = [];
+		let events: { kind: 'command' | 'exit'; at?: number; text?: string; redacted?: boolean; code?: number }[] = [];
 		try {
 			events = JSON.parse(json);
 		} catch {
 			return;
 		}
 		for (const e of events) {
-			if (e.kind === 'exit' && typeof e.code === 'number') setLocalExit(runId, e.code);
-			else if (e.kind === 'command' && e.text)
-				addLocalCommand({ text: e.text, at: e.at ?? Date.now(), exit: null, sessionId: session.id ?? null, name: session.name ?? '', host: session.host ?? '', run: runId });
+			if (e.kind === 'exit' && typeof e.code === 'number') history?.exit(e.code);
+			else if (e.kind === 'command' && e.text && typeof e.redacted === 'boolean')
+				history?.command({ redacted: e.redacted, text: e.text, at: e.at ?? Date.now(), sessionId: session.id ?? null, name: session.name ?? '', host: session.host ?? '' });
 		}
 	}
 

@@ -215,6 +215,15 @@ mod tests {
         let record = crate::vault::sync_record::RecordKey::derive(&crate::vault::types::Dek::new(master), vault_id).unwrap();
         let app = Cipher::new(&record.subkey("reach-terminal-history-relay-v1").unwrap(), vault_id);
         let web = HistoryKey::for_master(&master, vault_id);
+        let browser = web.seal_command(serde_json::from_value(serde_json::json!({
+            "id": "0123456789abcdef0123456789abcdef", "run": "fedcba9876543210fedcba9876543210",
+            "started": 1, "at": 2, "text": "uptime", "redacted": false,
+            "sessionId": "s1", "name": "web", "host": "localhost"
+        })).unwrap()).unwrap();
+        let envelope = serde_json::from_value(serde_json::to_value(browser).unwrap()).unwrap();
+        let opened = serde_json::to_value(app.open(&envelope).unwrap()).unwrap();
+        assert_eq!(opened["record"]["content"]["text"], "uptime");
+        assert_eq!(opened["record"]["run"]["meta"]["sessionId"], "s1");
         let entry: Entry = serde_json::from_value(serde_json::json!({
             "syncId": "0123456789abcdef0123456789abcdef",
             "run": {

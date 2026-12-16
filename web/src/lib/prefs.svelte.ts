@@ -52,6 +52,7 @@ export interface Prefs {
 	picker: 'cursor' | 'center' | 'off';
 	pickerServer: boolean;
 	historyPatterns: string[];
+	historyPatternsKnown: boolean;
 	/** RDP: the graphics pipeline (the app's setting of that name). */
 	rdpGraphicsPipeline: boolean;
 	/** RDP: its newer picture formats (off: announced as a thin client). */
@@ -107,6 +108,7 @@ const DEFAULTS: Prefs = {
 	picker: 'cursor',
 	pickerServer: true,
 	historyPatterns: [],
+	historyPatternsKnown: false,
 	rdpGraphicsPipeline: false,
 	rdpNewGraphicsFormats: true,
 	// Unset on the account: the web app's own default.
@@ -176,6 +178,7 @@ function decode(values: Record<string, string>): Prefs {
 	out.historySync = flag(values.historySync, false);
 	if (['cursor', 'center', 'off'].includes(values.commandPicker)) out.picker = values.commandPicker as Prefs['picker'];
 	out.pickerServer = flag(values.commandPickerServer, true);
+	out.historyPatternsKnown = typeof values.historyPatterns === 'string';
 	if (typeof values.historyPatterns === 'string') out.historyPatterns = values.historyPatterns.split('\n').map((p) => p.trim()).filter(Boolean);
 	if (values.rdpGraphicsPipeline === 'true' || values.rdpGraphicsPipeline === 'false') out.rdpGraphicsPipeline = values.rdpGraphicsPipeline === 'true';
 	if (values.rdpNewGraphicsFormats === 'true' || values.rdpNewGraphicsFormats === 'false') out.rdpNewGraphicsFormats = values.rdpNewGraphicsFormats === 'true';
