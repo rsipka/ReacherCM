@@ -61,10 +61,15 @@ const active = new Set<AbortController>();
 /** Bumped when the lists change, for the picker to read them again. */
 export const historyState = $state({ version: 0, loading: false, error: '' });
 
-/** The unlocked identity and its personal vault, or null at lock (all is forgotten). */
-export function setHistorySource(next: Source | null): void {
+/** Invalidate captures and outstanding requests before a privacy change. */
+export function cancelHistoryRuns(): void {
 	for (const controller of active) controller.abort();
 	active.clear();
+}
+
+/** The unlocked identity and its personal vault, or null at lock (all is forgotten). */
+export function setHistorySource(next: Source | null): void {
+	cancelHistoryRuns();
 	writes = Promise.resolve();
 	queued = 0;
 	relayAvailable = false;
@@ -220,23 +225,44 @@ export function beginHistory(policy: Policy, ssh: boolean, override?: unknown) {
 		&& patterns === JSON.stringify(policy.historyPatterns);
 	const writable = () => current() && sync && policy.historyPatternsKnown && policy.historySync === true;
 
+	let lastWrite = Promise.resolve();
+	let ended = false;
+	function close() {
+		ended = true;
+		controller.abort();
+		active.delete(controller);
+	}
+
 	return {
 		sync,
 		signal: controller.signal,
-		close() {
-			controller.abort();
-			active.delete(controller);
+		close,
+		// Stop accepting events immediately, but give this run's confirmed
+		// writes up to two seconds. Explicit cancellation still wins.
+		async eof() {
+			if (ended) return;
+			ended = true;
+			const timer = setTimeout(close, 2000);
+			try {
+				await Promise.race([
+					lastWrite,
+					new Promise<void>((done) => controller.signal.addEventListener('abort', () => done(), { once: true }))
+				]);
+			} finally {
+				clearTimeout(timer);
+				close();
+			}
 		},
 		exit(code: number) {
-			if (current()) setLocalExit(run, code);
+			if (!ended && current()) setLocalExit(run, code);
 		},
-		command(data: Omit<HistoryCommand, 'id' | 'run' | 'exit'> & { redacted: boolean }) {
-			if (!current() || !data.text.trim()) return;
+		command(data: Omit<HistoryCommand, 'id' | 'run' | 'exit'> & { redacted: boolean; confirmed: boolean }) {
+			if (ended || !current() || !data.text.trim()) return;
 			const command = { ...data, id: newId(), run, started, exit: null };
 			local.push(command);
 			if (local.length > MAX_LOCAL) local = local.slice(-MAX_LOCAL);
 			historyState.version++;
-			if (!writable()) return;
+			if (data.confirmed !== true || !writable()) return;
 			// Bound the backlog if the relay is slow or offline.
 			if (queued >= 64) {
 				historyState.error = 'web.history_unavailable';
@@ -244,7 +270,7 @@ export function beginHistory(policy: Policy, ssh: boolean, override?: unknown) {
 			}
 			queued++;
 			// Serialize across tabs. Never use a conflict response as a download cursor.
-			writes = writes.then(async () => {
+			lastWrite = writes = writes.then(async () => {
 				for (let attempt = 0; attempt < 3 && writable(); attempt++) {
 					await refreshSynced();
 					if (!writable() || !key || !relayAvailable || historyState.error) return;

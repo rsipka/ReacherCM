@@ -83,7 +83,7 @@ impl WebSsh {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 enum Found {
-    Command { at: f64, text: String, cwd: Option<String>, redacted: bool },
+    Command { at: f64, text: String, cwd: Option<String>, redacted: bool, confirmed: bool },
     Exit { code: i64 },
 }
 
@@ -91,7 +91,7 @@ fn found(events: Vec<Event>) -> Result<String, JsValue> {
     let list: Vec<Found> = events
         .into_iter()
         .filter_map(|event| match event {
-            Event::Command { at, text, cwd, redacted } => Some(Found::Command { at: at as f64, text, cwd, redacted }),
+            Event::Command { at, text, cwd, redacted, confirmed } => Some(Found::Command { at: at as f64, text, cwd, redacted, confirmed }),
             Event::Exit { code } => Some(Found::Exit { code }),
             Event::Output { .. } => None,
         })
@@ -116,7 +116,7 @@ impl WebCommandCapture {
             return Err(JsError::new("invalid history patterns"));
         }
         let mut capture = Capture::new(scrubber);
-        capture.require_shell_prompt = syncing;
+        capture.check_shell_prompt = syncing;
         Ok(WebCommandCapture(capture))
     }
 

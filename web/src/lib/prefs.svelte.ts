@@ -5,6 +5,7 @@
 // from another device is never overwritten unseen.
 
 import { api } from './auth';
+import { cancelHistoryRuns } from './history.svelte';
 import { loadLocale } from '../../../src/lib/i18n';
 import { LANGUAGES } from '../../../src/lib/i18n/languages';
 import { scrollbackLines } from '#lib/terminal/scrollback.js';
@@ -232,6 +233,9 @@ export async function usePrefs(fetched: FetchedPrefs | null): Promise<void> {
 
 async function apply(next: Prefs) {
 	const language = next.locale !== prefs.locale && next.locale ? next.locale : null;
+	if (prefs.historyMode !== next.historyMode || prefs.historySync !== next.historySync ||
+		prefs.historyPatternsKnown !== next.historyPatternsKnown ||
+		JSON.stringify(prefs.historyPatterns) !== JSON.stringify(next.historyPatterns)) cancelHistoryRuns();
 	Object.assign(prefs, next);
 	document.documentElement.dataset.theme = next.theme === 'system' ? '' : next.theme;
 	if (!next.theme || next.theme === 'system') delete document.documentElement.dataset.theme;

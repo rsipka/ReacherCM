@@ -746,6 +746,7 @@
 		reply({ ...login });
 	}
 
+	let reconnecting = false;
 	let cleanExit = $state(false);
 	let savingExit = $state(false);
 	let reconnectButton = $state<HTMLButtonElement>();
@@ -817,7 +818,7 @@
 			if (capture) foundEvents(capture.output(Date.now(), captureText.decode(data, { stream: true })));
 		};
 		const onClose = (status: unknown) => {
-			if (gone) return;
+			if (gone || step === 'closed') return;
 			const action = terminalExit(kind, status, prefs.closeTabOnExit);
 			cleanExit = action === 'ended';
 			if (typeof status === 'string') message = t('web.ssh_error_connect', { reason: status });
@@ -827,14 +828,18 @@
 			monitorSsh = null;
 			step = 'closed';
 			term?.blur();
-			stopCapture();
+			releaseCapture();
+			const draining = history?.eof();
 			if (tabId) registerTerminal(tabId, null);
 			if (tabId) registerSource(tabId, null);
 			log?.stop();
 			clearInterval(logTimer);
 			logTick++;
-			if (action === 'close') onclose();
-			else void tick().then(() => {
+			if (action === 'close') {
+				void Promise.resolve(draining).then(() => {
+					if (!gone && step === 'closed' && !reconnecting) onclose();
+				});
+			} else void tick().then(() => {
 				if (active && !gone) reconnectButton?.focus({ preventScroll: true });
 			});
 		};
@@ -948,6 +953,10 @@
 		history?.signal.removeEventListener('abort', stopCapture);
 		history?.close();
 		history = null;
+		releaseCapture();
+	}
+
+	function releaseCapture() {
 		clearInterval(captureTimer);
 		if (!capture) return;
 		capture.free();
@@ -955,7 +964,7 @@
 	}
 
 	function foundEvents(json: string) {
-		let events: { kind: 'command' | 'exit'; at?: number; text?: string; redacted?: boolean; code?: number }[] = [];
+		let events: { kind: 'command' | 'exit'; at?: number; text?: string; redacted?: boolean; confirmed?: boolean; code?: number }[] = [];
 		try {
 			events = JSON.parse(json);
 		} catch {
@@ -964,7 +973,7 @@
 		for (const e of events) {
 			if (e.kind === 'exit' && typeof e.code === 'number') history?.exit(e.code);
 			else if (e.kind === 'command' && e.text && typeof e.redacted === 'boolean')
-				history?.command({ redacted: e.redacted, text: e.text, at: e.at ?? Date.now(), sessionId: session.id ?? null, name: session.name ?? '', host: session.host ?? '' });
+				history?.command({ confirmed: e.confirmed === true, redacted: e.redacted, text: e.text, at: e.at ?? Date.now(), sessionId: session.id ?? null, name: session.name ?? '', host: session.host ?? '' });
 		}
 	}
 
@@ -1289,6 +1298,7 @@
 
 	async function shutdown() {
 		gone = true;
+		stopCapture();
 		monitorSsh = null;
 		// Ends a step still waiting on the network; it drops its connection.
 		connecting?.abort();
@@ -1558,8 +1568,8 @@
 						<strong role="status">{t(cleanExit ? 'terminal.session_ended' : 'terminal.connection_lost')}</strong>
 						{#if message}<p>{message}</p>{/if}
 						{#if reconnectError}<p role="alert" class="error">{reconnectError}</p>{/if}
-						<button class="primary" bind:this={reconnectButton} onclick={() => onreconnect(lastAgent, agentName)}>{t('terminal.reconnect')}</button>
-						<button onclick={onclose}>{t('web.close_tab')}</button>
+						<button class="primary" bind:this={reconnectButton} onclick={() => { reconnecting = true; stopCapture(); onreconnect(lastAgent, agentName); }}>{t('terminal.reconnect')}</button>
+						<button onclick={() => { gone = true; stopCapture(); onclose(); }}>{t('web.close_tab')}</button>
 						{#if cleanExit}
 							<label>
 								<input type="checkbox" checked={prefs.closeTabOnExit} disabled={savingExit}

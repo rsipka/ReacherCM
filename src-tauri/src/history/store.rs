@@ -388,7 +388,7 @@ impl Store {
 
     pub async fn add(&self, run: &RunHandle, event: &Event) -> Result<(), String> {
         match event {
-            Event::Command { at, text, cwd, redacted } => {
+            Event::Command { at, text, cwd, redacted, .. } => {
                 let tx = self.conn.transaction().await.map_err(err)?;
                 let inserted = tx.execute(
                     "INSERT INTO commands (run, at, text, cwd, redacted)

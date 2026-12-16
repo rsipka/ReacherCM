@@ -52,8 +52,10 @@ globalThis.api = async (url, init) => {
 		return new Response(null, { status: 409 });
 	}
 	if (pending) {
-		pending(init.signal);
-		return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(Error('closed'))));
+		await new Promise((release, reject) => {
+			pending({ signal: init.signal, release });
+			init.signal.addEventListener('abort', () => reject(Error('closed')), { once: true });
+		});
 	}
 	records.push(...body.records);
 	return Response.json({});
@@ -80,7 +82,7 @@ function shell(id, prefs = policy) {
 	};
 	function typed(data) { c.input(100, Buffer.from(data)); }
 	b.registerTerminal(id, { typed });
-	return { typed, output, close() { run.close(); c.free(); } };
+	return { typed, output, eof: run.eof, close() { run.close(); c.free(); } };
 }
 const prompt = '\x1b[?2004hfixture$ ';
 const local = shell('local', { ...policy, historySync: false });
@@ -89,6 +91,14 @@ local.typed('local-only\r');
 local.output('local-only\r\n');
 assert.equal(h.searchCommands('local-only', null).length, 1);
 local.close();
+const recall = shell('recall');
+recall.output('plain$ ');
+recall.typed('echo sensitive\r');
+recall.output('echo sensitive\r\n');
+assert.equal(h.searchCommands('echo', 'recall')[0].command.text, 'echo ••••');
+await sleep(20);
+assert.equal(posts, 0);
+recall.close();
 const a = shell('a'), d = shell('d', { ...policy, historyMode: 'output' });
 for (const [prefix, echo] of [['Password: ', 'secret'], ['unknown: ', 'secret'], [prompt, ''], ['\x1b[?1049h', 'secret']]) {
 	a.output(prefix);
@@ -129,21 +139,47 @@ closed.output('closed\r\n');
 closed.close();
 await sleep(20);
 assert.equal(posts, 3);
-const tab = shell('pending');
-const started = new Promise(resolve => pending = resolve);
-tab.output(prompt);
-tab.typed('uptime\r');
-tab.output('uptime\r\n');
-const signal = await started;
+async function waiting(id) {
+	const tab = shell(id);
+	const started = new Promise(resolve => pending = resolve);
+	tab.output(prompt);
+	tab.typed('uptime\r');
+	tab.output('uptime\r\n');
+	const request = await started;
+	pending = null;
+	return { tab, ...request };
+}
+const completed = await waiting('completed');
+const drain = completed.tab.eof();
+await sleep(20);
+assert(!completed.signal.aborted);
+completed.release();
+await drain;
+assert.equal(records.length, 3);
+completed.tab.close();
+
+for (const reason of ['explicit', 'policy', 'timeout']) {
+	const item = await waiting(reason);
+	const done = item.tab.eof();
+	if (reason === 'explicit') item.tab.close();
+	if (reason === 'policy') h.cancelHistoryRuns();
+	await done;
+	assert(item.signal.aborted);
+	if (reason !== 'explicit') item.tab.close();
+	assert.equal(records.length, 3);
+}
+const { tab, signal } = await waiting('pending');
+const locked = tab.eof();
 h.setHistorySource(null);
 assert(signal.aborted);
+await locked;
 unlock();
 tab.output(prompt);
 tab.typed('stale\r');
 tab.output('stale\r\n');
 await sleep(20);
-assert.equal(posts, 4);
+assert.equal(posts, 8);
 assert.deepEqual(h.searchCommands('', null), []);
 for (const s of [a, d, tab]) s.close();
 identity.free();
-console.log('Web history round-trip, policy, masking, broadcast, conflict and lock passed');
+console.log('Web history round-trip, policy, masking, broadcast, conflict, EOF, close, policy and lock passed');

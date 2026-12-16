@@ -35,7 +35,7 @@ const MAX_LINE: usize = 16 * 1024;
 /// What the capture hands on to be stored.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    Command { at: i64, text: String, cwd: Option<String>, redacted: bool },
+    Command { at: i64, text: String, cwd: Option<String>, redacted: bool, confirmed: bool },
     /// The exit code of the last command, from shell integration.
     Exit { code: i64 },
     Output { first: i64, last: i64, text: String, redacted: bool },
@@ -310,7 +310,7 @@ fn percent_decode(s: &str) -> String {
 pub struct Capture {
     parser: vte::Parser,
     perf: Perf,
-    pub require_shell_prompt: bool,
+    pub check_shell_prompt: bool,
     scrub: Scrubber,
     typed: Typed,
     pending: Option<Pending>,
@@ -331,7 +331,7 @@ impl Capture {
         Capture {
             parser: vte::Parser::new(),
             perf: Perf::default(),
-            require_shell_prompt: false,
+            check_shell_prompt: false,
             scrub,
             typed: Typed::default(),
             pending: None,
@@ -444,7 +444,7 @@ impl Capture {
         if self.typed.prompt.is_none() {
             // For browser uploads, require an explicit shell mark or a
             // readline-style prompt with bracketed paste enabled.
-            if self.require_shell_prompt {
+            if self.check_shell_prompt {
                 let visible = self.perf.screen.left_of_cursor();
                 self.typed.shell_prompt = !is_secret_prompt(&visible)
                     && (self.perf.prompt_mark
@@ -490,15 +490,14 @@ impl Capture {
         if is_secret_prompt(&prompt) {
             return;
         }
-        if self.require_shell_prompt {
-            let typed = p.typed.text.trim();
-            if !p.typed.shell_prompt || typed.is_empty() || p.typed.edited
-                || line.strip_prefix(&prompt).map(str::trim) != Some(typed)
-                || osc.as_ref().is_some_and(|s| s.trim() != typed)
-            {
-                return;
-            }
-        }
+        // This extra proof gates browser uploads only. Keep desktop and
+        // page-local recall on the original echo and scrubbing rules.
+        let typed = p.typed.text.trim();
+        let confirmed = p.typed.shell_prompt
+            && !typed.is_empty()
+            && !p.typed.edited
+            && line.strip_prefix(&prompt).map(str::trim) == Some(typed)
+            && osc.as_ref().is_none_or(|s| s.trim() == typed);
         let cmd = match osc {
             Some(cmd) => cmd,
             None => {
@@ -520,7 +519,7 @@ impl Capture {
         // Output before the command belongs before it.
         self.flush(events);
         let (text, redacted) = self.scrub.scrub(cmd);
-        events.push(Event::Command { at: p.at, text, cwd: self.perf.cwd.clone(), redacted });
+        events.push(Event::Command { at: p.at, text, cwd: self.perf.cwd.clone(), redacted, confirmed });
     }
 
     fn add_line(&mut self, events: &mut Vec<Event>, now: i64, line: &str) {

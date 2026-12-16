@@ -17,7 +17,7 @@ fn meta(host: &str) -> RunMeta {
 }
 
 fn cmd(at: i64, text: &str) -> Event {
-    Event::Command { at, text: text.into(), cwd: None, redacted: false }
+    Event::Command { at, text: text.into(), cwd: None, redacted: false, confirmed: false }
 }
 
 #[tokio::test]
