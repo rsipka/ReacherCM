@@ -493,11 +493,13 @@
 		}
 		try {
 			routePlan = planRoute(found, lookup, { replaceWireguard: true });
+			// Reconnect through the agent used by this tab, even if the saved
+			// agent has come back online. Only the newly validated plan changes.
+			if (retry && !routePlan.wireguardSkipped) routePlan.agent = retry;
 			hops = routePlan.hops.map((h) => h.label);
-			const agent = routePlan.agent ?? retry;
-			if (agent) {
-				agentName = agent.name;
-				await connect(agent.id);
+			if (routePlan.agent) {
+				agentName = routePlan.agent.name;
+				await connect(routePlan.agent.id);
 				return;
 			}
 			wireguardSkipped = !!routePlan.wireguardSkipped;
