@@ -3,6 +3,7 @@
 	import { Terminal } from '@xterm/xterm';
 	import { FitAddon } from '@xterm/addon-fit';
 	import { SearchAddon } from '@xterm/addon-search';
+	import { openSizedShell } from './lib/ssh-size';
 	import { LineClock, gutterTime, numberWidth } from '#lib/terminal/gutter.js';
 	import '@xterm/xterm/css/xterm.css';
 	import { t } from '../../src/lib/i18n';
@@ -53,10 +54,13 @@
 		/** Split view: whether another tab can come beside this one, and whether this one is in a split. */
 		split?: { can: boolean; inSplit: boolean; onsplit: (dir: Direction) => void; onremove: () => void; onunsplit: () => void };
 		retry?: { id: string; name: string };
+		reconnectError?: string;
+		onready: () => void;
+		onfailed: (reason: string) => void;
 		onreconnect: (id: string, name: string) => void;
 		onclose: () => void;
 	}
-	let { found, lookup, active, focusRequest = 0, snippets = [], tabId = '', split, consoleOf = null, afterLogin = '', retry, onreconnect, onclose }: Props = $props();
+	let { found, lookup, active, focusRequest = 0, snippets = [], tabId = '', split, consoleOf = null, afterLogin = '', retry, reconnectError, onready, onfailed, onreconnect, onclose }: Props = $props();
 
 	type Step = 'agents' | 'connecting' | 'hostkey' | 'login' | 'terminal' | 'closed' | 'desktop' | 'files' | 'https' | 'error';
 	let step = $state<Step>('connecting');
@@ -459,11 +463,18 @@
 	const port: number = $derived(defaultPort({ ...session, kind }));
 	const target = $derived(hostPort(session.host ?? '', port));
 
+	let openingReplacement = !!untrack(() => retry);
+
+	$effect(() => {
+		if (step === 'error' && openingReplacement && !gone) onfailed(message);
+	});
+
 	function fail(e: unknown) {
 		// A tab closed while connecting has nothing left to show.
 		if (gone) return;
 		if (e instanceof Cancelled) {
-			onclose();
+			if (openingReplacement) onfailed('');
+			else onclose();
 			return;
 		}
 		message = e instanceof SshError ? t(e.key, e.params) : t('web.ssh_error_connect', { reason: String(e) });
@@ -805,12 +816,19 @@
 			const ssh = chain?.last;
 			if (!ssh) return;
 			term.onData(typedIn);
-			term.onResize(({ cols, rows }) => void ssh.resize(cols, rows));
 			joinBroadcast();
 			let last = Date.now();
-			await ssh.openShell(termType(), term.cols, term.rows, (data: Uint8Array) => ((last = Date.now()), onData(data)), onClose);
+			await openSizedShell(
+				term,
+				(cols, rows) => ssh.openShell(termType(), cols, rows, (data: Uint8Array) => ((last = Date.now()), onData(data)), onClose),
+				(cols, rows) => void ssh.resize(cols, rows),
+				() => gone
+			);
 			if (afterLogin) typeWhenQuiet(afterLogin, () => last);
 		}
+		if (gone) return;
+		openingReplacement = false;
+		onready();
 		if (active) term.focus();
 	}
 
@@ -1228,7 +1246,9 @@
 		rdpStart = null;
 		vncStart?.free();
 		vncStart = null;
-		if (tabId) registerSource(tabId, null);
+		// A closed terminal already unregistered on exit. Its replacement
+		// can now own the same tab's registrations.
+		if (tabId && step !== 'closed') registerSource(tabId, null);
 		const opened = sftp;
 		sftp = null;
 		sftpOpening = null;
@@ -1248,7 +1268,7 @@
 
 	onDestroy(() => {
 		undoMouse?.();
-		if (tabId) registerTerminal(tabId, null);
+		if (tabId && step !== 'closed') registerTerminal(tabId, null);
 		stopCapture();
 		clearInterval(logTimer);
 		if (gutterFrame) cancelAnimationFrame(gutterFrame);
@@ -1472,6 +1492,7 @@
 					<div class="card reconnect-card">
 						<strong role="status">{t(cleanExit ? 'terminal.session_ended' : 'terminal.connection_lost')}</strong>
 						{#if message}<p>{message}</p>{/if}
+						{#if reconnectError}<p role="alert" class="error">{reconnectError}</p>{/if}
 						<button class="primary" bind:this={reconnectButton} onclick={() => onreconnect(lastAgent, agentName)}>{t('terminal.reconnect')}</button>
 						<button onclick={onclose}>{t('web.close_tab')}</button>
 						{#if cleanExit}
