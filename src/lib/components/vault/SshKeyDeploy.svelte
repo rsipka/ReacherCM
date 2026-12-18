@@ -270,7 +270,8 @@
 									<span class="name">{s.name}</span>
 									<span class="host">{s.username ? `${s.username}@` : ''}{s.host}</span>
 									{#if key && mode !== 'deploy' && usesKey(s, key.id)}<span class="tag">{t('sshkeys.deploy_uses_key')}</span>{/if}
-									{#if h.blocked}<span class="warn" title={t(`sshkeys.deploy_blocked_${h.blocked}`)}>!</span>{/if}
+									{#if immurok && h.platform === 'mikrotik'}<span class="warn" title={t('sshkeys.deploy_blocked_immurok_routeros')}>!</span>
+									{:else if h.blocked}<span class="warn" title={t(`sshkeys.deploy_blocked_${h.blocked}`)}>!</span>{/if}
 								</label>
 							{/each}
 						{/each}
@@ -294,6 +295,7 @@
 								}}
 							/>
 							<span class="name">{j.name}</span>
+							{#if immurok && j.platform === 'mikrotik'}<span class="warn" title={t('sshkeys.deploy_blocked_immurok_routeros')}>!</span>{/if}
 							<span class="host">{t('sshkeys.deploy_jump_for', { names: (j.jumpFor ?? []).join(', ') })}</span>
 						</label>
 					{/each}

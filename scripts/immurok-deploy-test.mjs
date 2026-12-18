@@ -59,3 +59,25 @@ for (const status of ['added', 'present']) {
 	}
 }
 console.log('Immurok deployment verification and rollback passed');
+
+const run = { isJump: () => false, onstep() {}, target: { kind: 'login' }, op: { kind: 'immurok', publicKey } };
+let connections = 0;
+let writes = 0;
+globalThis.ipc = async (cmd) => { if (cmd === 'ssh_connect') connections++; };
+globalThis.deploy = async () => { writes++; };
+for (const isJump of [false, true]) {
+	const skipped = await deployTo({ ...host, platform: 'mikrotik' }, { ...run, isJump: () => isJump });
+	assert.equal(skipped.result, 'skipped');
+	assert.equal(skipped.reason, 'sshkeys.deploy_blocked_immurok_routeros');
+}
+assert.equal(connections, 0);
+assert.equal(writes, 0);
+
+globalThis.ipc = async (cmd, p) => {
+	if (cmd === 'ssh_connect' && p.deploymentKeyTest) throw new Error('touch timed out');
+};
+globalThis.deploy = async (p) => p.action === 'add' ? { status: 'added', backup: 'backup' } : { status: 'failed', code: 'conflict' };
+const conflict = await deployTo(host, run);
+assert.equal(conflict.result, 'failed');
+assert.equal(conflict.reason, 'sshkeys.deploy_fail_conflict');
+console.log('RouterOS skipped before connection and rollback conflicts surfaced');

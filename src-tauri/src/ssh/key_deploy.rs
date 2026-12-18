@@ -59,7 +59,7 @@ pub struct Outcome {
     pub status: Status,
     /// Why it failed, as a short code the frontend words
     /// (`no_sudo`, `sudo_password`, `no_user`, `mkdir`, `backup`, `write`,
-    /// `undo`, `not_posix`, `routeros`, `no_answer`).
+    /// `undo`, `conflict`, `not_posix`, `routeros`, `no_answer`).
     pub code: Option<String>,
     /// The server's own words, when it said anything useful.
     pub detail: String,
@@ -137,14 +137,31 @@ case "$f" in /*) ;; *) f="$HOME/$f" ;; esac
 echo "@@FILE $f"
 d=$(dirname "$f")
 if [ "$act" = undo ]; then
-  if [ -n "$bak" ] && [ -f "$bak" ]; then
-    cat "$bak" > "$f" && echo @@UNDONE || echo "@@FAIL undo"
-  elif [ -f "$f" ]; then
-    grep -vF -- "$key" "$f" > "$f.reachercm-tmp"
-    cat "$f.reachercm-tmp" > "$f" && rm -f "$f.reachercm-tmp" && echo @@UNDONE || echo "@@FAIL undo"
-  else
-    echo @@UNDONE
-  fi
+  # Only an exact, unique line is ours. Work from a fresh snapshot so
+  # other grants, revocations and comments survive the approval window.
+  conflict() { echo "@@FAIL conflict"; exit 0; }
+  [ -f "$f" ] && [ ! -L "$f" ] || conflict
+  tmp=$(mktemp -d "$d/.reachercm-undo.XXXXXXXX") || conflict
+  trap 'rm -rf "$tmp"' EXIT
+  cp -p "$f" "$tmp/current" && cp -p "$tmp/current" "$tmp/next" || conflict
+  export LC_ALL=C
+  # Decline binary files on awk implementations that truncate at NUL.
+  tr -d '\000' < "$tmp/current" > "$tmp/text" && cmp -s "$tmp/current" "$tmp/text" || conflict
+  # Byte offsets keep unrelated bytes, even a final unterminated line.
+  offset=$(entry="$line" awk '
+    $0 == ENVIRON["entry"] { at=pos; count++ }
+    { pos+=length($0)+1 }
+    END { if (count!=1) exit 1; printf "%.0f", at }
+  ' "$tmp/current") || conflict
+  end=$((offset + ${#line} + 1))
+  [ "$end" -le "$(wc -c < "$tmp/current")" ] || conflict
+  { head -c "$offset" "$tmp/current" && tail -c "+$((end+1))" "$tmp/current"; } > "$tmp/next" || conflict
+  cmp -s "$tmp/current" "$f" && [ ! -L "$f" ] || conflict
+  mv -f "$tmp/next" "$f" && echo @@UNDONE || echo "@@FAIL undo"
+  exit 0
+fi
+if [ "$act" = restore ]; then
+  cat "$bak" > "$f" && echo @@UNDONE || echo "@@FAIL undo"
   exit 0
 fi
 if [ "$act" = dropbackup ]; then
@@ -221,7 +238,7 @@ fn windows_script(act: &str, target: &Target, line: &str, key: &str, backup: &st
         Target::WindowsAdmin => "'admin'",
         _ => "'auto'",
     };
-    format!(
+    let header = format!(
         r#"$ErrorActionPreference = 'Stop'
 Write-Output '{HELLO}'
 $act = {act}; $mode = {admin}; $line = {line}; $key = {key}; $bak = {backup}
@@ -233,55 +250,75 @@ try {{
   if ($mode -eq 'admin') {{ $f = Join-Path $env:ProgramData 'ssh\administrators_authorized_keys' }} else {{ $f = Join-Path $env:USERPROFILE '.ssh\authorized_keys' }}
   Write-Output "@@FILE $f"
   $d = Split-Path $f
-  if ($act -eq 'undo') {{
-    if ($bak -and (Test-Path -LiteralPath $bak)) {{ Copy-Item -LiteralPath $bak -Destination $f -Force }}
-    elseif (Test-Path -LiteralPath $f) {{
-      $keep = @(Get-Content -LiteralPath $f | Where-Object {{ -not $_.Contains($key) }})
-      [IO.File]::WriteAllLines($f, [string[]]$keep, (New-Object Text.UTF8Encoding $false))
-    }}
-    Write-Output '@@UNDONE'; exit 0
-  }}
-  if ($act -eq 'dropbackup') {{
-    if ($bak -like '*.reachercm-*') {{ Remove-Item -LiteralPath $bak -Force; Write-Output '@@UNDONE' }} else {{ Write-Output '@@FAIL undo' }}
-    exit 0
-  }}
-  if ($act -eq 'remove' -or $act -eq 'comment') {{
-    $live = {{ param($t) $t | Where-Object {{ $_.Contains($key) -and -not $_.TrimStart().StartsWith('#') }} }}
-    if (-not (Test-Path -LiteralPath $f) -or -not (& $live (Get-Content -LiteralPath $f))) {{ Write-Output '@@ABSENT'; exit 0 }}
-    $b = $f + '.reachercm-' + (Get-Date -Format 'yyyyMMddHHmmss') + '-' + $PID
-    Copy-Item -LiteralPath $f -Destination $b
-    Write-Output "@@BACKUP $b"
-    $out = @(Get-Content -LiteralPath $f | ForEach-Object {{
-      if ($_.Contains($key) -and -not $_.TrimStart().StartsWith('#')) {{ if ($act -eq 'comment') {{ '# removed by Reacher CM: ' + $_ }} }} else {{ $_ }}
-    }})
-    [IO.File]::WriteAllLines($f, [string[]]$out, (New-Object Text.UTF8Encoding $false))
-    if (& $live (Get-Content -LiteralPath $f)) {{ Write-Output '@@FAIL write' }} else {{ Write-Output '@@REMOVED' }}
-    exit 0
-  }}
-  if ((Test-Path -LiteralPath $f) -and ((Get-Content -Raw -LiteralPath $f) -like "*$key*")) {{ Write-Output '@@PRESENT'; exit 0 }}
-  if (-not (Test-Path -LiteralPath $d)) {{ New-Item -ItemType Directory -Path $d -Force | Out-Null }}
-  $text = ''
-  if (Test-Path -LiteralPath $f) {{
-    $b = $f + '.reachercm-' + (Get-Date -Format 'yyyyMMddHHmmss') + '-' + $PID
-    Copy-Item -LiteralPath $f -Destination $b
-    Write-Output "@@BACKUP $b"
-    $leaf = Split-Path $f -Leaf
-    Get-ChildItem -LiteralPath $d -Filter ($leaf + '.reachercm-*') | Where-Object {{ $_.LastWriteTime -lt (Get-Date).AddDays(-30) }} | Remove-Item -Force
-    $text = [IO.File]::ReadAllText($f)
-    if ($text.Length -gt 0 -and -not $text.EndsWith("`n")) {{ $text += "`r`n" }}
-  }}
-  [IO.File]::WriteAllText($f, $text + $line + "`r`n", (New-Object Text.UTF8Encoding $false))
-  if ($mode -eq 'admin') {{ icacls.exe $f /inheritance:r /grant '*S-1-5-32-544:F' /grant '*S-1-5-18:F' | Out-Null }}
-  if ((Get-Content -Raw -LiteralPath $f) -like "*$key*") {{ Write-Output '@@ADDED' }} else {{ Write-Output '@@FAIL write' }}
-}} catch {{
-  Write-Output ('@@FAIL write ' + $_.Exception.Message)
-}}
 "#,
         act = ps(act),
         line = ps(line),
         key = ps(key),
         backup = ps(backup),
-    )
+    );
+    if act == "undo" {
+        // Hold an exclusive handle from read to truncate. Work in bytes
+        // through a reversible one-byte encoding to preserve all other lines.
+        return header + r#"
+  $stream = [IO.File]::Open($f, 'Open', 'ReadWrite', 'None')
+  try {
+    $enc = [Text.Encoding]::GetEncoding(28591)
+    $reader = [IO.BinaryReader]::new($stream)
+    $text = $enc.GetString($reader.ReadBytes([int]$stream.Length))
+    $entry = $enc.GetString([Text.Encoding]::UTF8.GetBytes($line))
+    $hits = [regex]::Matches($text, '(?m)^' + [regex]::Escape($entry) + '(?:\r?\n|\z)')
+    if ($hits.Count -ne 1 -or $hits[0].Length -ne ($entry.Length + 2)) { Write-Output '@@FAIL conflict'; exit 0 }
+    $keep = $enc.GetBytes($text.Remove($hits[0].Index, $hits[0].Length))
+    $stream.Position = 0
+    $stream.Write($keep, 0, $keep.Length)
+    $stream.SetLength($keep.Length)
+    $stream.Flush($true)
+  } finally { $stream.Dispose() }
+  Write-Output '@@UNDONE'
+} catch { Write-Output ('@@FAIL conflict ' + $_.Exception.Message) }
+"#;
+    }
+    header + r#"
+  if ($act -eq 'restore') {
+    Copy-Item -LiteralPath $bak -Destination $f -Force
+    Write-Output '@@UNDONE'; exit 0
+  }
+  if ($act -eq 'dropbackup') {
+    if ($bak -like '*.reachercm-*') { Remove-Item -LiteralPath $bak -Force; Write-Output '@@UNDONE' } else { Write-Output '@@FAIL undo' }
+    exit 0
+  }
+  if ($act -eq 'remove' -or $act -eq 'comment') {
+    $live = { param($t) $t | Where-Object { $_.Contains($key) -and -not $_.TrimStart().StartsWith('#') } }
+    if (-not (Test-Path -LiteralPath $f) -or -not (& $live (Get-Content -LiteralPath $f))) { Write-Output '@@ABSENT'; exit 0 }
+    $b = $f + '.reachercm-' + (Get-Date -Format 'yyyyMMddHHmmss') + '-' + $PID
+    Copy-Item -LiteralPath $f -Destination $b
+    Write-Output "@@BACKUP $b"
+    $out = @(Get-Content -LiteralPath $f | ForEach-Object {
+      if ($_.Contains($key) -and -not $_.TrimStart().StartsWith('#')) { if ($act -eq 'comment') { '# removed by Reacher CM: ' + $_ } } else { $_ }
+    })
+    [IO.File]::WriteAllLines($f, [string[]]$out, (New-Object Text.UTF8Encoding $false))
+    if (& $live (Get-Content -LiteralPath $f)) { Write-Output '@@FAIL write' } else { Write-Output '@@REMOVED' }
+    exit 0
+  }
+  if ((Test-Path -LiteralPath $f) -and ((Get-Content -Raw -LiteralPath $f) -like "*$key*")) { Write-Output '@@PRESENT'; exit 0 }
+  if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
+  $text = ''
+  if (Test-Path -LiteralPath $f) {
+    $b = $f + '.reachercm-' + (Get-Date -Format 'yyyyMMddHHmmss') + '-' + $PID
+    Copy-Item -LiteralPath $f -Destination $b
+    Write-Output "@@BACKUP $b"
+    $leaf = Split-Path $f -Leaf
+    Get-ChildItem -LiteralPath $d -Filter ($leaf + '.reachercm-*') | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-30) } | Remove-Item -Force
+    $text = [IO.File]::ReadAllText($f)
+    if ($text.Length -gt 0 -and -not $text.EndsWith("`n")) { $text += "`r`n" }
+  }
+  [IO.File]::WriteAllText($f, $text + $line + "`r`n", (New-Object Text.UTF8Encoding $false))
+  if ($mode -eq 'admin') { icacls.exe $f /inheritance:r /grant '*S-1-5-32-544:F' /grant '*S-1-5-18:F' | Out-Null }
+  if ((Get-Content -Raw -LiteralPath $f) -like "*$key*") { Write-Output '@@ADDED' } else { Write-Output '@@FAIL write' }
+} catch {
+  Write-Output ('@@FAIL write ' + $_.Exception.Message)
+}
+"#
 }
 
 fn windows_command(script: &str) -> String {
@@ -314,11 +351,17 @@ fn mikrotik_user<'a>(target: &'a Target, login_user: &'a str) -> &'a str {
 pub fn add_command(platform: Platform, target: &Target, public_line: &str, login_user: &str) -> Result<String, String> {
     check(platform, target)?;
     let line = public_line.trim();
+    if line.contains(['\r', '\n', '\0']) {
+        return Err("Expected one public key line.".into());
+    }
     let key = key_body(line).ok_or("That public key is not in OpenSSH format.")?;
     Ok(match platform {
         Platform::Posix => posix_command("add", target, line, &key, ""),
         Platform::Windows => windows_command(&windows_script("add", target, line, &key, "")),
         Platform::Mikrotik => {
+            if key_comment(line).is_none() {
+                return Err("RouterOS cannot undo deployment of a key without an owner comment.".into());
+            }
             let user = mikrotik_user(target, login_user);
             if !valid_user(user) {
                 return Err(format!("'{user}' is not a user name this can use."));
@@ -328,25 +371,23 @@ pub fn add_command(platform: Platform, target: &Target, public_line: &str, login
     })
 }
 
-/// The command that takes the key back out, restoring `backup` when there
-/// is one, else removing the key's own line.
+/// Undo an addition only when its original line can be identified.
 pub fn undo_command(
     platform: Platform,
     target: &Target,
     public_line: &str,
     login_user: &str,
-    backup: Option<&str>,
+    _backup: Option<&str>,
 ) -> Result<String, String> {
     check(platform, target)?;
     let line = public_line.trim();
-    let key = key_body(line).ok_or("That public key is not in OpenSSH format.")?;
-    let backup = backup.unwrap_or("");
-    if backup.contains(['\n', '\r', '\0']) {
-        return Err("The backup path has a line break in it.".into());
+    if line.contains(['\r', '\n', '\0']) {
+        return Err("Expected one public key line.".into());
     }
+    let key = key_body(line).ok_or("That public key is not in OpenSSH format.")?;
     Ok(match platform {
-        Platform::Posix => posix_command("undo", target, line, &key, backup),
-        Platform::Windows => windows_command(&windows_script("undo", target, line, &key, backup)),
+        Platform::Posix => posix_command("undo", target, line, &key, ""),
+        Platform::Windows => windows_command(&windows_script("undo", target, line, &key, "")),
         Platform::Mikrotik => {
             let user = mikrotik_user(target, login_user);
             let owner = key_comment(line).ok_or("Without a comment on the key, RouterOS cannot tell which key to take back.")?;
@@ -370,7 +411,17 @@ pub fn restore_command(
 ) -> Result<String, String> {
     match (platform, backup.filter(|b| !b.is_empty())) {
         (Platform::Mikrotik, _) | (_, None) => add_command(platform, target, public_line, login_user),
-        (_, Some(b)) => undo_command(platform, target, public_line, login_user, Some(b)),
+        (_, Some(b)) => {
+            check(platform, target)?;
+            if !b.contains(".reachercm-") || b.contains(['\n', '\r', '\0']) {
+                return Err("Invalid backup path.".into());
+            }
+            Ok(if platform == Platform::Windows {
+                windows_command(&windows_script("restore", target, "", "", b))
+            } else {
+                posix_command("restore", target, "", "", b)
+            })
+        }
     }
 }
 

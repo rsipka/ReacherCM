@@ -5401,6 +5401,8 @@
   "sshkeys.deploy_blocked_no_saved_login": "není uložené přihlášení (uložte heslo nebo použijte klíč a zkuste to znovu)",
   "sshkeys.deploy_blocked_personal_login": "vyžaduje vaše vlastní přihlášení: nejdřív se jednou připojte",
   "sshkeys.deploy_blocked_manager_entry": "po cestě používá položku správce hesel, kterou smí použít jen její vlastní relace",
+  "sshkeys.deploy_blocked_immurok_routeros": "RouterOS nemůže bezpečně vrátit nasazení klíče Immurok",
+  "sshkeys.deploy_fail_conflict": "Konflikt při vracení změn. Zkontrolujte soubor authorized_keys ručně.",
   "sshkeys.deploy_blocked_not_ssh": "není relace SSH",
   "sshkeys.deploy_fail_connect": "nepodařilo se přihlásit",
   "sshkeys.deploy_fail_no_sudo": "sudo není nainstalované",

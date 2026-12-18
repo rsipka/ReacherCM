@@ -5401,6 +5401,8 @@
   "sshkeys.deploy_blocked_no_saved_login": "没有保存的登录信息（请保存密码或使用密钥后重试）",
   "sshkeys.deploy_blocked_personal_login": "需要你自己的登录：请先连接一次",
   "sshkeys.deploy_blocked_manager_entry": "途中使用了密码管理器条目，只有其所属会话可以使用",
+  "sshkeys.deploy_blocked_immurok_routeros": "RouterOS 无法安全撤销 Immurok 密钥部署",
+  "sshkeys.deploy_fail_conflict": "回滚冲突。请手动检查 authorized_keys。",
   "sshkeys.deploy_blocked_not_ssh": "不是 SSH 会话",
   "sshkeys.deploy_fail_connect": "无法登录",
   "sshkeys.deploy_fail_no_sudo": "未安装 sudo",

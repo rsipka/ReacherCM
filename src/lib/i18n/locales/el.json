@@ -5401,6 +5401,8 @@
   "sshkeys.deploy_blocked_no_saved_login": "δεν υπάρχει αποθηκευμένη σύνδεση (αποθηκεύστε τον κωδικό ή χρησιμοποιήστε κλειδί και δοκιμάστε ξανά)",
   "sshkeys.deploy_blocked_personal_login": "ζητά τη δική σας σύνδεση: συνδεθείτε πρώτα μία φορά",
   "sshkeys.deploy_blocked_manager_entry": "χρησιμοποιεί στη διαδρομή καταχώριση διαχειριστή κωδικών που επιτρέπεται μόνο στη δική της συνεδρία",
+  "sshkeys.deploy_blocked_immurok_routeros": "Το RouterOS δεν μπορεί να αναιρέσει με ασφάλεια την εγκατάσταση κλειδιού Immurok",
+  "sshkeys.deploy_fail_conflict": "Διένεξη κατά την αναίρεση. Ελέγξτε το authorized_keys χειροκίνητα.",
   "sshkeys.deploy_blocked_not_ssh": "δεν είναι συνεδρία SSH",
   "sshkeys.deploy_fail_connect": "αδυναμία σύνδεσης",
   "sshkeys.deploy_fail_no_sudo": "το sudo δεν είναι εγκατεστημένο",

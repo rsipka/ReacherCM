@@ -5401,6 +5401,8 @@
   "sshkeys.deploy_blocked_no_saved_login": "pas de connexion enregistrée (enregistrez le mot de passe ou utilisez une clé, puis réessayez)",
   "sshkeys.deploy_blocked_personal_login": "demande votre propre connexion : connectez-vous d'abord une fois",
   "sshkeys.deploy_blocked_manager_entry": "utilise sur le chemin une entrée de gestionnaire de mots de passe réservée à sa propre session",
+  "sshkeys.deploy_blocked_immurok_routeros": "RouterOS ne peut pas annuler en toute sécurité le déploiement d’une clé Immurok",
+  "sshkeys.deploy_fail_conflict": "Conflit lors de l’annulation. Vérifiez authorized_keys manuellement.",
   "sshkeys.deploy_blocked_not_ssh": "pas une session SSH",
   "sshkeys.deploy_fail_connect": "connexion impossible",
   "sshkeys.deploy_fail_no_sudo": "sudo n'est pas installé",

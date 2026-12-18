@@ -18,7 +18,7 @@ import { sshKeyDeploy, type DeployAction, type DeployOutcome, type DeployPlatfor
 /** What the far side runs, from the OS the session was seen with. */
 export function platformFor(detectedOs: string | null | undefined): DeployPlatform {
 	if (detectedOs === 'windows') return 'windows';
-	if (detectedOs === 'mikrotik') return 'mikrotik';
+	if (detectedOs === 'mikrotik' || detectedOs === 'routeros') return 'mikrotik';
 	return 'posix';
 }
 
@@ -270,6 +270,11 @@ export async function deployTo(h: DeployHost, run: DeployRun): Promise<HostResul
 		run.onstep(h, r);
 		return r;
 	};
+	// RouterOS removal relies on key-owner. Immurok public lines have no
+	// owner comment, so a failed verification could leave the key installed.
+	if (run.op.kind === 'immurok' && h.platform === 'mikrotik') {
+		return step({ state: 'done', result: 'skipped', reason: 'sshkeys.deploy_blocked_immurok_routeros' });
+	}
 	if (!h.params) return step({ state: 'done', result: 'skipped', reason: `sshkeys.deploy_blocked_${h.blocked ?? 'no_saved_login'}` });
 	const params = h.params;
 	const target: DeployTarget = run.isJump(h) ? { kind: 'login' } : run.target;
@@ -301,6 +306,9 @@ export async function deployTo(h: DeployHost, run: DeployRun): Promise<HostResul
 	const undo = async (how: 'undo' | 'restore', key: { keyId?: string; publicKey?: string }, out: DeployOutcome, refused: string, done: string, kept: string): Promise<HostResult> => {
 		step({ state: 'undoing', file: out.file });
 		const back = await act(how, key, out.backup).catch((e) => ({ status: 'failed', detail: String(e) }) as DeployOutcome);
+		if (back.code === 'conflict') {
+			return step({ state: 'done', result: 'failed', reason: 'sshkeys.deploy_fail_conflict', detail: refused, file: out.file });
+		}
 		const ok = back.status === 'undone';
 		return step({ state: 'done', result: 'failed', reason: ok ? done : kept, detail: ok ? refused : `${refused}\n${back.detail}`.trim(), file: out.file });
 	};

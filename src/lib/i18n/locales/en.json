@@ -5401,6 +5401,8 @@
   "sshkeys.deploy_blocked_no_saved_login": "no saved login (save the password or use a key, then try again)",
   "sshkeys.deploy_blocked_personal_login": "asks for your own login: connect it once first",
   "sshkeys.deploy_blocked_manager_entry": "uses a password manager entry on the way, which only its own session may use",
+  "sshkeys.deploy_blocked_immurok_routeros": "RouterOS cannot safely undo an Immurok key deployment",
+  "sshkeys.deploy_fail_conflict": "Rollback conflict. Check authorized_keys manually.",
   "sshkeys.deploy_blocked_not_ssh": "not an SSH session",
   "sshkeys.deploy_fail_connect": "could not log in",
   "sshkeys.deploy_fail_no_sudo": "sudo is not installed",

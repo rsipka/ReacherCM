@@ -5401,6 +5401,8 @@
   "sshkeys.deploy_blocked_no_saved_login": "no hay inicio de sesión guardado (guarde la contraseña o use una clave y vuelva a intentarlo)",
   "sshkeys.deploy_blocked_personal_login": "pide su propio inicio de sesión: conéctese una vez primero",
   "sshkeys.deploy_blocked_manager_entry": "usa en el camino una entrada del gestor de contraseñas que solo puede usar su propia sesión",
+  "sshkeys.deploy_blocked_immurok_routeros": "RouterOS no puede deshacer de forma segura la instalación de una clave Immurok",
+  "sshkeys.deploy_fail_conflict": "Conflicto al deshacer el cambio. Revisa authorized_keys manualmente.",
   "sshkeys.deploy_blocked_not_ssh": "no es una sesión SSH",
   "sshkeys.deploy_fail_connect": "no se pudo iniciar sesión",
   "sshkeys.deploy_fail_no_sudo": "sudo no está instalado",
