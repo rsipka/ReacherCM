@@ -103,3 +103,30 @@ for (const kind of ['remove', 'rotate', 'deploy']) {
 	assert.deepEqual(actions, kind === 'rotate' ? ['add', 'remove'] : [kind === 'deploy' ? 'add' : 'remove']);
 }
 console.log('POSIX verification failures leave files and backups alone');
+
+// A custom file cannot prove that sshd accepts the replacement. Neither
+// an existing entry nor a newly added one authorizes removing the old key.
+const custom = {
+	...run, dropBackups: true, target: { kind: 'path', path: '/keys' },
+	op: { kind: 'rotate', oldKeyId: 'old', newKeyId: 'new' }
+};
+for (const status of ['added', 'present']) {
+	const actions = [];
+	const steps = [];
+	let logins = 0;
+	globalThis.ipc = async (cmd) => { if (cmd === 'ssh_connect') logins++; };
+	globalThis.deploy = async (p) => {
+		actions.push([p.action, p.keyId, p.target]);
+		return { status, file: '/keys', backup: '/keys.backup' };
+	};
+	const result = await deployTo(host, { ...custom, onstep: (_, r) => steps.push(r.state) });
+	assert.equal(result.result, status === 'added' ? 'unverified' : 'present');
+	assert.equal(result.file, '/keys');
+	assert.equal(result.usesOldKey, undefined);
+	assert.deepEqual(steps, ['connecting', 'adding', 'done']);
+	const jump = await deployTo(host, { ...custom, isJump: () => true });
+	assert.equal(jump.result, 'skipped');
+	assert.equal(logins, 1);
+	assert.deepEqual(actions, [['add', 'new', custom.target]]);
+}
+console.log('Custom-path rotation preserves the old key, jump hosts and backups');

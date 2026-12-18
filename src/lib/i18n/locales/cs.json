@@ -5427,6 +5427,7 @@
   "sshkeys.remove_title": "Odebrat {{name}} ze serverů",
   "sshkeys.rotate_title": "Vyměnit {{name}}",
   "sshkeys.remove_start": "Odebrat ({{count}})",
+  "sshkeys.rotate_add_only": "U vlastní cesty se pouze přidá nový klíč. Starý klíč zůstane na místě. Ověřte nové přihlášení pouze s novým klíčem a poté starý klíč odeberte samostatně.",
   "sshkeys.rotate_start": "Vyměnit ({{count}})",
   "sshkeys.remove_target": "Odebrat klíč z",
   "sshkeys.remove_how": "Každý server se připojí uloženým přihlášením své relace. Soubor se zazálohuje, řádky s klíčem se odeberou a zkusí se nové přihlášení vlastním přihlášením relace; když je odmítnuto, záloha se vrátí. Relace, která se přihlašuje právě tímto klíčem, se přeskočí: pro ty použijte Vyměnit.",

@@ -5427,6 +5427,7 @@
   "sshkeys.remove_title": "Remove {{name}} from servers",
   "sshkeys.rotate_title": "Rotate {{name}}",
   "sshkeys.remove_start": "Remove ({{count}})",
+  "sshkeys.rotate_add_only": "A custom path only adds the replacement key. The old key stays in place. Verify a new login with the replacement key alone, then remove the old key separately.",
   "sshkeys.rotate_start": "Rotate ({{count}})",
   "sshkeys.remove_target": "Remove the key from",
   "sshkeys.remove_how": "Each server is reached with its session's saved login. The file is backed up, the key's lines are removed, and a new login with the session's own login is tried; if that is refused, the backup is put back. A session that logs in with this very key is skipped: use Rotate for those.",

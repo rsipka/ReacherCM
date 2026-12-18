@@ -5427,6 +5427,7 @@
   "sshkeys.remove_title": "Retirer {{name}} des serveurs",
   "sshkeys.rotate_title": "Renouveler {{name}}",
   "sshkeys.remove_start": "Retirer ({{count}})",
+  "sshkeys.rotate_add_only": "Avec un chemin personnalisé, seule la nouvelle clé est ajoutée. L’ancienne reste en place. Testez une nouvelle connexion avec la nouvelle clé seule, puis supprimez l’ancienne séparément.",
   "sshkeys.rotate_start": "Renouveler ({{count}})",
   "sshkeys.remove_target": "Retirer la clé de",
   "sshkeys.remove_how": "Chaque serveur est joint avec la connexion enregistrée de sa session. Le fichier est sauvegardé, les lignes de la clé sont retirées, puis une nouvelle connexion avec la connexion de la session est tentée ; si elle est refusée, la sauvegarde est remise. Une session qui se connecte avec cette clé même est ignorée : utilisez Renouveler pour celles-là.",

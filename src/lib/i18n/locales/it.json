@@ -5427,6 +5427,7 @@
   "sshkeys.remove_title": "Rimuovi {{name}} dai server",
   "sshkeys.rotate_title": "Ruota {{name}}",
   "sshkeys.remove_start": "Rimuovi ({{count}})",
+  "sshkeys.rotate_add_only": "Con un percorso personalizzato viene aggiunta solo la nuova chiave. La precedente rimane attiva. Prova un nuovo accesso solo con la nuova chiave, poi rimuovi la precedente separatamente.",
   "sshkeys.rotate_start": "Ruota ({{count}})",
   "sshkeys.remove_target": "Rimuovi la chiave da",
   "sshkeys.remove_how": "Ogni server viene raggiunto con l'accesso salvato della sua sessione. Si fa un backup del file, si rimuovono le righe della chiave e si prova un nuovo accesso con quello della sessione; se viene rifiutato, si ripristina il backup. Una sessione che accede proprio con questa chiave viene saltata: per quelle usa Ruota.",

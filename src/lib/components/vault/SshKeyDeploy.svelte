@@ -58,7 +58,8 @@
 
 	/** The key a login is tested with: the deployed one, or the new one. */
 	let loginKey = $derived(mode === 'rotate' ? keys.find((k) => k.id === newKeyId) : mode === 'deploy' ? key : undefined);
-	let needsPassphrase = $derived(!!loginKey && loginKey.encrypted && !loginKey.hasPassphrase);
+	let addOnly = $derived(mode === 'rotate' && targetKind === 'path');
+	let needsPassphrase = $derived(!addOnly && !!loginKey && loginKey.encrypted && !loginKey.hasPassphrase);
 	let newKeys = $derived(keys.filter((k) => k.id !== key?.id && k.available && !!k.publicKey));
 	let keyName = $derived((immurok ? 'Immurok' : key?.name) ?? foreign?.label ?? '');
 
@@ -121,7 +122,8 @@
 	});
 
 	let picked = $derived(sessions.filter((s) => chosen.includes(s.id)));
-	let jumps = $derived(jumpHosts(picked, sessions));
+	// Still connect through the selected routes, without editing the jump servers.
+	let jumps = $derived(addOnly ? [] : jumpHosts(picked, sessions));
 	let targets = $derived([...picked.map(sessionHost), ...jumps.filter((j) => immurok ? hardwareJumps.includes(j.id) : !jumpsOff.includes(j.id))]);
 
 	let targetReady = $derived(
@@ -323,7 +325,9 @@
 				{#if mode === 'remove'}
 					<label class="check"><input type="checkbox" bind:checked={commentOut} /> <span>{t('sshkeys.remove_comment_out')}</span></label>
 				{/if}
-				<label class="check"><input type="checkbox" bind:checked={dropBackups} /> <span>{t('sshkeys.deploy_drop_backups')}</span></label>
+				{#if !addOnly}
+					<label class="check"><input type="checkbox" bind:checked={dropBackups} /> <span>{t('sshkeys.deploy_drop_backups')}</span></label>
+				{/if}
 			</section>
 
 			{#if needsPassphrase}
@@ -332,7 +336,9 @@
 				</section>
 			{/if}
 
-			{#if !targets.length || targets.some((h) => h.platform === 'posix')}
+			{#if addOnly}
+				<p class="note warn-text">{t('sshkeys.rotate_add_only')}</p>
+			{:else if !targets.length || targets.some((h) => h.platform === 'posix')}
 				<p class="note warn-text">{t('sshkeys.posix_verification')}</p>
 			{:else}
 				<p class="note">{t(`sshkeys.${mode}_how`)}</p>
@@ -342,7 +348,7 @@
 		<div class="body">
 			{#if phase === 'done'}
 				<p class="summary">
-					{#if mode === 'deploy'}
+					{#if mode === 'deploy' || addOnly}
 						{t('sshkeys.deploy_summary', { added: count('added') + count('unverified'), present: count('present'), failed: count('failed'), skipped: count('skipped') })}
 					{:else if mode === 'remove'}
 						{t('sshkeys.remove_summary', { removed: count('removed'), absent: count('absent'), failed: count('failed'), skipped: count('skipped') })}
@@ -350,6 +356,10 @@
 						{t('sshkeys.rotate_summary', { rotated: count('rotated'), failed: count('failed'), skipped: count('skipped') })}
 					{/if}
 				</p>
+				{#if addOnly && count('unverified') + count('present') > 0}
+					<p class="note warn-text">{t('sshkeys.rotate_add_only')}</p>
+					<div class="sub mono">{loginKey?.fingerprint || loginKey?.publicKey}</div>
+				{/if}
 			{/if}
 			<ul class="results">
 				{#each ran as h (h.id)}
@@ -368,7 +378,7 @@
 					</li>
 				{/each}
 			</ul>
-			{#if phase === 'done' && mode === 'rotate' && (sessionsToSwitch.length > 0 || credsOnOldKey.length > 0)}
+			{#if phase === 'done' && mode === 'rotate' && rotatedIds.size > 0 && (sessionsToSwitch.length > 0 || credsOnOldKey.length > 0)}
 				<section class="switch">
 					<span class="field-label">{t('sshkeys.rotate_switch_title')}</span>
 					<p class="note">{t('sshkeys.rotate_switch_hint', { sessions: sessionsToSwitch.length, credentials: credsToSwitch.length })}</p>
@@ -389,7 +399,7 @@
 	{#snippet actions()}
 		{#if phase === 'pick'}
 			<Button variant="ghost" onclick={onclose}>{t('common.cancel')}</Button>
-			<Button variant={mode === 'remove' ? 'danger' : 'primary'} disabled={!ready} onclick={() => void start()}>{t(`sshkeys.${mode}_start`, { count: targets.length })}</Button>
+			<Button variant={mode === 'remove' ? 'danger' : 'primary'} disabled={!ready} onclick={() => void start()}>{t(addOnly ? 'sshkeys.deploy_start' : `sshkeys.${mode}_start`, { count: targets.length })}</Button>
 		{:else}
 			<Button variant="primary" disabled={phase === 'running'} onclick={onclose}>{t('common.close')}</Button>
 		{/if}

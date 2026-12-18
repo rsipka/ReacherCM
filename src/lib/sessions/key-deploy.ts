@@ -277,6 +277,10 @@ export async function deployTo(h: DeployHost, run: DeployRun): Promise<HostResul
 	}
 	if (!h.params) return step({ state: 'done', result: 'skipped', reason: `sshkeys.deploy_blocked_${h.blocked ?? 'no_saved_login'}` });
 	const params = h.params;
+	// A jump login must not turn a custom-file operation into a full rotation.
+	if (run.op.kind === 'rotate' && run.target.kind === 'path' && run.isJump(h)) {
+		return step({ state: 'done', result: 'skipped' });
+	}
 	const target: DeployTarget = run.isJump(h) ? { kind: 'login' } : run.target;
 	const op = run.op;
 	const loginKey = params.authMethod === 'key' ? params.keyId : undefined;
@@ -357,17 +361,17 @@ export async function deployTo(h: DeployHost, run: DeployRun): Promise<HostResul
 			return step({ state: 'done', result: 'failed', reason: failReason(added), detail: added.detail, file: added.file });
 		}
 		if (added.backup) backups.push({ key: newKey, path: added.backup });
-		if (op.kind === 'deploy' && added.status === 'present') return step({ state: 'done', result: 'present', file: added.file });
-		// A file named by hand may not be one sshd reads: nothing to log in to.
+		// A custom file may not be read by sshd. Preserve the old key and
+		// the backup even when the replacement was already in the file.
 		if (target.kind === 'path') {
-			if (op.kind !== 'rotate') return finish({ state: 'done', result: 'unverified', file: added.file });
-		} else {
-			step({ state: 'testing', file: added.file });
-			const refused = await tryLogin(withKey(params, target, newKey, passphrase));
-			if (refused !== null) {
-				if (added.status === 'present') return step({ state: 'done', result: 'failed', reason: 'sshkeys.deploy_fail_new_refused', detail: refused, file: added.file });
-				return undo('undo', newKey, added, refused, 'sshkeys.deploy_fail_login_undone', 'sshkeys.deploy_fail_login_kept');
-			}
+			return step({ state: 'done', result: added.status === 'present' ? 'present' : 'unverified', file: added.file });
+		}
+		if (op.kind === 'deploy' && added.status === 'present') return step({ state: 'done', result: 'present', file: added.file });
+		step({ state: 'testing', file: added.file });
+		const refused = await tryLogin(withKey(params, target, newKey, passphrase));
+		if (refused !== null) {
+			if (added.status === 'present') return step({ state: 'done', result: 'failed', reason: 'sshkeys.deploy_fail_new_refused', detail: refused, file: added.file });
+			return undo('undo', newKey, added, refused, 'sshkeys.deploy_fail_login_undone', 'sshkeys.deploy_fail_login_kept');
 		}
 		if (op.kind !== 'rotate') return finish({ state: 'done', result: added.status, file: added.file });
 
@@ -384,7 +388,7 @@ export async function deployTo(h: DeployHost, run: DeployRun): Promise<HostResul
 			return step({ state: 'done', result: 'failed', reason: 'sshkeys.deploy_fail_old_kept', detail: removed.detail, file: added.file });
 		}
 		if (removed.backup) backups.push({ key: old, path: removed.backup });
-		if (removed.status === 'removed' && target.kind !== 'path') {
+		if (removed.status === 'removed') {
 			step({ state: 'testing', file: removed.file });
 			const refused = await tryLogin(withKey(params, target, newKey, passphrase));
 			if (refused !== null) return undo('restore', old, removed, refused, 'sshkeys.deploy_fail_lockout_undone', 'sshkeys.deploy_fail_login_kept');

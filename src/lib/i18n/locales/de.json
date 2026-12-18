@@ -5427,6 +5427,7 @@
   "sshkeys.remove_title": "{{name}} von Servern entfernen",
   "sshkeys.rotate_title": "{{name}} rotieren",
   "sshkeys.remove_start": "Entfernen ({{count}})",
+  "sshkeys.rotate_add_only": "Bei einem eigenen Pfad wird nur der neue Schlüssel hinzugefügt. Der alte bleibt erhalten. Testen Sie eine neue Anmeldung nur mit dem neuen Schlüssel und entfernen Sie den alten danach separat.",
   "sshkeys.rotate_start": "Rotieren ({{count}})",
   "sshkeys.remove_target": "Schlüssel entfernen aus",
   "sshkeys.remove_how": "Jeder Server wird mit der gespeicherten Anmeldung seiner Sitzung erreicht. Die Datei wird gesichert, die Zeilen des Schlüssels werden entfernt, und eine neue Anmeldung mit der Anmeldung der Sitzung wird versucht; wird sie abgelehnt, wird die Sicherung zurückgespielt. Eine Sitzung, die sich mit genau diesem Schlüssel anmeldet, wird übersprungen: dafür Rotieren verwenden.",

@@ -5427,6 +5427,7 @@
   "sshkeys.remove_title": "从服务器移除 {{name}}",
   "sshkeys.rotate_title": "轮换 {{name}}",
   "sshkeys.remove_start": "移除（{{count}}）",
+  "sshkeys.rotate_add_only": "使用自定义路径时，只会添加新密钥，旧密钥仍会保留。请仅使用新密钥测试新登录，确认成功后再单独删除旧密钥。",
   "sshkeys.rotate_start": "轮换（{{count}}）",
   "sshkeys.remove_target": "从以下位置移除密钥",
   "sshkeys.remove_how": "每台服务器都使用其会话保存的登录方式连接。先备份文件，删除该密钥的行，然后用会话自己的登录方式重新登录；如果被拒绝，就恢复备份。正好用此密钥登录的会话会被跳过：请对它们使用“轮换”。",

@@ -5427,6 +5427,7 @@
   "sshkeys.remove_title": "Quitar {{name}} de los servidores",
   "sshkeys.rotate_title": "Rotar {{name}}",
   "sshkeys.remove_start": "Quitar ({{count}})",
+  "sshkeys.rotate_add_only": "Con una ruta personalizada solo se añade la clave nueva. La anterior se conserva. Prueba un nuevo inicio de sesión solo con la clave nueva y después elimina la anterior por separado.",
   "sshkeys.rotate_start": "Rotar ({{count}})",
   "sshkeys.remove_target": "Quitar la clave de",
   "sshkeys.remove_how": "Cada servidor se alcanza con el inicio de sesión guardado de su sesión. Se copia el archivo, se quitan las líneas de la clave y se prueba un nuevo inicio de sesión con el de la sesión; si se rechaza, se restaura la copia. Una sesión que inicia sesión con esta misma clave se omite: use Rotar para esas.",
