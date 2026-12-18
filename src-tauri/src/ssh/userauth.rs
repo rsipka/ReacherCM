@@ -29,7 +29,7 @@ pub struct AgentKey {
 // a synced session or from the webview.
 fn immurok_socket(socket: Option<&str>, runtime: Option<&str>) -> String {
     fn first(value: &str) -> Option<&str> {
-        value.split(':').find(|entry| !entry.is_empty())
+        value.split(':').map(str::trim).find(|entry| !entry.is_empty())
     }
     if let Some(path) = socket.and_then(first) {
         return path.to_owned();
@@ -1032,6 +1032,13 @@ mod tests {
         assert_eq!(immurok_socket(None, None), "/run/immurok/agent.sock");
         assert_eq!(immurok_socket(Some(""), Some(":/run/test:/ignored")), "/run/test/agent.sock");
         assert_eq!(immurok_socket(Some("/tmp/key.sock"), Some("/run/test")), "/tmp/key.sock");
+    }
+
+    #[test]
+    fn immurok_socket_trims_each_entry_before_selecting_a_path() {
+        assert_eq!(immurok_socket(Some("  :  /tmp/my key.sock  :/ignored"), Some("/run/test")), "/tmp/my key.sock");
+        assert_eq!(immurok_socket(Some(" :\t"), Some("  : /run/test  :/ignored")), "/run/test/agent.sock");
+        assert_eq!(immurok_socket(Some("  "), Some(": \t:")), "/run/immurok/agent.sock");
     }
 
     #[test]
