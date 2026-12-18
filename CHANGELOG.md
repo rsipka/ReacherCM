@@ -4,6 +4,8 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+- **SSH agent keys** — In the desktop session editor, choose one public key from the system agent or the Linux Immurok companion. A pinned login stops if that key is missing or refused. Immurok shows a touch request with a separate 40-second signing timeout. Open pinned sessions in the desktop app, including when using them as jump hosts.
+
 ### v26.12.1-dev.11 · 2026-12-16
 
 - **Web workspace** — The sidebar, tabs and dialogs now follow the desktop app’s light and dark themes. Session controls have larger touch targets on phones.

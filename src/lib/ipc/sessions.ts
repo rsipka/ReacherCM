@@ -392,6 +392,7 @@ export interface SshConfigFile {
 
 /** A session's ssh_config settings (see src-tauri/src/ssh/sshconf). */
 export interface SshOptions {
+  agent_key?: { immurok: boolean; fingerprint: string } | null;
   /** What the session was imported from; resolved again at every connect. */
   imported?: { alias: string; files: SshConfigFile[]; at: number } | null;
   /** Lines set in Reach ("MACs +hmac-sha1"); they win over the files. */

@@ -602,3 +602,24 @@ fn approvals_belong_to_who_gave_them() {
     reopened.open_for(Some(&alice_key), Some("alice"), "s1");
     assert_eq!(reopened.my_approved_commands, Some(vec!["nc %h %p".to_string()]));
 }
+
+#[test]
+fn pinned_agent_key_survives_storage_and_only_applies_to_target() {
+    use super::session::{plan_for, SshOptions};
+    use crate::ssh::userauth::AgentKey;
+    let pin = AgentKey { immurok: true, fingerprint: "SHA256:example".into() };
+    let mut options = SshOptions { agent_key: Some(pin.clone()), ..Default::default() };
+    assert!(!options.is_empty());
+    for configured in [false, true] {
+        if configured {
+            options.lines = vec!["ControlMaster auto".into(), "ControlPath /tmp/example-%h".into()];
+        }
+        let saved = serde_json::to_string(&options).unwrap();
+        let restored = serde_json::from_str::<SshOptions>(&saved).unwrap().effective();
+        let target = plan_for(Some(&restored), "example.com", 22, "user", false);
+        assert_eq!(target.auth.unwrap().agent_key.as_ref(), Some(&pin));
+        assert!(target.control.is_none());
+        let jump = plan_for(Some(&restored), "jump.example.com", 22, "user", true);
+        assert!(jump.auth.and_then(|policy| policy.agent_key).is_none());
+    }
+}

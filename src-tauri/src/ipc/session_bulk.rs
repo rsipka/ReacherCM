@@ -423,6 +423,12 @@ fn apply_patch(s: &mut SessionConfig, patch: &SessionPatch, uses_credential: imp
         }
     }
 
+    if from_credential || !matches!(s.auth_method, AuthMethod::Agent) {
+        if let Some(opts) = &mut s.ssh_options {
+            opts.agent_key = None;
+        }
+    }
+
     if let Some(u) = &patch.username {
         if login && !from_credential {
             s.username = u.trim().to_string();

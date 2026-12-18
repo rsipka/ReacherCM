@@ -45,6 +45,8 @@ pub struct Imported {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SshOptions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_key: Option<crate::ssh::userauth::AgentKey>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub imported: Option<Imported>,
     /// Lines set in Reach ("MACs +hmac-sha1"). They win over the files, as
     /// `ssh -o` does.
@@ -123,7 +125,7 @@ impl SshOptions {
     }
 
     pub fn is_empty(&self) -> bool {
-        !self.has_ssh_config() && self.keepalive_interval.is_none()
+        !self.has_ssh_config() && self.keepalive_interval.is_none() && self.agent_key.is_none()
     }
 
     fn has_ssh_config(&self) -> bool {
@@ -232,7 +234,7 @@ pub fn resolve_session(opts: &SshOptions, host: &str, port: u16, user: &str) -> 
 /// overrides, which are for the target.
 pub fn plan_for(opts: Option<&SshOptions>, host: &str, port: u16, user: &str, jump: bool) -> super::apply::Plan {
     let base = russh::client::Config::default();
-    let Some(opts) = opts.filter(|o| o.has_ssh_config() || (!jump && o.keepalive_interval.is_some())) else {
+    let Some(opts) = opts.filter(|o| o.has_ssh_config() || (!jump && !o.is_empty())) else {
         let empty = Resolved::empty(host);
         return super::apply::Plan::new(&empty, base, &[], false);
     };
@@ -251,15 +253,24 @@ pub fn plan_for(opts: Option<&SshOptions>, host: &str, port: u16, user: &str, ju
         tracing::warn!("ssh_config for {host}: {e}");
     }
     let mut plan = super::apply::Plan::new(&r, base, &opts.accepted_weakenings, !opts.untrusted_lines);
+    // A pin belongs to the target, never to its jump hosts. Do not reuse
+    // a ControlMaster authenticated with another identity.
+    if !jump && opts.agent_key.is_some() {
+        let mut policy = auth_policy(&r, &plan, opts.imported.is_some(), &opts.approved_commands);
+        policy.agent_key = opts.agent_key.clone();
+        plan.auth = Some(policy);
+    }
     // A standalone keepalive setting only changes the transport.
     if !jump && !opts.has_ssh_config() {
         return plan;
     }
-    if !jump {
+    if !jump && opts.agent_key.is_none() {
         plan.control = crate::ssh::control::ControlPlan::from(r.options.first(super::keyword::Kw::ControlPath), r.options.first(super::keyword::Kw::ControlMaster), r.options.first(super::keyword::Kw::ControlPersist));
     }
     plan.log = Some((r.options.first(super::keyword::Kw::LogLevel).map(str::to_string), r.options.get(super::keyword::Kw::LogVerbose).map(|s| s.args.clone()).unwrap_or_default()));
-    plan.auth = Some(auth_policy(&r, &plan, opts.imported.is_some(), &opts.approved_commands));
+    if plan.auth.is_none() {
+        plan.auth = Some(auth_policy(&r, &plan, opts.imported.is_some(), &opts.approved_commands));
+    }
     let hk = hostkey_policy(&r, &plan, opts);
     if hk.use_files {
         // Ask for host certificates too: they are checked against

@@ -2163,6 +2163,27 @@ fn hostkey_prompts() -> &'static std::sync::Mutex<HashMap<String, HostKeyReply>>
     HOSTKEY_PROMPTS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
 }
 
+tokio::task_local! {
+    // Each attempt owns its clock. A fingerprint on another connection
+    // must not buy a slow TCP connection more time.
+    static SIGNING: Arc<std::sync::atomic::AtomicBool>;
+}
+
+pub(super) fn pause_for_signing() -> impl Drop {
+    struct Pause(Option<Arc<std::sync::atomic::AtomicBool>>);
+    impl Drop for Pause {
+        fn drop(&mut self) {
+            if let Some(flag) = &self.0 {
+                flag.store(false, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    }
+    Pause(SIGNING.try_with(|flag| {
+        flag.store(true, std::sync::atomic::Ordering::Relaxed);
+        flag.clone()
+    }).ok())
+}
+
 /// Run a connection attempt under `limit`, not counting time while a
 /// host-key prompt waits for the user. OpenSSH's ConnectTimeout bounds
 /// reaching the server, never the person reading a fingerprint; counted, it
@@ -2174,12 +2195,15 @@ pub(crate) async fn within_connect_limit<T>(
 ) -> Result<T, SshError> {
     let tick = std::time::Duration::from_millis(250);
     let mut spent = std::time::Duration::ZERO;
+    let signing = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let attempt = SIGNING.scope(signing.clone(), attempt);
     tokio::pin!(attempt);
     loop {
         tokio::select! {
             done = &mut attempt => return done,
             _ = tokio::time::sleep(tick) => {
-                if hostkey_prompts().lock().unwrap().is_empty() && !crate::ssh::prompt::any_open() {
+                if !signing.load(std::sync::atomic::Ordering::Relaxed)
+                    && hostkey_prompts().lock().unwrap().is_empty() && !crate::ssh::prompt::any_open() {
                     spent += tick;
                 }
                 if spent >= limit {
@@ -3659,6 +3683,23 @@ mod connect_limit_tests {
         // Nothing open: a slow server is given up on.
         let out = within_connect_limit(Duration::from_millis(300), slow(900)).await;
         assert!(matches!(out, Err(SshError::ConnectionFailed(m)) if m.contains("timed out")));
+
+        // Only the signing connection can exceed its own network budget.
+        let limit = Duration::from_millis(300);
+        let (signing, tcp) = tokio::join!(
+            within_connect_limit(limit, async {
+                let _pause = pause_for_signing();
+                slow(900).await
+            }),
+            within_connect_limit(limit, slow(900))
+        );
+        assert_eq!(signing.unwrap(), "done");
+        assert!(tcp.is_err());
+        let resumed = within_connect_limit(limit, async {
+            drop(pause_for_signing());
+            slow(900).await
+        }).await;
+        assert!(resumed.is_err());
 
         // A question open: the same wait is the person reading, and it goes on.
         let (tx, _rx) = tokio::sync::oneshot::channel();
