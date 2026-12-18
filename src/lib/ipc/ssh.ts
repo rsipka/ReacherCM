@@ -88,6 +88,8 @@ export interface ProxyConfig {
 }
 
 export interface SshConnectParams {
+  /** The saved login selected with Connect with, including on reconnect. */
+  oneOffCredentialId?: string;
   id: string;
   host: string;
   port: number;
@@ -231,6 +233,7 @@ export async function sshConnect(params: SshConnectParams, signal?: AbortSignal)
     username: params.username,
     authMethod: params.authMethod,
     agentKey: params.agentKey ?? null,
+    oneOffCredentialId: params.oneOffCredentialId ?? null,
     password: params.password,
     keyPath: params.keyPath,
     keyPassphrase: params.keyPassphrase,

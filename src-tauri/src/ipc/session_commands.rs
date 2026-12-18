@@ -597,6 +597,21 @@ pub(crate) async fn stored_session_and_via(
     Ok((session, via))
 }
 
+/// Connect with replaces only the target login, from the session's own vault.
+pub(crate) async fn one_off_agent_key(
+    state: &AppState,
+    session_id: &str,
+    credential_id: &str,
+) -> Result<Option<crate::ssh::userauth::AgentKey>, String> {
+    let manager = state.vault_manager.lock().await;
+    let loc = locate_session(&manager, session_id).await.ok_or("Session not found")?;
+    let vault = creds::vault_of(&manager, &loc.vault_id);
+    creds::read_credentials(&manager).await.iter()
+        .find(|c| c.id == credential_id && c.vault_id == vault)
+        .map(|c| c.auth_method.agent_key().cloned())
+        .ok_or_else(|| "The selected credential is unavailable. Reopen the session.".to_string())
+}
+
 /// A connect that uses password manager entries must say which saved session
 /// they are from: there is nothing else to check them against.
 pub(crate) fn require_session_id(session_id: Option<&str>) -> Result<&str, String> {

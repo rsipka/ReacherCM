@@ -2600,6 +2600,7 @@
 				port: addr.port,
 				username: session.username,
 				agentKey: session.auth_method.agent_key,
+				oneOffCredentialId: oneOffCredential(session),
 				authMethod: authType === 'Key' ? 'key' : authType.toLowerCase(),
 				password: passwordToUse,
 				passwordRef,

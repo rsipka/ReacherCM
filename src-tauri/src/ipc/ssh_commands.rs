@@ -1,6 +1,8 @@
 use crate::state::{AppState, AuthMethod};
 use crate::ssh::client::{AuthParams, ConnectionInfo, HeadlessConnection, JumpHostParams, KeySource, SshManager, exec_on_connection_with_exit_code_timeout};
 use crate::plugin::hooks;
+use crate::ssh::userauth::AgentKey;
+use crate::state::SessionConfig;
 
 /// Parameters for a jump host received from the frontend.
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -96,6 +98,42 @@ pub(crate) fn rdp_files_username(s: &crate::state::SessionConfig) -> String {
         Some(domain) if !user.contains(['\\', '@']) => format!("{domain}\\{user}"),
         _ => user.to_string(),
     }
+}
+
+const STALE_PIN: &str = "The saved SSH agent key changed. Reopen the session before reconnecting.";
+
+fn session_pin(s: &SessionConfig) -> Option<&AgentKey> {
+    s.auth_method.agent_key().or_else(|| s.ssh_options.as_ref()?.agent_key.as_ref())
+}
+
+// A tab retains its original login across reconnects. Compare the pins before
+// opening any hop, including their provider and position in the active route.
+fn check_agent_pins(
+    submitted: Option<&AgentKey>,
+    current: Option<&AgentKey>,
+    jumps: &[JumpHostConnectParams],
+    route: Option<&SessionConfig>,
+    via: bool,
+) -> Result<(), String> {
+    if submitted != current {
+        return Err(STALE_PIN.into());
+    }
+    let mut expected = Vec::new();
+    if let Some(s) = route {
+        for j in s.jump_chain.iter().flatten() {
+            expected.push((&j.host, j.port, &j.username, j.auth_method.agent_key()));
+        }
+        if via {
+            expected.push((&s.host, s.port, &s.username, session_pin(s)));
+        }
+    }
+    if expected.iter().any(|j| j.3.is_some()) || jumps.iter().any(|j| j.agent_key.is_some()) {
+        let actual = jumps.iter().map(|j| (&j.host, j.port, &j.username, j.agent_key.as_ref()));
+        if !actual.eq(expected) {
+            return Err(STALE_PIN.into());
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn check_matches_session(
@@ -458,7 +496,8 @@ pub async fn ssh_connect(
     port: u16,
     username: String,
     auth_method: String,
-    agent_key: Option<crate::ssh::userauth::AgentKey>,
+    agent_key: Option<AgentKey>,
+    one_off_credential_id: Option<String>,
     password: Option<String>,
     key_path: Option<String>,
     key_passphrase: Option<String>,
@@ -648,6 +687,32 @@ pub async fn ssh_connect(
             // An RDP session's file manager and a server management
             // session's text console go the session's way too.
             let main = crate::route::session::is_main(&stored, &host, port);
+            if stored.kind == crate::state::SessionKind::Ssh {
+                let alt = stored.alt_address(&host, port).filter(|_| !main);
+                let via = match alt.and_then(|a| a.via_session_id.as_deref()) {
+                    Some(id) => Some(crate::ipc::session_commands::stored_session(&state, id).await?),
+                    None => None,
+                };
+                let route = via.as_ref().or_else(|| {
+                    (!alt.is_some_and(|a| a.direct || a.via_wireguard.is_some())).then_some(&stored)
+                });
+                // A private-key deployment can explicitly test a different key
+                // without using the agent. Its jump hosts still need checking.
+                let selected;
+                let (submitted, current) = if auth.allow_agent || agent_key.is_some() {
+                    let linked = if let Some(id) = one_off_credential_id.as_deref() {
+                        selected = crate::ipc::session_commands::one_off_agent_key(&state, sid, id).await?;
+                        selected.as_ref()
+                    } else {
+                        stored.auth_method.agent_key()
+                    };
+                    (agent_key.as_ref().or_else(|| ssh_options.as_ref()?.agent_key.as_ref()),
+                     linked.or_else(|| stored.ssh_options.as_ref()?.agent_key.as_ref()))
+                } else {
+                    (None, None)
+                };
+                check_agent_pins(submitted, current, jump_chain.as_deref().unwrap_or_default(), route, via.is_some())?;
+            }
             let uses_route = stored.route.is_some()
                 && match stored.alt_address(&host, port) {
                     Some(a) if !main => a.via_wireguard.is_none() && a.via_session_id.is_none() && !a.direct,
@@ -1383,6 +1448,30 @@ pub fn inspect_key_file(path: String) -> crate::ssh::keyfile::KeyFileInfo {
 #[cfg(test)]
 mod auth_choice_tests {
     use super::*;
+
+    #[test]
+    fn reconnect_checks_current_target_and_jump_pins() {
+        use serde_json::json;
+        let old = AgentKey { immurok: true, fingerprint: "old".into() };
+        let new = AgentKey { immurok: true, fingerprint: "new".into() };
+        let stored: SessionConfig = serde_json::from_value(json!({
+            "id":"s", "name":"server", "host":"server", "port":22, "username":"user", "tags":[],
+            "auth_method":{"type":"Agent","agent_key":new},
+            "jump_chain":[{"host":"jump","port":22,"username":"user","auth_method":{"type":"Agent","agent_key":new}}]
+        })).unwrap();
+        let mut jumps: Vec<JumpHostConnectParams> = serde_json::from_value(json!([
+            {"host":"jump","port":22,"username":"user","authMethod":"agent","agentKey":new}
+        ])).unwrap();
+        let current = session_pin(&stored);
+        assert!(check_agent_pins(Some(&new), current, &jumps, Some(&stored), false).is_ok());
+        assert!(check_agent_pins(Some(&old), current, &jumps, Some(&stored), false).is_err());
+        assert!(check_agent_pins(Some(&old), None, &[], None, false).is_err());
+        assert!(check_agent_pins(None, current, &[], None, false).is_err());
+        jumps[0].agent_key = Some(old);
+        assert!(check_agent_pins(current, current, &jumps, Some(&stored), false).is_err());
+        jumps[0].agent_key = None;
+        assert!(check_agent_pins(current, current, &jumps, Some(&stored), false).is_err());
+    }
 
     fn key() -> Option<KeySource> {
         Some(KeySource::Material("k".into()))
