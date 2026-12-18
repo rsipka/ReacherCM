@@ -10,6 +10,7 @@ import {
 	checkHostKey,
 	connectTcp,
 	hostPort,
+	hasLinkedAgentPin,
 	savedLogin,
 	SshError,
 	trustHostKey,
@@ -88,8 +89,10 @@ export function defaultPort(s: Record<string, any>): number {
 
 // Browser SSH cannot sign with a desktop agent. Refuse before any
 // connection or credential prompt, including saved sessions used as hops.
-function checkAgentKey(session: Record<string, any>): void {
-	if (session.ssh_options?.agent_key != null) throw new SshError('web.ssh_pinned_desktop');
+function checkAgentKey(session: Record<string, any>, credentials: Found['credentials'], folders?: Found['folders']): void {
+	if (session.ssh_options?.agent_key != null || hasLinkedAgentPin(session, credentials, folders)) {
+		throw new SshError('web.ssh_pinned_desktop');
+	}
 }
 
 function unsupported(): never {
@@ -119,6 +122,7 @@ function olderProxy(s: Record<string, any>): ProxyHop[] {
 
 function jumpHop(j: Record<string, any>, credentials: Map<string, Record<string, any>>): Hop {
 	const port = Number(j.port) || 22;
+	checkAgentKey(j, credentials);
 	const login = savedLogin(j, credentials);
 	return { label: `${login.username ? `${login.username}@` : ''}${hostPort(j.host, port)}`, host: j.host, port, login, session: null };
 }
@@ -126,7 +130,7 @@ function jumpHop(j: Record<string, any>, credentials: Map<string, Record<string,
 /** The hops of a saved SSH session used as a step: its jump hosts, then itself. */
 function sessionHops(found: Found): Hop[] {
 	const s = found.raw;
-	checkAgentKey(s);
+	checkAgentKey(s, found.credentials, found.folders);
 	const out: Hop[] = [];
 	for (const j of Array.isArray(s.jump_chain) ? s.jump_chain : []) {
 		if (j?.host) out.push(jumpHop(j, found.credentials));
@@ -193,7 +197,7 @@ function expand(session: Record<string, any>, lookup: Lookup, depth: number, pla
 export function plan(found: Found, lookup: Lookup, options: { replaceWireguard?: boolean } = {}): Plan {
 	const s = found.raw;
 	const kind = s.kind ?? 'ssh';
-	if (kind === 'ssh') checkAgentKey(s);
+	if (kind === 'ssh') checkAgentKey(s, found.credentials, found.folders);
 	const out: Plan = { agent: null, hops: [], host: s.host ?? '', port: defaultPort(s), replaceWireguard: !!options.replaceWireguard };
 	expand(s, lookup, 0, out);
 	if (kind === 'ssh') {

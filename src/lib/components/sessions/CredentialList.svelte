@@ -8,6 +8,8 @@
 	import Button from '#lib/components/shared/Button.svelte';
 	import Input from '#lib/components/shared/Input.svelte';
 	import KeyPicker from './KeyPicker.svelte';
+	import AgentKeyPicker from './AgentKeyPicker.svelte';
+	import { agentKeyRef, isAgentKeyRef, parseAgentKeyRef, type AgentKeyRef } from '#lib/sessions/agent-key-ref.js';
 	import PasswordHistory from './PasswordHistory.svelte';
 	import SecretRefField from '#lib/components/pwmanager/SecretRefField.svelte';
 	import type { SecretRef } from '#lib/ipc/pwmanager.js';
@@ -350,6 +352,8 @@
 	let password = $state('');
 	let keyPath = $state('');
 	let keyId = $state('');
+	let pin = $state<AgentKeyRef | null | undefined>(null);
+	let invalidPin = $state(false);
 	let passphrase = $state('');
 	// A password manager entry in place of the typed password or passphrase.
 	let passwordRef = $state<SecretRef | null>(null);
@@ -370,10 +374,13 @@
 		username = c?.username ?? '';
 		domain = c?.domain ?? '';
 		const a = c?.auth_method;
-		authType = a?.type ?? 'Password';
+		const linkedPin = isAgentKeyRef(a?.key_id);
+		pin = parseAgentKeyRef(a?.key_id);
+		invalidPin = linkedPin && !pin;
+		authType = linkedPin ? 'Agent' : a?.type ?? 'Password';
 		password = a?.password ?? '';
 		keyPath = a?.path ?? '';
-		keyId = a?.key_id ?? '';
+		keyId = linkedPin ? '' : a?.key_id ?? '';
 		passphrase = a?.passphrase ?? '';
 		passwordRef = (a?.type === 'Password' && a.password_ref) || null;
 		passphraseRef = (a?.type === 'Key' && a.passphrase_ref) || null;
@@ -381,7 +388,7 @@
 		editorOpen = true;
 	}
 
-	let canSave = $derived(name.trim().length > 0 && username.trim().length > 0 && !saving);
+	let canSave = $derived(name.trim().length > 0 && username.trim().length > 0 && !saving && (authType !== 'Agent' || !invalidPin || !!pin));
 
 	async function save(): Promise<void> {
 		if (!canSave) return;
@@ -396,7 +403,7 @@
 							passphrase: keyId || passphraseRef ? undefined : passphrase || undefined,
 							passphrase_ref: keyId ? undefined : (passphraseRef ?? undefined)
 						}
-					: { type: 'Agent' };
+					: pin ? { type: 'Key', key_id: agentKeyRef(pin) } : { type: 'Agent' };
 		saving = true;
 		editorError = undefined;
 		try {
@@ -502,7 +509,7 @@
 						<button class="cred-main" onclick={() => { if (!suppressClick) openEditor(c); }} title={t('common.edit')}>
 							<span class="cred-name-row"><span class="cred-name">{c.name}</span><TagMarkers tags={c.tags} vaultId={c.vault_id ?? null} /></span>
 							<span class="cred-detail">
-								{c.domain ? `${c.domain}\\` : ''}{c.username} · {t(`credential.auth_${c.auth_method.type.toLowerCase()}`)}{managerOf(c) ? ` · ${managerOf(c)}` : ''}
+								{c.domain ? `${c.domain}\\` : ''}{c.username} · {isAgentKeyRef(c.auth_method.key_id) ? t('session.agent_pin') : t(`credential.auth_${c.auth_method.type.toLowerCase()}`)}{managerOf(c) ? ` · ${managerOf(c)}` : ''}
 								{#if vaultFilter === ALL_VAULTS} · {vaultName(c)}{/if}
 							</span>
 							<span class="cred-usage">{t('credential.used_by', { count: String(used) })}</span>
@@ -635,6 +642,9 @@
 				<SecretRefField label={t('session.passphrase_optional')} bind:value={passphrase} bind:secretRef={passphraseRef} placeholder={t('session.stored_encrypted')} disabled={saving} />
 				{#if passphraseRef}<p class="cred-hint">{t('credential.entry_hint')}</p>{/if}
 			{/if}
+		{:else}
+			<AgentKeyPicker bind:pin disabled={saving} />
+			{#if invalidPin && !pin}<p class="cred-error" role="alert">{t('session.agent_missing')}</p>{/if}
 		{/if}
 		<Input label={t('credential.domain')} bind:value={domain} placeholder="CORP" disabled={saving} />
 		{#if targetsIn(editVault).length > 0}

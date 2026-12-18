@@ -460,6 +460,14 @@ fn check(name: &str, username: &str, auth: &mut AuthMethod) -> Result<(), String
     if username.trim().is_empty() {
         return Err("A credential needs a username".to_string());
     }
+    if let AuthMethod::Key { key_id: Some(id), .. } = auth {
+        if crate::ssh::userauth::AgentKey::from_ref(id)?.is_some() {
+            // A linked agent key carries no key material or passphrase.
+            let reference = id.clone();
+            *auth = AuthMethod::Key { key_id: Some(reference), path: None, key_content: None, passphrase: None, passphrase_ref: None };
+            return Ok(());
+        }
+    }
     if let Some((_, r)) = sessions::auth_ref_mut(auth) {
         crate::pwmanager::ProviderId::parse(&r.provider)?;
         if r.entry_id.trim().is_empty() {
@@ -1073,6 +1081,34 @@ mod tests {
         assert_eq!(own.username, "own");
         let used = s.credential.unwrap();
         assert_eq!((used.id.as_str(), used.folder_id, used.missing), ("c1", None, false));
+    }
+
+    #[test]
+    fn linked_agent_pin_round_trips_and_fills_target_and_jump_logins() {
+        let id = format!("@reacher-agent:immurok:SHA256:{}", "a".repeat(43));
+        let mut c = cred("hardware", "admin", None);
+        c.auth_method = AuthMethod::Key {
+            key_id: Some(id.clone()), path: Some("/unused".into()),
+            passphrase: Some("unused".into()), key_content: Some("unused".into()), passphrase_ref: None,
+        };
+        check(&c.name, &c.username, &mut c.auth_method).unwrap();
+        let data = serde_json::to_value(&c).unwrap();
+        assert_eq!(data["auth_method"], serde_json::json!({ "type": "Key", "key_id": id }));
+        let c: SavedCredential = serde_json::from_value(data).unwrap();
+        let mut s = session(None, Some("hardware"), None);
+        s.jump_chain = Some(vec![JumpHostConfig {
+            host: "jump.example.com".into(), port: 22, username: "old".into(),
+            auth_method: AuthMethod::Agent, credential_id: Some("hardware".into()), credential: None,
+        }]);
+        let own = fill(&mut s, None, &[], std::slice::from_ref(&c), &Choices::new());
+        assert_eq!(s.username, "admin");
+        assert_eq!(s.auth_method, c.auth_method);
+        let hop = &s.jump_chain.as_ref().unwrap()[0];
+        assert_eq!(hop.username, "admin");
+        assert_eq!(hop.auth_method, c.auth_method);
+        own.put_into(&mut s);
+        assert_eq!(s.username, "own");
+        assert!(matches!(s.jump_chain.as_ref().unwrap()[0].auth_method, AuthMethod::Agent));
     }
 
     #[test]

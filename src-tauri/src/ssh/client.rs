@@ -1489,8 +1489,12 @@ impl SshManager {
         app_handle: tauri::AppHandle,
         shell: Option<String>,
         login: LoginOptions,
-        opts: HopOptions,
+        mut opts: HopOptions,
     ) -> Result<ActiveConnection, SshError> {
+        // Reusing a master would skip authentication on all its jump hosts.
+        if jump_chain.iter().any(|hop| hop.opts.auth.as_ref().is_some_and(|policy| policy.agent_key.is_some())) {
+            opts.control = None;
+        }
         tracing::info!(
             "SSH connecting to {}@{}:{} via {} jump host(s)",
             target_username, target_host, target_port, jump_chain.len()

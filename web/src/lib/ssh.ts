@@ -4,6 +4,7 @@
 
 import init, { keyState, RdpStart, VncStart, WebCommandCapture, WebBmc, WebK8s, WebK8sLog, WebMqtt, WebProxmox, WebRdp, WebS3, WebSftp, WebSsh, WebTcp, WebTelnet, WebVnc } from '../wasm/reachercm_web_ssh.js';
 import { api, server } from './auth';
+import { isAgentKeyRef } from '../../../src/lib/sessions/agent-key-ref';
 import * as store from './store';
 
 let ready: Promise<unknown> | null = null;
@@ -24,11 +25,13 @@ export interface Agent {
 
 /** A failure with a translation key and its parameters. */
 export class SshError extends Error {
-	constructor(
-		readonly key: string,
-		readonly params: Record<string, string> = {}
-	) {
+	readonly key: string;
+	readonly params: Record<string, string>;
+
+	constructor(key: string, params: Record<string, string> = {}) {
 		super(key);
+		this.key = key;
+		this.params = params;
 	}
 }
 
@@ -184,6 +187,17 @@ function appliedCredential(
 	if (!choice) return {};
 	if (choice === DEFAULT_KEY) return { auth: { type: 'Key', key_id: DEFAULT_KEY } };
 	return { credential: savedLogins.personal.get(choice) };
+}
+
+/** A desktop-only pin can arrive through a direct, inherited, or personal login. */
+export function hasLinkedAgentPin(
+	session: Record<string, any>,
+	credentials: Map<string, Record<string, any>>,
+	folders?: Map<string, Record<string, any>>
+): boolean {
+	const applied = appliedCredential(session, credentials, folders);
+	const auth = applied.auth ?? applied.credential?.auth_method ?? session.auth_method;
+	return auth?.type === 'Key' && isAgentKeyRef(auth.key_id);
 }
 
 /**

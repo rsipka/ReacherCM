@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { agentKeyRef, isAgentKeyRef } from '#lib/sessions/agent-key-ref.js';
 	import TagMarkers from '#lib/components/tags/TagMarkers.svelte';
 	import RunOnTagged from '#lib/components/tags/RunOnTagged.svelte';
 	import AuthorizedKeysOverview from '#lib/components/vault/AuthorizedKeysOverview.svelte';
@@ -2545,7 +2546,10 @@
 		const viaChain = (viaId: string): JumpHostConnectParams[] => {
 			const via = sessions.find((s) => s.id === viaId && sessionKind(s) === 'ssh');
 			if (!via) throw t('session.address_via_missing');
-			const hops = [...(via.jump_chain ?? []), { host: via.host, port: via.port, username: via.username, auth_method: via.auth_method }].map(hopParams);
+			const viaAuth = via.auth_method.type === 'Agent' && via.ssh_options?.agent_key
+				? { type: 'Key' as const, key_id: agentKeyRef(via.ssh_options.agent_key) }
+				: via.auth_method;
+			const hops = [...(via.jump_chain ?? []), { host: via.host, port: via.port, username: via.username, auth_method: viaAuth }].map(hopParams);
 			if (hops.some((h) => h.passwordRef || h.keyPassphraseRef)) throw t('session.address_via_refs', { name: via.name });
 			return hops;
 		};
@@ -2757,7 +2761,10 @@
 			// what this needs — offering a password instead would be answering
 			// a question nobody asked.
 			const needsPassphrase = /passphrase/i.test(errStr);
-			if (!untrusted && isAuthRejection && !needsPassphrase && !passwordFallback && session.auth_method.type !== 'Password') {
+			const pinned = !!session.ssh_options?.agent_key || isAgentKeyRef(session.auth_method.key_id)
+				|| (session.jump_chain ?? []).some((hop) => isAgentKeyRef(hop.auth_method.key_id))
+				|| Object.values(viaChains).some((hops) => hops.some((hop) => isAgentKeyRef(hop.keyId)));
+			if (!pinned && !untrusted && isAuthRejection && !needsPassphrase && !passwordFallback && session.auth_method.type !== 'Password') {
 				passwordFallback = true;
 				fallbackPassword = '';
 			}
@@ -4095,7 +4102,7 @@
 					<div class="fallback-hint">{t('pwmanager.prompt_uses_ref', { name: `${providerName(ref.provider)} · ${ref.label?.trim() || ref.entry_id}` })}</div>
 				{/if}
 
-				{#if askSecret && connectSession.auth_method.type !== 'Agent' && !passwordFallback && !oneOffCredential(connectSession)}
+				{#if askSecret && connectSession.auth_method.type !== 'Agent' && !isAgentKeyRef(connectSession.auth_method.key_id) && !connectSession.ssh_options?.agent_key && !passwordFallback && !oneOffCredential(connectSession)}
 					<label class="remember-label">
 						<input type="checkbox" class="remember-check" bind:checked={rememberPassword} disabled={connecting} />
 						<span class="remember-text">{hasSavedPassword ? t('session.password_saved') : t('session.remember_password')}</span>

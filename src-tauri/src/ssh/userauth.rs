@@ -25,6 +25,25 @@ pub struct AgentKey {
     pub fingerprint: String,
 }
 
+impl AgentKey {
+    /// Keep a linked pin in the existing key reference slot. Older desktop
+    /// clients see an unknown imported key, not an unrestricted agent login.
+    pub(crate) fn from_ref(id: &str) -> Result<Option<Self>, String> {
+        let Some(reference) = id.strip_prefix("@reacher-agent:") else { return Ok(None) };
+        let (provider, fingerprint) = reference.split_once(':').ok_or("Invalid pinned SSH key reference")?;
+        let immurok = match provider {
+            "immurok" => true,
+            "system" => false,
+            _ => return Err("Unknown pinned SSH key provider".into()),
+        };
+        let digest = fingerprint.strip_prefix("SHA256:").ok_or("Invalid pinned SSH key fingerprint")?;
+        if digest.len() != 43 || !digest.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/') {
+            return Err("Invalid pinned SSH key fingerprint".into());
+        }
+        Ok(Some(Self { immurok, fingerprint: fingerprint.into() }))
+    }
+}
+
 // Match the companion's local overrides. Never accept a socket path from
 // a synced session or from the webview.
 fn immurok_socket(socket: Option<&str>, runtime: Option<&str>) -> String {

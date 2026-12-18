@@ -623,3 +623,32 @@ fn pinned_agent_key_survives_storage_and_only_applies_to_target() {
         assert!(jump.auth.and_then(|policy| policy.agent_key).is_none());
     }
 }
+
+#[test]
+fn linked_agent_pins_take_precedence_and_stay_scoped_to_the_hop() {
+    use super::session::{plan_for, plan_for_login, SshOptions};
+    use crate::ssh::userauth::AgentKey;
+    let fingerprint = format!("SHA256:{}", "a".repeat(43));
+    let linked = AgentKey::from_ref(&format!("@reacher-agent:immurok:{fingerprint}")).unwrap().unwrap();
+    assert!(linked.immurok);
+    assert_eq!(linked.fingerprint, fingerprint);
+    assert!(AgentKey::from_ref("@default").unwrap().is_none());
+    assert!(AgentKey::from_ref("@reacher-agent:immurok:invalid").is_err());
+    let saved = AgentKey { immurok: false, fingerprint: "SHA256:saved".into() };
+    let options = SshOptions {
+        lines: vec!["ControlMaster auto".into(), "ControlPath /tmp/example-%h".into()],
+        agent_key: Some(saved.clone()),
+        ..Default::default()
+    };
+    for jump in [false, true] {
+        let plan = plan_for_login(Some(&options), "example.com", 22, "user", jump, Some(linked.clone()));
+        assert!(plan.control.is_none());
+        let policy = plan.auth.unwrap();
+        assert_eq!(policy.agent_key.as_ref(), Some(&linked));
+        assert!(policy.methods.contains(&russh::MethodKind::PublicKey));
+    }
+    let no_options = plan_for_login(None, "jump.example.com", 22, "user", true, Some(linked));
+    assert!(no_options.auth.unwrap().agent_key.is_some());
+    let normal = plan_for(Some(&options), "example.com", 22, "user", false);
+    assert_eq!(normal.auth.unwrap().agent_key.as_ref(), Some(&saved));
+}

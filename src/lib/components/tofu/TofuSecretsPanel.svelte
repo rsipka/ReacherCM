@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isAgentKeyRef } from '#lib/sessions/agent-key-ref.js';
 	/**
 	 * Provider logins and tokens from saved credentials. Each row fills one
 	 * environment variable (AWS_SECRET_ACCESS_KEY, PROXMOX_VE_PASSWORD,
@@ -61,7 +62,7 @@
 		}
 	});
 
-	let usable = $derived(credentials.filter((c) => c.auth_method.type !== 'Agent'));
+	let usable = $derived(credentials.filter((c) => c.auth_method.type !== 'Agent' && !isAgentKeyRef(c.auth_method.key_id)));
 	/** `TF_VAR_<name>` for each of the project's own variables, to pick from. */
 	let suggestions = $derived((project?.variables ?? []).map((v) => `TF_VAR_${v.name}`));
 

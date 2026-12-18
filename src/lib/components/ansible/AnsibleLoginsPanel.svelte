@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isAgentKeyRef } from '#lib/sessions/agent-key-ref.js';
 	/**
 	 * Which saved credential logs in to which hosts, and where the Ansible
 	 * Vault password comes from. Nothing here is written into the project's
@@ -81,7 +82,7 @@
 	}
 
 	let passwordCredentials = $derived(credentials.filter((c) => c.auth_method.type === 'Password'));
-	let loginCredentials = $derived(credentials.filter((c) => c.auth_method.type !== 'Agent'));
+	let loginCredentials = $derived(credentials.filter((c) => c.auth_method.type !== 'Agent' && !isAgentKeyRef(c.auth_method.key_id)));
 
 	function credential(id: string): SavedCredential | undefined {
 		return credentials.find((c) => c.id === id);

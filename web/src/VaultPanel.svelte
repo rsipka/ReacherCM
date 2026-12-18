@@ -24,6 +24,7 @@
 	import type { Trashed, VaultView } from './lib/vault';
 	import { vaultLabel, type VaultTab as Tab } from './lib/tree';
 	import PasswordHistory from './PasswordHistory.svelte';
+	import { isAgentKeyRef } from '../../src/lib/sessions/agent-key-ref';
 
 	interface Props {
 		vault: VaultView;
@@ -146,7 +147,7 @@
 		else delete out.domain;
 		if (cFolder) out.folder_id = cFolder;
 		else if (!editing.folder_id || (vault.credentialFolders ?? []).some((f) => f.id === editing!.folder_id)) delete out.folder_id;
-		if (cKey === '@kept') {
+		if (cKey === '@kept' || isAgentKeyRef(editing.auth_method?.key_id)) {
 			// A key the browser can't show (a file or a passphrase kept
 			// elsewhere): left as it is.
 		} else if (cKey) {
@@ -328,31 +329,35 @@
 						</select>
 					</label>
 				{/if}
-				<label>
-					<span>{t('web.cred_login')}</span>
-					<select bind:value={cKey}>
-						<option value="">{t('web.edit_password')}</option>
-						{#if cKey === '@kept'}<option value="@kept">{t('web.cred_key_kept')}</option>{/if}
-						{#each vault.personal ? (vault.sshKeys ?? []) : [] as k (k.id)}<option value={k.id}>{t('web.cred_key', { name: k.name })}</option>{/each}
-						<option value="@default">{t('web.cred_default_key')}</option>
-						{#if cKey && !['@kept', '@default'].includes(cKey) && !(vault.sshKeys ?? []).some((k) => k.id === cKey)}
-							<option value={cKey}>{t('web.cred_key_missing')}</option>
-						{/if}
-					</select>
-				</label>
-				{#if cKey === ''}
+				{#if isAgentKeyRef(editing.auth_method?.key_id)}
+					<p class="sub">{t('web.ssh_pinned_desktop')}</p>
+				{:else}
 					<label>
-						<span>{t('web.edit_password')}</span>
-						<input
-							type="password"
-							bind:value={cPassword}
-							autocomplete="off"
-							data-1p-ignore
-							placeholder={editing.auth_method?.type === 'Password' && editing.auth_method.password ? t('web.edit_password_keep') : ''}
-						/>
+						<span>{t('web.cred_login')}</span>
+						<select bind:value={cKey}>
+							<option value="">{t('web.edit_password')}</option>
+							{#if cKey === '@kept'}<option value="@kept">{t('web.cred_key_kept')}</option>{/if}
+							{#each vault.personal ? (vault.sshKeys ?? []) : [] as k (k.id)}<option value={k.id}>{t('web.cred_key', { name: k.name })}</option>{/each}
+							<option value="@default">{t('web.cred_default_key')}</option>
+							{#if cKey && !['@kept', '@default'].includes(cKey) && !(vault.sshKeys ?? []).some((k) => k.id === cKey)}
+								<option value={cKey}>{t('web.cred_key_missing')}</option>
+							{/if}
+						</select>
 					</label>
-					{#if editing.id && Array.isArray(editing.password_history) && editing.password_history.length}
-						<PasswordHistory entries={editing.password_history} onuse={(p) => (cPassword = p)} onclear={clearCredentialHistory} disabled={busy} />
+					{#if cKey === ''}
+						<label>
+							<span>{t('web.edit_password')}</span>
+							<input
+								type="password"
+								bind:value={cPassword}
+								autocomplete="off"
+								data-1p-ignore
+								placeholder={editing.auth_method?.type === 'Password' && editing.auth_method.password ? t('web.edit_password_keep') : ''}
+							/>
+						</label>
+						{#if editing.id && Array.isArray(editing.password_history) && editing.password_history.length}
+							<PasswordHistory entries={editing.password_history} onuse={(p) => (cPassword = p)} onclear={clearCredentialHistory} disabled={busy} />
+						{/if}
 					{/if}
 				{/if}
 				<div class="row">

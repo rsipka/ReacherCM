@@ -233,8 +233,21 @@ pub fn resolve_session(opts: &SshOptions, host: &str, port: u16, user: &str) -> 
 /// name (as ssh does for each ProxyJump hop), without the session's own
 /// overrides, which are for the target.
 pub fn plan_for(opts: Option<&SshOptions>, host: &str, port: u16, user: &str, jump: bool) -> super::apply::Plan {
+    plan_for_login(opts, host, port, user, jump, None)
+}
+
+/// A linked login pin applies to precisely this hop, unlike the target
+/// pin carried in the outer session options.
+pub(crate) fn plan_for_login(opts: Option<&SshOptions>, host: &str, port: u16, user: &str, jump: bool, linked_pin: Option<crate::ssh::userauth::AgentKey>) -> super::apply::Plan {
+    let owned;
+    let opts = if linked_pin.is_some() && opts.is_none() {
+        owned = SshOptions::default();
+        Some(&owned)
+    } else {
+        opts
+    };
     let base = russh::client::Config::default();
-    let Some(opts) = opts.filter(|o| o.has_ssh_config() || (!jump && !o.is_empty())) else {
+    let Some(opts) = opts.filter(|o| linked_pin.is_some() || o.has_ssh_config() || (!jump && !o.is_empty())) else {
         let empty = Resolved::empty(host);
         return super::apply::Plan::new(&empty, base, &[], false);
     };
@@ -253,18 +266,20 @@ pub fn plan_for(opts: Option<&SshOptions>, host: &str, port: u16, user: &str, ju
         tracing::warn!("ssh_config for {host}: {e}");
     }
     let mut plan = super::apply::Plan::new(&r, base, &opts.accepted_weakenings, !opts.untrusted_lines);
-    // A pin belongs to the target, never to its jump hosts. Do not reuse
-    // a ControlMaster authenticated with another identity.
-    if !jump && opts.agent_key.is_some() {
+    // A target pin is never inherited by its hops. Do not reuse a
+    // ControlMaster authenticated with another identity.
+    let pin = linked_pin.or_else(|| if jump { None } else { opts.agent_key.clone() });
+    let pinned = pin.is_some();
+    if pinned {
         let mut policy = auth_policy(&r, &plan, opts.imported.is_some(), &opts.approved_commands);
-        policy.agent_key = opts.agent_key.clone();
+        policy.agent_key = pin;
         plan.auth = Some(policy);
     }
     // A standalone keepalive setting only changes the transport.
     if !jump && !opts.has_ssh_config() {
         return plan;
     }
-    if !jump && opts.agent_key.is_none() {
+    if !jump && !pinned {
         plan.control = crate::ssh::control::ControlPlan::from(r.options.first(super::keyword::Kw::ControlPath), r.options.first(super::keyword::Kw::ControlMaster), r.options.first(super::keyword::Kw::ControlPersist));
     }
     plan.log = Some((r.options.first(super::keyword::Kw::LogLevel).map(str::to_string), r.options.get(super::keyword::Kw::LogVerbose).map(|s| s.args.clone()).unwrap_or_default()));
@@ -317,7 +332,10 @@ pub fn plan_for(opts: Option<&SshOptions>, host: &str, port: u16, user: &str, ju
         let key = crate::ssh::session_opts::send_env_key(&r.options);
         let send_env_allowed = opts.accepted_weakenings.contains(&key);
         let mut session = crate::ssh::session_opts::SessionPolicy::from_options(&r.options, local, send_env_allowed);
-        let forwards = forward_policy(&r, &plan, &opts.approved_commands);
+        let mut forwards = forward_policy(&r, &plan, &opts.approved_commands);
+        if pinned {
+            forwards.agent = None;
+        }
         session.agent_forward = forwards.agent.is_some();
         plan.session = Some(session);
         plan.forwards = Some(forwards);
