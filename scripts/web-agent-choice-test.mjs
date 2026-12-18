@@ -69,3 +69,14 @@ for (const fields of [
 }
 assert.equal(plan({ raw: { ...target.raw, folder_id: 'folder', credential_id: 'own' }, credentials, folders }, () => undefined).port, 22);
 console.log('Web SSH agent pin enforcement passed');
+
+const { credentialSelection, withCredentialLogin } = await import('../web/src/lib/login.ts');
+for (const agent_key of [undefined, { immurok: true, fingerprint: 'SHA256:test' }, { immurok: false, fingerprint: 'SHA256:other' }]) {
+	const original = { name: 'Before', auth_method: { type: 'Agent', ...(agent_key ? { agent_key } : {}) } };
+	const selection = credentialSelection(original.auth_method);
+	assert.equal(selection, '@kept');
+	const renamed = withCredentialLogin({ ...original, name: 'After' }, selection, '', false);
+	assert.deepEqual(renamed, { ...original, name: 'After' });
+	assert.deepEqual(withCredentialLogin(original, '', '', false).auth_method, { type: 'Password' });
+}
+console.log('Web agent credential renames passed');

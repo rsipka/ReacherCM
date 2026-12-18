@@ -4,6 +4,7 @@
 	through `onwrite` (lib/edit.ts), which seals them in the browser.
 -->
 <script lang="ts">
+	import { credentialSelection, withCredentialLogin } from './lib/login';
 	import { untrack } from 'svelte';
 	import { t } from '../../src/lib/i18n';
 	import TagMarker from '#lib/components/tags/TagMarker.svelte';
@@ -18,7 +19,6 @@
 		newId,
 		restoreChange,
 		tagStylesChange,
-		withPassword,
 		type Change
 	} from './lib/edit';
 	import type { Trashed, VaultView } from './lib/vault';
@@ -82,7 +82,7 @@
 	let cUser = $state('');
 	let cDomain = $state('');
 	let cPassword = $state('');
-	/** '' a password; else an imported key's id. */
+	/** Empty for password, @kept for desktop logins, otherwise a key id. */
 	let cKey = $state('');
 	/** The Credentials list folder it is filed in ('' the top). */
 	let cFolder = $state('');
@@ -111,7 +111,7 @@
 		cUser = c?.username ?? '';
 		cDomain = c?.domain ?? '';
 		cPassword = '';
-		cKey = c?.auth_method?.type === 'Key' ? (c.auth_method.key_id ?? '@kept') : '';
+		cKey = credentialSelection(c?.auth_method);
 		const known = (id: unknown) => typeof id === 'string' && (vault.credentialFolders ?? []).some((f) => f.id === id);
 		cFolder = c ? (known(c.folder_id) ? c.folder_id : '') : known(folderId) ? (folderId as string) : '';
 	}
@@ -146,15 +146,7 @@
 		else delete out.domain;
 		if (cFolder) out.folder_id = cFolder;
 		else if (!editing.folder_id || (vault.credentialFolders ?? []).some((f) => f.id === editing!.folder_id)) delete out.folder_id;
-		if (cKey === '@kept') {
-			// A key the browser can't show (a file or a passphrase kept
-			// elsewhere): left as it is.
-		} else if (cKey) {
-			const before = editing.auth_method?.type === 'Key' ? editing.auth_method : {};
-			out.auth_method = { type: 'Key', key_id: cKey, ...(before.key_id === cKey && before.passphrase ? { passphrase: before.passphrase } : {}) };
-		} else {
-			out = withPassword(out, cPassword, fresh, true);
-		}
+		out = withCredentialLogin(out, cKey, cPassword, fresh);
 		const recordId = fresh ? out.id : (vault.credentialRecords?.get(out.id) ?? out.id);
 		if (await run([credentialChange(out, recordId)], editingBase)) editing = null;
 	}
@@ -332,7 +324,9 @@
 					<span>{t('web.cred_login')}</span>
 					<select bind:value={cKey}>
 						<option value="">{t('web.edit_password')}</option>
-						{#if cKey === '@kept'}<option value="@kept">{t('web.cred_key_kept')}</option>{/if}
+						{#if credentialSelection(editing.auth_method) === '@kept'}
+							<option value="@kept">{editing.auth_method?.type === 'Agent' ? t('credential.auth_agent') : t('web.cred_key_kept')}</option>
+						{/if}
 						{#each vault.personal ? (vault.sshKeys ?? []) : [] as k (k.id)}<option value={k.id}>{t('web.cred_key', { name: k.name })}</option>{/each}
 						<option value="@default">{t('web.cred_default_key')}</option>
 						{#if cKey && !['@kept', '@default'].includes(cKey) && !(vault.sshKeys ?? []).some((k) => k.id === cKey)}
@@ -340,6 +334,9 @@
 						{/if}
 					</select>
 				</label>
+				{#if cKey === '@kept' && editing.auth_method?.agent_key}
+					<span class="pin">{editing.auth_method.agent_key.immurok ? 'Immurok' : 'SSH'} · <bdi>{editing.auth_method.agent_key.fingerprint}</bdi></span>
+				{/if}
 				{#if cKey === ''}
 					<label>
 						<span>{t('web.edit_password')}</span>
@@ -368,7 +365,7 @@
 					<li>
 						<span class="text">
 							<span class="name">{c.name}</span>
-							<span class="sub">{c.domain ? `${c.domain}\\` : ''}{c.username} · {c.auth_method?.type === 'Key' ? t('web.cred_uses_key') : t('web.cred_uses_password')}</span>
+							<span class="sub">{c.domain ? `${c.domain}\\` : ''}{c.username} · {c.auth_method?.type === 'Agent' ? t('credential.auth_agent') : c.auth_method?.type === 'Key' ? t('web.cred_uses_key') : t('web.cred_uses_password')}</span>
 						</span>
 						{#if writable}
 							<button onclick={() => editCredential(c)} disabled={busy}>{t('web.edit_session')}</button>
@@ -539,6 +536,7 @@
 		font-size: 12px;
 		color: var(--text-2);
 	}
+	.pin { overflow-wrap: anywhere; font-size: 12px; color: var(--text-2); }
 	.mono {
 		font-family: ui-monospace, monospace;
 	}

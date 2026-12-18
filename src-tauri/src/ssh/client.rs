@@ -1123,6 +1123,24 @@ impl From<crate::ssh::sshconf::apply::Plan> for HopOptions {
 }
 
 impl HopOptions {
+    fn has_agent_pin(&self) -> bool {
+        self.auth.as_ref().is_some_and(|policy| policy.agent_key.is_some())
+            || self.lead.as_ref().is_some_and(crate::route::Dialer::has_agent_pin)
+    }
+
+    fn route_has_agent_pin(&self, jumps: &[JumpHostParams]) -> bool {
+        self.has_agent_pin() || jumps.iter().any(|jump| jump.opts.has_agent_pin())
+    }
+
+    // Reusing a target skips every jump login. Clear ControlPath before
+    // both the existing-master lookup and registration of a new master.
+    fn for_route(mut self, jumps: &[JumpHostParams]) -> Self {
+        if self.route_has_agent_pin(jumps) {
+            self.control = None;
+        }
+        self
+    }
+
     /// The engine's settings for `host`: with GSSAPIKeyExchange, the
     /// GSS-API key exchange methods in front once a Kerberos context for the
     /// server can be made, as ssh_kex2 in the GSSAPI patch does.
@@ -1175,6 +1193,8 @@ pub(crate) struct ActiveConnection {
 
 /// See [`SshManager::open_headless`]. Dropping it closes the connection.
 pub(crate) struct HeadlessConnection {
+    /// Includes earlier SSH legs when this connection carries another one.
+    pub(crate) has_agent_pin: bool,
     pub handle: SharedHandle,
     /// Kept alive for as long as `handle`; see `ActiveConnection::jump_handles`.
     #[allow(dead_code)]
@@ -1274,6 +1294,7 @@ impl SshManager {
             return Err(SshError::ConnectionFailed(msg.clone()));
         }
         let info = ConnectionInfo { id: id.to_string(), host: host.to_string(), port, username: username.to_string() };
+        let opts = opts.for_route(&[]);
         if let Some(conn) = shared_session(&info, &opts, cols, rows, shell.as_deref(), &login, &app_handle).await {
             return conn;
         }
@@ -1499,6 +1520,7 @@ impl SshManager {
             return Err(SshError::ConnectionFailed(msg.clone()));
         }
         let shared_info = ConnectionInfo { id: id.to_string(), host: target_host.to_string(), port: target_port, username: target_username.to_string() };
+        let opts = opts.for_route(&jump_chain);
         if let Some(conn) = shared_session(&shared_info, &opts, cols, rows, shell.as_deref(), &login, &app_handle).await {
             return conn;
         }
@@ -1771,7 +1793,11 @@ impl SshManager {
             }
         };
         let (handle, jump_handles) = within_connect_limit(timeout, connect).await?;
-        Ok(HeadlessConnection { handle: Arc::new(tokio::sync::Mutex::new(handle)), jump_handles })
+        Ok(HeadlessConnection {
+            has_agent_pin: opts.route_has_agent_pin(&jump_chain),
+            handle: Arc::new(tokio::sync::Mutex::new(handle)),
+            jump_handles,
+        })
     }
 
     /// Authenticate on a russh handle by cascading through the configured
@@ -3670,6 +3696,28 @@ mod live_tests;
 mod connect_limit_tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn pinned_jump_disables_target_master_lookup_and_registration() {
+        use crate::ssh::control::ControlPlan;
+        use crate::ssh::sshconf::session::login_plan;
+        use crate::ssh::userauth::AgentKey;
+        let target = || HopOptions {
+            control: ControlPlan::from(Some("/tmp/cm-test"), Some("auto"), Some("60")),
+            ..Default::default()
+        };
+        let pin = AgentKey { immurok: true, fingerprint: "SHA256:jump".into() };
+        let jump = |key| JumpHostParams {
+            host: "jump.example.com".into(), port: 22, username: "user".into(),
+            auth: AuthParams::default(),
+            opts: login_plan(None, "jump.example.com", 22, "user", true, key).into(),
+        };
+        assert!(target().for_route(&[jump(None)]).control.is_some());
+        assert!(target().for_route(&[jump(None), jump(Some(&pin)), jump(None)]).control.is_none());
+        let mut direct = target();
+        direct.auth = jump(Some(&pin)).opts.auth;
+        assert!(direct.for_route(&[]).control.is_none());
+    }
 
     async fn slow(ms: u64) -> Result<&'static str, SshError> {
         tokio::time::sleep(Duration::from_millis(ms)).await;
