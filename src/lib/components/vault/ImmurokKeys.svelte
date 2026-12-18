@@ -71,6 +71,9 @@
 				<div class="name"><Input label={t('sshkeys.name')} bind:value={name} disabled={busy} placeholder={t('sshkeys.name_placeholder')} /></div>
 				<Button variant="primary" disabled={busy || !valid} onclick={generate}>{t(generating ? 'sshkeys.generating' : 'sshkeys.generate')}</Button>
 			</div>
+			{#if generating && !generated}
+				<strong role="status">{t('sshkeys.immurok_press')}</strong>
+			{/if}
 			{#if error}<p role="alert">{error}</p>{/if}
 			<div class="row">
 				<p class="name">{t('session.agent_cached')}</p>
@@ -87,7 +90,7 @@
 					</div>
 				</section>
 			{:else}
-				{#if !error}<p role="status">{t(busy ? 'common.loading' : 'session.agent_empty')}</p>{/if}
+				{#if !error && !generating}<p role="status">{t(busy ? 'common.loading' : 'session.agent_empty')}</p>{/if}
 			{/each}
 		</div>
 		{#snippet actions()}
