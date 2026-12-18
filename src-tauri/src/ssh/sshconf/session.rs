@@ -228,6 +228,22 @@ pub fn resolve_session(opts: &SshOptions, host: &str, port: u16, user: &str) -> 
     SessionResolution { resolved: r, errors, exec_pending }
 }
 
+/// A linked credential selects the key for exactly this login. Keep the
+/// hop's algorithm policy, but never reuse a differently authenticated master.
+pub(crate) fn login_plan(
+    opts: Option<&SshOptions>, host: &str, port: u16, user: &str, jump: bool,
+    credential_key: Option<&crate::ssh::userauth::AgentKey>,
+) -> super::apply::Plan {
+    let mut plan = plan_for(opts, host, port, user, jump);
+    if let Some(key) = credential_key {
+        plan.control = None;
+        let mut policy = plan.auth.take().unwrap_or_else(|| auth_policy(&Resolved::empty(host), &plan, false, &[]));
+        policy.agent_key = Some(key.clone());
+        plan.auth = Some(policy);
+    }
+    plan
+}
+
 /// The plan for one hop of a session: the session's settings for its own
 /// host, or, for a jump host, the imported files looked up by that host's
 /// name (as ssh does for each ProxyJump hop), without the session's own

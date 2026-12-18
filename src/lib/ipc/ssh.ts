@@ -66,6 +66,7 @@ export interface JumpHostConnectParams {
   port: number;
   username: string;
   authMethod: string;
+  agentKey?: SshOptions['agent_key'];
   password?: string;
   keyPath?: string;
   keyPassphrase?: string;
@@ -92,6 +93,7 @@ export interface SshConnectParams {
   port: number;
   username: string;
   authMethod: string;
+  agentKey?: SshOptions['agent_key'];
   password?: string;
   keyPath?: string;
   keyPassphrase?: string;
@@ -228,6 +230,7 @@ export async function sshConnect(params: SshConnectParams, signal?: AbortSignal)
     port: params.port,
     username: params.username,
     authMethod: params.authMethod,
+    agentKey: params.agentKey ?? null,
     password: params.password,
     keyPath: params.keyPath,
     keyPassphrase: params.keyPassphrase,

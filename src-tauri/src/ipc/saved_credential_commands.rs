@@ -93,7 +93,7 @@ impl OwnLogin {
     /// The same login with no secret: what is stored as a session's own
     /// when all it was given is a credential's.
     fn bare(&self) -> Self {
-        OwnLogin { auth_method: AuthMethod::Agent, ..self.clone() }
+        OwnLogin { auth_method: AuthMethod::Agent { agent_key: None }, ..self.clone() }
     }
 }
 
@@ -1065,6 +1065,26 @@ mod tests {
     }
 
     #[test]
+    fn linked_agent_keys_follow_folder_and_jump_credentials_independently() {
+        let pinned = |id: &str, immurok: bool| {
+            let mut c = cred(id, "user", None);
+            c.auth_method = AuthMethod::Agent { agent_key: Some(crate::ssh::userauth::AgentKey {
+                immurok, fingerprint: format!("SHA256:{id}"),
+            }) };
+            serde_json::from_value::<SavedCredential>(serde_json::to_value(c).unwrap()).unwrap()
+        };
+        let mut s = session(Some("f"), None, None);
+        with_hop(&mut s, Some("jump"));
+        let folders = [folder("f", None, Some("server"), None)];
+        let creds = [pinned("server", true), pinned("jump", false)];
+        fill(&mut s, None, &folders, &creds, &Choices::new());
+        assert_eq!(s.auth_method.agent_key(), creds[0].auth_method.agent_key());
+        assert_eq!(hop(&s).auth_method.agent_key(), creds[1].auth_method.agent_key());
+        assert!(s.auth_method.agent_key().unwrap().immurok);
+        assert!(s.ssh_options.is_none());
+    }
+
+    #[test]
     fn a_linked_credential_fills_in_the_login() {
         let mut s = session(None, Some("c1"), None);
         let own = fill(&mut s, None, &[], &[cred("c1", "admin", None)], &Choices::new()).session.unwrap();
@@ -1150,7 +1170,7 @@ mod tests {
     #[test]
     fn a_login_the_user_typed_is_stored() {
         let c = login_of(&cred("c1", "admin", None), "", &Default::default());
-        let typed = OwnLogin { username: "new".into(), domain: None, auth_method: AuthMethod::Agent };
+        let typed = OwnLogin { username: "new".into(), domain: None, auth_method: AuthMethod::Agent { agent_key: None } };
         let stored = OwnLogin::of(&session(None, None, None));
         assert_eq!(login_to_store(typed, &[&c], Some(stored)).username, "new");
     }
@@ -1225,7 +1245,7 @@ mod tests {
         let mut out = s.clone();
         keep.put_into(&mut out);
         assert_eq!(out.username, "admin");
-        assert!(matches!(out.auth_method, AuthMethod::Agent));
+        assert!(matches!(out.auth_method, AuthMethod::Agent { agent_key: None }));
     }
 
     fn choices(pairs: &[(&str, &str)]) -> Choices {
@@ -1273,20 +1293,20 @@ mod tests {
         let creds = [cred("mine", "me", None)];
         let ch = choices(&[("s1", "mine")]);
         let mut stored = session(None, Some(PERSONAL_LOGIN), Some("team"));
-        stored.auth_method = AuthMethod::Agent;
+        stored.auth_method = AuthMethod::Agent { agent_key: None };
         let own = SessionLogins::all(&stored);
         let mut read = stored.clone();
         let replaced = fill(&mut read, Some("team"), &[], &creds, &ch);
         let filled = SessionLogins::all(&read).only(&replaced);
         // Sent back unchanged (the filled-in login), or as the editor sends
         // it (the session's own user name, agent): either way nothing of mine.
-        for sent in [read.clone(), { let mut e = read.clone(); e.username = "own".into(); e.auth_method = AuthMethod::Agent; e }] {
+        for sent in [read.clone(), { let mut e = read.clone(); e.username = "own".into(); e.auth_method = AuthMethod::Agent { agent_key: None }; e }] {
             let mut sent = sent;
             let keep = fill_for_save(&mut sent, Some("team"), &[], &creds, &ch, Some((&own, &filled)));
             let mut out = sent.clone();
             keep.put_into(&mut out);
             assert_eq!(out.username, "own");
-            assert!(matches!(out.auth_method, AuthMethod::Agent));
+            assert!(matches!(out.auth_method, AuthMethod::Agent { agent_key: None }));
         }
     }
 
@@ -1323,7 +1343,7 @@ mod tests {
         let ch = choices(&[("jump:bastion:22", "mine")]);
         let mut stored = session(None, None, Some("team"));
         with_hop(&mut stored, Some(PERSONAL_LOGIN));
-        stored.jump_chain.as_mut().unwrap()[0].auth_method = AuthMethod::Agent;
+        stored.jump_chain.as_mut().unwrap()[0].auth_method = AuthMethod::Agent { agent_key: None };
         let own = SessionLogins::all(&stored);
         let mut read = stored.clone();
         let replaced = fill(&mut read, Some("team"), &[], &creds, &ch);
@@ -1332,7 +1352,7 @@ mod tests {
             let mut e = read.clone();
             let j = &mut e.jump_chain.as_mut().unwrap()[0];
             j.username = "hop-own".into();
-            j.auth_method = AuthMethod::Agent;
+            j.auth_method = AuthMethod::Agent { agent_key: None };
             e
         }] {
             let mut sent = sent;
@@ -1340,7 +1360,7 @@ mod tests {
             let mut out = sent.clone();
             keep.put_into(&mut out);
             assert_eq!(hop(&out).username, "hop-own");
-            assert!(matches!(hop(&out).auth_method, AuthMethod::Agent));
+            assert!(matches!(hop(&out).auth_method, AuthMethod::Agent { agent_key: None }));
         }
     }
 
@@ -1378,8 +1398,8 @@ mod tests {
         assert!(check("n", "u", &mut unknown).is_err());
         let mut no_id = AuthMethod::Password { password: None, password_ref: Some(entry(" ")) };
         assert!(check("n", "u", &mut no_id).is_err());
-        assert!(check("n", "u", &mut AuthMethod::Agent).is_ok());
-        assert!(check(" ", "u", &mut AuthMethod::Agent).is_err());
+        assert!(check("n", "u", &mut AuthMethod::Agent { agent_key: None }).is_ok());
+        assert!(check(" ", "u", &mut AuthMethod::Agent { agent_key: None }).is_err());
     }
 
     #[test]

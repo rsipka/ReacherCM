@@ -423,7 +423,7 @@ fn apply_patch(s: &mut SessionConfig, patch: &SessionPatch, uses_credential: imp
         }
     }
 
-    if from_credential || !matches!(s.auth_method, AuthMethod::Agent) {
+    if from_credential || !matches!(s.auth_method, AuthMethod::Agent { agent_key: None }) {
         if let Some(opts) = &mut s.ssh_options {
             opts.agent_key = None;
         }
@@ -1022,7 +1022,7 @@ mod tests {
         }
         let mut agent = session(serde_json::json!({ "auth_method": { "type": "Agent" } }));
         assert_eq!(apply_patch(&mut agent, &p, NO_CREDENTIAL), vec!["password"]);
-        assert!(matches!(agent.auth_method, AuthMethod::Agent));
+        assert!(matches!(agent.auth_method, AuthMethod::Agent { agent_key: None }));
     }
 
     #[test]

@@ -214,7 +214,7 @@ impl Secrets for AuthMethod {
                 each_opt(passphrase, &slot(prefix, "passphrase"), f);
                 each_opt(key_content, &slot(prefix, "key_content"), f);
             }
-            AuthMethod::Agent => {}
+            AuthMethod::Agent { .. } => {}
         }
     }
 }

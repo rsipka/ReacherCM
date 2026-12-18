@@ -36,6 +36,7 @@ const mocks = {
 };
 const hooks = registerHooks({
 	resolve(name, context, next) {
+		if (name === './ssh-credential') return next('./ssh-credential.ts', context);
 		if (context.parentURL?.endsWith('/web/src/lib/route.ts') && Object.hasOwn(mocks, name)) {
 			return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(mocks[name]) };
 		}
@@ -52,4 +53,19 @@ for (const immurok of [false, true]) {
 	assert.throws(() => plan(pinned, () => undefined), /web\.ssh_pinned_desktop/);
 	assert.throws(() => plan(via, () => pinned), /web\.ssh_pinned_desktop/);
 }
+const { setPersonalLogins } = await import('../web/src/lib/ssh-credential.ts');
+const credential = { auth_method: { type: 'Agent', agent_key: { immurok: true, fingerprint: 'SHA256:test' } } };
+const credentials = new Map([['key', credential]]);
+const folders = new Map([['folder', { credential_id: 'key' }]]);
+setPersonalLogins(credentials, new Map([['mine', 'key']]));
+for (const fields of [
+	{ credential_id: 'key' },
+	{ folder_id: 'folder' },
+	{ id: 'mine', credential_id: 'personal' },
+	{ jump_chain: [{ host: 'jump.example.com', credential_id: 'key' }] }
+]) {
+	const linked = { raw: { ...target.raw, ...fields }, credentials, folders };
+	assert.throws(() => plan(linked, () => undefined), /web\.ssh_pinned_desktop/);
+}
+assert.equal(plan({ raw: { ...target.raw, folder_id: 'folder', credential_id: 'own' }, credentials, folders }, () => undefined).port, 22);
 console.log('Web SSH agent pin enforcement passed');

@@ -7,6 +7,7 @@
 	import Modal from '#lib/components/shared/Modal.svelte';
 	import Button from '#lib/components/shared/Button.svelte';
 	import Input from '#lib/components/shared/Input.svelte';
+	import AgentKeyPicker from './AgentKeyPicker.svelte';
 	import KeyPicker from './KeyPicker.svelte';
 	import PasswordHistory from './PasswordHistory.svelte';
 	import SecretRefField from '#lib/components/pwmanager/SecretRefField.svelte';
@@ -349,6 +350,7 @@
 	let authType = $state<'Password' | 'Key' | 'Agent'>('Password');
 	let password = $state('');
 	let keyPath = $state('');
+	let agentKey = $state<AuthMethod['agent_key']>(null);
 	let keyId = $state('');
 	let passphrase = $state('');
 	// A password manager entry in place of the typed password or passphrase.
@@ -371,6 +373,7 @@
 		domain = c?.domain ?? '';
 		const a = c?.auth_method;
 		authType = a?.type ?? 'Password';
+		agentKey = a?.agent_key ?? null;
 		password = a?.password ?? '';
 		keyPath = a?.path ?? '';
 		keyId = a?.key_id ?? '';
@@ -396,7 +399,7 @@
 							passphrase: keyId || passphraseRef ? undefined : passphrase || undefined,
 							passphrase_ref: keyId ? undefined : (passphraseRef ?? undefined)
 						}
-					: { type: 'Agent' };
+					: { type: 'Agent', agent_key: agentKey ?? undefined };
 		saving = true;
 		editorError = undefined;
 		try {
@@ -502,7 +505,7 @@
 						<button class="cred-main" onclick={() => { if (!suppressClick) openEditor(c); }} title={t('common.edit')}>
 							<span class="cred-name-row"><span class="cred-name">{c.name}</span><TagMarkers tags={c.tags} vaultId={c.vault_id ?? null} /></span>
 							<span class="cred-detail">
-								{c.domain ? `${c.domain}\\` : ''}{c.username} · {t(`credential.auth_${c.auth_method.type.toLowerCase()}`)}{managerOf(c) ? ` · ${managerOf(c)}` : ''}
+								{c.domain ? `${c.domain}\\` : ''}{c.username} · {t(`credential.auth_${c.auth_method.type.toLowerCase()}`)}{c.auth_method.agent_key ? ' · ' + (c.auth_method.agent_key.immurok ? 'Immurok' : 'SSH') + ' · ' + c.auth_method.agent_key.fingerprint.slice(0, 15) + '…' : ''}{managerOf(c) ? ` · ${managerOf(c)}` : ''}
 								{#if vaultFilter === ALL_VAULTS} · {vaultName(c)}{/if}
 							</span>
 							<span class="cred-usage">{t('credential.used_by', { count: String(used) })}</span>
@@ -629,6 +632,10 @@
 			{#if editing && !passwordRef}
 				<PasswordHistory owner={{ credential: editing.id }} disabled={saving} onrestore={(p) => (password = p)} />
 			{/if}
+		{:else if authType === 'Agent' && !isMobile()}
+			{#key editing?.id}
+				<AgentKeyPicker bind:pin={agentKey} disabled={saving} />
+			{/key}
 		{:else if authType === 'Key'}
 			<KeyPicker bind:path={keyPath} bind:keyId disabled={saving} />
 			{#if !keyId}

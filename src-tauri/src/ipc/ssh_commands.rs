@@ -10,6 +10,7 @@ pub struct JumpHostConnectParams {
     pub port: u16,
     pub username: String,
     pub auth_method: String,
+    pub agent_key: Option<crate::ssh::userauth::AgentKey>,
     pub password: Option<String>,
     pub key_path: Option<String>,
     pub key_passphrase: Option<String>,
@@ -301,7 +302,7 @@ async fn auth_for(state: &AppState, method: &AuthMethod, try_agent_keys: bool, w
             };
             build_auth("key", None, source, passphrase.clone().filter(|p| !p.is_empty()).or(stored), try_agent_keys)
         }
-        AuthMethod::Agent => build_auth("agent", None, None, None, false),
+        AuthMethod::Agent { .. } => build_auth("agent", None, None, None, false),
     }
 }
 
@@ -363,7 +364,7 @@ pub(crate) fn open_saved_through<'a>(
         let auth = auth_for(state, &s.auth_method, s.try_agent_keys.unwrap_or(false), who).await?;
         let mut jumps = Vec::new();
         for j in s.jump_chain.clone().unwrap_or_default() {
-            let mut opts: crate::ssh::client::HopOptions = crate::ssh::sshconf::session::plan_for(s.ssh_options.as_ref(), &j.host, j.port, &j.username, true).into();
+            let mut opts: crate::ssh::client::HopOptions = crate::ssh::sshconf::session::login_plan(s.ssh_options.as_ref(), &j.host, j.port, &j.username, true, j.auth_method.agent_key()).into();
             opts.trust = trust.clone();
             let who = LoginFor { app, host: &j.host, port: j.port, username: &j.username };
             let auth = auth_for(state, &j.auth_method, false, who).await?;
@@ -382,7 +383,7 @@ pub(crate) fn open_saved_through<'a>(
         Ok::<_, String>((auth, jumps, proxy, lead))
     })
     .await?;
-    let mut opts: crate::ssh::client::HopOptions = crate::ssh::sshconf::session::plan_for(s.ssh_options.as_ref(), &s.host, s.port, &s.username, false).into();
+    let mut opts: crate::ssh::client::HopOptions = crate::ssh::sshconf::session::login_plan(s.ssh_options.as_ref(), &s.host, s.port, &s.username, false, s.auth_method.agent_key()).into();
     opts.trust = trust;
     let mut jumps = jumps;
     match jumps.first_mut() {
@@ -419,7 +420,7 @@ pub(crate) async fn open_route_jump(
 ) -> Result<HeadlessConnection, String> {
     let who = LoginFor { app, host: &j.host, port: j.port, username: &j.username };
     let auth = auth_for(state, &j.auth_method, false, who).await?;
-    let mut opts: crate::ssh::client::HopOptions = crate::ssh::sshconf::session::plan_for(None, &j.host, j.port, &j.username, true).into();
+    let mut opts: crate::ssh::client::HopOptions = crate::ssh::sshconf::session::login_plan(None, &j.host, j.port, &j.username, true, j.auth_method.agent_key()).into();
     opts.lead = lead;
     SshManager::open_headless(&j.host, j.port, &j.username, auth, Vec::new(), None, app.clone(), opts)
         .await
@@ -457,6 +458,7 @@ pub async fn ssh_connect(
     port: u16,
     username: String,
     auth_method: String,
+    agent_key: Option<crate::ssh::userauth::AgentKey>,
     password: Option<String>,
     key_path: Option<String>,
     key_passphrase: Option<String>,
@@ -626,7 +628,7 @@ pub async fn ssh_connect(
         // briefly, to register the finished connection (a single HashMap insert).
         // ssh_config settings for the target: resolved here, before connecting.
         let mut target_opts: crate::ssh::client::HopOptions =
-            crate::ssh::sshconf::session::plan_for(ssh_options.as_ref(), &host, port, &username, false).into();
+            crate::ssh::sshconf::session::login_plan(ssh_options.as_ref(), &host, port, &username, false, agent_key.as_ref()).into();
         // LogLevel/LogVerbose: everything logged while connecting is collected
         // for the terminal, and shown with the error if the connection fails.
         // A saved session keeps the host keys it trusts, for every hop.
@@ -707,7 +709,7 @@ pub async fn ssh_connect(
                             j.key_passphrase.take().filter(|p| !p.is_empty()).or(jstored),
                             false,
                         )?;
-                        let mut opts: crate::ssh::client::HopOptions = crate::ssh::sshconf::session::plan_for(ssh_options.as_ref(), &j.host, j.port, &j.username, true).into();
+                        let mut opts: crate::ssh::client::HopOptions = crate::ssh::sshconf::session::login_plan(ssh_options.as_ref(), &j.host, j.port, &j.username, true, j.agent_key.as_ref()).into();
                         opts.trust = trust.clone();
                         // The tunnel carries the first hop.
                         let is_first = first.replace(false);

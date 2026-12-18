@@ -623,3 +623,22 @@ fn pinned_agent_key_survives_storage_and_only_applies_to_target() {
         assert!(jump.auth.and_then(|policy| policy.agent_key).is_none());
     }
 }
+
+#[test]
+fn linked_key_belongs_only_to_the_hop_using_the_credential() {
+    use super::session::{login_plan, SshOptions};
+    use crate::ssh::userauth::AgentKey;
+    let key = AgentKey { immurok: true, fingerprint: "SHA256:linked".into() };
+    let own = AgentKey { immurok: false, fingerprint: "SHA256:own".into() };
+    let opts = SshOptions { agent_key: Some(own.clone()), ..Default::default() };
+    for jump in [true, false] {
+        for options in [None, Some(&opts)] {
+            let plan = login_plan(options, "example.com", 22, "user", jump, Some(&key));
+            assert_eq!(plan.auth.unwrap().agent_key.as_ref(), Some(&key));
+            assert!(plan.control.is_none());
+        }
+    }
+    let plain = login_plan(Some(&opts), "jump.example.com", 22, "user", true, None);
+    assert!(plain.auth.and_then(|policy| policy.agent_key).is_none());
+    assert_eq!(opts.agent_key, Some(own));
+}

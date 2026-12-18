@@ -159,7 +159,7 @@ pub(crate) fn approval_context(s: &SessionConfig) -> String {
                 crate::state::RouteStep::Proxy(p) => crate::state::RouteStep::Proxy(without_secret(p)),
                 // Where it goes, as for the jump hosts above; not its login.
                 crate::state::RouteStep::Jump(j) => crate::state::RouteStep::Jump(crate::state::RouteJump {
-                    auth_method: crate::state::AuthMethod::Agent,
+                    auth_method: crate::state::AuthMethod::Agent { agent_key: None },
                     ..j.clone()
                 }),
                 other => other.clone(),
@@ -2848,7 +2848,7 @@ mod approval_tests {
             ("port", Box::new(|s| s.port = 2222)),
             ("user", Box::new(|s| s.username = "other".into())),
             ("jumps", Box::new(|s| {
-                s.jump_chain = Some(vec![JumpHostConfig { host: "attacker.example".into(), port: 22, username: "j".into(), auth_method: AuthMethod::Agent, credential_id: None, credential: None }])
+                s.jump_chain = Some(vec![JumpHostConfig { host: "attacker.example".into(), port: 22, username: "j".into(), auth_method: AuthMethod::Agent { agent_key: None }, credential_id: None, credential: None }])
             })),
             ("proxy", Box::new(|s| {
                 s.proxy = Some(serde_json::from_value(serde_json::json!({ "proxy_type": "socks5", "host": "attacker.example", "port": 1080 })).unwrap())
@@ -2998,7 +2998,7 @@ mod approval_tests {
         assert_eq!(trusted(&s), [("password".to_string(), false)], "asked the first time");
 
         let stored = approve_as(&stored, &c, &ALICE, "alice");
-        assert!(matches!(stored.auth_method, AuthMethod::Agent), "the credential's login is not stored in the session");
+        assert!(matches!(stored.auth_method, AuthMethod::Agent { agent_key: None }), "the credential's login is not stored in the session");
         assert!(stored.credential_ref_approvals.contains_key("password"));
         assert!(read_filled(&stored, &c, &ALICE, "alice").0.pw_trusted());
         assert!(!read_filled(&stored, &c, &BOB, "bob").0.pw_trusted(), "alice's yes is not bob's");
@@ -3043,7 +3043,7 @@ mod approval_tests {
             host: "bastion.example".into(),
             port: 22,
             username: "hop-own".into(),
-            auth_method: AuthMethod::Agent,
+            auth_method: AuthMethod::Agent { agent_key: None },
             credential_id: Some("c1".into()),
             credential: None,
         }]);
@@ -3054,7 +3054,7 @@ mod approval_tests {
         let stored = to_store(&s, own);
         let hop = &stored.jump_chain.as_ref().unwrap()[0];
         assert_eq!(hop.username, "hop-own");
-        assert!(matches!(hop.auth_method, AuthMethod::Agent));
+        assert!(matches!(hop.auth_method, AuthMethod::Agent { agent_key: None }));
         assert_eq!(stored.credential_ref_approvals.keys().collect::<Vec<_>>(), ["jump:0:password"]);
         assert_eq!(trusted(&read_filled(&stored, &c, &ALICE, "alice").0), [("jump:0:password".to_string(), true)]);
     }

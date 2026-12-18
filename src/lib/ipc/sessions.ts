@@ -13,6 +13,7 @@ import { t } from '#lib/state/i18n.svelte.js';
 import { ensureSessionWireguard } from '#lib/state/wireguard.svelte.js';
 
 export interface AuthMethod {
+  agent_key?: SshOptions['agent_key'];
   type: 'Password' | 'Key' | 'Agent';
   password?: string; // for Password type - stored encrypted in vault
   path?: string; // for Key type - a key file on this machine

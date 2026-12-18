@@ -174,7 +174,8 @@ pub async fn resolve(state: &crate::state::AppState, logins: &[AnsibleLogin]) ->
                     None => return Err(format!("{}: the credential has no key.", cred.name)),
                 }
             }
-            AuthMethod::Agent => {}
+            AuthMethod::Agent { agent_key: Some(_) } => return Err("Ansible cannot enforce an SSH agent key pin".into()),
+            AuthMethod::Agent { agent_key: None } => {}
         }
         out.push(Resolved { target: login.target, name: login.name.clone(), vars, key });
     }
