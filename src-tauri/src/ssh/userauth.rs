@@ -25,14 +25,29 @@ pub struct AgentKey {
     pub fingerprint: String,
 }
 
+// Match the companion's local overrides. Never accept a socket path from
+// a synced session or from the webview.
+fn immurok_socket(socket: Option<&str>, runtime: Option<&str>) -> String {
+    fn first(value: &str) -> Option<&str> {
+        value.split(':').find(|entry| !entry.is_empty())
+    }
+    if let Some(path) = socket.and_then(first) {
+        return path.to_owned();
+    }
+    let dir = runtime.and_then(first).unwrap_or("/run/immurok");
+    Path::new(dir).join("agent.sock").to_string_lossy().into_owned()
+}
+
 // The session can select a provider but cannot supply an arbitrary socket.
 async fn agent_keys(immurok: bool) -> Result<(Agent, Vec<AgentIdentity>), String> {
     let choice = if immurok {
         if !cfg!(target_os = "linux") {
             return Err("The Immurok socket requires Linux".into());
         }
-        AgentChoice::Socket(std::env::var("IMMUROK_AGENT_SOCKET").ok()
-            .filter(|s| !s.is_empty()).unwrap_or_else(|| "/run/immurok/agent.sock".into()))
+        AgentChoice::Socket(immurok_socket(
+            std::env::var("IMMUROK_AGENT_SOCKET").ok().as_deref(),
+            std::env::var("IMMUROK_RUNTIME_DIR").ok().as_deref(),
+        ))
     } else {
         AgentChoice::Default
     };
@@ -55,10 +70,40 @@ fn selected_key(keys: &[AgentIdentity], expected: &str) -> Result<PublicKey, Ssh
         .ok_or_else(|| err("Selected SSH key is missing from the agent"))
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentKeyInfo {
+    fingerprint: String,
+    algorithm: String,
+    label: String,
+    public_key: String,
+}
+
+fn describe_keys(keys: &[AgentIdentity]) -> Result<Vec<AgentKeyInfo>, String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for id in keys {
+        let fingerprint = fingerprint(id);
+        if !seen.insert(fingerprint.clone()) {
+            continue;
+        }
+        // The label comes from the agent. Keep it out of the OpenSSH line
+        // so a pasted key cannot introduce extra authorized_keys entries.
+        let key = PublicKey::new(id.public_key().key_data().clone(), "");
+        out.push(AgentKeyInfo {
+            fingerprint,
+            algorithm: key.algorithm().to_string(),
+            label: id.comment().chars().filter(|c| !c.is_control()).take(96).collect(),
+            public_key: key.to_openssh().map_err(|e| e.to_string())?,
+        });
+    }
+    Ok(out)
+}
+
 #[tauri::command]
-pub async fn ssh_agent_keys(immurok: bool) -> Result<Vec<(String, String)>, String> {
+pub async fn ssh_agent_keys(immurok: bool) -> Result<Vec<AgentKeyInfo>, String> {
     let (_, keys) = agent_keys(immurok).await?;
-    Ok(keys.iter().map(|id| (fingerprint(id), id.public_key().algorithm().to_string())).collect())
+    describe_keys(&keys)
 }
 
 /// Where the agent's keys come from.
@@ -980,6 +1025,32 @@ mod tests {
             }
         }
         assert!(!window.0.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn immurok_socket_uses_local_overrides_in_companion_order() {
+        assert_eq!(immurok_socket(None, None), "/run/immurok/agent.sock");
+        assert_eq!(immurok_socket(Some(""), Some(":/run/test:/ignored")), "/run/test/agent.sock");
+        assert_eq!(immurok_socket(Some("/tmp/key.sock"), Some("/run/test")), "/tmp/key.sock");
+    }
+
+    #[test]
+    fn agent_discovery_returns_one_clean_public_line_per_fingerprint() {
+        let secret = PrivateKey::random(&mut rand::rng(), Algorithm::Ecdsa {
+            curve: russh::keys::EcdsaCurve::NistP256,
+        }).unwrap();
+        let id = AgentIdentity::PublicKey {
+            key: secret.public_key().clone(),
+            comment: "Lab\nextra".into(),
+        };
+        let keys = describe_keys(&[id.clone(), id]).unwrap();
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].label, "Labextra");
+        assert_eq!(keys[0].algorithm, "ecdsa-sha2-nistp256");
+        assert_eq!(keys[0].public_key.split_whitespace().count(), 2);
+        let parsed = PublicKey::from_openssh(&keys[0].public_key).unwrap();
+        assert_eq!(parsed.key_data(), secret.public_key().key_data());
+        assert_eq!(parsed.fingerprint(HashAlg::Sha256).to_string(), keys[0].fingerprint);
     }
 
     #[test]
