@@ -1123,6 +1123,15 @@ impl From<crate::ssh::sshconf::apply::Plan> for HopOptions {
 }
 
 impl HopOptions {
+    /// Verification must open a new transport and prove the deployed key.
+    /// No ControlMaster lookup or registration, even on an unpinned route.
+    pub(crate) fn require_deployment_key(&mut self) {
+        self.control = None;
+        if let Some(policy) = &mut self.auth {
+            policy.require_deployment_key();
+        }
+    }
+
     fn has_agent_pin(&self) -> bool {
         self.auth.as_ref().is_some_and(|policy| policy.agent_key.is_some())
             || self.lead.as_ref().is_some_and(crate::route::Dialer::has_agent_pin)
@@ -3696,6 +3705,23 @@ mod live_tests;
 mod connect_limit_tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn deployment_verification_never_shares_a_master_even_without_pins() {
+        use crate::ssh::control::ControlPlan;
+        let mut target = HopOptions {
+            control: ControlPlan::from(Some("/tmp/cm-deploy"), Some("auto"), Some("60")),
+            ..Default::default()
+        };
+        let jumps = [JumpHostParams {
+            host: "jump.example.com".into(), port: 22, username: "user".into(),
+            auth: AuthParams::default(), opts: HopOptions::default(),
+        }];
+        assert!(target.clone().for_route(&jumps).control.is_some());
+        target.require_deployment_key();
+        assert!(target.clone().for_route(&[]).control.is_none());
+        assert!(target.for_route(&jumps).control.is_none());
+    }
 
     #[test]
     fn pinned_jump_disables_target_master_lookup_and_registration() {

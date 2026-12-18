@@ -690,6 +690,11 @@ pub async fn ssh_connect(
         // ssh_config settings for the target: resolved here, before connecting.
         let mut target_opts: crate::ssh::client::HopOptions =
             crate::ssh::sshconf::session::login_plan(ssh_options.as_ref(), &host, port, &username, false, submitted_pin).into();
+        // Applies to direct and jump routes, including standalone jump tests
+        // with no saved session ID.
+        if deployment_key_test == Some(true) {
+            target_opts.require_deployment_key();
+        }
         // LogLevel/LogVerbose: everything logged while connecting is collected
         // for the terminal, and shown with the error if the connection fails.
         // A saved session keeps the host keys it trusts, for every hop.

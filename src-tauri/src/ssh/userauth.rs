@@ -129,6 +129,8 @@ pub enum AddKeys {
 /// What ssh_config says about logging in.
 #[derive(Debug, Clone)]
 pub struct AuthPolicy {
+    /// A successful login without credentials cannot verify a deployed key.
+    deployment_key_test: bool,
     /// Methods in the order to try them (PreferredAuthentications, filtered
     /// by PubkeyAuthentication, KbdInteractiveAuthentication,
     /// PasswordAuthentication, GSSAPIAuthentication, HostbasedAuthentication).
@@ -645,6 +647,7 @@ pub(crate) async fn authenticate<H: russh::client::Handler>(
     }
     // "none" first: the server answers with the methods it takes.
     let mut methods = match step(handle.authenticate_none(user).await.map_err(err)?) {
+        Step::Success if p.deployment_key_test => return Err(err("Server accepted login without verifying the deployed key")),
         Step::Success => {
             outcome.by = Some(AuthBy::NoCredentials);
             return Ok(outcome);
@@ -912,6 +915,19 @@ async fn add_to_agent(agent: &mut Option<Agent>, key: &PrivateKey, p: &AuthPolic
 /// Built from resolved options; see session.rs for where the paths are
 /// expanded.
 impl AuthPolicy {
+    /// Keep the server's algorithm restrictions, but never let another
+    /// configured identity or authentication method satisfy a rotation test.
+    pub(crate) fn require_deployment_key(&mut self) {
+        self.deployment_key_test = true;
+        self.methods.retain(|m| *m == MethodKind::PublicKey);
+        self.agent = AgentChoice::Off;
+        self.add_keys = AddKeys::No;
+        self.pkcs11_provider = None;
+        self.identity_files.clear();
+        self.default_identities = false;
+        self.certificate_files.clear();
+    }
+
     pub fn from_options(
         o: &super::sshconf::resolve::Options,
         identity_files: Vec<String>,
@@ -961,6 +977,7 @@ impl AuthPolicy {
             }
         };
         AuthPolicy {
+            deployment_key_test: false,
             methods,
             default_identities: imported && identity_files.is_empty(),
             identity_files,
@@ -1100,6 +1117,24 @@ mod tests {
         assert_eq!(k.algorithms, [russh::kex::GSS_CURVE25519_SHA256, russh::kex::GSS_GEX_SHA1]);
         assert!(k.renewal_rekey);
         assert_eq!(policy("", false).methods, [MethodKind::PublicKey, MethodKind::KeyboardInteractive, MethodKind::Password]);
+    }
+
+    #[test]
+    fn deployment_verification_excludes_configured_fallbacks() {
+        let mut p = policy("", true);
+        p.identity_files.push("other".into());
+        p.certificate_files.push("other-cert.pub".into());
+        p.pkcs11_provider = Some("token".into());
+        p.require_deployment_key();
+        assert!(p.deployment_key_test);
+        assert_eq!(p.methods, [MethodKind::PublicKey]);
+        assert_eq!(p.agent, AgentChoice::Off);
+        assert!(!p.default_identities && p.identity_files.is_empty());
+        assert!(p.certificate_files.is_empty() && p.pkcs11_provider.is_none());
+
+        let mut disabled = policy("PubkeyAuthentication no\n", true);
+        disabled.require_deployment_key();
+        assert!(disabled.methods.is_empty());
     }
 
     #[test]
