@@ -148,29 +148,49 @@ pub async fn ssh_answer_immurok_otp(
     account: Account,
     mut answers: Vec<String>,
 ) -> Result<(), String> {
+    with_device(&prompt_id, async {
+        let (slot, count) = prompt::otp_slot(&prompt_id).ok_or(STALE)?;
+        if answers.len() != count
+            || !answers[slot].is_empty()
+            || state.vault_manager.lock().await.is_locked()
+        {
+            return Err(STALE.into());
+        }
+        // Recheck the device's cache before requesting a touch. A name from
+        // the webview is never interpolated into a command without validation.
+        if !list().await?.contains(&account) || prompt::otp_slot(&prompt_id).is_none() {
+            return Err(STALE.into());
+        }
+        let reply = request(&format!("GET:otp:{}", account.name), 64, 40).await?;
+        let otp = code(&reply)?;
+        let vault = state.vault_manager.lock().await;
+        if vault.is_locked() || prompt::otp_slot(&prompt_id).is_none() {
+            return Err(STALE.into());
+        }
+        answers[slot] = otp.to_owned();
+        prompt::resolve(&prompt_id, Some(answers));
+        Ok(())
+    })
+    .await
+}
+
+/// Dropping the operation closes its socket and releases the device. Allow
+/// a retry to queue briefly while a just-cancelled task is waking up.
+pub(super) async fn with_device(
+    id: &str,
+    operation: impl std::future::Future<Output = Result<(), String>>,
+) -> Result<(), String> {
     static BUSY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _guard = BUSY.try_lock().map_err(|_| UNAVAILABLE)?;
-    let (slot, count) = prompt::otp_slot(&prompt_id).ok_or(STALE)?;
-    if answers.len() != count
-        || !answers[slot].is_empty()
-        || state.vault_manager.lock().await.is_locked()
-    {
-        return Err(STALE.into());
+    let mut lifetime = prompt::lifetime(id).ok_or(STALE)?;
+    tokio::select! {
+        biased;
+        _ = lifetime.changed() => Err(STALE.into()),
+        result = async {
+            let _guard = tokio::time::timeout(std::time::Duration::from_secs(1), BUSY.lock())
+                .await.map_err(|_| UNAVAILABLE)?;
+            operation.await
+        } => result,
     }
-    // Recheck the device's cache before requesting a touch. A name from
-    // the webview is never interpolated into a command without validation.
-    if !list().await?.contains(&account) || prompt::otp_slot(&prompt_id).is_none() {
-        return Err(STALE.into());
-    }
-    let reply = request(&format!("GET:otp:{}", account.name), 64, 40).await?;
-    let otp = code(&reply)?;
-    let vault = state.vault_manager.lock().await;
-    if vault.is_locked() || prompt::otp_slot(&prompt_id).is_none() {
-        return Err(STALE.into());
-    }
-    answers[slot] = otp.to_owned();
-    prompt::resolve(&prompt_id, Some(answers));
-    Ok(())
 }
 
 #[cfg(test)]
@@ -239,11 +259,21 @@ mod tests {
 
     #[tokio::test]
     async fn ssh_partial_password_success_asks_for_a_second_factor() {
+        check_login("One-time password:", true, Some(0)).await;
+    }
+
+    #[tokio::test]
+    async fn unknown_hidden_challenges_ask_even_with_a_saved_password() {
+        check_login("Passcode:", false, None).await;
+        check_login("Ověřovací kód:", false, None).await;
+    }
+
+    async fn check_login(label: &'static str, partial: bool, slot: Option<usize>) {
         use super::super::client::{login, AuthParams, HopOptions};
         use russh::server::{Auth, Response};
         use std::{borrow::Cow, sync::Arc, time::Duration};
 
-        struct Server;
+        struct Server(&'static str, bool);
         impl russh::server::Handler for Server {
             type Error = russh::Error;
 
@@ -256,7 +286,7 @@ mod tests {
                 let mut next = russh::MethodSet::empty();
                 next.push(russh::MethodKind::KeyboardInteractive);
                 Ok(Auth::Reject {
-                    partial_success: true,
+                    partial_success: self.1,
                     proceed_with_methods: Some(next),
                 })
             }
@@ -274,12 +304,12 @@ mod tests {
                 Ok(Auth::Partial {
                     name: "Second factor".into(),
                     instructions: "".into(),
-                    prompts: Cow::Owned(vec![("One-time password:".into(), false)]),
+                    prompts: Cow::Owned(vec![(self.0.into(), false)]),
                 })
             }
         }
 
-        struct Client;
+        struct Client(Option<usize>);
         impl russh::client::Handler for Client {
             type Error = russh::Error;
             async fn check_server_key(
@@ -301,7 +331,7 @@ mod tests {
             ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<Vec<String>>> + Send + 'a>>
             {
                 assert_eq!(host, "ssh.example.com");
-                assert_eq!(field(kind, &fields), Some(0));
+                assert_eq!(field(kind, &fields), self.0);
                 Box::pin(async { Some(vec!["001234".into()]) })
             }
         }
@@ -317,7 +347,7 @@ mod tests {
             ..Default::default()
         };
         let task = tokio::spawn(async move {
-            russh::server::run_stream(Arc::new(config), server, Server)
+            russh::server::run_stream(Arc::new(config), server, Server(label, partial))
                 .await
                 .unwrap()
                 .await
@@ -325,7 +355,7 @@ mod tests {
         let mut handle = russh::client::connect_stream(
             Arc::new(russh::client::Config::default()),
             client,
-            Client,
+            Client(slot),
         )
         .await
         .unwrap();
@@ -342,7 +372,7 @@ mod tests {
                 "user",
                 &auth,
                 &opts,
-                Some(&Client),
+                Some(&Client(slot)),
                 "ssh.example.com",
                 22,
             ),

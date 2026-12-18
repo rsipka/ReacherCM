@@ -875,7 +875,7 @@ async fn keyboard_interactive<H: russh::client::Handler>(
             K::InfoRequest { name, instructions, prompts } => {
                 let answers = if prompts.is_empty() {
                     Vec::new()
-                } else if prompts.len() == 1 && !prompts[0].echo && !super::immurok_otp::is_otp(&prompts[0].prompt) && prompts[0].prompt.to_ascii_lowercase().contains("password") && stored_password.is_some() {
+                } else if prompts.len() == 1 && super::client::password_prompt(&prompts[0]) && stored_password.is_some() {
                     vec![stored_password.take().unwrap_or_default()]
                 } else if p.batch_mode {
                     return Ok(None);

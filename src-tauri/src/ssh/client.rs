@@ -582,20 +582,23 @@ async fn cascade_with_ui<H: russh::client::Handler>(
     Ok(outcome)
 }
 
-/// Answers to one keyboard-interactive question round from the session's
-/// password: none needed (an empty round), or the password for a lone
-/// hidden question, given once. `None` for anything else (a one-time code,
-/// a second password question): there is no one to ask here.
+/// Echo suppression alone does not distinguish passwords from other secrets.
+/// Leave unfamiliar labels (including localized challenges) for manual entry.
+pub(super) fn password_prompt(p: &russh::client::Prompt) -> bool {
+    let label = p.prompt.trim();
+    !p.echo && label.strip_suffix(':').unwrap_or(label).trim_end().eq_ignore_ascii_case("password")
+}
+
+/// Answer an empty round or supply a saved password at most once.
 fn kbd_answers(prompts: &[russh::client::Prompt], password: &mut Option<&str>) -> Option<Vec<String>> {
     match prompts {
         [] => Some(Vec::new()),
-        [p] if !p.echo && !super::immurok_otp::is_otp(&p.prompt) => password.take().map(|pw| vec![pw.to_string()]),
+        [p] if password_prompt(p) => password.take().map(|pw| vec![pw.to_string()]),
         _ => None,
     }
 }
 
-/// Only recognized OTP challenges open a dialog in the simple login flow.
-/// Headless callers never answer them with the stored password.
+/// Ask manually for all other challenges. Headless callers stop here.
 async fn keyboard_login<H: russh::client::Handler>(
     handle: &mut russh::client::Handle<H>,
     username: &str,
@@ -620,7 +623,7 @@ async fn keyboard_login<H: russh::client::Handler>(
             K::InfoRequest { name, instructions, prompts } => {
                 let answers = if let Some(answers) = kbd_answers(&prompts, &mut password) {
                     answers
-                } else if let Some(ui) = ui.filter(|_| prompts.iter().any(|p| super::immurok_otp::is_otp(&p.prompt))) {
+                } else if let Some(ui) = ui {
                     let fields = prompts.iter().map(|p| super::prompt::Field { text: p.prompt.clone(), echo: p.echo }).collect();
                     let Some(answers) = ui.ask(super::prompt::Kind::Keyboard, &name, &instructions, fields).await else {
                         return Ok(false);
@@ -3412,7 +3415,11 @@ mod shell_tests {
         let mut pw = Some("secret");
         assert_eq!(kbd_answers(&[prompt("One-time password: ", false)], &mut pw), None);
         assert_eq!(kbd_answers(&[prompt("Verification code: ", false)], &mut pw), None);
-        assert_eq!(kbd_answers(&[prompt("Username: ", true)], &mut pw), None);
+        for label in ["Passcode:", "Ověřovací kód:", "Password or token:", "", "Username:"] {
+            assert_eq!(kbd_answers(&[prompt(label, false)], &mut pw), None);
+        }
+        assert_eq!(kbd_answers(&[prompt("Password:", true)], &mut pw), None);
+        assert!(password_prompt(&prompt("  PASSWORD : ", false)));
         assert_eq!(kbd_answers(&[prompt("Password: ", false), prompt("OTP: ", false)], &mut pw), None);
         assert_eq!(pw, Some("secret"));
     }
