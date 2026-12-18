@@ -26,13 +26,47 @@
 		title: string;
 		instructions: string;
 		fields: { text: string; echo: boolean }[];
+		otpField?: number | null;
 	}
 
 	let queue = $state<AuthPrompt[]>([]);
 	let current = $derived(queue[0]);
 	let answers = $state<string[]>([]);
+	type OtpAccount = { name: string; service: string; index: number };
+	let accounts = $state<OtpAccount[]>([]);
+	let otpStatus = $state<'idle' | 'loading' | 'ready' | 'touch' | 'error'>('idle');
+
+	async function listAccounts() {
+		const id = current?.promptId;
+		if (!id || current.otpField == null || otpStatus === 'touch') return;
+		otpStatus = 'loading';
+		try {
+			const list = await invoke<OtpAccount[]>('immurok_otp_accounts', { promptId: id });
+			if (current?.promptId !== id) return;
+			accounts = list;
+			otpStatus = 'ready';
+		} catch {
+			if (current?.promptId === id) otpStatus = 'error';
+		}
+	}
+
+	// The companion code is delivered directly to the waiting SSH login.
+	// Only the selected account and the other fields cross this IPC boundary.
+	async function sendCode(account: OtpAccount) {
+		const p = current;
+		if (!p || p.otpField == null || answers[p.otpField] || otpStatus !== 'ready') return;
+		otpStatus = 'touch';
+		try {
+			await invoke('ssh_answer_immurok_otp', { promptId: p.promptId, account, answers: [...answers] });
+			queue = queue.filter((q) => q.promptId !== p.promptId);
+		} catch {
+			if (current?.promptId === p.promptId) otpStatus = 'error';
+		}
+	}
 
 	$effect(() => {
+		accounts = [];
+		otpStatus = 'idle';
 		// tmux: one answer, the name of a new session, filled in.
 		answers = current ? (current.kind === 'tmux' ? [current.title] : current.fields.map(() => '')) : [];
 	});
@@ -101,7 +135,7 @@
 
 	async function respond(ok: boolean): Promise<void> {
 		const p = current;
-		if (!p) return;
+		if (!p || (ok && otpStatus === 'touch')) return;
 		const given = ok ? [...answers] : null;
 		queue = queue.slice(1);
 		answers = [];
@@ -169,6 +203,7 @@
 									class="input"
 									{type}
 									bind:value={answers[i]}
+									disabled={otpStatus === 'touch'}
 									autocomplete="off"
 									autocapitalize="off"
 									spellcheck="false"
@@ -177,6 +212,31 @@
 							{/snippet}
 						</PasswordField>
 					</label>
+					{#if current.kind === 'keyboard' && current.otpField === i && !answers[i]}
+						<div class="otp">
+							{#if otpStatus === 'touch'}
+								<p role="status" class="msg">{t('authprompt.immurok_touch')}</p>
+							{:else}
+								<button type="button" class="otp-choice" disabled={otpStatus === 'loading'} onclick={listAccounts}>
+									{otpStatus === 'loading' ? t('common.loading') : otpStatus === 'ready' ? t('serial.refresh') : t('authprompt.immurok_choose')}
+								</button>
+								{#if otpStatus === 'error'}
+									<p role="alert" class="msg">{t('authprompt.immurok_error')}</p>
+								{:else if otpStatus === 'ready'}
+									{#if accounts.length}
+										<p class="msg">{t('authprompt.immurok_send', { host: current.host + ':' + current.port })}</p>
+										{#each accounts as account (account.index)}
+											<button type="button" class="otp-choice" onclick={() => sendCode(account)}>
+												<bdi>{account.name}</bdi>{#if account.service} · <bdi>{account.service}</bdi>{/if}
+											</button>
+										{/each}
+									{:else}
+										<p role="status" class="msg">{t('authprompt.immurok_empty')}</p>
+									{/if}
+								{/if}
+							{/if}
+						</div>
+					{/if}
 				{/each}
 			{/if}
 			<p class="hint">
@@ -191,7 +251,7 @@
 			<Button variant="secondary" onclick={() => respond(false)}>
 				{current.kind === 'confirm' ? t('authprompt.no') : t('common.cancel')}
 			</Button>
-			<Button variant="primary" onclick={() => respond(true)}>
+			<Button variant="primary" disabled={otpStatus === 'touch'} onclick={() => respond(true)}>
 				{current.kind === 'confirm' ? t('authprompt.yes') : current.kind === 'tmux' ? t('tmux.start_new') : t('authprompt.continue')}
 			</Button>
 		{/snippet}
@@ -199,6 +259,19 @@
 {/if}
 
 <style>
+	.otp { display: grid; gap: 6px; }
+	.otp-choice {
+		text-align: left;
+		overflow-wrap: anywhere;
+		padding: 7px 10px;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-btn);
+		color: var(--color-accent);
+		background: transparent;
+		cursor: pointer;
+	}
+	.otp-choice:hover { background: var(--color-surface-hover); }
+
 	.form {
 		display: flex;
 		flex-direction: column;

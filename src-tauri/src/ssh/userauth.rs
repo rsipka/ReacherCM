@@ -638,10 +638,18 @@ pub(crate) async fn authenticate<H: russh::client::Handler>(
         } else {
             handle.authenticate_publickey_with(user, key, hash, &mut signer).await.map_err(err)?
         };
-        if result.success() {
-            outcome.by = Some(AuthBy::Agent);
-        } else {
-            outcome.refused_key = Some(pin.fingerprint.clone());
+        // Continue only after the server accepted the pinned key as a
+        // first factor. Never treat key rejection as an invitation to fall back.
+        match step(result) {
+            Step::Success => outcome.by = Some(AuthBy::Agent),
+            Step::Failure { partial: true, remaining } if remaining.contains(&MethodKind::KeyboardInteractive)
+                && p.methods.contains(&MethodKind::KeyboardInteractive) && !p.batch_mode => {
+                if matches!(keyboard_interactive(handle, user, p, ui, &mut None).await?, Some(Step::Success)) {
+                    outcome.by = Some(AuthBy::Agent);
+                }
+            }
+            Step::Failure { partial: false, .. } => outcome.refused_key = Some(pin.fingerprint.clone()),
+            _ => {}
         }
         return Ok(outcome);
     }
@@ -867,7 +875,7 @@ async fn keyboard_interactive<H: russh::client::Handler>(
             K::InfoRequest { name, instructions, prompts } => {
                 let answers = if prompts.is_empty() {
                     Vec::new()
-                } else if prompts.len() == 1 && !prompts[0].echo && prompts[0].prompt.to_ascii_lowercase().contains("password") && stored_password.is_some() {
+                } else if prompts.len() == 1 && !prompts[0].echo && !super::immurok_otp::is_otp(&prompts[0].prompt) && prompts[0].prompt.to_ascii_lowercase().contains("password") && stored_password.is_some() {
                     vec![stored_password.take().unwrap_or_default()]
                 } else if p.batch_mode {
                     return Ok(None);
