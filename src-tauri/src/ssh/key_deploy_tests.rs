@@ -50,61 +50,34 @@ fn an_existing_file_is_backed_up_and_its_last_line_kept_whole() {
     let backup = out.backup.clone().unwrap();
     assert_eq!(std::fs::read_to_string(&backup).unwrap(), OTHER);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{OTHER}\n{LINE}\n"));
+}
 
-    // Undo removes the added entry and keeps the existing line delimiter.
-    let undo = undo_command(Platform::Posix, &tilde(), LINE, "me", Some(&backup)).unwrap();
-    assert_eq!(run(h.path(), &undo).status, Status::Undone);
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{OTHER}\n"));
+#[test]
+fn posix_rollback_never_issues_a_command_without_a_shared_writer_protocol() {
+    for backup in [None, Some("/tmp/authorized_keys.reachercm-1")] {
+        assert_eq!(undo_command(Platform::Posix, &tilde(), LINE, "me", backup).unwrap_err(), POSIX_MANUAL);
+        assert_eq!(restore_command(Platform::Posix, &tilde(), LINE, "me", backup).unwrap_err(), POSIX_MANUAL);
+    }
 }
 
 #[cfg(unix)]
 #[test]
-fn undo_without_a_backup_takes_out_only_that_key() {
-    let h = home();
-    std::fs::create_dir(h.path().join(".ssh")).unwrap();
-    let file = h.path().join(".ssh/authorized_keys");
-    std::fs::write(&file, format!("{OTHER}\n{LINE}\n")).unwrap();
-    let undo = undo_command(Platform::Posix, &tilde(), LINE, "me", None).unwrap();
-    assert_eq!(run(h.path(), &undo).status, Status::Undone);
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{OTHER}\n"));
-}
-
-#[cfg(unix)]
-#[test]
-fn undo_keeps_concurrent_grants_revocations_and_similar_lines() {
+fn posix_script_rejects_rollback_even_with_an_exact_match_and_a_backup() {
     let h = home();
     std::fs::create_dir(h.path().join(".ssh")).unwrap();
     let file = h.path().join(".ssh/authorized_keys");
     std::fs::write(&file, format!("{OTHER}\n")).unwrap();
-    let bare = key_body(LINE).unwrap();
-    let added = run(h.path(), &add_command(Platform::Posix, &tilde(), &bare, "me").unwrap());
-    assert_eq!(added.status, Status::Added);
-    let undo = undo_command(Platform::Posix, &tilde(), &bare, "me", added.backup.as_deref()).unwrap();
-    let prefix = format!("# {bare}\r\nrestrict {LINE}\n# příliš\n");
-    let grant = "ssh-ed25519 AAAA new grant";
-    std::fs::write(&file, format!("{prefix}{bare}\n{grant}")).unwrap();
-    let result = run(h.path(), &undo);
-    assert_eq!(result.status, Status::Undone, "{result:?}");
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{prefix}{grant}"));
-}
-
-#[cfg(unix)]
-#[test]
-fn undo_refuses_missing_edited_or_ambiguous_entries_without_writing() {
-    let h = home();
-    let file = h.path().join(".ssh/authorized_keys");
     let added = run(h.path(), &add_command(Platform::Posix, &tilde(), LINE, "me").unwrap());
     assert_eq!(added.status, Status::Added);
-    let undo = undo_command(Platform::Posix, &tilde(), LINE, "me", None).unwrap();
-    for content in [format!("{OTHER}\n"), format!("{LINE} edited\n"), format!("restrict {LINE}\n"),
-                    format!("{LINE}\n{LINE}\n"), LINE.to_string()] {
-        std::fs::write(&file, &content).unwrap();
-        assert_eq!(run(h.path(), &undo).code.as_deref(), Some("conflict"));
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), content);
+    let backup = added.backup.unwrap();
+    for live in [format!("{OTHER}\n{LINE}\n"), format!("{LINE}\nssh-ed25519 AAAA new grant\n")] {
+        std::fs::write(&file, &live).unwrap();
+        for action in ["undo", "restore"] {
+            let cmd = posix_command(action, &tilde(), LINE, &key_body(LINE).unwrap(), &backup);
+            assert_eq!(run(h.path(), &cmd).code.as_deref(), Some("conflict"));
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), live);
+        }
     }
-    std::fs::remove_file(&file).unwrap();
-    assert_eq!(run(h.path(), &undo).code.as_deref(), Some("conflict"));
-    assert!(!file.exists());
 }
 
 #[test]
@@ -192,9 +165,9 @@ fn sudo_writes_as_the_other_user() {
     let meta = std::fs::metadata(&file).unwrap();
     use std::os::unix::fs::MetadataExt;
     assert_ne!(meta.uid(), 0, "written as the other user, not root");
-    let undo = undo_command(Platform::Posix, &Target::User { name: "kdtest".into() }, LINE, "me", None).unwrap();
-    let out = std::process::Command::new("sh").arg("-c").arg(&undo).output().unwrap();
-    assert_eq!(parse(&String::from_utf8_lossy(&out.stdout), "").status, Status::Undone);
+    let cleanup = remove_command(Platform::Posix, &Target::User { name: "kdtest".into() }, LINE, "me", false).unwrap();
+    let out = std::process::Command::new("sh").arg("-c").arg(&cleanup).output().unwrap();
+    assert_eq!(parse(&String::from_utf8_lossy(&out.stdout), "").status, Status::Removed);
     let missing = add_command(Platform::Posix, &Target::User { name: "nosuchuser9".into() }, LINE, "me").unwrap();
     let out = std::process::Command::new("sh").arg("-c").arg(&missing).output().unwrap();
     assert_eq!(parse(&String::from_utf8_lossy(&out.stdout), "").code.as_deref(), Some("no_user"));
@@ -231,25 +204,7 @@ fn live_deploy_then_login_with_the_new_key() {
     assert!(ssh(&new, "true").0, "the new key logs in");
     let (_, out, err) = ssh(&boot, &add_command(Platform::Posix, &Target::Login, &public, &user).unwrap());
     assert_eq!(parse(&out, &err).status, Status::Present);
-    let (_, out, err) = ssh(&boot, &undo_command(Platform::Posix, &Target::Login, &public, &user, added.backup.as_deref()).unwrap());
-    assert_eq!(parse(&out, &err).status, Status::Undone);
-    assert!(!ssh(&new, "true").0, "undo took the key back");
-    assert!(ssh(&boot, "true").0, "the old key still works");
-
-    // Rotate by hand, as the dialog does: add the new key, prove it, then
-    // remove the old one through a login with the new key.
-    let (_, out, err) = ssh(&boot, &add_command(Platform::Posix, &Target::Login, &public, &user).unwrap());
-    assert_eq!(parse(&out, &err).status, Status::Added);
-    let old = std::fs::read_to_string(format!("{boot}.pub")).unwrap();
-    let (_, out, err) = ssh(&new, &remove_command(Platform::Posix, &Target::Login, &old, &user, true).unwrap());
-    let removed = parse(&out, &err);
-    assert_eq!(removed.status, Status::Removed, "{removed:?}");
-    assert!(!ssh(&boot, "true").0, "the old key no longer logs in");
-    assert!(ssh(&new, "true").0, "the new key still does");
-    // Put the old key back from the backup, then remove the new one for good.
-    let (_, out, err) = ssh(&new, &restore_command(Platform::Posix, &Target::Login, &old, &user, removed.backup.as_deref()).unwrap());
-    assert_eq!(parse(&out, &err).status, Status::Undone);
-    assert!(ssh(&boot, "true").0);
+    // Explicit cleanup of the test key. Keep the bootstrap login intact.
     let (_, out, err) = ssh(&boot, &remove_command(Platform::Posix, &Target::Login, &public, &user, false).unwrap());
     let gone = parse(&out, &err);
     assert_eq!(gone.status, Status::Removed);
@@ -294,10 +249,7 @@ fn a_key_can_be_commented_out_instead() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("# removed by Reacher CM: {LINE}\n{OTHER}\n"));
     // A commented-out key counts as gone.
     assert_eq!(run(h.path(), &remove_command(Platform::Posix, &tilde(), LINE, "me", true).unwrap()).status, Status::Absent);
-    // Undo with the backup brings it back.
-    let undo = restore_command(Platform::Posix, &tilde(), LINE, "me", out.backup.as_deref()).unwrap();
-    assert_eq!(run(h.path(), &undo).status, Status::Undone);
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{LINE}\n{OTHER}\n"));
+    assert_eq!(std::fs::read_to_string(out.backup.unwrap()).unwrap(), format!("{LINE}\n{OTHER}\n"));
 }
 
 #[test]
@@ -315,11 +267,8 @@ fn undoing_a_removal_puts_the_key_back() {
     // RouterOS has no backup: the key is added again, never removed again.
     let mt = restore_command(Platform::Mikrotik, &Target::Login, LINE, "admin", None).unwrap();
     assert_eq!(mt, add_command(Platform::Mikrotik, &Target::Login, LINE, "admin").unwrap());
-    // Without a backup a server gets the key added; with one, the backup comes back.
-    let posix = restore_command(Platform::Posix, &tilde(), LINE, "me", None).unwrap();
-    assert_eq!(posix, add_command(Platform::Posix, &tilde(), LINE, "me").unwrap());
-    let back = restore_command(Platform::Posix, &tilde(), LINE, "me", Some("/x/.reachercm-1")).unwrap();
-    assert_ne!(back, undo_command(Platform::Posix, &tilde(), LINE, "me", Some("/x/.reachercm-1")).unwrap());
+    let win = restore_command(Platform::Windows, &Target::Login, LINE, "me", None).unwrap();
+    assert_eq!(win, add_command(Platform::Windows, &Target::Login, LINE, "me").unwrap());
 }
 
 #[test]

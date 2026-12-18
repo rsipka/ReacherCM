@@ -43,7 +43,8 @@ for (const status of ['added', 'present']) {
 			op: { kind: 'immurok', publicKey }
 		});
 		assert.equal(result.result, refused ? 'failed' : status);
-		assert.deepEqual(actions, refused && status === 'added' ? ['add', 'undo'] : ['add']);
+		assert.deepEqual(actions, ['add']);
+		if (refused) assert.equal(result.reason, status === 'added' ? 'sshkeys.manual_cleanup' : 'sshkeys.deploy_fail_new_refused');
 		assert.equal(logins.length, 2);
 		const [original, test] = logins;
 		assert.equal(original.deploymentKeyTest, false);
@@ -77,7 +78,28 @@ globalThis.ipc = async (cmd, p) => {
 	if (cmd === 'ssh_connect' && p.deploymentKeyTest) throw new Error('touch timed out');
 };
 globalThis.deploy = async (p) => p.action === 'add' ? { status: 'added', backup: 'backup' } : { status: 'failed', code: 'conflict' };
-const conflict = await deployTo(host, run);
+const conflict = await deployTo({ ...host, platform: 'windows' }, run);
 assert.equal(conflict.result, 'failed');
 assert.equal(conflict.reason, 'sshkeys.deploy_fail_conflict');
 console.log('RouterOS skipped before connection and rollback conflicts surfaced');
+
+// A failed removal or rotation must never replay a POSIX backup. Even when
+// cleanup was requested, keep the backup and surface its location.
+for (const kind of ['remove', 'rotate', 'deploy']) {
+	const actions = [];
+	let logins = 0;
+	globalThis.ipc = async (cmd) => {
+		if (cmd === 'ssh_connect' && ++logins === (kind === 'rotate' ? 3 : 2)) throw new Error('login refused');
+	};
+	globalThis.deploy = async ({ action }) => {
+		actions.push(action);
+		return { status: action === 'add' ? 'added' : 'removed', file: '/keys', backup: '/keys.backup' };
+	};
+	const op = kind === 'rotate' ? { kind, oldKeyId: 'old', newKeyId: 'new' } : { kind, keyId: 'key' };
+	const result = await deployTo(host, { ...run, dropBackups: true, op });
+	assert.equal(result.reason, kind === 'deploy' ? 'sshkeys.manual_cleanup' : 'sshkeys.manual_restore');
+	assert.equal(result.file, '/keys');
+	assert.match(result.detail, /keys\.backup/);
+	assert.deepEqual(actions, kind === 'rotate' ? ['add', 'remove'] : [kind === 'deploy' ? 'add' : 'remove']);
+}
+console.log('POSIX verification failures leave files and backups alone');

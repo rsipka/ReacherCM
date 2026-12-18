@@ -9,7 +9,7 @@
 //! permissions. MikroTik RouterOS takes the key through `/user ssh-keys add`.
 //!
 //! Whether a fresh login with the new key works is checked by the caller,
-//! which then asks for [`undo_command`] if it does not.
+//! which reports manual cleanup on POSIX if verification fails.
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use serde::{Deserialize, Serialize};
@@ -120,8 +120,13 @@ fn check(platform: Platform, target: &Target) -> Result<(), String> {
     }
 }
 
-/// The POSIX side. Arguments: action (`add`/`undo`), file (`@sshd` for the
-/// one sshd reads), the line, the key body, the backup to restore.
+// Editors and configuration managers need not honor flock. There is no
+// shared writer protocol or atomic compare-and-replace for authorized_keys.
+// Refuse rollback before issuing a remote command, even for an unchanged file.
+const POSIX_MANUAL: &str = "POSIX rollback requires manual cleanup. Check authorized_keys.";
+
+/// POSIX arguments: action, file (`@sshd` for sshd's default), public line,
+/// key body, and backup path for explicit backup deletion.
 pub const POSIX: &str = r##"echo @@REACHERCM-KD1
 act=$1 spec=$2 line=$3 key=$4 bak=$5
 if [ "$spec" = "@sshd" ]; then
@@ -136,34 +141,10 @@ fi
 case "$f" in /*) ;; *) f="$HOME/$f" ;; esac
 echo "@@FILE $f"
 d=$(dirname "$f")
-if [ "$act" = undo ]; then
-  # Only an exact, unique line is ours. Work from a fresh snapshot so
-  # other grants, revocations and comments survive the approval window.
-  conflict() { echo "@@FAIL conflict"; exit 0; }
-  [ -f "$f" ] && [ ! -L "$f" ] || conflict
-  tmp=$(mktemp -d "$d/.reachercm-undo.XXXXXXXX") || conflict
-  trap 'rm -rf "$tmp"' EXIT
-  cp -p "$f" "$tmp/current" && cp -p "$tmp/current" "$tmp/next" || conflict
-  export LC_ALL=C
-  # Decline binary files on awk implementations that truncate at NUL.
-  tr -d '\000' < "$tmp/current" > "$tmp/text" && cmp -s "$tmp/current" "$tmp/text" || conflict
-  # Byte offsets keep unrelated bytes, even a final unterminated line.
-  offset=$(entry="$line" awk '
-    $0 == ENVIRON["entry"] { at=pos; count++ }
-    { pos+=length($0)+1 }
-    END { if (count!=1) exit 1; printf "%.0f", at }
-  ' "$tmp/current") || conflict
-  end=$((offset + ${#line} + 1))
-  [ "$end" -le "$(wc -c < "$tmp/current")" ] || conflict
-  { head -c "$offset" "$tmp/current" && tail -c "+$((end+1))" "$tmp/current"; } > "$tmp/next" || conflict
-  cmp -s "$tmp/current" "$f" && [ ! -L "$f" ] || conflict
-  mv -f "$tmp/next" "$f" && echo @@UNDONE || echo "@@FAIL undo"
-  exit 0
-fi
-if [ "$act" = restore ]; then
-  cat "$bak" > "$f" && echo @@UNDONE || echo "@@FAIL undo"
-  exit 0
-fi
+case "$act" in
+  add|remove|comment|dropbackup) ;;
+  *) echo "@@FAIL conflict"; exit 0 ;;
+esac
 if [ "$act" = dropbackup ]; then
   case "$bak" in *.reachercm-*) rm -f "$bak" && echo @@UNDONE || echo "@@FAIL undo" ;; *) echo "@@FAIL undo" ;; esac
   exit 0
@@ -386,7 +367,7 @@ pub fn undo_command(
     }
     let key = key_body(line).ok_or("That public key is not in OpenSSH format.")?;
     Ok(match platform {
-        Platform::Posix => posix_command("undo", target, line, &key, ""),
+        Platform::Posix => return Err(POSIX_MANUAL.into()),
         Platform::Windows => windows_command(&windows_script("undo", target, line, &key, "")),
         Platform::Mikrotik => {
             let user = mikrotik_user(target, login_user);
@@ -410,17 +391,14 @@ pub fn restore_command(
     backup: Option<&str>,
 ) -> Result<String, String> {
     match (platform, backup.filter(|b| !b.is_empty())) {
-        (Platform::Mikrotik, _) | (_, None) => add_command(platform, target, public_line, login_user),
-        (_, Some(b)) => {
+        (Platform::Posix, _) => Err(POSIX_MANUAL.into()),
+        (Platform::Mikrotik, _) | (Platform::Windows, None) => add_command(platform, target, public_line, login_user),
+        (Platform::Windows, Some(b)) => {
             check(platform, target)?;
             if !b.contains(".reachercm-") || b.contains(['\n', '\r', '\0']) {
                 return Err("Invalid backup path.".into());
             }
-            Ok(if platform == Platform::Windows {
-                windows_command(&windows_script("restore", target, "", "", b))
-            } else {
-                posix_command("restore", target, "", "", b)
-            })
+            Ok(windows_command(&windows_script("restore", target, "", "", b)))
         }
     }
 }

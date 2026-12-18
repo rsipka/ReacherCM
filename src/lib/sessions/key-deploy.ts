@@ -6,8 +6,8 @@
  * tab and without asking for anything: a session that would need a typed
  * password, or a personal login not yet chosen, is skipped with a reason.
  * The key is added by the backend (src-tauri/src/ssh/key_deploy.rs), then a
- * fresh login with the new key alone is tried; if that fails the change is
- * taken back.
+ * fresh login with the new key alone is tried. POSIX failures need manual
+ * cleanup because external writers may change the file during verification.
  */
 
 import type { SessionConfig, JumpHostConfig } from '#lib/ipc/sessions.js';
@@ -304,6 +304,15 @@ export async function deployTo(h: DeployHost, run: DeployRun): Promise<HostResul
 	/** Put a change back; the result says whether that worked. */
 	// 'undo' takes an added key back out; 'restore' puts a removed one back.
 	const undo = async (how: 'undo' | 'restore', key: { keyId?: string; publicKey?: string }, out: DeployOutcome, refused: string, done: string, kept: string): Promise<HostResult> => {
+		// POSIX has no lock shared with every editor of authorized_keys.
+		// Keep the backup and report the live change even if SSH is gone.
+		if (h.platform === 'posix') {
+			return step({
+				state: 'done', result: 'failed', file: out.file,
+				reason: how === 'undo' ? 'sshkeys.manual_cleanup' : 'sshkeys.manual_restore',
+				detail: [out.backup, refused].filter(Boolean).join('\n')
+			});
+		}
 		step({ state: 'undoing', file: out.file });
 		const back = await act(how, key, out.backup).catch((e) => ({ status: 'failed', detail: String(e) }) as DeployOutcome);
 		if (back.code === 'conflict') {

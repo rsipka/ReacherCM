@@ -332,7 +332,11 @@
 				</section>
 			{/if}
 
-			<p class="note">{t(`sshkeys.${mode}_how`)}</p>
+			{#if !targets.length || targets.some((h) => h.platform === 'posix')}
+				<p class="note warn-text">{t('sshkeys.posix_verification')}</p>
+			{:else}
+				<p class="note">{t(`sshkeys.${mode}_how`)}</p>
+			{/if}
 		</div>
 	{:else}
 		<div class="body">
@@ -355,6 +359,10 @@
 							<span class="name">{h.name}</span>
 							<span class="status">{line(r)}</span>
 						</div>
+						{#if r?.reason === 'sshkeys.manual_cleanup' || r?.reason === 'sshkeys.manual_restore'}
+							{@const affected = r.reason === 'sshkeys.manual_cleanup' ? (immurok ?? loginKey) : key}
+							<div class="sub mono">{affected?.fingerprint || affected?.publicKey || foreign?.line}</div>
+						{/if}
 						{#if r?.file}<div class="sub mono">{r.file}</div>{/if}
 						{#if r?.detail}<div class="sub mono detail">{r.detail}</div>{/if}
 					</li>
