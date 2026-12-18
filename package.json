@@ -19,6 +19,7 @@
     "sync-server-features:test": "node --experimental-strip-types scripts/sync-server-features-test.mjs",
     "vault-approval-qr:test": "node --experimental-strip-types scripts/vault-approval-qr-test.mjs",
     "sync-vault-setup:test": "node scripts/sync-vault-setup-live-test.mjs",
+    "modal-escape:test": "node --experimental-strip-types scripts/modal-escape-test.mjs",
     "immurok-settings:test": "node --experimental-strip-types --import ./scripts/resolve-lib.mjs scripts/immurok-settings-test.mjs",
     "immurok-deploy:test": "node --experimental-strip-types scripts/immurok-deploy-test.mjs",
     "web-agent-choice:test": "node --experimental-strip-types scripts/web-agent-choice-test.mjs",
