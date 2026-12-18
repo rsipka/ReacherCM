@@ -242,7 +242,7 @@
 		</svg>
 		<span class="text">
 			<span class="name">{c.name}</span>
-			<span class="sub">{c.domain ? `${c.domain}\\` : ''}{c.username} · {c.auth_method?.type === 'Key' ? t('web.cred_uses_key') : t('web.cred_uses_password')}</span>
+			<span class="sub">{c.domain ? `${c.domain}\\` : ''}{c.username} · {c.auth_method?.type === 'Agent' ? t('credential.auth_agent') : c.auth_method?.type === 'Key' ? t('web.cred_uses_key') : t('web.cred_uses_password')}</span>
 		</span>
 	</button>
 {/snippet}

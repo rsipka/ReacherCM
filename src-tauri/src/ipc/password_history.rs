@@ -150,7 +150,7 @@ mod tests {
     fn only_typed_passwords_count() {
         assert_eq!(typed_password(&AuthMethod::Password { password: Some("x".into()), password_ref: None }), Some("x"));
         assert_eq!(typed_password(&AuthMethod::Password { password: Some(String::new()), password_ref: None }), None);
-        assert_eq!(typed_password(&AuthMethod::Agent), None);
+        assert_eq!(typed_password(&AuthMethod::Agent { agent_key: None }), None);
     }
 
     #[test]

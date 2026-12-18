@@ -60,7 +60,7 @@ fn no_ref_keys_are_written_when_unset() {
     })
     .unwrap();
     assert_eq!(key, serde_json::json!({ "type": "Key", "path": "/k" }));
-    assert_eq!(serde_json::to_value(AuthMethod::Agent).unwrap(), serde_json::json!({ "type": "Agent" }));
+    assert_eq!(serde_json::to_value(AuthMethod::Agent { agent_key: None }).unwrap(), serde_json::json!({ "type": "Agent" }));
 }
 
 #[test]

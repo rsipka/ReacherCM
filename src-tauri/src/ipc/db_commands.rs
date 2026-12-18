@@ -1576,7 +1576,7 @@ mod tests {
                     host: "attacker.example".into(),
                     port: 22,
                     username: "j".into(),
-                    auth_method: crate::state::AuthMethod::Agent,
+                    auth_method: crate::state::AuthMethod::Agent { agent_key: None },
                     credential_id: None,
                     credential: None,
                 }])

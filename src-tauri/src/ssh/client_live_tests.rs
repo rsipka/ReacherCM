@@ -793,6 +793,7 @@ async fn live_headless_tunnels() {
         let mut handle = russh::client::connect_stream(opts.config.clone(), ssh_socket, handler).await.unwrap();
         super::login(&mut handle, &user, &auth, &opts, None, &host, port).await.unwrap().into_result().unwrap();
         let ssh = HeadlessConnection {
+            has_agent_pin: false,
             handle: Arc::new(tokio::sync::Mutex::new(handle)),
             jump_handles: Vec::new(),
         };

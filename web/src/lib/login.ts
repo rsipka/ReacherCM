@@ -33,3 +33,19 @@ export function withPassword(raw: Record<string, any>, typed: string, fresh: boo
 	return out;
 }
 
+
+/** Only password logins default to the password form. Preserve desktop
+ * logins in full until the user explicitly selects a different method. */
+export function credentialSelection(auth?: Record<string, any>): string {
+	if (!auth || auth.type === 'Password') return '';
+	if (auth.type === 'Key' && auth.key_id) return auth.key_id;
+	return '@kept';
+}
+
+export function withCredentialLogin(raw: Record<string, any>, selection: string, password: string, fresh: boolean): Record<string, any> {
+	if (selection === '@kept') return raw;
+	if (!selection) return withPassword(raw, password, fresh, true);
+	const before = raw.auth_method;
+	const keep = before?.type === 'Key' && before.key_id === selection && before.passphrase;
+	return { ...raw, auth_method: { type: 'Key', key_id: selection, ...(keep ? { passphrase: before.passphrase } : {}) } };
+}

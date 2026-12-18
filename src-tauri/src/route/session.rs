@@ -138,7 +138,7 @@ pub fn without_secrets(steps: &[RouteStep]) -> Vec<RouteStep> {
                         *passphrase = None;
                         *key_content = None;
                     }
-                    AuthMethod::Agent => {}
+                    AuthMethod::Agent { .. } => {}
                 }
                 RouteStep::Jump(j)
             }

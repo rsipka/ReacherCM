@@ -4,6 +4,7 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+- **Linked SSH agent keys** — Choose an Immurok or system agent key in a saved credential. Sessions, folders and jump hosts can share the credential while keeping the private key on the device. Pinned logins require the desktop app.
 - **Immurok discovery** — The Linux session editor can automatically list Immurok SSH keys. Review key labels and fingerprints, check a saved selection and copy a public key without signing.
 - **SSH agent keys** — In the desktop session editor, choose one public key from the system agent or the Linux Immurok companion. A pinned login stops if that key is missing or refused. Immurok shows a touch request with a separate 40-second signing timeout. Open pinned sessions in the desktop app, including when using them as jump hosts.
 

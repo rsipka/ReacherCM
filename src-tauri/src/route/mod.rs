@@ -71,6 +71,14 @@ impl std::fmt::Debug for Dialer {
 }
 
 impl Dialer {
+    pub(crate) fn has_agent_pin(&self) -> bool {
+        match self.0.as_ref() {
+            Leg::Ssh { ssh, .. } => ssh.has_agent_pin,
+            Leg::Proxy { before, .. } => before.has_agent_pin(),
+            Leg::Direct | Leg::Wireguard(_) | Leg::Link(_) => false,
+        }
+    }
+
     pub fn direct() -> Self {
         Self(Arc::new(Leg::Direct))
     }

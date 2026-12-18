@@ -2138,6 +2138,8 @@
 			domain: c.domain?.trim() ? c.domain : session.domain,
 			credential: { id: c.id, name: c.name, folder_id: null, missing: false },
 			one_off_credential: c.id,
+			// The selected credential supplies its own pin for this login.
+			ssh_options: session.ssh_options ? { ...session.ssh_options, agent_key: null } : session.ssh_options,
 		};
 	}
 	function oneOffCredential(s: SessionConfig): string | undefined {
@@ -2527,6 +2529,7 @@
 				host: j.host,
 				port: j.port,
 				username: j.username,
+				agentKey: j.auth_method.agent_key,
 				authMethod: j.auth_method.type === 'Key' ? 'key' : j.auth_method.type.toLowerCase(),
 				// A password manager entry wins; the plaintext goes only without one.
 				password: j.auth_method.type === 'Password' && !j.auth_method.password_ref ? j.auth_method.password : undefined,
@@ -2546,6 +2549,7 @@
 			const via = sessions.find((s) => s.id === viaId && sessionKind(s) === 'ssh');
 			if (!via) throw t('session.address_via_missing');
 			const hops = [...(via.jump_chain ?? []), { host: via.host, port: via.port, username: via.username, auth_method: via.auth_method }].map(hopParams);
+			hops[hops.length - 1].agentKey ??= via.ssh_options?.agent_key;
 			if (hops.some((h) => h.passwordRef || h.keyPassphraseRef)) throw t('session.address_via_refs', { name: via.name });
 			return hops;
 		};
@@ -2597,6 +2601,8 @@
 				host: addr.host,
 				port: addr.port,
 				username: session.username,
+				agentKey: session.auth_method.agent_key,
+				oneOffCredentialId: oneOffCredential(session),
 				authMethod: authType === 'Key' ? 'key' : authType.toLowerCase(),
 				password: passwordToUse,
 				passwordRef,
@@ -2757,7 +2763,7 @@
 			// what this needs — offering a password instead would be answering
 			// a question nobody asked.
 			const needsPassphrase = /passphrase/i.test(errStr);
-			if (!untrusted && isAuthRejection && !needsPassphrase && !passwordFallback && session.auth_method.type !== 'Password') {
+			if (!session.auth_method.agent_key && !session.ssh_options?.agent_key && !untrusted && isAuthRejection && !needsPassphrase && !passwordFallback && session.auth_method.type !== 'Password') {
 				passwordFallback = true;
 				fallbackPassword = '';
 			}

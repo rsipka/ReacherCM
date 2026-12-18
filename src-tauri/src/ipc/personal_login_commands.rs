@@ -147,7 +147,7 @@ mod tests {
             name: id.into(),
             username: "me".into(),
             domain: None,
-            auth_method: AuthMethod::Agent,
+            auth_method: AuthMethod::Agent { agent_key: None },
             vault_id: vault.map(Into::into),
             password_history: None,
             folder_id: None,

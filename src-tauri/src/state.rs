@@ -684,7 +684,19 @@ pub enum AuthMethod {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         passphrase_ref: Option<crate::pwmanager::SecretRef>,
     },
-    Agent,
+    Agent {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent_key: Option<crate::ssh::userauth::AgentKey>,
+    },
+}
+
+impl AuthMethod {
+    pub(crate) fn agent_key(&self) -> Option<&crate::ssh::userauth::AgentKey> {
+        match self {
+            Self::Agent { agent_key } => agent_key.as_ref(),
+            _ => None,
+        }
+    }
 }
 
 // Saved secrets are wiped from memory when the value holding them goes, so
@@ -698,7 +710,7 @@ impl Drop for AuthMethod {
                 passphrase.zeroize();
                 key_content.zeroize();
             }
-            AuthMethod::Agent => {}
+            AuthMethod::Agent { .. } => {}
         }
     }
 }
