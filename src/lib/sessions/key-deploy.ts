@@ -6,8 +6,8 @@
  * tab and without asking for anything: a session that would need a typed
  * password, or a personal login not yet chosen, is skipped with a reason.
  * The key is added by the backend (src-tauri/src/ssh/key_deploy.rs), then a
- * fresh login with the new key alone is tried; if that fails the change is
- * taken back.
+ * fresh login with the new key alone is tried. POSIX failures need manual
+ * cleanup because external writers may change the file during verification.
  */
 
 import type { SessionConfig, JumpHostConfig } from '#lib/ipc/sessions.js';
@@ -18,7 +18,7 @@ import { sshKeyDeploy, type DeployAction, type DeployOutcome, type DeployPlatfor
 /** What the far side runs, from the OS the session was seen with. */
 export function platformFor(detectedOs: string | null | undefined): DeployPlatform {
 	if (detectedOs === 'windows') return 'windows';
-	if (detectedOs === 'mikrotik') return 'mikrotik';
+	if (detectedOs === 'mikrotik' || detectedOs === 'routeros') return 'mikrotik';
 	return 'posix';
 }
 
@@ -201,6 +201,7 @@ export interface HostResult {
 /** What to do on every server. */
 export type Operation =
 	| { kind: 'deploy'; keyId: string; passphrase?: string }
+	| { kind: 'immurok'; publicKey: string }
 	/** A vault key, or a public line seen on a server; `comment` keeps the
 	 *  line as a comment instead of deleting it. */
 	| { kind: 'remove'; keyId?: string; publicKey?: string; comment: boolean }
@@ -235,16 +236,19 @@ async function tryLogin(params: Omit<SshConnectParams, 'id'>): Promise<string | 
 	}
 }
 
-/** The host's login, but with only this vault key. */
-function withKey(p: Omit<SshConnectParams, 'id'>, target: DeployTarget, keyId: string, passphrase?: string): Omit<SshConnectParams, 'id'> {
+type VerificationKey = { keyId: string; publicKey?: never } | { publicKey: string; keyId?: never };
+
+/** Preserve the route and replace only the login being tested. */
+function withKey(p: Omit<SshConnectParams, 'id'>, target: DeployTarget, key: VerificationKey, passphrase?: string): Omit<SshConnectParams, 'id'> {
 	return {
 		...p,
 		username: target.kind === 'user' ? target.name : p.username,
-		authMethod: 'key',
+		authMethod: key.publicKey !== undefined ? 'agent' : 'key',
 		deploymentKeyTest: true,
+		deploymentImmurokKey: key.publicKey,
 		agentKey: undefined,
 		sshOptions: p.sshOptions ? { ...p.sshOptions, agent_key: null } : p.sshOptions,
-		keyId,
+		keyId: key.keyId,
 		keyPath: undefined,
 		keyPassphrase: passphrase || undefined,
 		keyPassphraseRef: undefined,
@@ -266,8 +270,17 @@ export async function deployTo(h: DeployHost, run: DeployRun): Promise<HostResul
 		run.onstep(h, r);
 		return r;
 	};
+	// RouterOS removal relies on key-owner. Immurok public lines have no
+	// owner comment, so a failed verification could leave the key installed.
+	if (run.op.kind === 'immurok' && h.platform === 'mikrotik') {
+		return step({ state: 'done', result: 'skipped', reason: 'sshkeys.deploy_blocked_immurok_routeros' });
+	}
 	if (!h.params) return step({ state: 'done', result: 'skipped', reason: `sshkeys.deploy_blocked_${h.blocked ?? 'no_saved_login'}` });
 	const params = h.params;
+	// A jump login must not turn a custom-file operation into a full rotation.
+	if (run.op.kind === 'rotate' && run.target.kind === 'path' && run.isJump(h)) {
+		return step({ state: 'done', result: 'skipped' });
+	}
 	const target: DeployTarget = run.isJump(h) ? { kind: 'login' } : run.target;
 	const op = run.op;
 	const loginKey = params.authMethod === 'key' ? params.keyId : undefined;
@@ -295,8 +308,20 @@ export async function deployTo(h: DeployHost, run: DeployRun): Promise<HostResul
 	/** Put a change back; the result says whether that worked. */
 	// 'undo' takes an added key back out; 'restore' puts a removed one back.
 	const undo = async (how: 'undo' | 'restore', key: { keyId?: string; publicKey?: string }, out: DeployOutcome, refused: string, done: string, kept: string): Promise<HostResult> => {
+		// POSIX has no lock shared with every editor of authorized_keys.
+		// Keep the backup and report the live change even if SSH is gone.
+		if (h.platform === 'posix') {
+			return step({
+				state: 'done', result: 'failed', file: out.file,
+				reason: how === 'undo' ? 'sshkeys.manual_cleanup' : 'sshkeys.manual_restore',
+				detail: [out.backup, refused].filter(Boolean).join('\n')
+			});
+		}
 		step({ state: 'undoing', file: out.file });
 		const back = await act(how, key, out.backup).catch((e) => ({ status: 'failed', detail: String(e) }) as DeployOutcome);
+		if (back.code === 'conflict') {
+			return step({ state: 'done', result: 'failed', reason: 'sshkeys.deploy_fail_conflict', detail: refused, file: out.file });
+		}
 		const ok = back.status === 'undone';
 		return step({ state: 'done', result: 'failed', reason: ok ? done : kept, detail: ok ? refused : `${refused}\n${back.detail}`.trim(), file: out.file });
 	};
@@ -321,31 +346,34 @@ export async function deployTo(h: DeployHost, run: DeployRun): Promise<HostResul
 			return finish({ state: 'done', result: 'removed', file: out.file });
 		}
 
-		const newKey = op.kind === 'deploy' ? op.keyId : op.newKeyId;
+		const newKey: VerificationKey = op.kind === 'immurok'
+			? { publicKey: op.publicKey }
+			: { keyId: op.kind === 'deploy' ? op.keyId : op.newKeyId };
+		const passphrase = op.kind === 'immurok' ? undefined : op.passphrase;
 		step({ state: 'adding' });
 		let added: DeployOutcome;
 		try {
-			added = await act('add', { keyId: newKey });
+			added = await act('add', newKey);
 		} catch (e) {
 			return step({ state: 'done', result: 'failed', reason: 'sshkeys.deploy_fail_write', detail: String(e) });
 		}
 		if (added.status !== 'added' && added.status !== 'present') {
 			return step({ state: 'done', result: 'failed', reason: failReason(added), detail: added.detail, file: added.file });
 		}
-		if (added.backup) backups.push({ key: { keyId: newKey }, path: added.backup });
-		if (op.kind === 'deploy' && added.status === 'present') return step({ state: 'done', result: 'present', file: added.file });
-		// A file named by hand may not be one sshd reads: nothing to log in to.
+		if (added.backup) backups.push({ key: newKey, path: added.backup });
+		// A custom file may not be read by sshd. Preserve the old key and
+		// the backup even when the replacement was already in the file.
 		if (target.kind === 'path') {
-			if (op.kind === 'deploy') return finish({ state: 'done', result: 'unverified', file: added.file });
-		} else {
-			step({ state: 'testing', file: added.file });
-			const refused = await tryLogin(withKey(params, target, newKey, op.passphrase));
-			if (refused !== null) {
-				if (added.status === 'present') return step({ state: 'done', result: 'failed', reason: 'sshkeys.deploy_fail_new_refused', detail: refused, file: added.file });
-				return undo('undo', { keyId: newKey }, added, refused, 'sshkeys.deploy_fail_login_undone', 'sshkeys.deploy_fail_login_kept');
-			}
+			return step({ state: 'done', result: added.status === 'present' ? 'present' : 'unverified', file: added.file });
 		}
-		if (op.kind === 'deploy') return finish({ state: 'done', result: 'added', file: added.file });
+		if (op.kind === 'deploy' && added.status === 'present') return step({ state: 'done', result: 'present', file: added.file });
+		step({ state: 'testing', file: added.file });
+		const refused = await tryLogin(withKey(params, target, newKey, passphrase));
+		if (refused !== null) {
+			if (added.status === 'present') return step({ state: 'done', result: 'failed', reason: 'sshkeys.deploy_fail_new_refused', detail: refused, file: added.file });
+			return undo('undo', newKey, added, refused, 'sshkeys.deploy_fail_login_undone', 'sshkeys.deploy_fail_login_kept');
+		}
+		if (op.kind !== 'rotate') return finish({ state: 'done', result: added.status, file: added.file });
 
 		// Rotate: the new key is proven, so the old one can go.
 		step({ state: 'removing', file: added.file });
@@ -360,9 +388,9 @@ export async function deployTo(h: DeployHost, run: DeployRun): Promise<HostResul
 			return step({ state: 'done', result: 'failed', reason: 'sshkeys.deploy_fail_old_kept', detail: removed.detail, file: added.file });
 		}
 		if (removed.backup) backups.push({ key: old, path: removed.backup });
-		if (removed.status === 'removed' && target.kind !== 'path') {
+		if (removed.status === 'removed') {
 			step({ state: 'testing', file: removed.file });
-			const refused = await tryLogin(withKey(params, target, newKey, op.passphrase));
+			const refused = await tryLogin(withKey(params, target, newKey, passphrase));
 			if (refused !== null) return undo('restore', old, removed, refused, 'sshkeys.deploy_fail_lockout_undone', 'sshkeys.deploy_fail_login_kept');
 		}
 		return finish({ state: 'done', result: 'rotated', file: added.file, usesOldKey: loginKey === op.oldKeyId });

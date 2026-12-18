@@ -92,6 +92,8 @@ export interface SshConnectParams {
   oneOffCredentialId?: string;
   /** Only the verification login for a newly deployed vault key. */
   deploymentKeyTest?: boolean;
+  /** Exact public line installed by the Immurok deployment operation. */
+  deploymentImmurokKey?: string;
   id: string;
   host: string;
   port: number;
@@ -237,6 +239,7 @@ export async function sshConnect(params: SshConnectParams, signal?: AbortSignal)
     agentKey: params.agentKey ?? null,
     oneOffCredentialId: params.oneOffCredentialId ?? null,
     deploymentKeyTest: params.deploymentKeyTest === true,
+    deploymentImmurokKey: params.deploymentImmurokKey ?? null,
     password: params.password,
     keyPath: params.keyPath,
     keyPassphrase: params.keyPassphrase,
