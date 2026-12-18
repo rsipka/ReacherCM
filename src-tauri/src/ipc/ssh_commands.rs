@@ -10,6 +10,10 @@ fn linked_pin(method: &AuthMethod) -> Result<Option<AgentKey>, String> {
     }
 }
 
+fn same_linked_pin(method: &AuthMethod, requested: Option<&AgentKey>) -> Result<bool, String> {
+    Ok(linked_pin(method)?.as_ref() == requested)
+}
+
 /// Parameters for a jump host received from the frontend.
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,6 +37,24 @@ pub struct JumpHostConnectParams {
     /// `keyPassphraseRef` (or `key_passphrase_ref`).
     #[serde(default, alias = "key_passphrase_ref")]
     pub key_passphrase_ref: Option<crate::pwmanager::SecretRef>,
+}
+
+fn hop_pins(hops: &[crate::state::JumpHostConfig]) -> Result<Vec<(usize, AgentKey)>, String> {
+    let mut pins = Vec::new();
+    for (i, hop) in hops.iter().enumerate() {
+        if let Some(pin) = linked_pin(&hop.auth_method)? { pins.push((i, pin)); }
+    }
+    Ok(pins)
+}
+
+fn requested_hop_pins(hops: &[JumpHostConnectParams]) -> Result<Vec<(usize, AgentKey)>, String> {
+    let mut pins = Vec::new();
+    for (i, hop) in hops.iter().enumerate() {
+        if let Some(id) = hop.key_id.as_deref() {
+            if let Some(pin) = AgentKey::from_ref(id)? { pins.push((i, pin)); }
+        }
+    }
+    Ok(pins)
 }
 
 /// The login is wiped from memory when the connect is done with it.
@@ -490,6 +512,7 @@ pub async fn ssh_connect(
     terminal: Option<crate::ssh::terminal::TerminalOptions>,
     wireguard: Option<String>,
     prepared: Option<bool>,
+    one_off_login: Option<bool>,
 ) -> Result<String, String> {
     let cancel = state.ssh_manager.lock().await.begin_connect(&id, prepared.unwrap_or(false))?;
     let mut connlog = None;
@@ -645,7 +668,7 @@ pub async fn ssh_connect(
         // briefly, to register the finished connection (a single HashMap insert).
         // ssh_config settings for the target: resolved here, before connecting.
         let mut target_opts: crate::ssh::client::HopOptions =
-            crate::ssh::sshconf::session::plan_for_login(ssh_options.as_ref(), &host, port, &username, false, pin).into();
+            crate::ssh::sshconf::session::plan_for_login(ssh_options.as_ref(), &host, port, &username, false, pin.clone()).into();
         // LogLevel/LogVerbose: everything logged while connecting is collected
         // for the terminal, and shown with the error if the connection fails.
         // A saved session keeps the host keys it trusts, for every hop.
@@ -662,6 +685,37 @@ pub async fn ssh_connect(
         let mut wireguard = wireguard;
         if let Some(sid) = session_id.as_deref().filter(|s| !s.is_empty()) {
             let (stored, vias) = crate::ipc::session_commands::stored_session_and_via(&state, sid).await?;
+            let changed = || format!("The saved SSH key selection for '{}' changed. Open the saved session again.", stored.name);
+            // Reconnect remembers the previous attempt. Do not sign with a
+            // superseded linked key, or reconnect unpinned after a pin was added.
+            if stored.kind == crate::state::SessionKind::Ssh {
+                if !one_off_login.unwrap_or(false) && !same_linked_pin(&stored.auth_method, pin.as_ref())? {
+                    return Err(changed());
+                }
+                let requested = jump_chain.as_deref().unwrap_or_default();
+                if let Some(alt) = stored.alt_address(&host, port).filter(|_| stored.host != host || stored.port != port) {
+                    if let Some(via) = alt.via_session_id.as_deref() {
+                        let via = crate::ipc::session_commands::stored_session(&state, via).await?;
+                        let mut expected = hop_pins(via.jump_chain.as_deref().unwrap_or_default())?;
+                        if let Some(key) = linked_pin(&via.auth_method)?.or_else(|| {
+                            if matches!(via.auth_method, AuthMethod::Agent) {
+                                via.ssh_options.as_ref().and_then(|o| o.agent_key.clone())
+                            } else { None }
+                        }) {
+                            expected.push((via.jump_chain.as_ref().map_or(0, Vec::len), key));
+                        }
+                        if requested_hop_pins(requested)? != expected { return Err(changed()); }
+                    } else if (alt.direct || alt.via_wireguard.is_some()) && !requested_hop_pins(requested)?.is_empty() {
+                        return Err(changed());
+                    } else if !alt.direct && alt.via_wireguard.is_none()
+                        && requested_hop_pins(requested)? != hop_pins(stored.jump_chain.as_deref().unwrap_or_default())?
+                    {
+                        return Err(changed());
+                    }
+                } else if requested_hop_pins(requested)? != hop_pins(stored.jump_chain.as_deref().unwrap_or_default())? {
+                    return Err(changed());
+                }
+            }
             // An RDP session's file manager and a server management
             // session's text console go the session's way too.
             let main = crate::route::session::is_main(&stored, &host, port);
@@ -1407,6 +1461,22 @@ pub fn inspect_key_file(path: String) -> crate::ssh::keyfile::KeyFileInfo {
 #[cfg(test)]
 mod auth_choice_tests {
     use super::*;
+
+    #[test]
+    fn reusing_a_snapshot_cannot_skip_a_new_or_changed_linked_pin() {
+        let id = format!("@reacher-agent:immurok:SHA256:{}", "a".repeat(43));
+        let current = AuthMethod::Key {
+            key_id: Some(id.clone()), path: None, key_content: None,
+            passphrase: None, passphrase_ref: None,
+        };
+        let matching = AgentKey::from_ref(&id).unwrap().unwrap();
+        let stale = AgentKey { immurok: true, fingerprint: format!("SHA256:{}", "b".repeat(43)) };
+        assert!(same_linked_pin(&current, Some(&matching)).unwrap());
+        assert!(!same_linked_pin(&current, Some(&stale)).unwrap());
+        assert!(!same_linked_pin(&current, None).unwrap());
+        assert!(!same_linked_pin(&AuthMethod::Agent, Some(&matching)).unwrap());
+        assert!(same_linked_pin(&AuthMethod::Agent, None).unwrap());
+    }
 
     fn key() -> Option<KeySource> {
         Some(KeySource::Material("k".into()))

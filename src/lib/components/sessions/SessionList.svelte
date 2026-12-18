@@ -2624,6 +2624,7 @@
 				sshOptions: session.ssh_options ?? null,
 				// Password manager entries are taken from the stored session.
 				sessionId: session.id,
+				oneOffLogin: !!oneOffCredential(session),
 				// An address marked direct goes straight, without the session's
 				// jump hosts or proxy.
 				jumpChain: addr.viaSessionId ? viaChain(addr.viaSessionId) : addr.routed && !addr.tunnelOnly ? jumpChain : undefined,

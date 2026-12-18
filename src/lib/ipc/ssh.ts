@@ -87,6 +87,8 @@ export interface ProxyConfig {
 }
 
 export interface SshConnectParams {
+  /** The user explicitly chose a different credential for this tab. */
+  oneOffLogin?: boolean;
   id: string;
   host: string;
   port: number;
@@ -224,6 +226,7 @@ export async function sshConnect(params: SshConnectParams, signal?: AbortSignal)
   const connection = invoke<string>('ssh_connect', {
     id: params.id,
     prepared: !!signal,
+    oneOffLogin: params.oneOffLogin ?? null,
     host: params.host,
     port: params.port,
     username: params.username,
