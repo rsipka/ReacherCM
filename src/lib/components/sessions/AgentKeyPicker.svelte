@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { autoDetect, setAutoDetect } from '#lib/state/immurok.js';
+	import { isLinuxDesktop } from '#lib/platform.js';
 	import { onMount } from 'svelte';
 	import { invoke } from '@tauri-apps/api/core';
 	import { writeText } from '@tauri-apps/plugin-clipboard-manager';
@@ -13,27 +15,19 @@
 		status: 'idle' | 'loading' | 'ready' | 'unavailable';
 		keys: Key[];
 	};
-	const preference = 'ssh.immurok.autoDetect';
-	const linux = typeof navigator !== 'undefined' && navigator.platform.startsWith('Linux');
+	const linux = isLinuxDesktop();
 	let { pin = $bindable(), disabled }: { pin?: SshOptions['agent_key']; disabled: boolean } = $props();
-	let automatic = $state(true);
 	let system = $state<Provider>({ name: 'SSH Agent', immurok: false, status: 'idle', keys: [] });
 	let hardware = $state<Provider>({ name: 'Immurok', immurok: true, status: 'idle', keys: [] });
 	const group = $props.id();
 
 	onMount(() => {
-		try {
-			automatic = localStorage.getItem(preference) !== 'off';
-		} catch { /* Storage may be disabled. */ }
-		if (linux && automatic) void discover(hardware);
+		if (linux && $autoDetect) void discover(hardware);
 		if (pin && !pin.immurok) void discover(system);
 	});
 
 	function toggle(enabled: boolean) {
-		automatic = enabled;
-		try {
-			localStorage.setItem(preference, enabled ? 'on' : 'off');
-		} catch { /* Keep this editor usable without local storage. */ }
+		setAutoDetect(enabled);
 		if (enabled) void discover(hardware);
 	}
 
@@ -63,7 +57,7 @@
 	<legend>{t('session.agent_pin')}</legend>
 	<label><input type="radio" name={group} checked={!pin} onchange={() => (pin = null)} />{t('session.agent_auto')}</label>
 	{#if linux}
-		<label><input type="checkbox" checked={automatic} onchange={(e) => toggle(e.currentTarget.checked)} />{t('session.agent_detect')}</label>
+		<label><input type="checkbox" checked={$autoDetect} onchange={(e) => toggle(e.currentTarget.checked)} />{t('session.agent_detect')}</label>
 	{/if}
 	{#each [system, hardware] as provider (provider.name)}
 		{#if !provider.immurok || linux || pin?.immurok}

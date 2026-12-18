@@ -11,6 +11,7 @@
  * own language.
  */
 
+import { isLinuxDesktop } from '#lib/platform.js';
 import type { PageId } from './settings-pages.js';
 
 export interface IndexedRow {
@@ -27,7 +28,13 @@ export interface IndexedRow {
 	phoneOnly?: boolean;
 }
 
+const immurokRows: IndexedRow[] = isLinuxDesktop() ? [
+	{ page: 'immurok', label: 'session.agent_detect', desc: 'settings.immurok_hint', words: 'ssh agent hardware fingerprint discovery', desktopOnly: true },
+	{ page: 'immurok', label: 'sidebar.ssh_keys', desc: 'session.agent_cached', words: 'generate deploy public keys', desktopOnly: true }
+] : [];
+
 export const SETTINGS_INDEX: IndexedRow[] = [
+	...immurokRows,
 	{ page: 'tags', label: 'tags.page', desc: 'tags.page_hint', words: 'label marker colour color circle square hexagon production dev' },
 	{ page: 'sync', label: 'vault_setup.title', words: 'join personal vault create request access qr' },
 	{ page: 'sync', label: 'sync_account.device_approvals', words: 'approve link phone tablet compare code' },

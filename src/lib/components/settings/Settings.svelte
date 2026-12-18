@@ -5,6 +5,7 @@
 	import Modal from '#lib/components/shared/Modal.svelte';
 	import GeneralTab from './GeneralTab.svelte';
 	import AppearanceTab from './AppearanceTab.svelte';
+	import ImmurokTab from './ImmurokTab.svelte';
 	import SecurityTab from './SecurityTab.svelte';
 	import SyncBackendSection from './SyncBackendSection.svelte';
 	import SyncStatusSection from './SyncStatusSection.svelte';
@@ -276,6 +277,8 @@
 	{:else if id === 'remote'}
 		<SettingsCard><AppearanceTab part="rdp" /></SettingsCard>
 		<Advanced><AppearanceTab part="rdp-adv" /></Advanced>
+	{:else if id === 'immurok'}
+		<SettingsCard><ImmurokTab /></SettingsCard>
 	{:else if id === 'security'}
 		<SettingsCard><SecurityTab /></SettingsCard>
 	{:else if id === 'pwmanagers'}

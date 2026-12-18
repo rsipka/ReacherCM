@@ -16,7 +16,7 @@
 	import { save as saveDialog } from '@tauri-apps/plugin-dialog';
 	import { t } from '#lib/state/i18n.svelte.js';
 	import { addToast } from '#lib/state/toasts.svelte.js';
-	import { isMobile } from '#lib/platform.js';
+	import { isMobile, isLinuxDesktop } from '#lib/platform.js';
 	import { positionMenu } from '#lib/utils/positionMenu.js';
 	import { longPress } from '#lib/utils/longPress.js';
 	import {
@@ -262,7 +262,7 @@
 <div class="keys-panel">
 	<div class="head">
 		<p class="intro">{t('sshkeys.intro')}</p>
-		{#if desktop && typeof navigator !== 'undefined' && navigator.platform.startsWith('Linux')}
+		{#if isLinuxDesktop()}
 			<Button size="sm" onclick={() => (immurok = true)}>Immurok</Button>
 		{/if}
 		<button class="add-btn" title={t('sshkeys.overview_open')} aria-label={t('sshkeys.overview_open')} onclick={() => (overview = true)}>

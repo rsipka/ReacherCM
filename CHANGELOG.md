@@ -4,6 +4,7 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+- **Immurok settings on Linux** — Open Settings → Integrations → Immurok to control automatic key discovery, check the companion and manage SSH keys.
 - **Custom SSH key paths** — Rotation adds the replacement and keeps the old key. Test a new login with the replacement alone before removing the old key separately.
 - **Immurok SSH keys on Linux** — Open Immurok in Vault → SSH keys to generate a key on the device or deploy a public key to selected servers. Each server gets a fresh login test using the selected device key. Saved logins stay unchanged. If verification fails on POSIX, the app leaves the file untouched and shows which key needs manual cleanup.
 - **Linked SSH agent keys** — Choose an Immurok or system agent key in a saved credential. Sessions, folders and jump hosts can share the credential while keeping the private key on the device. Pinned logins require the desktop app.

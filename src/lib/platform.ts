@@ -7,6 +7,10 @@
  * from Chromium (issue #47).
  */
 
+export function isLinuxDesktop(): boolean {
+	return typeof navigator !== 'undefined' && navigator.platform.startsWith('Linux') && !isMobile();
+}
+
 export function isMac(): boolean {
 	return typeof navigator !== 'undefined' && /Mac|iPod|iPhone|iPad/.test(navigator.platform);
 }
