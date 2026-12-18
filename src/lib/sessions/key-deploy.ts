@@ -241,6 +241,7 @@ function withKey(p: Omit<SshConnectParams, 'id'>, target: DeployTarget, keyId: s
 		...p,
 		username: target.kind === 'user' ? target.name : p.username,
 		authMethod: 'key',
+		deploymentKeyTest: true,
 		agentKey: undefined,
 		sshOptions: p.sshOptions ? { ...p.sshOptions, agent_key: null } : p.sshOptions,
 		keyId,

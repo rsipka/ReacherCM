@@ -90,6 +90,8 @@ export interface ProxyConfig {
 export interface SshConnectParams {
   /** The saved login selected with Connect with, including on reconnect. */
   oneOffCredentialId?: string;
+  /** Only the verification login for a newly deployed vault key. */
+  deploymentKeyTest?: boolean;
   id: string;
   host: string;
   port: number;
@@ -234,6 +236,7 @@ export async function sshConnect(params: SshConnectParams, signal?: AbortSignal)
     authMethod: params.authMethod,
     agentKey: params.agentKey ?? null,
     oneOffCredentialId: params.oneOffCredentialId ?? null,
+    deploymentKeyTest: params.deploymentKeyTest === true,
     password: params.password,
     keyPath: params.keyPath,
     keyPassphrase: params.keyPassphrase,

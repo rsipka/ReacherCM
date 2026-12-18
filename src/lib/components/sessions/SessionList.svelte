@@ -2138,6 +2138,8 @@
 			domain: c.domain?.trim() ? c.domain : session.domain,
 			credential: { id: c.id, name: c.name, folder_id: null, missing: false },
 			one_off_credential: c.id,
+			// The selected credential supplies its own pin for this login.
+			ssh_options: session.ssh_options ? { ...session.ssh_options, agent_key: null } : session.ssh_options,
 		};
 	}
 	function oneOffCredential(s: SessionConfig): string | undefined {

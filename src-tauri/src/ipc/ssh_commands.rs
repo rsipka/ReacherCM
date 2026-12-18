@@ -106,18 +106,32 @@ fn session_pin(s: &SessionConfig) -> Option<&AgentKey> {
     s.auth_method.agent_key().or_else(|| s.ssh_options.as_ref()?.agent_key.as_ref())
 }
 
-// A tab retains its original login across reconnects. Compare the pins before
-// opening any hop, including their provider and position in the active route.
-fn check_agent_pins(
+// A tab can predate the pin entirely. Always compare against the current
+// login, even when the cached method is a password or a private key.
+fn check_target_pin(
+    auth: &AuthParams,
     submitted: Option<&AgentKey>,
     current: Option<&AgentKey>,
+    deployment_key_test: bool,
+) -> Result<(), String> {
+    // Deployment verifies the new vault key alone, without agent fallback.
+    if deployment_key_test && !auth.allow_agent && submitted.is_none()
+        && matches!(auth.key.as_ref().map(|k| &k.source), Some(KeySource::Material(_)))
+    {
+        return Ok(());
+    }
+    if submitted != current || (current.is_some() && (!auth.allow_agent || auth.key.is_some())) {
+        return Err(STALE_PIN.into());
+    }
+    Ok(())
+}
+
+// Even a deployment test has to authenticate every hop as currently saved.
+fn check_jump_pins(
     jumps: &[JumpHostConnectParams],
     route: Option<&SessionConfig>,
     via: bool,
 ) -> Result<(), String> {
-    if submitted != current {
-        return Err(STALE_PIN.into());
-    }
     let mut expected = Vec::new();
     if let Some(s) = route {
         for j in s.jump_chain.iter().flatten() {
@@ -498,6 +512,7 @@ pub async fn ssh_connect(
     auth_method: String,
     agent_key: Option<AgentKey>,
     one_off_credential_id: Option<String>,
+    deployment_key_test: Option<bool>,
     password: Option<String>,
     key_path: Option<String>,
     key_passphrase: Option<String>,
@@ -527,7 +542,10 @@ pub async fn ssh_connect(
     let attempt = Box::pin(async {
         // Only the approvals of the person connecting count: a session synced
         // from a vault others can write to cannot approve its own commands.
-        let mut ssh_options = ssh_options.map(|o| o.effective());
+        // Keep the tab's original pin even if password manager approvals
+        // below require reloading the saved routing options.
+        let submitted_pin = agent_key.as_ref().or_else(|| ssh_options.as_ref()?.agent_key.as_ref());
+        let mut ssh_options = ssh_options.as_ref().map(|o| o.effective());
         // X11 Desktop: the channel starts the desktop, never a shell or tmux.
         let tmux = if x11_desktop.is_some() { None } else { tmux };
         let shell = match &x11_desktop {
@@ -620,7 +638,11 @@ pub async fn ssh_connect(
             // The ssh_config settings decide where the login really goes
             // (HostName, ProxyJump): the stored session's, which the approvals
             // were given for.
-            ssh_options = stored.ssh_options.clone().map(|o| o.effective());
+            ssh_options = stored.ssh_options.as_ref().map(|o| {
+                let mut options = o.effective();
+                options.agent_key = submitted_pin.cloned();
+                options
+            });
             // One operation: if the manager's passphrase must be asked for, it
             // is asked once for all of these, not once per entry.
             let reason = crate::pwmanager::Reason::Connect(stored.name.clone());
@@ -667,7 +689,7 @@ pub async fn ssh_connect(
         // briefly, to register the finished connection (a single HashMap insert).
         // ssh_config settings for the target: resolved here, before connecting.
         let mut target_opts: crate::ssh::client::HopOptions =
-            crate::ssh::sshconf::session::login_plan(ssh_options.as_ref(), &host, port, &username, false, agent_key.as_ref()).into();
+            crate::ssh::sshconf::session::login_plan(ssh_options.as_ref(), &host, port, &username, false, submitted_pin).into();
         // LogLevel/LogVerbose: everything logged while connecting is collected
         // for the terminal, and shown with the error if the connection fails.
         // A saved session keeps the host keys it trusts, for every hop.
@@ -696,22 +718,16 @@ pub async fn ssh_connect(
                 let route = via.as_ref().or_else(|| {
                     (!alt.is_some_and(|a| a.direct || a.via_wireguard.is_some())).then_some(&stored)
                 });
-                // A private-key deployment can explicitly test a different key
-                // without using the agent. Its jump hosts still need checking.
                 let selected;
-                let (submitted, current) = if auth.allow_agent || agent_key.is_some() {
-                    let linked = if let Some(id) = one_off_credential_id.as_deref() {
-                        selected = crate::ipc::session_commands::one_off_agent_key(&state, sid, id).await?;
-                        selected.as_ref()
-                    } else {
-                        stored.auth_method.agent_key()
-                    };
-                    (agent_key.as_ref().or_else(|| ssh_options.as_ref()?.agent_key.as_ref()),
-                     linked.or_else(|| stored.ssh_options.as_ref()?.agent_key.as_ref()))
+                let current = if let Some(id) = one_off_credential_id.as_deref() {
+                    selected = crate::ipc::session_commands::one_off_agent_key(&state, sid, id).await?;
+                    selected.as_ref()
                 } else {
-                    (None, None)
+                    session_pin(&stored)
                 };
-                check_agent_pins(submitted, current, jump_chain.as_deref().unwrap_or_default(), route, via.is_some())?;
+                let key_test = deployment_key_test.unwrap_or(false) && one_off_credential_id.is_none();
+                check_target_pin(&auth, submitted_pin, current, key_test)?;
+                check_jump_pins(jump_chain.as_deref().unwrap_or_default(), route, via.is_some())?;
             }
             let uses_route = stored.route.is_some()
                 && match stored.alt_address(&host, port) {
@@ -1463,14 +1479,34 @@ mod auth_choice_tests {
             {"host":"jump","port":22,"username":"user","authMethod":"agent","agentKey":new}
         ])).unwrap();
         let current = session_pin(&stored);
-        assert!(check_agent_pins(Some(&new), current, &jumps, Some(&stored), false).is_ok());
-        assert!(check_agent_pins(Some(&old), current, &jumps, Some(&stored), false).is_err());
-        assert!(check_agent_pins(Some(&old), None, &[], None, false).is_err());
-        assert!(check_agent_pins(None, current, &[], None, false).is_err());
+        let agent = build_auth("agent", None, None, None, false).unwrap();
+        assert!(check_target_pin(&agent, Some(&new), current, false).is_ok());
+        assert!(check_target_pin(&agent, Some(&old), current, false).is_err());
+        assert!(check_target_pin(&agent, Some(&old), None, false).is_err());
+        assert!(check_target_pin(&agent, None, current, false).is_err());
+        assert!(check_jump_pins(&jumps, Some(&stored), false).is_ok());
         jumps[0].agent_key = Some(old);
-        assert!(check_agent_pins(current, current, &jumps, Some(&stored), false).is_err());
+        assert!(check_jump_pins(&jumps, Some(&stored), false).is_err());
         jumps[0].agent_key = None;
-        assert!(check_agent_pins(current, current, &jumps, Some(&stored), false).is_err());
+        assert!(check_jump_pins(&jumps, Some(&stored), false).is_err());
+    }
+
+    #[test]
+    fn pinning_blocks_previously_open_password_and_private_key_tabs() {
+        let pin = AgentKey { immurok: true, fingerprint: "new".into() };
+        let password = build_auth("password", Some("pw".into()), None, None, false).unwrap();
+        let private = build_auth("key", None, key(), None, false).unwrap();
+        let fallback = build_auth("key", None, key(), None, true).unwrap();
+        let file = build_auth("key", None, Some(KeySource::Path("id".into())), None, false).unwrap();
+        for auth in [&password, &private, &fallback, &file] {
+            assert_eq!(check_target_pin(auth, None, Some(&pin), false).unwrap_err(), STALE_PIN);
+            assert!(check_target_pin(auth, Some(&pin), Some(&pin), false).is_err());
+            assert!(check_target_pin(auth, None, None, false).is_ok());
+        }
+        assert!(check_target_pin(&private, None, Some(&pin), true).is_ok());
+        for auth in [&password, &fallback, &file] {
+            assert!(check_target_pin(auth, None, Some(&pin), true).is_err());
+        }
     }
 
     fn key() -> Option<KeySource> {
