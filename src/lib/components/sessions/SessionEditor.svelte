@@ -42,6 +42,7 @@
 	 *  resize the dialog and move its headers. */
 	const DIALOG_HEIGHT = 'min(85vh, 880px)';
 	import { APP_FILES_SHARE } from '#lib/ipc/rdp.js';
+	import AgentKeyPicker from './AgentKeyPicker.svelte';
 	import SshOptionsSection from './SshOptionsSection.svelte';
 	import SessionHostKeys from './SessionHostKeys.svelte';
 	import PasswordHistory from './PasswordHistory.svelte';
@@ -1268,7 +1269,8 @@
 		// here included, so the session list can flag a weaker session.
 		const mine = [...new Set([...(sshOptions.my_accepted_weakenings ?? []), ...(sshSection?.acceptedNow() ?? [])])];
 		const finalOptions: SshOptions = { ...sshOptions, my_accepted_weakenings: mine };
-		const hasOptions = !desktop && (!!finalOptions.imported || (finalOptions.lines ?? []).length > 0 || finalOptions.keepalive_interval != null);
+		if (authType !== 'Agent' || usedCredential || personal) delete finalOptions.agent_key;
+		const hasOptions = !desktop && (!!finalOptions.agent_key || !!finalOptions.imported || (finalOptions.lines ?? []).length > 0 || finalOptions.keepalive_interval != null);
 		const sshOptionsToSave = hasOptions ? finalOptions : null;
 
 		const proxyConfig = !desktop && routeSaved.proxy ? (({ type: _, ...p }) => p as ProxySessionConfig)(routeSaved.proxy) : null;
@@ -2424,7 +2426,11 @@
 			</div>
 		</div>
 
-		{#if authType === 'Password'}
+		{#if authType === 'Agent' && !isMobile()}
+			{#key editSession?.id}
+				<AgentKeyPicker bind:pin={sshOptions.agent_key} disabled={saving} />
+			{/key}
+		{:else if authType === 'Password'}
 			<Input label={t('session.password_optional')} type="password" bind:value={password} placeholder={t('session.stored_encrypted')} disabled={saving} />
 			{@render pastPasswords()}
 		{:else if authType === 'Manager'}

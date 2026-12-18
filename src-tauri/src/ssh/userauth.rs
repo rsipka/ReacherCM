@@ -19,6 +19,48 @@ use russh::keys::{Algorithm, Certificate, HashAlg, PrivateKey, PublicKey};
 use super::client::{decode_key, expand_tilde, key_is_encrypted, AuthBy, AuthOutcome, AuthParams, KeySource, SshError};
 use super::prompt::{self, Field, Kind};
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AgentKey {
+    pub immurok: bool,
+    pub fingerprint: String,
+}
+
+// The session can select a provider but cannot supply an arbitrary socket.
+async fn agent_keys(immurok: bool) -> Result<(Agent, Vec<AgentIdentity>), String> {
+    let choice = if immurok {
+        if !cfg!(target_os = "linux") {
+            return Err("The Immurok socket requires Linux".into());
+        }
+        AgentChoice::Socket(std::env::var("IMMUROK_AGENT_SOCKET").ok()
+            .filter(|s| !s.is_empty()).unwrap_or_else(|| "/run/immurok/agent.sock".into()))
+    } else {
+        AgentChoice::Default
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let mut agent = connect_agent(&choice).await.ok_or("SSH agent unavailable")?;
+        let mut keys = agent.request_identities().await.map_err(|e| e.to_string())?;
+        // A certificate needs a distinct selector and certificate authentication.
+        keys.retain(|id| matches!(id, AgentIdentity::PublicKey { .. }));
+        Ok((agent, keys))
+    }).await.map_err(|_| "SSH agent timed out".to_string())?
+}
+
+fn fingerprint(id: &AgentIdentity) -> String {
+    id.public_key().fingerprint(HashAlg::Sha256).to_string()
+}
+
+fn selected_key(keys: &[AgentIdentity], expected: &str) -> Result<PublicKey, SshError> {
+    keys.iter().find(|id| fingerprint(id) == expected)
+        .map(|id| id.public_key().into_owned())
+        .ok_or_else(|| err("Selected SSH key is missing from the agent"))
+}
+
+#[tauri::command]
+pub async fn ssh_agent_keys(immurok: bool) -> Result<Vec<(String, String)>, String> {
+    let (_, keys) = agent_keys(immurok).await?;
+    Ok(keys.iter().map(|id| (fingerprint(id), id.public_key().algorithm().to_string())).collect())
+}
+
 /// Where the agent's keys come from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AgentChoice {
@@ -54,6 +96,7 @@ pub struct AuthPolicy {
     pub certificate_files: Vec<String>,
     pub identities_only: bool,
     pub agent: AgentChoice,
+    pub agent_key: Option<AgentKey>,
     /// PubkeyAcceptedAlgorithms after assembly; `None` for OpenSSH's default.
     pub pubkey_algorithms: Option<Vec<String>>,
     pub batch_mode: bool,
@@ -494,6 +537,24 @@ pub(crate) async fn authenticate<H: russh::client::Handler>(
     ui: Ui<'_>,
 ) -> Result<AuthOutcome, SshError> {
     let mut outcome = AuthOutcome::default();
+    // A pinned login has no other identities or fallback methods. Re-read
+    // the agent at login since keys can change order or disappear.
+    if let Some(pin) = &p.agent_key {
+        if !auth.allow_agent || auth.key.is_some() || !p.methods.contains(&MethodKind::PublicKey) {
+            return Err(err("Pinned agent key requires Agent authentication and public keys enabled"));
+        }
+        let (mut signer, keys) = agent_keys(pin.immurok).await.map_err(err)?;
+        let key = selected_key(&keys, &pin.fingerprint)?;
+        let server_rsa = handle.best_supported_rsa_hash().await.ok().flatten();
+        let hash = signing_hash(&key, false, p, server_rsa)
+            .ok_or_else(|| err("Selected SSH key is excluded by the algorithm policy"))?;
+        if handle.authenticate_publickey_with(user, key, hash, &mut signer).await.map_err(err)?.success() {
+            outcome.by = Some(AuthBy::Agent);
+        } else {
+            outcome.refused_key = Some(pin.fingerprint.clone());
+        }
+        return Ok(outcome);
+    }
     // "none" first: the server answers with the methods it takes.
     let mut methods = match step(handle.authenticate_none(user).await.map_err(err)?) {
         Step::Success => {
@@ -818,6 +879,7 @@ impl AuthPolicy {
             certificate_files,
             identities_only: flag(Kw::IdentitiesOnly, false),
             agent,
+            agent_key: None,
             pubkey_algorithms,
             batch_mode: flag(Kw::BatchMode, false),
             password_prompts: o.first(Kw::NumberOfPasswordPrompts).and_then(|n| n.parse().ok()).unwrap_or(3),
@@ -839,6 +901,20 @@ impl AuthPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pinned_agent_key_never_substitutes_another_identity() {
+        let make = || AgentIdentity::from(PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)
+            .unwrap().public_key().clone());
+        let mut keys = vec![make(), make()];
+        let fp = fingerprint(&keys[1]);
+        let key = selected_key(&keys, &fp).unwrap();
+        assert_eq!(key, *keys[1].public_key());
+        keys.swap(0, 1);
+        assert_eq!(key, selected_key(&keys, &fp).unwrap());
+        keys.remove(0);
+        assert!(selected_key(&keys, &fp).is_err());
+    }
 
     fn policy(text: &str, imported: bool) -> AuthPolicy {
         let src = crate::ssh::sshconf::resolve::Source { path: "c".into(), text: Some(text.into()), user: true };

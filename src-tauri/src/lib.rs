@@ -577,6 +577,7 @@ pub fn run() {
             // SSH commands
             ssh_prepare_connect,
             ssh_connect,
+            crate::ssh::userauth::ssh_agent_keys,
             crate::ipc::ssh_commands::ssh_probe_addresses,
             crate::ipc::net_commands::net_resolve,
             crate::ipc::net_commands::net_ping,
@@ -1330,6 +1331,7 @@ pub fn run() {
             // SSH commands
             ssh_prepare_connect,
             ssh_connect,
+            crate::ssh::userauth::ssh_agent_keys,
             crate::ipc::ssh_commands::ssh_probe_addresses,
             crate::ipc::net_commands::net_resolve,
             crate::ipc::net_commands::net_ping,
