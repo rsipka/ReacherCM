@@ -73,9 +73,9 @@ fn selected_key(keys: &[AgentIdentity], expected: &str) -> Result<PublicKey, Ssh
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentKeyInfo {
-    fingerprint: String,
+    pub(super) fingerprint: String,
     algorithm: String,
-    label: String,
+    pub(super) label: String,
     public_key: String,
 }
 

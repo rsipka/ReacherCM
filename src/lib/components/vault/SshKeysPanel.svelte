@@ -40,6 +40,7 @@
 	import SshKeyImport from '#lib/components/sessions/SshKeyImport.svelte';
 	import SshKeyGenerate from './SshKeyGenerate.svelte';
 	import KeyDeviceChooser from './KeyDeviceChooser.svelte';
+	import ImmurokKeys from './ImmurokKeys.svelte';
 	import SshKeyDeploy from './SshKeyDeploy.svelte';
 	import AuthorizedKeysOverview from './AuthorizedKeysOverview.svelte';
 	import { faPlus, faFileImport, faServer } from '@fortawesome/free-solid-svg-icons';
@@ -50,6 +51,7 @@
 	let error = $state<string | undefined>();
 
 	let generating = $state(false);
+	let immurok = $state(false);
 	let importing = $state(false);
 	/** The authorized keys of many servers, side by side. */
 	let overview = $state(false);
@@ -260,6 +262,9 @@
 <div class="keys-panel">
 	<div class="head">
 		<p class="intro">{t('sshkeys.intro')}</p>
+		{#if desktop && typeof navigator !== 'undefined' && navigator.platform.startsWith('Linux')}
+			<Button size="sm" onclick={() => (immurok = true)}>Immurok</Button>
+		{/if}
 		<button class="add-btn" title={t('sshkeys.overview_open')} aria-label={t('sshkeys.overview_open')} onclick={() => (overview = true)}>
 			<FaIcon icon={faServer} size={13} />
 		</button>
@@ -337,6 +342,10 @@
 		<div class="context-sep"></div>
 		<button class="context-item context-danger" role="menuitem" onclick={() => fromMenu(() => { deleting = key; })}>{t('common.delete')}</button>
 	</div>
+{/if}
+
+{#if immurok}
+	<ImmurokKeys onclose={() => (immurok = false)} />
 {/if}
 
 {#if generating}

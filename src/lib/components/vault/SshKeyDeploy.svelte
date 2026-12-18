@@ -21,6 +21,7 @@
 		mode: 'deploy' | 'remove' | 'rotate';
 		/** The vault key to deploy, remove, or rotate away from. */
 		key?: StoredKeyInfo;
+		immurok?: { publicKey: string; fingerprint: string };
 		/** Remove only: a key seen on a server but not in the vault. */
 		foreign?: { line: string; label: string };
 		/** Sessions to start with instead of the usual ones, e.g. the servers
@@ -30,7 +31,7 @@
 		presetUser?: string;
 		onclose: () => void;
 	}
-	let { mode, key, foreign, preselect, presetUser, onclose }: Props = $props();
+	let { mode, key, immurok, foreign, preselect, presetUser, onclose }: Props = $props();
 
 	let sessions = $state<SessionConfig[]>([]);
 	let folders = $state<Folder[]>([]);
@@ -41,6 +42,7 @@
 	let chosen = $state<string[]>([]);
 	/** Jump servers left out; every one listed is in unless unticked. */
 	let jumpsOff = $state<string[]>([]);
+	let hardwareJumps = $state<string[]>([]);
 	let targetKind = $state<DeployTarget['kind']>('login');
 	let userName = $state('');
 	let filePath = $state('~/.ssh/authorized_keys');
@@ -58,7 +60,7 @@
 	let loginKey = $derived(mode === 'rotate' ? keys.find((k) => k.id === newKeyId) : mode === 'deploy' ? key : undefined);
 	let needsPassphrase = $derived(!!loginKey && loginKey.encrypted && !loginKey.hasPassphrase);
 	let newKeys = $derived(keys.filter((k) => k.id !== key?.id && k.available && !!k.publicKey));
-	let keyName = $derived(key?.name ?? foreign?.label ?? '');
+	let keyName = $derived((immurok ? 'Immurok' : key?.name) ?? foreign?.label ?? '');
 
 	onMount(async () => {
 		try {
@@ -120,7 +122,7 @@
 
 	let picked = $derived(sessions.filter((s) => chosen.includes(s.id)));
 	let jumps = $derived(jumpHosts(picked, sessions));
-	let targets = $derived([...picked.map(sessionHost), ...jumps.filter((j) => !jumpsOff.includes(j.id))]);
+	let targets = $derived([...picked.map(sessionHost), ...jumps.filter((j) => immurok ? hardwareJumps.includes(j.id) : !jumpsOff.includes(j.id))]);
 
 	let targetReady = $derived(
 		targetKind === 'user' ? /^[A-Za-z0-9._@-]+$/.test(userName.trim()) && !userName.trim().startsWith('-') : targetKind === 'path' ? filePath.trim().length > 0 : true
@@ -148,6 +150,7 @@
 		const pass = needsPassphrase ? passphrase : undefined;
 		if (mode === 'rotate') return { kind: 'rotate', oldKeyId: key!.id, newKeyId, passphrase: pass };
 		if (mode === 'remove') return key ? { kind: 'remove', keyId: key.id, comment: commentOut } : { kind: 'remove', publicKey: foreign?.line, comment: commentOut };
+		if (immurok) return { kind: 'immurok', publicKey: immurok.publicKey };
 		return { kind: 'deploy', keyId: key!.id, passphrase: pass };
 	}
 
@@ -165,7 +168,7 @@
 			onstep: (h, r) => {
 				results[h.id] = r;
 			}
-		});
+		}, immurok ? 1 : 4);
 		phase = 'done';
 	}
 
@@ -220,6 +223,10 @@
 <Modal open={true} onclose={() => phase !== 'running' && onclose()} title={t(`sshkeys.${mode}_title`, { name: keyName })} maxWidth="620px">
 	{#if phase === 'pick'}
 		<div class="body">
+			{#if immurok}
+				<p class="mono sub">{immurok.fingerprint}</p>
+				<p class="note">{t('sshkeys.immurok_touch')}</p>
+			{/if}
 			{#if mode === 'rotate'}
 				<section>
 					<span class="field-label">{t('sshkeys.rotate_new_key')}</span>
@@ -274,13 +281,17 @@
 			{#if jumps.length > 0}
 				<section>
 					<span class="field-label">{t('sshkeys.deploy_jumps')}</span>
-					<p class="note">{t('sshkeys.deploy_jumps_hint')}</p>
+					{#if !immurok}<p class="note">{t('sshkeys.deploy_jumps_hint')}</p>{/if}
 					{#each jumps as j (j.id)}
 						<label class="check" class:blocked={!!j.blocked}>
 							<input
 								type="checkbox"
-								checked={!jumpsOff.includes(j.id)}
-								onchange={(e) => (jumpsOff = e.currentTarget.checked ? jumpsOff.filter((x) => x !== j.id) : [...jumpsOff, j.id])}
+								checked={immurok ? hardwareJumps.includes(j.id) : !jumpsOff.includes(j.id)}
+								onchange={(e) => {
+									const on = e.currentTarget.checked;
+									if (immurok) hardwareJumps = on ? [...hardwareJumps, j.id] : hardwareJumps.filter((x) => x !== j.id);
+									else jumpsOff = on ? jumpsOff.filter((x) => x !== j.id) : [...jumpsOff, j.id];
+								}}
 							/>
 							<span class="name">{j.name}</span>
 							<span class="host">{t('sshkeys.deploy_jump_for', { names: (j.jumpFor ?? []).join(', ') })}</span>
@@ -296,9 +307,11 @@
 				{#if targetKind === 'user'}
 					<div class="indent"><Input bind:value={userName} placeholder={t('sshkeys.deploy_target_user_placeholder')} /></div>
 				{/if}
-				<label class="radio"><input type="radio" bind:group={targetKind} value="path" /> <span>{t('sshkeys.deploy_target_path')}</span></label>
-				{#if targetKind === 'path'}
-					<div class="indent"><Input bind:value={filePath} /></div>
+				{#if !immurok}
+					<label class="radio"><input type="radio" bind:group={targetKind} value="path" /> <span>{t('sshkeys.deploy_target_path')}</span></label>
+					{#if targetKind === 'path'}
+						<div class="indent"><Input bind:value={filePath} /></div>
+					{/if}
 				{/if}
 				<label class="radio"><input type="radio" bind:group={targetKind} value="windowsAdmin" /> <span>{t('sshkeys.deploy_target_windows_admin')}</span></label>
 				<p class="note">{t('sshkeys.deploy_target_hint')}</p>

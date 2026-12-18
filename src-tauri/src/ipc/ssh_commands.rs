@@ -513,6 +513,7 @@ pub async fn ssh_connect(
     agent_key: Option<AgentKey>,
     one_off_credential_id: Option<String>,
     deployment_key_test: Option<bool>,
+    deployment_immurok_key: Option<String>,
     password: Option<String>,
     key_path: Option<String>,
     key_passphrase: Option<String>,
@@ -544,7 +545,15 @@ pub async fn ssh_connect(
         // from a vault others can write to cannot approve its own commands.
         // Keep the tab's original pin even if password manager approvals
         // below require reloading the saved routing options.
-        let submitted_pin = agent_key.as_ref().or_else(|| ssh_options.as_ref()?.agent_key.as_ref());
+        // For hardware deployment the public line being installed is the
+        // only source of the verification fingerprint. Never use a cached pin.
+        let hardware_test = deployment_immurok_key.as_deref().map(crate::ssh::immurok::deployment_pin).transpose()?;
+        if hardware_test.is_some() && (deployment_key_test != Some(true) || auth_method != "agent"
+            || one_off_credential_id.is_some() || agent_key.is_some() || ssh_options.as_ref().is_some_and(|o| o.agent_key.is_some()))
+        {
+            return Err("Invalid Immurok verification login".into());
+        }
+        let submitted_pin = hardware_test.as_ref().or(agent_key.as_ref()).or_else(|| ssh_options.as_ref()?.agent_key.as_ref());
         let mut ssh_options = ssh_options.as_ref().map(|o| o.effective());
         // X11 Desktop: the channel starts the desktop, never a shell or tmux.
         let tmux = if x11_desktop.is_some() { None } else { tmux };
@@ -731,7 +740,7 @@ pub async fn ssh_connect(
                     session_pin(&stored)
                 };
                 let key_test = deployment_key_test.unwrap_or(false) && one_off_credential_id.is_none();
-                check_target_pin(&auth, submitted_pin, current, key_test)?;
+                check_target_pin(&auth, submitted_pin, hardware_test.as_ref().or(current), key_test)?;
                 check_jump_pins(jump_chain.as_deref().unwrap_or_default(), route, via.is_some())?;
             }
             let uses_route = stored.route.is_some()

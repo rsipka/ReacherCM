@@ -1,0 +1,61 @@
+// Exercise the real deployment flow and IPC serialization without touching a device or host.
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+
+const mocks = {
+	'#lib/ipc/sessions.js': 'export const sessionKind = s => s.kind',
+	'#lib/ipc/sshkeys.js': 'export const sshKeyDeploy = p => globalThis.deploy(p)',
+	'#lib/state/wireguard.svelte.js': 'export function ensureSessionWireguard() {} export function ensureWireguard() {}',
+	'@tauri-apps/api/core': 'export const invoke = (cmd, p) => globalThis.ipc(cmd, p)'
+};
+registerHooks({
+	resolve(name, context, next) {
+		if (name === '#lib/ipc/ssh.js') return { shortCircuit: true, url: new URL('../src/lib/ipc/ssh.ts', import.meta.url).href };
+		if (mocks[name]) return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(mocks[name]) };
+		return next(name, context);
+	}
+});
+const { deployTo, sessionHost } = await import('../src/lib/sessions/key-deploy.ts');
+const publicKey = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl';
+const old = { immurok: false, fingerprint: 'SHA256:original' };
+const hop = { host: 'jump.example.com', port: 22, username: 'jump', auth_method: { type: 'Agent', agent_key: old } };
+const host = sessionHost({
+	id: 'saved', kind: 'ssh', host: 'server.example.com', port: 22, username: 'user',
+	auth_method: { type: 'Password', password: 'example' }, jump_chain: [hop]
+});
+for (const status of ['added', 'present']) {
+	for (const refused of [false, true]) {
+		const actions = [];
+		const logins = [];
+		globalThis.deploy = async (p) => {
+			assert.equal(p.publicKey, publicKey);
+			actions.push(p.action);
+			return p.action === 'undo' ? { status: 'undone' } : { status, backup: 'backup' };
+		};
+		globalThis.ipc = async (cmd, p) => {
+			if (cmd !== 'ssh_connect') return;
+			logins.push(p);
+			if (refused && p.deploymentKeyTest) throw new Error('device unavailable');
+			return p.id;
+		};
+		const result = await deployTo(host, {
+			isJump: () => false, onstep() {}, target: { kind: 'user', name: 'other' },
+			op: { kind: 'immurok', publicKey }
+		});
+		assert.equal(result.result, refused ? 'failed' : status);
+		assert.deepEqual(actions, refused && status === 'added' ? ['add', 'undo'] : ['add']);
+		assert.equal(logins.length, 2);
+		const [original, test] = logins;
+		assert.equal(original.deploymentKeyTest, false);
+		assert.equal(original.password, 'example');
+		assert.equal(test.deploymentKeyTest, true);
+		assert.equal(test.deploymentImmurokKey, publicKey);
+		assert.equal(test.authMethod, 'agent');
+		assert.equal(test.username, 'other');
+		assert.equal(test.password, undefined);
+		assert.equal(test.keyId, null);
+		assert.equal(test.agentKey, null);
+		assert.deepEqual(test.jumpChain[0].agentKey, old);
+	}
+}
+console.log('Immurok deployment verification and rollback passed');

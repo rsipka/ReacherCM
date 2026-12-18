@@ -5352,6 +5352,8 @@
   "titlebar.side_right": "Destra",
   "sidebar.ssh_keys": "Chiavi SSH",
   "sshkeys.intro": "Chiavi create qui o importate. Generate dalla fonte casuale sicura del sistema; la chiave privata non lascia mai il vault in chiaro.",
+  "sshkeys.immurok_generate": "Crea una chiave sul dispositivo con immurok-cli. La chiave privata rimane sul dispositivo. Usa un nome univoco di massimo 24 byte.",
+  "sshkeys.immurok_touch": "Tocca Immurok per verificare ogni accesso. Le credenziali salvate restano invariate.",
   "sshkeys.generate": "Genera chiave",
   "sshkeys.import": "Importa chiave",
   "sshkeys.none": "Ancora nessuna chiave SSH.",

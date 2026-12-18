@@ -5352,6 +5352,8 @@
   "titlebar.side_right": "右侧",
   "sidebar.ssh_keys": "SSH 密钥",
   "sshkeys.intro": "在此生成或导入的密钥。由系统的安全随机源生成；私钥绝不会以明文离开保险库。",
+  "sshkeys.immurok_generate": "使用 immurok-cli 在设备上生成密钥。私钥保留在设备上。请使用不超过 24 字节的唯一名称。",
+  "sshkeys.immurok_touch": "触摸 Immurok 验证每次登录。已保存的凭据不会更改。",
   "sshkeys.generate": "生成密钥",
   "sshkeys.import": "导入密钥",
   "sshkeys.none": "还没有 SSH 密钥。",

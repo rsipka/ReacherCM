@@ -5352,6 +5352,8 @@
   "titlebar.side_right": "Right",
   "sidebar.ssh_keys": "SSH keys",
   "sshkeys.intro": "Keys made here or imported. Made from your system's secure random source; the private key never leaves the vault unencrypted.",
+  "sshkeys.immurok_generate": "Create a key on the device with immurok-cli. The private key stays there. Use a unique name of up to 24 bytes.",
+  "sshkeys.immurok_touch": "Touch Immurok to verify each login. Saved credentials stay unchanged.",
   "sshkeys.generate": "Generate key",
   "sshkeys.import": "Import key",
   "sshkeys.none": "No SSH keys yet.",

@@ -5352,6 +5352,8 @@
   "titlebar.side_right": "Droite",
   "sidebar.ssh_keys": "Clés SSH",
   "sshkeys.intro": "Clés créées ici ou importées. Générées à partir de la source aléatoire sécurisée du système ; la clé privée ne quitte jamais le coffre en clair.",
+  "sshkeys.immurok_generate": "Créez une clé sur l’appareil avec immurok-cli. La clé privée y reste. Choisissez un nom unique de 24 octets maximum.",
+  "sshkeys.immurok_touch": "Touchez Immurok pour vérifier chaque connexion. Les identifiants enregistrés restent inchangés.",
   "sshkeys.generate": "Générer une clé",
   "sshkeys.import": "Importer une clé",
   "sshkeys.none": "Aucune clé SSH pour l'instant.",

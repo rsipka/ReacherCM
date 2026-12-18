@@ -5352,6 +5352,8 @@
   "titlebar.side_right": "Derecha",
   "sidebar.ssh_keys": "Claves SSH",
   "sshkeys.intro": "Claves creadas aquí o importadas. Generadas con la fuente aleatoria segura del sistema; la clave privada nunca sale del vault sin cifrar.",
+  "sshkeys.immurok_generate": "Crea una clave en el dispositivo con immurok-cli. La clave privada permanece allí. Usa un nombre único de hasta 24 bytes.",
+  "sshkeys.immurok_touch": "Toca Immurok para verificar cada inicio de sesión. Las credenciales guardadas no cambian.",
   "sshkeys.generate": "Generar clave",
   "sshkeys.import": "Importar clave",
   "sshkeys.none": "Aún no hay claves SSH.",
