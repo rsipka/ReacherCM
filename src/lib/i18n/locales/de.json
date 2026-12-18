@@ -6014,6 +6014,7 @@
   "web.https_closed": "Der Tab der Sitzung wurde geschlossen; öffnen Sie ihn erneut.",
   "web.https_app_only": "Das öffnet sich nur in der App: Ein Browser-Tab kann es nicht über den Weg der Sitzung öffnen.",
   "web.https_console_closed": "Öffnen Sie zuerst den Tab der Proxmox-Sitzung: Ihre Konsolen laufen darüber.",
+  "web.ssh_pinned_desktop": "Diese SSH-Sitzung erfordert einen bestimmten Agentenschlüssel. Öffnen Sie sie in der Desktop-App Reacher CM.",
   "web.ssh_route_unsupported": "„Verbinden über“ dieser Sitzung enthält einen WireGuard-Tunnel, den nur die Reacher-CM-App nutzen kann. Die Web-App verbindet über einen Reacher-Link-Agenten, Proxys und SSH-Jump-Hosts.",
   "web.route_wireguard_instead": "Diese Sitzung läuft über einen WireGuard-Tunnel, den nur die Reacher CM App öffnen kann. Wählen Sie einen Reacher Link Agenten, der den Server erreicht, anstelle des Tunnels; der Rest von „Verbinden über“ bleibt wie gespeichert.",
   "web.ssh_other_server": "Der Reacher Link-Agent dieser Sitzung gehört zu einem anderen Sync-Server.",

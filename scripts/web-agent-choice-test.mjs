@@ -20,3 +20,36 @@ assert.equal(initial({ ...plain, wireguardSkipped: true }, [first]), undefined);
 assert.equal(automaticAgent(plain, [second], 'refresh'), undefined);
 assert.equal(automaticAgent(saved, [second], 'refresh'), undefined);
 console.log('Web Link agent selection passed');
+
+// Exercise the real route planner without loading browser storage or WASM.
+// A pinned session must be refused before the browser derives a login.
+const { registerHooks } = await import('node:module');
+const mocks = {
+	'./auth': 'export const server = null',
+	'./unlocked-keys': 'export const keepPassphrase = null, keptPassphrase = null',
+	'./ssh': `
+		export class SshError extends Error {}
+		export const checkHostKey = null, connectTcp = null, hostPort = null,
+			trustHostKey = null, wasmError = null, WebSsh = null, WebTcp = null;
+		export function savedLogin() { throw new Error('unexpected login'); }
+	`
+};
+const hooks = registerHooks({
+	resolve(name, context, next) {
+		if (context.parentURL?.endsWith('/web/src/lib/route.ts') && Object.hasOwn(mocks, name)) {
+			return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(mocks[name]) };
+		}
+		return next(name, context);
+	}
+});
+const { plan } = await import('../web/src/lib/route.ts');
+hooks.deregister();
+const target = { raw: { kind: 'ssh', host: 'example.com' }, credentials: new Map() };
+assert.equal(plan(target, () => undefined).port, 22);
+for (const immurok of [false, true]) {
+	const pinned = { ...target, raw: { ...target.raw, ssh_options: { agent_key: { immurok, fingerprint: 'SHA256:test' } } } };
+	const via = { ...target, raw: { ...target.raw, route: [{ type: 'ssh', session_id: 'jump' }] } };
+	assert.throws(() => plan(pinned, () => undefined), /web\.ssh_pinned_desktop/);
+	assert.throws(() => plan(via, () => pinned), /web\.ssh_pinned_desktop/);
+}
+console.log('Web SSH agent pin enforcement passed');

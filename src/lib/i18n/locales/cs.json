@@ -6014,6 +6014,7 @@
   "web.https_closed": "Karta relace se zavřela; otevřete ji znovu.",
   "web.https_app_only": "Toto se otevírá jen v aplikaci: karta prohlížeče to přes cestu relace otevřít nemůže.",
   "web.https_console_closed": "Nejprve otevřete kartu relace Proxmox: konzole jdou přes ni.",
+  "web.ssh_pinned_desktop": "Tato relace SSH vyžaduje konkrétní klíč agenta. Otevřete ji v desktopové aplikaci Reacher CM.",
   "web.ssh_route_unsupported": "Připojit přes v této relaci obsahuje tunel WireGuard, který umí jen aplikace Reacher CM. Webová aplikace se připojuje přes agenta Reacher Link, proxy a skokové servery SSH.",
   "web.route_wireguard_instead": "Tato relace vede přes tunel WireGuard, který umí otevřít jen aplikace Reacher CM. Vyberte agenta Reacher Link, který na server dosáhne, a použije se místo tunelu; zbytek jejího Připojit přes zůstane, jak je uložen.",
   "web.ssh_other_server": "Agent Reacher Link této relace patří k jinému serveru Sync.",

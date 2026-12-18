@@ -449,6 +449,40 @@ impl FileSigner<'_> {
     }
 }
 
+// russh calls auth_sign only after the server accepts the public key.
+// Keep the network deadline active during the offer and the server reply.
+struct ImmurokSigner<'a> {
+    agent: Agent,
+    ui: Ui<'a>,
+}
+
+struct ApprovalNotice<'a>(Ui<'a>);
+
+impl Drop for ApprovalNotice<'_> {
+    fn drop(&mut self) {
+        if let Some(app) = self.0.app {
+            app.notify_complete(self.0.host, self.0.port, None);
+        }
+    }
+}
+
+impl russh::Signer for ImmurokSigner<'_> {
+    type Error = SignError;
+
+    async fn auth_sign(&mut self, key: &AgentIdentity, hash: Option<HashAlg>, data: Vec<u8>) -> Result<Vec<u8>, SignError> {
+        let _pause = super::client::pause_for_signing();
+        let _notice = ApprovalNotice(self.ui);
+        if let Some(app) = self.ui.app {
+            app.notify_start(self.ui.host, self.ui.port, "Touch your Immurok sensor to approve SSH sign-in");
+        }
+        // The companion allows 30 seconds for touch. Leave room for BLE and signing.
+        tokio::time::timeout(std::time::Duration::from_secs(40), self.agent.sign_request(key, hash, data))
+            .await
+            .map_err(|_| SignError::Key("Immurok fingerprint approval timed out".into()))?
+            .map_err(|e| SignError::Key(e.to_string()))
+    }
+}
+
 impl russh::Signer for FileSigner<'_> {
     type Error = SignError;
 
@@ -548,7 +582,16 @@ pub(crate) async fn authenticate<H: russh::client::Handler>(
         let server_rsa = handle.best_supported_rsa_hash().await.ok().flatten();
         let hash = signing_hash(&key, false, p, server_rsa)
             .ok_or_else(|| err("Selected SSH key is excluded by the algorithm policy"))?;
-        if handle.authenticate_publickey_with(user, key, hash, &mut signer).await.map_err(err)?.success() {
+        let result = if pin.immurok {
+            let mut hardware = ImmurokSigner { agent: signer, ui };
+            handle.authenticate_publickey_with(user, key, hash, &mut hardware).await.map_err(|e| match e {
+                SignError::Key(message) => err(message),
+                SignError::Send => err("connection closed"),
+            })?
+        } else {
+            handle.authenticate_publickey_with(user, key, hash, &mut signer).await.map_err(err)?
+        };
+        if result.success() {
             outcome.by = Some(AuthBy::Agent);
         } else {
             outcome.refused_key = Some(pin.fingerprint.clone());
@@ -901,6 +944,43 @@ impl AuthPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn cancelling_immurok_signing_withdraws_the_touch_notice() {
+        use russh::Signer;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        struct Window(AtomicBool);
+        impl prompt::Asker for Window {
+            fn ask<'a>(&'a self, _: &'a str, _: u16, _: Kind, _: &'a str, _: &'a str, _: Vec<Field>)
+                -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<Vec<String>>> + Send + 'a>> {
+                panic!("a touch notice must not prompt for credentials");
+            }
+            fn notify_start(&self, _: &str, _: u16, text: &str) {
+                assert!(text.contains("Immurok"));
+                self.0.store(true, Ordering::Relaxed);
+            }
+            fn notify_complete(&self, _: &str, _: u16, _: Option<&str>) {
+                assert!(self.0.swap(false, Ordering::Relaxed));
+            }
+        }
+
+        let window = Window(AtomicBool::new(false));
+        let ui = Ui { app: Some(&window), host: "example.com", port: 22 };
+        let (client, mut daemon) = tokio::io::duplex(1024);
+        let mut signer = ImmurokSigner { agent: AgentClient::connect(client).dynamic(), ui };
+        let key = AgentIdentity::from(PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap().public_key().clone());
+        let mut header = [0; 5];
+        tokio::select! {
+            result = signer.auth_sign(&key, None, vec![1]) => panic!("unexpected response: {result:?}"),
+            _ = async {
+                tokio::io::AsyncReadExt::read_exact(&mut daemon, &mut header).await.unwrap();
+                assert!(window.0.load(Ordering::Relaxed));
+            } => {
+                assert_eq!(header[4], 13); // SSH_AGENTC_SIGN_REQUEST
+            }
+        }
+        assert!(!window.0.load(Ordering::Relaxed));
+    }
 
     #[test]
     fn pinned_agent_key_never_substitutes_another_identity() {
