@@ -360,6 +360,7 @@
   "settings.immurok": "Immurok",
   "settings.immurok_hint": "Choose Agent in a session or credential to select an Immurok SSH key. Automatic checks run when the key picker opens.",
   "settings.immurok_unavailable": "Cannot reach the Immurok SSH agent. Check that the companion is running.",
+  "settings.immurok_manage_desc": "Generate SSH keys on your Immurok, copy public keys or deploy them to servers.",
   "settings.immurok_manage": "Manage keys",
   "session.agent_detect": "Check Immurok automatically on this computer",
   "session.agent_cached": "The companion may show cached keys. Signing requires the device.",

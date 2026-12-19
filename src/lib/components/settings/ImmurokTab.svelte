@@ -53,7 +53,7 @@
 <div class="setting-row">
 	<div class="setting-info">
 		<span class="setting-label">{t('sidebar.ssh_keys')}</span>
-		<span class="setting-description">{t('sshkeys.immurok_generate')}</span>
+		<span class="setting-description">{t('settings.immurok_manage_desc')}</span>
 	</div>
 	<Button size="sm" disabled={checking} onclick={() => { result = null; managing = true; }}>{t('settings.immurok_manage')}</Button>
 </div>

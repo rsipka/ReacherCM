@@ -360,6 +360,7 @@
   "settings.immurok": "Immurok",
   "settings.immurok_hint": "在会话或凭据中选择代理，然后选择 Immurok SSH 密钥。打开密钥选择器时会自动检查。",
   "settings.immurok_unavailable": "无法连接到 Immurok SSH 代理。请确认配套应用正在运行。",
+  "settings.immurok_manage_desc": "在 Immurok 设备上生成 SSH 密钥，复制公钥或将公钥部署到服务器。",
   "settings.immurok_manage": "管理密钥",
   "session.agent_detect": "在此计算机上自动检测 Immurok",
   "session.agent_cached": "配套应用可能显示缓存的密钥。签名需要连接设备。",

@@ -360,6 +360,7 @@
   "settings.immurok": "Immurok",
   "settings.immurok_hint": "Wählen Sie in einer Sitzung oder in den Anmeldedaten Agent und dann einen SSH-Schlüssel von Immurok. Die automatische Prüfung erfolgt beim Öffnen der Schlüsselauswahl.",
   "settings.immurok_unavailable": "Der SSH-Agent von Immurok ist nicht erreichbar. Prüfen Sie, ob die Begleit-App läuft.",
+  "settings.immurok_manage_desc": "Erstellen Sie SSH-Schlüssel auf Ihrem Immurok, kopieren Sie öffentliche Schlüssel oder installieren Sie diese auf Servern.",
   "settings.immurok_manage": "Schlüssel verwalten",
   "session.agent_detect": "Immurok auf diesem Computer automatisch prüfen",
   "session.agent_cached": "Die App zeigt eventuell zwischengespeicherte Schlüssel. Zum Signieren ist das Gerät erforderlich.",

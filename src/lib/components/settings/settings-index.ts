@@ -30,7 +30,7 @@ export interface IndexedRow {
 
 const immurokRows: IndexedRow[] = isLinuxDesktop() ? [
 	{ page: 'immurok', label: 'session.agent_detect', desc: 'settings.immurok_hint', words: 'ssh agent hardware fingerprint discovery', desktopOnly: true },
-	{ page: 'immurok', label: 'sidebar.ssh_keys', desc: 'session.agent_cached', words: 'generate deploy public keys', desktopOnly: true }
+	{ page: 'immurok', label: 'sidebar.ssh_keys', desc: 'settings.immurok_manage_desc', words: 'generate deploy public keys', desktopOnly: true }
 ] : [];
 
 export const SETTINGS_INDEX: IndexedRow[] = [

@@ -360,6 +360,7 @@
   "settings.immurok": "Immurok",
   "settings.immurok_hint": "Elige Agente en una sesión o credencial para seleccionar una clave SSH de Immurok. La comprobación automática se realiza al abrir el selector de claves.",
   "settings.immurok_unavailable": "No se puede acceder al agente SSH de Immurok. Comprueba que la aplicación complementaria esté en ejecución.",
+  "settings.immurok_manage_desc": "Genera claves SSH en tu Immurok, copia claves públicas o instálalas en servidores.",
   "settings.immurok_manage": "Gestionar claves",
   "session.agent_detect": "Comprobar Immurok automáticamente en este equipo",
   "session.agent_cached": "La aplicación puede mostrar claves en caché. Para firmar se necesita el dispositivo.",
