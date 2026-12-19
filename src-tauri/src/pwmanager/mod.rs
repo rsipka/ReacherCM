@@ -729,7 +729,7 @@ pub async fn fill_proxy(
 ) -> Result<(), String> {
     if let Some(p) = proxy.as_mut() {
         if let Some(r) = p.password_ref.as_ref() {
-            p.password = Some(resolve_to_string(state, r).await?);
+            p.password = Some(unlock::Destination::proxy(p).during(resolve_to_string(state, r)).await?);
         }
     }
     Ok(())

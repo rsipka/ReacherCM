@@ -226,6 +226,88 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn each_route_entry_prompts_for_its_own_destination() {
+        use std::{
+            future::Future,
+            pin::Pin,
+            sync::{Arc, Mutex},
+        };
+        use unlock::{Answer, Destination, PromptRequest, Reason, Role};
+        #[derive(Default)]
+        struct Ask(Mutex<Vec<serde_json::Value>>);
+        impl unlock::PassphraseAsker for Ask {
+            fn ask(&self, r: PromptRequest) -> Pin<Box<dyn Future<Output = Answer> + Send + '_>> {
+                assert_eq!(r.reason.target(), Some("Production"));
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push(serde_json::json!([r.server, r.destination]));
+                Box::pin(async { Answer::Approved })
+            }
+        }
+        let list = format!(r#"OK:[{ROW},{{"category":"api","index":2,"name":"Bastion"}}]"#);
+        let refs = entries(&list).unwrap();
+        let send = async |cmd: &str, _: u64, _: u64| {
+            Ok(Zeroizing::new(match cmd {
+                CACHE => list.clone(),
+                "GET:api:Login" | "GET:api:Bastion" => "OK:example".into(),
+                _ => panic!("unexpected command"),
+            }))
+        };
+        use crate::ipc::ssh_commands::{resolve_route_entries, JumpHostConnectParams};
+        use serde_json::json;
+        let reference = |i: usize| json!({"provider":"immurok","entry_id":refs[i].id});
+        let stored: crate::state::SessionConfig = serde_json::from_value(json!({
+            "id":"s","name":"Production","host":"db","port":2222,"username":"alice","tags":[],
+            "auth_method":{"type":"Password","password_ref":reference(0)},
+            "jump_chain":[{"host":"gateway","port":22,"username":"bob",
+                "auth_method":{"type":"Password","password_ref":reference(1)}}],
+            "proxy":{"proxy_type":"http","host":"::1","port":8080,"password_ref":reference(1)}
+        }))
+        .unwrap();
+        let mut jumps: Vec<JumpHostConnectParams> = serde_json::from_value(json!([
+            {"host":"gateway","port":22,"username":"bob","authMethod":"password","passwordRef":reference(1)}
+        ])).unwrap();
+        let mock = &send;
+        let ask = Arc::new(Ask::default());
+        unlock::operation(
+            Some(ask.clone()),
+            Reason::Connect(stored.name.clone()),
+            async {
+                let dest =
+                    Destination::ssh(Role::Target, &stored.host, stored.port, &stored.username);
+                resolve_route_entries(
+                    &stored,
+                    Some(("password", dest)),
+                    &mut jumps,
+                    None,
+                    |r| async move { Ok(read_entry(&r.entry_id, mock).await?.to_string()) },
+                )
+                .await
+                .unwrap();
+                // The proxy replaces the jump chain on a direct connection.
+                let mut proxy = stored.proxy.clone();
+                resolve_route_entries(&stored, None, &mut [], proxy.as_mut(), |r| async move {
+                    Ok(read_entry(&r.entry_id, mock).await?.to_string())
+                })
+                .await
+                .unwrap();
+                read_entry(&refs[0].id, &send).await.unwrap();
+            },
+        )
+        .await;
+        assert_eq!(
+            *ask.0.lock().unwrap(),
+            vec![
+                serde_json::json!(["Login", {"role":"target","host":"db","port":2222,"username":"alice"}]),
+                serde_json::json!(["Bastion", {"role":"jump","host":"gateway","port":22,"username":"bob"}]),
+                json!(["Bastion", {"role":"proxy","host":"::1","port":8080,"username":null}]),
+                json!(["Login", null]),
+            ]
+        );
+    }
+
+    #[tokio::test]
     async fn approval_is_per_read_and_stale_or_cancelled_reads_fail_closed() {
         use std::{cell::RefCell, future::Future, pin::Pin, sync::Arc};
         use unlock::{Answer, PromptRequest, Reason};

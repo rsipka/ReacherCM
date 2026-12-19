@@ -3459,6 +3459,7 @@
   "pwmanager.im_enable": "Utiliser Immurok pour les mots de passe",
   "pwmanager.im_desc": "Sur cet ordinateur, choisissez une entrée API Immurok comme mot de passe. Utilisez uniquement des entrées prévues pour cette connexion. Le test ne lit que les noms en cache.",
   "pwmanager.im_count": "Entrées API en cache : {{count}}",
+  "pwmanager.im_target": "Cible SSH",
   "pwmanager.im_confirm": "Utiliser l’entrée API Immurok suivante comme mot de passe ? Après avoir continué, touchez le capteur si nécessaire.",
   "pwmanager.im_unavailable": "Immurok est indisponible. Vérifiez que l’application compagnon Linux est lancée.",
   "pwmanager.intro": "Faites pointer le mot de passe ou la phrase secrète d'une session vers une entrée d'un gestionnaire de mots de passe au lieu de l'enregistrer dans Reach. Passbolt, 1Password et Bitwarden sont pris en charge via leurs outils en ligne de commande, et les bases de données KeePass sont lues directement.",

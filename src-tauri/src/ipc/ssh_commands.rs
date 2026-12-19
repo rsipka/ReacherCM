@@ -1,3 +1,4 @@
+use crate::pwmanager::unlock::{Destination, Role};
 use crate::state::{AppState, AuthMethod};
 use crate::ssh::client::{AuthParams, ConnectionInfo, HeadlessConnection, JumpHostParams, KeySource, SshManager, exec_on_connection_with_exit_code_timeout};
 use crate::plugin::hooks;
@@ -240,6 +241,33 @@ fn stored_ref<'a>(stored: &'a crate::state::SessionConfig, slot: &str) -> Result
     })
 }
 
+/// Resolve only the requested slots after the route has been checked against
+/// the saved session. Bind each approval to the endpoint receiving that read.
+pub(crate) async fn resolve_route_entries<'a, F: std::future::Future<Output = Result<String, String>>>(
+    stored: &'a SessionConfig,
+    target: Option<(&str, Destination)>,
+    jumps: &mut [JumpHostConnectParams],
+    proxy: Option<&mut crate::state::ProxyConfig>,
+    resolve: impl Fn(&'a crate::pwmanager::SecretRef) -> F,
+) -> Result<Option<String>, String> {
+    let secret = match target {
+        Some((field, dest)) => Some(dest.during(resolve(stored_ref(stored, field)?)).await?),
+        None => None,
+    };
+    for (i, j) in jumps.iter_mut().enumerate() {
+        if let Some(field) = ref_field(&j.auth_method, j.password_ref.is_some(), j.key_passphrase_ref.is_some()) {
+            let entry = stored_ref(stored, &format!("jump:{i}:{field}"))?;
+            let value = Destination::ssh(Role::Jump, &j.host, j.port, &j.username)
+                .during(resolve(entry)).await?;
+            if field == "password" { j.password = Some(value) } else { j.key_passphrase = Some(value) }
+        }
+    }
+    if let Some(p) = proxy {
+        p.password = Some(Destination::proxy(p).during(resolve(stored_ref(stored, "proxy")?)).await?);
+    }
+    Ok(secret)
+}
+
 /// What a login may try, and nothing else. A key session offers its key, a
 /// password session its password, an agent session the agent's keys. The
 /// agent's keys are offered to a key session only when the user turned that
@@ -314,6 +342,7 @@ pub(crate) fn require_ssh_session(s: &crate::state::SessionConfig) -> Result<(),
 
 /// Who a login is for, to ask for a password that is not saved.
 struct LoginFor<'a> {
+    role: Role,
     app: &'a tauri::AppHandle,
     host: &'a str,
     port: u16,
@@ -323,7 +352,8 @@ struct LoginFor<'a> {
 async fn auth_for(state: &AppState, method: &AuthMethod, try_agent_keys: bool, who: LoginFor<'_>) -> Result<AuthParams, String> {
     use crate::ssh::prompt::{ask, Field, Kind};
     // A password or passphrase held by a password manager, fetched now.
-    let method = crate::pwmanager::fill_auth_method(state, method).await?;
+    let method = Destination::ssh(who.role, who.host, who.port, who.username)
+        .during(crate::pwmanager::fill_auth_method(state, method)).await?;
     match &method {
         AuthMethod::Password { password, .. } => {
             // Not saving a password is the safer choice. Ask for it, as a
@@ -412,13 +442,14 @@ pub(crate) fn open_saved_through<'a>(
     let reason = crate::pwmanager::Reason::Connect(s.name.clone());
     let routed = s.route.is_some();
     let (auth, jumps, proxy, lead) = crate::pwmanager::with_prompt(app, reason, async {
-        let who = LoginFor { app, host: &s.host, port: s.port, username: &s.username };
+        let role = if depth == 0 { Role::Target } else { Role::Jump };
+        let who = LoginFor { app, role, host: &s.host, port: s.port, username: &s.username };
         let auth = auth_for(state, &s.auth_method, s.try_agent_keys.unwrap_or(false), who).await?;
         let mut jumps = Vec::new();
         for j in s.jump_chain.clone().unwrap_or_default() {
             let mut opts: crate::ssh::client::HopOptions = crate::ssh::sshconf::session::login_plan(s.ssh_options.as_ref(), &j.host, j.port, &j.username, true, j.auth_method.agent_key()).into();
             opts.trust = trust.clone();
-            let who = LoginFor { app, host: &j.host, port: j.port, username: &j.username };
+            let who = LoginFor { app, role: Role::Jump, host: &j.host, port: j.port, username: &j.username };
             let auth = auth_for(state, &j.auth_method, false, who).await?;
             jumps.push(JumpHostParams { auth, host: j.host, port: j.port, username: j.username, opts });
         }
@@ -470,7 +501,7 @@ pub(crate) async fn open_route_jump(
     j: &crate::state::RouteJump,
     lead: Option<crate::route::Dialer>,
 ) -> Result<HeadlessConnection, String> {
-    let who = LoginFor { app, host: &j.host, port: j.port, username: &j.username };
+    let who = LoginFor { app, role: Role::Jump, host: &j.host, port: j.port, username: &j.username };
     let auth = auth_for(state, &j.auth_method, false, who).await?;
     let mut opts: crate::ssh::client::HopOptions = crate::ssh::sshconf::session::login_plan(None, &j.host, j.port, &j.username, true, j.auth_method.agent_key()).into();
     opts.lead = lead;
@@ -655,25 +686,16 @@ pub async fn ssh_connect(
             // One operation: if the manager's passphrase must be asked for, it
             // is asked once for all of these, not once per entry.
             let reason = crate::pwmanager::Reason::Connect(stored.name.clone());
-            crate::pwmanager::with_prompt(&app, reason, async {
-                if let Some(field) = ref_field(&auth_method, password_ref.is_some(), key_passphrase_ref.is_some()) {
-                    let secret = crate::pwmanager::resolve_to_string(&state, stored_ref(&stored, field)?).await?;
-                    if field == "password" { password = Some(secret) } else { key_passphrase = Some(secret) }
-                }
-                for (i, j) in jump_chain.iter_mut().flatten().enumerate() {
-                    if let Some(field) = ref_field(&j.auth_method, j.password_ref.is_some(), j.key_passphrase_ref.is_some()) {
-                        let secret = crate::pwmanager::resolve_to_string(&state, stored_ref(&stored, &format!("jump:{i}:{field}"))?).await?;
-                        if field == "password" { j.password = Some(secret) } else { j.key_passphrase = Some(secret) }
-                    }
-                }
-                if wanted.iter().any(|s| s == "proxy") {
-                    if let Some(p) = proxy.as_mut() {
-                        p.password = Some(crate::pwmanager::resolve_to_string(&state, stored_ref(&stored, "proxy")?).await?);
-                    }
-                }
-                Ok::<(), String>(())
-            })
-            .await?;
+            let field = ref_field(&auth_method, password_ref.is_some(), key_passphrase_ref.is_some());
+            let target = field.map(|f| (f, Destination::ssh(Role::Target, &host, port, &username)));
+            let secret = crate::pwmanager::with_prompt(&app, reason, resolve_route_entries(
+                &stored, target, jump_chain.as_deref_mut().unwrap_or_default(),
+                proxy.as_mut().filter(|_| wanted.iter().any(|s| s == "proxy")),
+                |entry| crate::pwmanager::resolve_to_string(&state, entry),
+            )).await?;
+            if let Some(field) = field {
+                if field == "password" { password = secret } else { key_passphrase = secret }
+            }
         }
         if let Some(t) = &tmux {
             tracing::info!("ssh_connect: in tmux session '{}'", t.name);

@@ -279,7 +279,7 @@ pub(crate) async fn build(
                     if !r.trusted {
                         return Err("The proxy's password manager entry is not approved for this session. Connect again from the session list.".into());
                     }
-                    p.password = Some(crate::pwmanager::resolve_to_string(state, r).await?);
+                    p.password = Some(crate::pwmanager::unlock::Destination::proxy(&p).during(crate::pwmanager::resolve_to_string(state, r)).await?);
                 }
                 route = Some(route.unwrap_or_else(Dialer::direct).proxy(p));
             }

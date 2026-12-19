@@ -170,9 +170,42 @@ impl Reason {
     }
 }
 
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Target,
+    Jump,
+    Proxy,
+}
+
+/// Only the endpoint of this read. Never send the full login or proxy to the UI.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Destination {
+    pub role: Role,
+    pub host: String,
+    pub port: u16,
+    pub username: Option<String>,
+}
+
+impl Destination {
+    pub fn ssh(role: Role, host: &str, port: u16, username: &str) -> Self {
+        Self { role, host: host.into(), port, username: Some(username.into()) }
+    }
+
+    pub fn proxy(p: &crate::state::ProxyConfig) -> Self {
+        Self { role: Role::Proxy, host: p.host.clone(), port: p.port, username: p.username.clone() }
+    }
+
+    // One operation can include multiple reads, even of the same entry.
+    pub async fn during<F: Future>(self, read: F) -> F::Output {
+        DESTINATION.scope(self, read).await
+    }
+}
+
 /// One question to the user.
 #[derive(Debug, Clone)]
 pub struct PromptRequest {
+    pub destination: Option<Destination>,
     pub provider: ProviderId,
     pub reason: Reason,
     /// The previous passphrase was rejected; `error` says how.
@@ -481,6 +514,7 @@ impl Operation {
 }
 
 tokio::task_local! {
+    static DESTINATION: Destination;
     static OPERATION: Arc<Operation>;
 }
 
@@ -502,6 +536,7 @@ pub(super) async fn approve_immurok(name: &str) -> bool {
     let request = PromptRequest {
         provider: ProviderId::Immurok,
         reason: lock(&op.reason).clone(),
+        destination: DESTINATION.try_with(Clone::clone).ok(),
         server: Some(name.to_string()),
         secret_kind: SecretKind::ImmurokApproval,
         retry: false,
@@ -607,6 +642,7 @@ impl Unlocker {
             retry: rejected.is_some(),
             error: rejected,
             remember_secs,
+            destination: None,
             server: policy.server.clone(),
             secret_kind: policy.secret_kind,
         };

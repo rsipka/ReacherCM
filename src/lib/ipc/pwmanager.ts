@@ -278,6 +278,12 @@ export interface PassphrasePrompt {
 	rememberSecs: number;
 	/** The server's host name (not secret), so questions for different accounts can be told apart. */
 	server: string | null;
+	destination?: {
+		role: 'target' | 'jump' | 'proxy';
+		host: string;
+		port: number;
+		username: string | null;
+	} | null;
 	/** What is asked for: a key's passphrase (Passbolt) or a vault's master password. Older backends leave it out. */
 	secretKind?: 'passphrase' | 'master_password' | 'immurok_approval';
 }

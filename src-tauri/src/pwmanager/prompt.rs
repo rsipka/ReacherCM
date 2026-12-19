@@ -88,6 +88,7 @@ struct Payload<'a> {
     /// The server's host name, so questions for different accounts can be
     /// told apart. Not secret.
     server: Option<&'a str>,
+    destination: Option<&'a super::unlock::Destination>,
     /// What the secret is called: `passphrase` or `master_password`.
     secret_kind: super::SecretKind,
 }
@@ -122,6 +123,7 @@ impl PassphraseAsker for tauri::AppHandle {
                 error: request.error.as_deref(),
                 remember_secs: request.remember_secs,
                 server: request.server.as_deref(),
+                destination: request.destination.as_ref(),
                 secret_kind: request.secret_kind,
             };
             tracing::info!(

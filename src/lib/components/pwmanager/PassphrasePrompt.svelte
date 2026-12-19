@@ -120,6 +120,15 @@
 					<p class="msg strong">{reasonText}</p>
 					<p class="msg">{t('pwmanager.im_confirm')}</p>
 					<strong><bdi>{current.server}</bdi></strong>
+					{#if current.destination}
+						{@const dest = current.destination}
+						<strong>{t(dest.role === 'target' ? 'pwmanager.im_target' : dest.role === 'jump' ? 'session.jump_host' : 'route.step_proxy')}</strong>
+						<dl class="destination">
+							<dt>{t('session.host')}</dt><dd><bdi>{dest.host}</bdi></dd>
+							<dt>{t('session.port')}</dt><dd>{dest.port}</dd>
+							<dt>{t('session.username')}</dt><dd><bdi>{dest.username || t('env.none')}</bdi></dd>
+						</dl>
+					{/if}
 					{#if sendError}<p class="msg error" role="alert">{sendError}</p>{/if}
 				</div>
 			{:else}
@@ -170,6 +179,19 @@
 {/if}
 
 <style>
+	.destination {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		gap: 4px 12px;
+		margin: 0;
+	}
+
+	.destination dd {
+		margin: 0;
+		overflow-wrap: anywhere;
+	}
+
+
 	.form {
 		display: flex;
 		flex-direction: column;

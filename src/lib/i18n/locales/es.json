@@ -3459,6 +3459,7 @@
   "pwmanager.im_enable": "Usar Immurok para contraseñas",
   "pwmanager.im_desc": "En este equipo puedes elegir una entrada de API de Immurok como contraseña. Elige solo entradas destinadas a ese inicio de sesión. La prueba solo consulta nombres en caché.",
   "pwmanager.im_count": "Entradas de API en caché: {{count}}",
+  "pwmanager.im_target": "Destino SSH",
   "pwmanager.im_confirm": "¿Usar la siguiente entrada de API de Immurok como contraseña? Tras continuar, toca el sensor si se solicita.",
   "pwmanager.im_unavailable": "Immurok no está disponible. Comprueba que se esté ejecutando la aplicación complementaria de Linux.",
   "pwmanager.intro": "Haz que la contraseña o la frase de contraseña de una sesión apunte a una entrada de un gestor de contraseñas en lugar de guardarla en Reach. Passbolt, 1Password y Bitwarden se admiten a través de sus herramientas de línea de comandos, y las bases de datos de KeePass se leen directamente.",
