@@ -16,12 +16,17 @@ type Answers = Option<Vec<String>>;
 struct Pending {
     sender: tokio::sync::oneshot::Sender<Answers>,
     otp: Option<(usize, usize)>,
+    otp_scope: Option<String>,
     // The sole sender drops on resolve, timeout or connection teardown.
     lifetime: tokio::sync::watch::Sender<()>,
 }
 
 pub(super) fn otp_slot(id: &str) -> Option<(usize, usize)> {
     pending().lock().unwrap().get(id)?.otp
+}
+
+pub(super) fn otp_scope(id: &str) -> Option<String> {
+    pending().lock().unwrap().get(id)?.otp_scope.clone()
 }
 
 pub(super) fn lifetime(id: &str) -> Option<tokio::sync::watch::Receiver<()>> {
@@ -109,6 +114,7 @@ pub(crate) async fn ask(
     let otp_field = super::immurok_otp::field(kind, &fields).filter(|_| cfg!(target_os = "linux"));
     pending().lock().unwrap().insert(id.clone(), Pending {
         lifetime: tokio::sync::watch::Sender::new(()),
+        otp_scope: otp_field.and_then(|_| super::immurok_otp::current_scope()),
         sender: tx, otp: otp_field.map(|slot| (slot, fields.len())),
     });
     OPEN.fetch_add(1, Ordering::SeqCst);
@@ -201,7 +207,7 @@ mod tests {
         let id = uuid::Uuid::new_v4().to_string();
         let (sender, rx) = tokio::sync::oneshot::channel();
         pending().lock().unwrap().insert(id.clone(), Pending {
-            sender, lifetime: tokio::sync::watch::Sender::new(()), otp: Some((0, 1)),
+            sender, lifetime: tokio::sync::watch::Sender::new(()), otp: Some((0, 1)), otp_scope: None,
         });
         (id, rx)
     }

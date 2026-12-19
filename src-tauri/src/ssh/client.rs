@@ -406,13 +406,16 @@ pub(crate) async fn login<H: russh::client::Handler>(
     host: &str,
     port: u16,
 ) -> Result<AuthOutcome, SshError> {
-    match &opts.auth {
-        Some(policy) => {
-            let ui = crate::ssh::userauth::Ui { app, host, port };
-            crate::ssh::userauth::authenticate(handle, username, auth, policy, ui).await
+    let session = opts.trust.as_ref().map(|trust| trust.session_id.as_str());
+    super::immurok_otp::with_login(session, host, port, username, async {
+        match &opts.auth {
+            Some(policy) => {
+                let ui = crate::ssh::userauth::Ui { app, host, port };
+                crate::ssh::userauth::authenticate(handle, username, auth, policy, ui).await
+            }
+            None => cascade_with_ui(handle, username, auth, app.map(|asker| super::userauth::Ui { app: Some(asker), host, port })).await,
         }
-        None => cascade_with_ui(handle, username, auth, app.map(|asker| super::userauth::Ui { app: Some(asker), host, port })).await,
-    }
+    }).await
 }
 
 pub(crate) async fn cascade_authenticate<H: russh::client::Handler>(

@@ -7,6 +7,67 @@ use zeroize::Zeroizing;
 const UNAVAILABLE: &str = "Immurok unavailable";
 const STALE: &str = "SSH prompt closed or account changed";
 
+// The same saved session can connect through several hosts, or as another
+// user. Scope the preference to this login, not the whole route or window.
+tokio::task_local! {
+    static LOGIN: Option<String>;
+}
+
+fn digest(value: serde_json::Value) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(value.to_string().as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+pub(super) async fn with_login<T>(
+    session: Option<&str>,
+    host: &str,
+    port: u16,
+    username: &str,
+    login: impl std::future::Future<Output = T>,
+) -> T {
+    let scope = session
+        .filter(|s| !s.is_empty())
+        .map(|id| digest(serde_json::json!([id, host, port, username])));
+    LOGIN.scope(scope, login).await
+}
+
+pub(super) fn current_scope() -> Option<String> {
+    LOGIN.try_with(Clone::clone).ok().flatten()
+}
+
+#[derive(serde::Serialize)]
+pub struct Choices {
+    scope: Option<String>,
+    accounts: Vec<Choice>,
+}
+
+#[derive(serde::Serialize)]
+struct Choice {
+    account: Account,
+    id: String,
+}
+
+fn choices(scope: Option<String>, accounts: Vec<Account>) -> Choices {
+    let accounts = accounts
+        .into_iter()
+        .map(|account| {
+            // The local preference stores only fingerprints. A renamed entry or
+            // reused slot must not be suggested on the strength of its index.
+            let id = digest(serde_json::json!([
+                scope,
+                account.index,
+                account.name,
+                account.service
+            ]));
+            Choice { account, id }
+        })
+        .collect();
+    Choices { scope, accounts }
+}
+
 pub(super) fn is_otp(text: &str) -> bool {
     static OTP: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     OTP.get_or_init(|| regex::Regex::new(
@@ -134,11 +195,15 @@ async fn list() -> Result<Vec<Account>, String> {
 pub async fn immurok_otp_accounts(
     state: tauri::State<'_, AppState>,
     prompt_id: String,
-) -> Result<Vec<Account>, String> {
+) -> Result<Choices, String> {
     if prompt::otp_slot(&prompt_id).is_none() || state.vault_manager.lock().await.is_locked() {
         return Err(STALE.into());
     }
-    list().await
+    let accounts = list().await?;
+    if prompt::otp_slot(&prompt_id).is_none() || state.vault_manager.lock().await.is_locked() {
+        return Err(STALE.into());
+    }
+    Ok(choices(prompt::otp_scope(&prompt_id), accounts))
 }
 
 #[tauri::command]
@@ -196,6 +261,39 @@ pub(super) async fn with_device(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn preference_is_local_to_a_saved_login_and_exact_account() {
+        async fn scope(s: Option<&str>, host: &str, port: u16, user: &str) -> Option<String> {
+            with_login(s, host, port, user, async { current_scope() }).await
+        }
+        let first = scope(Some("a"), "server", 22, "user").await;
+        assert!(first.is_some());
+        assert_eq!(first, scope(Some("a"), "server", 22, "user").await);
+        assert_ne!(first, scope(Some("b"), "server", 22, "user").await);
+        assert_ne!(first, scope(Some("a"), "jump", 22, "user").await);
+        assert_ne!(first, scope(Some("a"), "server", 2222, "user").await);
+        assert_ne!(first, scope(Some("a"), "server", 22, "other").await);
+        assert_eq!(scope(None, "server", 22, "user").await, None);
+        assert_eq!(current_scope(), None);
+        let id = |index, name: &str, service: &str| {
+            choices(
+                first.clone(),
+                vec![Account {
+                    index,
+                    name: name.into(),
+                    service: service.into(),
+                }],
+            )
+            .accounts
+            .remove(0)
+            .id
+        };
+        let saved = id(1, "Work", "SSH");
+        assert_ne!(saved, id(2, "Work", "SSH"));
+        assert_ne!(saved, id(1, "Other", "SSH"));
+        assert_ne!(saved, id(1, "Work", "VPN"));
+    }
+
     #[test]
     fn only_a_single_otp_field_in_a_keyboard_challenge_is_eligible() {
         let f = |text: &str| Field {
@@ -332,6 +430,7 @@ mod tests {
             {
                 assert_eq!(host, "ssh.example.com");
                 assert_eq!(field(kind, &fields), self.0);
+                assert!(current_scope().is_some());
                 Box::pin(async { Some(vec!["001234".into()]) })
             }
         }
@@ -364,7 +463,13 @@ mod tests {
             key: None,
             allow_agent: false,
         };
-        let opts = HopOptions::default();
+        let opts = HopOptions {
+            trust: Some(crate::ssh::session_hostkeys::SessionTrust::new(
+                "saved",
+                vec![],
+            )),
+            ..Default::default()
+        };
         let result = tokio::time::timeout(
             Duration::from_secs(5),
             login(
