@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { registerModal } from './modal-escape.js';
 	import { tick, type Snippet } from 'svelte';
 	import { t } from '#lib/state/i18n.svelte.js';
 
@@ -40,23 +41,11 @@
 		actions
 	}: Props = $props();
 
-	$effect(() => {
-		if (!open) return;
-
-		function onKeydown(e: KeyboardEvent) {
-			if (e.key === 'Escape') {
-				onclose();
-			}
-		}
-
-		document.addEventListener('keydown', onKeydown);
-
-		return () => {
-			document.removeEventListener('keydown', onKeydown);
-		};
-	});
-
 	let modalEl = $state<HTMLDivElement | undefined>();
+
+	$effect(() => {
+		if (open && modalEl) return registerModal(modalEl, zIndex, () => onclose());
+	});
 
 	/*
 	 * The dialog takes the keyboard when it opens. Before, whatever had it
