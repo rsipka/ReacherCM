@@ -23,7 +23,8 @@ const key = 'ssh.immurok.autoDetect';
 const values = new Map([[key, 'off']]);
 globalThis.localStorage = {
 	getItem: name => values.get(name) ?? null,
-	setItem: (name, value) => values.set(name, value)
+	setItem: (name, value) => values.set(name, value),
+	removeItem: name => values.delete(name)
 };
 const { autoDetect, setAutoDetect } = await import('../src/lib/state/immurok.ts');
 assert.equal(get(autoDetect), false);
@@ -36,7 +37,21 @@ assert.deepEqual(seen, [false, true, false]);
 unsubscribe();
 values.clear();
 assert.equal(get(autoDetect), true);
+const { preferredFirst, readPreferred, savePreferred } = await import('../src/lib/state/immurok-otp.ts');
+const choices = ['one', 'two', 'three'].map((id, index) => ({ id, account: { index, name: 'Private ' + id, service: 'SSH' } }));
+assert.equal(savePreferred(null, 'two'), false);
+assert.equal(savePreferred('login-A', 'two'), true);
+assert.deepEqual([...values.values()], ['two']);
+assert.equal(readPreferred('login-B'), null);
+assert.equal(readPreferred(null), null);
+assert.deepEqual(preferredFirst(choices, readPreferred('login-A')), [choices[1], choices[0], choices[2]]);
+assert.equal(choices[0].id, 'one');
+assert.equal(preferredFirst(choices, 'missing'), choices);
+assert.equal(savePreferred('login-A', null), true);
+assert.equal(readPreferred('login-A'), null);
 delete globalThis.localStorage;
+assert.equal(readPreferred('login-A'), null);
+assert.equal(savePreferred('login-A', 'one'), false);
 setAutoDetect(false);
 assert.equal(get(autoDetect), false);
 console.log('Immurok settings passed');

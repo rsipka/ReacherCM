@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { preferredFirst, readPreferred, savePreferred, type OtpAccount, type OtpChoices } from '#lib/state/immurok-otp.js';
 	import PasswordField from '#lib/components/shared/PasswordField.svelte';
 	/**
 	 * A question a login asks while it runs: a password, a key's passphrase,
@@ -32,8 +33,16 @@
 	let queue = $state<AuthPrompt[]>([]);
 	let current = $derived(queue[0]);
 	let answers = $state<string[]>([]);
-	type OtpAccount = { name: string; service: string; index: number };
-	let accounts = $state<OtpAccount[]>([]);
+	let choices = $state<OtpChoices>({ scope: null, accounts: [] });
+	let preferred = $state<string | null>(null);
+	let accounts = $derived(preferredFirst(choices.accounts, preferred));
+	let missing = $derived(preferred && accounts[0]?.id !== preferred);
+
+	function prefer(id: string | null) {
+		if (savePreferred(choices.scope, id)) preferred = id;
+		else addToast(t('authprompt.immurok_storage'), 'error');
+	}
+
 	let otpStatus = $state<'idle' | 'loading' | 'ready' | 'touch' | 'error'>('idle');
 
 	async function listAccounts() {
@@ -41,9 +50,10 @@
 		if (!id || current.otpField == null || otpStatus === 'touch') return;
 		otpStatus = 'loading';
 		try {
-			const list = await invoke<OtpAccount[]>('immurok_otp_accounts', { promptId: id });
+			const list = await invoke<OtpChoices>('immurok_otp_accounts', { promptId: id });
 			if (current?.promptId !== id) return;
-			accounts = list;
+			choices = list;
+			preferred = readPreferred(list.scope);
 			otpStatus = 'ready';
 		} catch {
 			if (current?.promptId === id) otpStatus = 'error';
@@ -65,7 +75,8 @@
 	}
 
 	$effect(() => {
-		accounts = [];
+		choices = { scope: null, accounts: [] };
+		preferred = null;
 		otpStatus = 'idle';
 		// tmux: one answer, the name of a new session, filled in.
 		answers = current ? (current.kind === 'tmux' ? [current.title] : current.fields.map(() => '')) : [];
@@ -225,14 +236,32 @@
 								{:else if otpStatus === 'ready'}
 									{#if accounts.length}
 										<p class="msg">{t('authprompt.immurok_send', { host: current.host + ':' + current.port })}</p>
-										{#each accounts as account (account.index)}
+										{#if choices.scope}
+											<p class="msg">{t('authprompt.immurok_star')}</p>
+										{/if}
+									{/if}
+									{#if missing}
+										<div class="account">
+											<p class="msg" role="status">{t('authprompt.immurok_missing')}</p>
+											<button type="button" class="otp-choice" onclick={() => prefer(null)}>{t('credential.personal_forget')}</button>
+										</div>
+									{/if}
+									{#each accounts as { id, account } (id)}
+										<div class="account">
 											<button type="button" class="otp-choice" onclick={() => sendCode(account)}>
 												<bdi>{account.name}</bdi>{#if account.service} · <bdi>{account.service}</bdi>{/if}
 											</button>
-										{/each}
+											{#if choices.scope}
+												{@const label = t('authprompt.immurok_prefer', { name: account.name })}
+												<button type="button" class="otp-choice star" title={label} aria-label={label}
+													aria-pressed={preferred === id} onclick={() => prefer(preferred === id ? null : id)}>
+													{preferred === id ? '★' : '☆'}
+												</button>
+											{/if}
+										</div>
 									{:else}
-										<p role="status" class="msg">{t('authprompt.immurok_empty')}</p>
-									{/if}
+										{#if !missing}<p role="status" class="msg">{t('authprompt.immurok_empty')}</p>{/if}
+									{/each}
 								{/if}
 							{/if}
 						</div>
@@ -259,6 +288,9 @@
 {/if}
 
 <style>
+	.account { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center; }
+	.star { font-size: 1.125rem; line-height: 1; }
+	.star[aria-pressed="true"] { border-color: currentColor; }
 	.otp { display: grid; gap: 6px; }
 	.otp-choice {
 		text-align: left;
