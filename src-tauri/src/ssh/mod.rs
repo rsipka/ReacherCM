@@ -34,6 +34,7 @@ pub mod biometric_keys;
 pub mod sk;
 pub mod tmux;
 pub mod immurok;
+pub mod immurok_otp;
 pub mod userauth;
 pub mod x11;
 pub mod x11_apps;
