@@ -95,7 +95,7 @@ export type PlatformBiometric = 'windows_hello' | 'touch_id' | 'android_biometri
 /** A device unlock method that is on: the platform biometric, or one security key. */
 export interface UnlockMethod {
 	id: string;
-	kind: PlatformBiometric | 'fido2';
+	kind: PlatformBiometric | 'fido2' | 'immurok';
 	label: string;
 	created: number;
 }
@@ -109,6 +109,7 @@ export interface UnlockMethods {
 	/** Key passphrases can be remembered behind the biometric (Android, iOS). */
 	keys_biometric?: boolean;
 	platform_available: boolean;
+	immurok_supported: boolean;
 	keys_supported: boolean;
 	/** Reach asks for the key's PIN itself (macOS, Linux); Windows asks. */
 	keys_ask_pin: boolean;
@@ -125,6 +126,14 @@ export interface PromptText {
 	title: string;
 	subtitle?: string;
 	cancel: string;
+}
+
+export function immurokEnable(): Promise<void> {
+	return invoke<void>('vault_immurok_enable');
+}
+
+export function immurokUnlock(): Promise<boolean> {
+	return invoke<boolean>('vault_immurok_unlock');
 }
 
 /** Turn the platform biometric on; shows the system prompt. */

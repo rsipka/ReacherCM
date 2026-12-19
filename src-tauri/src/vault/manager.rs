@@ -584,6 +584,7 @@ pub struct VaultManager {
     /// user's own act (their password, the unlock button, or biometrics).
     /// Kept in memory only, so a restart opens as it always has.
     held: bool,
+    lock_epoch: u64,
 }
 
 impl VaultManager {
@@ -604,6 +605,7 @@ impl VaultManager {
             internal_vault_ids: HashMap::new(),
             user_vaults: Vec::new(),
             held: false,
+            lock_epoch: 0,
         }
     }
 
@@ -1053,7 +1055,10 @@ impl VaultManager {
         Ok(opened)
     }
 
+    pub(crate) fn lock_epoch(&self) -> u64 { self.lock_epoch }
+
     pub fn lock(&mut self) {
+        self.lock_epoch = self.lock_epoch.wrapping_add(1);
         self.kek = None;
         self.identity = None;
         for vault in self.vaults.values_mut() {

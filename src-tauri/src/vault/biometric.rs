@@ -90,7 +90,7 @@ pub struct Unlockers {
     /// The salt every security key is asked to HMAC.
     fido_salt: String,
     #[serde(default)]
-    seals: Vec<Seal>,
+    pub(super) seals: Vec<Seal>,
 }
 
 /// The identity's secret key, sealed by one method.
@@ -183,7 +183,7 @@ impl Unlockers {
         format!("reach-unlock-v1:{kind}:{}", self.user_uuid).into_bytes()
     }
 
-    fn seal_with(&self, key: &[u8; 32], kind: &str, label: &str, secret: &[u8]) -> Result<Seal, String> {
+    pub(super) fn seal_with(&self, key: &[u8; 32], kind: &str, label: &str, secret: &[u8]) -> Result<Seal, String> {
         let nonce: [u8; 24] = rand::random();
         let ciphertext = XChaCha20Poly1305::new(key.into())
             .encrypt(&XNonce::from(nonce), Payload { msg: secret, aad: &self.aad(kind) })
@@ -200,7 +200,7 @@ impl Unlockers {
         })
     }
 
-    fn open_with(&self, key: &[u8; 32], seal: &Seal) -> Result<Zeroizing<Vec<u8>>, String> {
+    pub(super) fn open_with(&self, key: &[u8; 32], seal: &Seal) -> Result<Zeroizing<Vec<u8>>, String> {
         let nonce: [u8; 24] = BASE64
             .decode(&seal.nonce)
             .ok()

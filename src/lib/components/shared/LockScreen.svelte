@@ -25,11 +25,13 @@
 	let passwordAvailable = $state(false);
 	let methods = $state<UnlockMethods | null>(null);
 
-	const platform = $derived(methods?.methods.find((m) => m.kind !== 'fido2'));
+	const platform = $derived(methods?.methods.find((m) => m.kind === methods?.platform));
 	const hasBiometric = $derived(!!platform);
 	const method = $derived(biometricName(platform?.kind as UnlockMethods['platform'], platform?.label));
 	const hasKey = $derived(!!methods?.methods.some((m) => m.kind === 'fido2'));
-	const hasDeviceMethod = $derived(hasBiometric || hasKey);
+	const hasImmurok = $derived(methods?.immurok_supported && methods.methods.some((m) => m.kind === 'immurok'));
+	let usingImmurok = $state(false);
+	const hasDeviceMethod = $derived(hasBiometric || hasKey || hasImmurok);
 	const passwordHint = $derived(
 		t('lock.set_password_hint', { place: `${t('settings.title')} → ${t('settings.security')}` })
 	);
@@ -69,6 +71,15 @@
 			error = String(err);
 		} finally {
 			busy = false;
+		}
+	}
+
+	async function openWithImmurok() {
+		usingImmurok = true;
+		try {
+			await attempt(() => resume({ immurok: true }), t('lock.unlock_failed'));
+		} finally {
+			usingImmurok = false;
 		}
 	}
 
@@ -135,11 +146,19 @@
 						{t('lock.unlock_biometric', { method })}
 					</Button>
 				{/if}
+				{#if hasImmurok}
+					<Button onclick={openWithImmurok} disabled={busy}>
+						{t('lock.unlock_biometric', { method: 'Immurok' })}
+					</Button>
+					{#if usingImmurok}
+						<p class="hint" role="status">{t('security.im_touch')}</p>
+					{/if}
+				{/if}
 				{#if hasKey}
-					<Button variant={hasBiometric ? 'secondary' : 'primary'} onclick={openWithKey} disabled={busy}>
+					<Button variant={hasBiometric || hasImmurok ? 'secondary' : 'primary'} onclick={openWithKey} disabled={busy}>
 						{t('lock.unlock_key')}
 					</Button>
-					{#if busy && !methods?.keys_ask_pin}
+					{#if busy && !usingImmurok && !methods?.keys_ask_pin}
 						<p class="hint">{t('lock.key_touch')}</p>
 					{/if}
 				{/if}
@@ -150,7 +169,7 @@
 					<p class="hint">{passwordHint}</p>
 				{/if}
 				{#if passwordAvailable && hasDeviceMethod}
-					<button class="link" onclick={() => (view = 'password')}>{t('lock.use_password')}</button>
+					<button class="link" disabled={busy} onclick={() => (view = 'password')}>{t('lock.use_password')}</button>
 				{/if}
 			{/if}
 

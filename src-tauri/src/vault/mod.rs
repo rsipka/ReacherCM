@@ -9,6 +9,7 @@ pub mod error;
 pub mod export;
 pub mod fido2;
 pub mod kdf;
+pub(crate) mod immurok;
 #[cfg(target_os = "linux")]
 pub mod linux_keychain;
 pub mod manager;

@@ -35,10 +35,10 @@ pub(crate) async fn exchange(
     limit: u64,
 ) -> Result<Zeroizing<String>, String> {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-    stream
-        .write_all(format!("{command}\n").as_bytes())
-        .await
-        .map_err(|_| UNAVAILABLE)?;
+    let mut frame = Zeroizing::new(Vec::with_capacity(command.len() + 1));
+    frame.extend_from_slice(command.as_bytes());
+    frame.push(b'\n');
+    stream.write_all(&frame).await.map_err(|_| UNAVAILABLE)?;
     let mut line = Zeroizing::new(String::new());
     BufReader::new(stream.take(limit))
         .read_line(&mut line)

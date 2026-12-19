@@ -64,6 +64,7 @@ fn entries(line: &str) -> Result<Vec<EntrySummary>, String> {
         {
             return Err(UNAVAILABLE.into());
         }
+        if name.starts_with(crate::vault::immurok::PREFIX) { continue; }
         // GET uses a name, but a reference must not follow a moved name
         // or a renamed slot. Never use a stored label as a wire command.
         let mut hash = Sha256::new();
@@ -115,7 +116,7 @@ fn selected(items: Vec<EntrySummary>, id: &str) -> Result<String, String> {
 
 fn password(line: &str) -> Result<Zeroizing<String>, String> {
     let value = line.strip_prefix("OK:").ok_or(DENIED)?;
-    if value.is_empty() || value.len() > 128 || value.chars().any(char::is_control) {
+    if value.starts_with(crate::vault::immurok::MARKER) || value.is_empty() || value.len() > 128 || value.chars().any(char::is_control) {
         return Err(DENIED.into());
     }
     Ok(Zeroizing::new(value.to_owned()))
@@ -193,6 +194,12 @@ impl PasswordManager for Immurok {
 mod tests {
     use super::*;
     const ROW: &str = r#"{"category":"api","index":1,"name":"Login"}"#;
+
+    #[test]
+    fn vault_material_is_never_a_password_even_after_renaming() {
+        assert!(entries(&format!("OK:[{}]", ROW.replace("Login", "RCM-Vault-001"))).unwrap().is_empty());
+        assert!(password("OK:RCM-vault-key-v1:example").is_err());
+    }
 
     #[test]
     fn only_api_metadata_and_exact_references() {
