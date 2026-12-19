@@ -5,6 +5,7 @@ pub mod s3;
 pub mod mqtt;
 pub mod plugin;
 pub mod pwmanager;
+mod immurok_socket;
 pub mod ipc;
 pub mod mcp;
 pub mod monitoring;

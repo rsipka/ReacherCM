@@ -335,6 +335,8 @@ pub struct PasswordManagersConfig {
     pub onepassword: OnePasswordConfig,
     pub bitwarden: BitwardenConfig,
     pub keepass: KeepassConfig,
+    #[serde(skip)]
+    pub immurok_enabled: bool,
 }
 
 /// The Passbolt secrets, read from the vault for one call and wiped when
@@ -373,6 +375,7 @@ pub struct PasswordManagersView {
     pub onepassword: OnePasswordView,
     pub bitwarden: BitwardenView,
     pub keepass: KeepassView,
+    pub immurok_enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -430,6 +433,7 @@ impl From<&Loaded> for PasswordManagersView {
         let p = &l.config.passbolt;
         Self {
             enabled: l.config.enabled,
+            immurok_enabled: l.config.immurok_enabled,
             passbolt: PassboltView {
                 cli_path: p.cli_path.clone(),
                 credentials: p.credentials,
@@ -485,6 +489,8 @@ pub struct PasswordManagersConfigInput {
     /// Left out (an older window): KeePass's defaults, off.
     #[serde(default)]
     pub keepass: KeepassConfigInput,
+    #[serde(default)]
+    pub immurok_enabled: Option<bool>,
 }
 
 #[derive(Deserialize, Zeroize, ZeroizeOnDrop, Default)]
@@ -822,6 +828,7 @@ pub fn validate_input_with(input: &mut PasswordManagersConfigInput, device: &Dev
         onepassword,
         bitwarden,
         keepass,
+        immurok_enabled: input.immurok_enabled.unwrap_or(device.immurok_enabled),
     };
 
     let private_key = if p.clear_private_key {
@@ -980,6 +987,7 @@ pub fn device_settings_path() -> PathBuf {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct DeviceSettings {
+    pub immurok_enabled: bool,
     pub passbolt_cli_path: Option<String>,
     pub onepassword_cli_path: Option<String>,
     pub bitwarden_cli_path: Option<String>,
@@ -1029,6 +1037,7 @@ pub async fn load(state: &AppState) -> Result<Loaded, String> {
         .unwrap_or_default();
     let device = read_device_settings(&device_settings_path());
     let device_path = |p: Option<String>| p.filter(|s| !s.trim().is_empty());
+    config.immurok_enabled = device.immurok_enabled;
     config.passbolt.cli_path = device_path(device.passbolt_cli_path);
     config.onepassword.cli_path = device_path(device.onepassword_cli_path);
     config.bitwarden.cli_path = device_path(device.bitwarden_cli_path);
@@ -1113,6 +1122,7 @@ pub async fn save(state: &AppState, save: &ValidatedSave) -> Result<(), String> 
     let path = device_settings_path();
     let mut device = read_device_settings(&path);
     let wanted = DeviceSettings {
+        immurok_enabled: save.config.immurok_enabled,
         passbolt_cli_path: save.config.passbolt.cli_path.clone(),
         onepassword_cli_path: save.config.onepassword.cli_path.clone(),
         bitwarden_cli_path: save.config.bitwarden.cli_path.clone(),

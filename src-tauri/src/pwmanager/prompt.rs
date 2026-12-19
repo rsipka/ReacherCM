@@ -28,7 +28,7 @@ pub const PROMPT_EVENT: &str = "pwmanager-passphrase-prompt";
 /// payload is its id.
 pub const CLOSED_EVENT: &str = "pwmanager-passphrase-prompt-closed";
 
-type Reply = tokio::sync::oneshot::Sender<Option<Passphrase>>;
+type Reply = tokio::sync::oneshot::Sender<Answer>;
 
 /// One open question: where its answer goes, and the window to tell when it
 /// is withdrawn (`None` in tests).
@@ -53,7 +53,7 @@ pub(crate) fn cancel_all() -> usize {
         let mut open = pending();
         open.drain()
             .map(|(id, p)| {
-                let _ = p.reply.send(None);
+                let _ = p.reply.send(Answer::Cancelled);
                 (id, p.app)
             })
             .collect()
@@ -125,7 +125,7 @@ impl PassphraseAsker for tauri::AppHandle {
                 secret_kind: request.secret_kind,
             };
             tracing::info!(
-                "pwmanager: asking for the {} passphrase ({}, retry={})",
+                "pwmanager: requesting {} authorization ({}, retry={})",
                 request.provider.as_str(),
                 request.reason.code(),
                 request.retry
@@ -134,20 +134,22 @@ impl PassphraseAsker for tauri::AppHandle {
                 return Answer::NoWindow;
             }
             match rx.await {
-                Ok(Some(pass)) => Answer::Entered(pass),
+                Ok(answer) => answer,
                 _ => Answer::Cancelled,
             }
         })
     }
 }
 
-/// The window's answer: the passphrase, or `None` for Cancel. A passphrase
+/// An explicit device approval, a typed passphrase, or cancellation. A passphrase
 /// Reach cannot take (empty, too long) is refused and the question stays
 /// open, so the window can say why.
-pub(crate) fn answer(prompt_id: &str, passphrase: Option<String>) -> Result<(), String> {
-    let answer = match passphrase {
-        Some(typed) => Some(Passphrase::new(typed)?),
-        None => None,
+pub(crate) fn answer(prompt_id: &str, passphrase: Option<String>, approved: bool) -> Result<(), String> {
+    let answer = match (passphrase, approved) {
+        (None, true) => Answer::Approved,
+        (Some(typed), false) => Answer::Entered(Passphrase::new(typed)?),
+        (None, false) => Answer::Cancelled,
+        (Some(_), true) => return Err("Unexpected passphrase for approval".into()),
     };
     let reply = pending().remove(prompt_id);
     match reply {

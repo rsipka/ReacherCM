@@ -15,9 +15,7 @@
 	 * memory only, for the time chosen here or not at all. Switching to it
 	 * from a stored passphrase removes the stored one.
 	 *
-	 * The CLI path is the one setting kept on this device only (the backend
-	 * stores it outside the synced vault), since the program it names is
-	 * handed the private key and passphrase.
+	 * CLI paths, KeePass file paths and the Immurok switch stay on this device.
 	 *
 	 * The settings live in the vault: while it is locked there is nothing to
 	 * show and nothing can be saved (the backend refuses to hand out
@@ -50,7 +48,7 @@
 	import { addToast } from '#lib/state/toasts.svelte.js';
 	import { t } from '#lib/state/i18n.svelte.js';
 	import { isLocked } from '#lib/state/vault.svelte.js';
-	import { isMobile } from '#lib/platform.js';
+	import { isMobile, isLinuxDesktop } from '#lib/platform.js';
 
 	const mobile = isMobile();
 	const RELEASES_URL = 'https://github.com/passbolt/go-passbolt-cli/releases';
@@ -244,6 +242,8 @@
 				kpTestResult = null;
 				kpTestError = null;
 				kpSaveError = null;
+				imCount = null;
+				imError = '';
 			} else {
 				void load();
 			}
@@ -551,6 +551,37 @@
 		}
 	}
 
+	let imTesting = $state(false);
+	let imCount = $state<number | null>(null);
+	let imError = $state('');
+
+	async function setImmurok(on: boolean) {
+		imCount = null;
+		imError = '';
+		if (!(await saveStored((input) => (input.immurok_enabled = on)))) {
+			toggleKey++;
+			imError = saveError ?? '';
+		}
+	}
+
+	async function testImmurok() {
+		const before = view;
+		imTesting = true;
+		imCount = null;
+		imError = '';
+		try {
+			const result = await pwmanagerTest('immurok');
+			if (before !== view || isLocked()) return;
+			if (result.ok) imCount = result.entries;
+			else imError = result.message;
+			await checkStatus();
+		} catch (e) {
+			if (before === view && !isLocked()) imError = String(e);
+		} finally {
+			imTesting = false;
+		}
+	}
+
 	async function setEnabled(on: boolean): Promise<void> {
 		const ok = await saveStored((input) => (input.enabled = on));
 		// The switch shows what is stored, so a refused save puts it back.
@@ -574,6 +605,7 @@
 			onepassword: configInputFromView(view!).onepassword,
 			bitwarden: configInputFromView(view!).bitwarden,
 			keepass: configInputFromView(view!).keepass,
+			immurok_enabled: view!.immurok_enabled,
 			passbolt: {
 				cli_path: cliPath.trim() || null,
 				credentials,
@@ -688,6 +720,33 @@
 			{/key}
 		</div>
 	</div>
+
+	{#if view && isLinuxDesktop()}
+		<div class="section provider" class:dimmed={!enabled}>
+			<h3 class="section-title">Immurok</h3>
+			<div class="setting-row">
+				<div class="setting-info">
+					<span class="setting-label">{t('pwmanager.im_enable')}</span>
+					<span class="setting-description">{t('pwmanager.im_desc')}</span>
+				</div>
+				<div class="setting-control">
+					{#key toggleKey}
+						<Toggle hideLabel checked={view.immurok_enabled} label={t('pwmanager.im_enable')}
+							disabled={busy || imTesting || !enabled} onchange={setImmurok} />
+					{/key}
+				</div>
+			</div>
+			{#if imError}<div class="form-error" role="alert">{imError}</div>{/if}
+			{#if enabled && view.immurok_enabled}
+				<div class="action-row">
+					{#if imCount !== null}<span role="status">{t('pwmanager.im_count', { count: String(imCount) })}</span>{/if}
+					<Button variant="secondary" size="sm" onclick={testImmurok} disabled={busy || imTesting}>
+						{t(imTesting ? 'pwmanager.testing' : 'pwmanager.test')}
+					</Button>
+				</div>
+			{/if}
+		</div>
+	{/if}
 
 	{#if view && !mobile}
 		<div class="section provider" class:dimmed={!enabled}>

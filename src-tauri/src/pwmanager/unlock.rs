@@ -189,6 +189,7 @@ pub struct PromptRequest {
 
 /// What the user did with the question.
 pub enum Answer {
+    Approved,
     Entered(Passphrase),
     Cancelled,
     /// There was nobody to ask.
@@ -299,7 +300,7 @@ impl PromptHub {
         };
         match tokio::time::timeout(self.timeout, asker.ask(request)).await {
             Ok(Answer::Entered(p)) => Ok(Arc::new(p)),
-            Ok(Answer::Cancelled) => Err(PromptError::Cancelled),
+            Ok(Answer::Cancelled | Answer::Approved) => Err(PromptError::Cancelled),
             Ok(Answer::NoWindow) => Err(PromptError::NoWindow),
             Err(_) => Err(PromptError::TimedOut),
         }
@@ -491,6 +492,23 @@ pub async fn operation<F: Future>(asker: Option<Arc<dyn PassphraseAsker>>, reaso
         return fut.await;
     }
     OPERATION.scope(Arc::new(Operation::new(asker, reason)), fut).await
+}
+
+/// A device read is approved separately for every entry, even within one
+/// operation. Never share these decisions through the passphrase hub or cache.
+pub(super) async fn approve_immurok(name: &str) -> bool {
+    let Ok(op) = OPERATION.try_with(Arc::clone) else { return false };
+    let Some(asker) = &op.asker else { return false };
+    let request = PromptRequest {
+        provider: ProviderId::Immurok,
+        reason: lock(&op.reason).clone(),
+        server: Some(name.to_string()),
+        secret_kind: SecretKind::ImmurokApproval,
+        retry: false,
+        error: None,
+        remember_secs: 0,
+    };
+    matches!(tokio::time::timeout(Duration::from_secs(120), asker.ask(request)).await, Ok(Answer::Approved))
 }
 
 /// Say more precisely what the current operation connects to, once it is

@@ -28,7 +28,8 @@
 
 	let queue = $state<PassphrasePrompt[]>([]);
 	let current = $derived(queue[0]);
-	/** A vault's master password rather than a key's passphrase. */
+	// Hardware confirmation never needs a typed password.
+	let approval = $derived(current?.secretKind === 'immurok_approval');
 	let master = $derived(current?.secretKind === 'master_password');
 	let value = $state('');
 	let sending = $state(false);
@@ -67,14 +68,14 @@
 	async function respond(ok: boolean): Promise<void> {
 		const p = current;
 		if (!p || sending) return;
-		if (ok && value === '') return;
-		const typed = ok ? value : null;
+		if (ok && !approval && value === '') return;
+		const typed = ok && !approval ? value : null;
 		// Out of the field at once, whatever the answer does.
 		value = '';
 		sending = true;
 		sendError = null;
 		try {
-			await pwmanagerPassphraseResponse(p.promptId, typed);
+			await pwmanagerPassphraseResponse(p.promptId, typed, ok && approval);
 			drop(p.promptId);
 		} catch (e) {
 			// Refused (too long, say): the question is still open; say why,
@@ -110,50 +111,59 @@
 		open={true}
 		onclose={() => respond(false)}
 		zIndex={1100}
-		title={t(master ? 'pwmanager.prompt_title_master' : 'pwmanager.prompt_title', { name: current.providerName })}
+		title={approval ? 'Immurok' : t(master ? 'pwmanager.prompt_title_master' : 'pwmanager.prompt_title', { name: current.providerName })}
 		maxWidth="440px"
 	>
 		{#key current.promptId}
-			<form class="form" onsubmit={(e) => { e.preventDefault(); void respond(true); }}>
-				<p class="msg strong">{reasonText}</p>
-				{#if current.server}
-					<p class="msg server">{t('pwmanager.prompt_server', { server: current.server })}</p>
-				{/if}
-				{#if current.retry}
-					<p class="msg error" role="alert">
-						{t(master ? 'pwmanager.prompt_retry_master' : 'pwmanager.prompt_retry')}
-						{#if current.error}<span class="detail">{current.error}</span>{/if}
-					</p>
-				{/if}
-				<label class="field">
-					<span class="label">{t(master ? 'pwmanager.prompt_label_master' : 'pwmanager.prompt_label')}</span>
-					<PasswordField disabled={sending}>
-						{#snippet children(type)}
-							<!-- svelte-ignore a11y_autofocus -->
-							<input
-								class="input"
-								{type}
-								bind:value
-								autocomplete="off"
-								autocapitalize="off"
-								spellcheck="false"
-								autofocus
-								disabled={sending}
-							/>
-						{/snippet}
-					</PasswordField>
-				</label>
-				{#if sendError}
-					<p class="msg error" role="alert">{sendError}</p>
-				{/if}
-				<p class="hint">{keptText} {t('pwmanager.prompt_hint')}</p>
-			</form>
+			{#if approval}
+				<div class="form">
+					<p class="msg strong">{reasonText}</p>
+					<p class="msg">{t('pwmanager.im_confirm')}</p>
+					<strong><bdi>{current.server}</bdi></strong>
+					{#if sendError}<p class="msg error" role="alert">{sendError}</p>{/if}
+				</div>
+			{:else}
+				<form class="form" onsubmit={(e) => { e.preventDefault(); void respond(true); }}>
+					<p class="msg strong">{reasonText}</p>
+					{#if current.server}
+						<p class="msg server">{t('pwmanager.prompt_server', { server: current.server })}</p>
+					{/if}
+					{#if current.retry}
+						<p class="msg error" role="alert">
+							{t(master ? 'pwmanager.prompt_retry_master' : 'pwmanager.prompt_retry')}
+							{#if current.error}<span class="detail">{current.error}</span>{/if}
+						</p>
+					{/if}
+					<label class="field">
+						<span class="label">{t(master ? 'pwmanager.prompt_label_master' : 'pwmanager.prompt_label')}</span>
+						<PasswordField disabled={sending}>
+							{#snippet children(type)}
+								<!-- svelte-ignore a11y_autofocus -->
+								<input
+									class="input"
+									{type}
+									bind:value
+									autocomplete="off"
+									autocapitalize="off"
+									spellcheck="false"
+									autofocus
+									disabled={sending}
+								/>
+							{/snippet}
+						</PasswordField>
+					</label>
+					{#if sendError}
+						<p class="msg error" role="alert">{sendError}</p>
+					{/if}
+					<p class="hint">{keptText} {t('pwmanager.prompt_hint')}</p>
+				</form>
+			{/if}
 		{/key}
 
 		{#snippet actions()}
 			<Button variant="secondary" onclick={() => respond(false)} disabled={sending}>{t('common.cancel')}</Button>
-			<Button variant="primary" onclick={() => respond(true)} disabled={sending || value === ''}>
-				{t('pwmanager.prompt_submit')}
+			<Button variant={approval ? 'secondary' : 'primary'} onclick={() => respond(true)} disabled={sending || (!approval && value === '')}>
+				{t(approval ? 'authprompt.continue' : 'pwmanager.prompt_submit')}
 			</Button>
 		{/snippet}
 	</Modal>

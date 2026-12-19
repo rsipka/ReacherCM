@@ -14,7 +14,8 @@ for (const [platform, userAgent, supported] of [
 	const { searchSettings } = await import(path + 'settings-index.ts?' + platform);
 	assert.equal(isPageId('immurok'), supported);
 	const search = (query, mobile = false) => searchSettings(query, key => key, page => page, mobile);
-	assert.equal(search('immurok').length, supported ? 2 : 0);
+	assert.equal(search('immurok').length, supported ? 3 : 0);
+	assert.equal(search('immurok password')[0]?.page, supported ? 'pwmanagers' : undefined);
 	assert.equal(search('immurok deploy').length, supported ? 1 : 0);
 	assert.equal(search('immurok', true).length, 0);
 }

@@ -4,6 +4,7 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+- **Immurok passwords on Linux** — Enable Immurok in Settings → Password managers on this computer. Choose an API entry intended for use as a password in the existing credential picker. Confirm each read in the app and touch the device when prompted. The saved login holds a reference.
 - **Immurok settings on Linux** — Open Settings → Integrations → Immurok to control automatic key discovery, check the companion and manage SSH keys.
 - **Immurok TOTP for SSH on Linux** — For a recognized one-time code prompt, choose an Immurok account and approve the login on your device. The code goes directly to that SSH login. Manual entry remains available.
 - **Custom SSH key paths** — Rotation adds the replacement and keeps the old key. Test a new login with the replacement alone before removing the old key separately.

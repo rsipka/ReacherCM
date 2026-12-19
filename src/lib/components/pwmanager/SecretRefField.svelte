@@ -94,6 +94,7 @@
 		if (!p) return t('pwmanager.reason_none');
 		if (!p.enabled) return t('pwmanager.reason_off');
 		// KeePass is a file, not a CLI: without it, it is not set up.
+		if (!p.available && p.id === 'immurok') return t('pwmanager.im_unavailable');
 		if (!p.available && p.id !== 'keepass') return t('pwmanager.reason_missing', { name: p.name });
 		return t('pwmanager.reason_unconfigured', { name: p.name });
 	});

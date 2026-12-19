@@ -2,7 +2,7 @@
 //! No generic code-reading IPC. Only the pending SSH exchange gets the code.
 use super::prompt::{self, Field, Kind};
 use crate::state::AppState;
-use zeroize::Zeroizing;
+use crate::immurok_socket::{request, safe_label};
 
 const UNAVAILABLE: &str = "Immurok unavailable";
 const STALE: &str = "SSH prompt closed or account changed";
@@ -32,14 +32,6 @@ pub struct Account {
     service: String,
 }
 
-fn safe_label(label: &str) -> bool {
-    label.len() <= 256
-        && label.trim() == label
-        && !label.chars().any(|c| {
-            c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        })
-}
-
 fn accounts(line: &str) -> Result<Vec<Account>, String> {
     let entries: Vec<serde_json::Value> =
         serde_json::from_str(line.strip_prefix("OK:").ok_or(UNAVAILABLE)?)
@@ -66,63 +58,6 @@ fn code(line: &str) -> Result<&str, String> {
     line.strip_prefix("OK:")
         .filter(|s| s.len() == 6 && s.bytes().all(|c| c.is_ascii_digit()))
         .ok_or_else(|| UNAVAILABLE.into())
-}
-
-#[cfg(target_os = "linux")]
-fn socket() -> std::path::PathBuf {
-    let first = |var| {
-        std::env::var(var).ok().and_then(|v| {
-            v.split(':')
-                .map(str::trim)
-                .find(|s| !s.is_empty())
-                .map(std::path::PathBuf::from)
-        })
-    };
-    first("IMMUROK_SOCKET").unwrap_or_else(|| {
-        first("IMMUROK_RUNTIME_DIR")
-            .or_else(|| first("RUNTIME_DIRECTORY"))
-            .unwrap_or_else(|| "/run/immurok".into())
-            .join("pam.sock")
-    })
-}
-
-#[cfg(target_os = "linux")]
-async fn exchange(
-    mut stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
-    command: &str,
-    limit: u64,
-) -> Result<Zeroizing<String>, String> {
-    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-    stream
-        .write_all(format!("{command}\n").as_bytes())
-        .await
-        .map_err(|_| UNAVAILABLE)?;
-    let mut line = Zeroizing::new(String::new());
-    BufReader::new(stream.take(limit))
-        .read_line(&mut line)
-        .await
-        .map_err(|_| UNAVAILABLE)?;
-    if line.pop() != Some('\n') {
-        return Err(UNAVAILABLE.into());
-    }
-    Ok(line)
-}
-
-#[cfg(target_os = "linux")]
-async fn request(command: &str, limit: u64, seconds: u64) -> Result<Zeroizing<String>, String> {
-    tokio::time::timeout(std::time::Duration::from_secs(seconds), async {
-        let stream = tokio::net::UnixStream::connect(socket())
-            .await
-            .map_err(|_| UNAVAILABLE)?;
-        exchange(stream, command, limit).await
-    })
-    .await
-    .map_err(|_| UNAVAILABLE)?
-}
-
-#[cfg(not(target_os = "linux"))]
-async fn request(_: &str, _: u64, _: u64) -> Result<Zeroizing<String>, String> {
-    Err(UNAVAILABLE.into())
 }
 
 async fn list() -> Result<Vec<Account>, String> {
@@ -252,7 +187,7 @@ mod tests {
             assert_eq!(line, "GET:otp:Work\n");
             client.write_all(b"OK:001234\n").await.unwrap();
         });
-        let result = exchange(stream, "GET:otp:Work", 64).await.unwrap();
+        let result = crate::immurok_socket::exchange(stream, "GET:otp:Work", 64).await.unwrap();
         assert_eq!(code(&result).unwrap(), "001234");
         server.await.unwrap();
     }
