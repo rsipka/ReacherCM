@@ -411,7 +411,7 @@ pub(crate) async fn login<H: russh::client::Handler>(
             let ui = crate::ssh::userauth::Ui { app, host, port };
             crate::ssh::userauth::authenticate(handle, username, auth, policy, ui).await
         }
-        None => cascade_authenticate(handle, username, auth).await,
+        None => cascade_with_ui(handle, username, auth, app.map(|asker| super::userauth::Ui { app: Some(asker), host, port })).await,
     }
 }
 
@@ -419,6 +419,20 @@ pub(crate) async fn cascade_authenticate<H: russh::client::Handler>(
     handle: &mut russh::client::Handle<H>,
     username: &str,
     auth: &AuthParams,
+) -> Result<AuthOutcome, SshError> {
+    cascade_with_ui(handle, username, auth, None).await
+}
+
+fn needs_keyboard(result: &russh::client::AuthResult) -> bool {
+    matches!(result, russh::client::AuthResult::Failure { partial_success: true, remaining_methods }
+        if remaining_methods.contains(&russh::MethodKind::KeyboardInteractive))
+}
+
+async fn cascade_with_ui<H: russh::client::Handler>(
+    handle: &mut russh::client::Handle<H>,
+    username: &str,
+    auth: &AuthParams,
+    ui: Option<super::userauth::Ui<'_>>,
 ) -> Result<AuthOutcome, SshError> {
     let mut outcome = AuthOutcome::default();
     // 1. Configured private key — a file on this machine, or material the
@@ -488,14 +502,20 @@ pub(crate) async fn cascade_authenticate<H: russh::client::Handler>(
         };
         let key = Arc::new(key);
         for hash_alg in hashes {
-            let accepted = handle
+            let result = handle
                 .authenticate_publickey(username, PrivateKeyWithHashAlg::new(Arc::clone(&key), hash_alg))
                 .await
                 .map_err(|e| {
                     tracing::error!("SSH publickey auth error: {}", e);
                     SshError::ConnectionFailed(format!("Auth error: {}", e))
-                })?
-                .success();
+                })?;
+            if needs_keyboard(&result) && ui.is_some() {
+                if keyboard_login(handle, username, None, ui).await? {
+                    outcome.by = Some(AuthBy::Key);
+                }
+                return Ok(outcome);
+            }
+            let accepted = result.success();
             tracing::info!("SSH publickey auth result for {fingerprint} ({hash_alg:?}): {accepted}");
             if accepted {
                 outcome.by = Some(AuthBy::Key);
@@ -508,7 +528,7 @@ pub(crate) async fn cascade_authenticate<H: russh::client::Handler>(
 
     // 2. ssh-agent identities (auto-detected: OpenSSH agent / Pageant / SSH_AUTH_SOCK).
     if auth.allow_agent {
-        match try_agent_auth(handle, username.to_string()).await {
+        match try_agent_auth(handle, username.to_string(), ui).await {
             Ok(true) => {
                 if let Some(refused) = &outcome.refused_key {
                     tracing::warn!(
@@ -552,7 +572,8 @@ pub(crate) async fn cascade_authenticate<H: russh::client::Handler>(
             russh::client::AuthResult::Failure { remaining_methods, .. }
                 if remaining_methods.contains(&russh::MethodKind::KeyboardInteractive)
         );
-        if offers_kbd && kbd_interactive_with_password(handle, username, password).await? {
+        let saved = (!needs_keyboard(&result)).then_some(password.as_str());
+        if offers_kbd && keyboard_login(handle, username, saved, ui).await? {
             outcome.by = Some(AuthBy::Password);
             return Ok(outcome);
         }
@@ -561,32 +582,34 @@ pub(crate) async fn cascade_authenticate<H: russh::client::Handler>(
     Ok(outcome)
 }
 
-/// Answers to one keyboard-interactive question round from the session's
-/// password: none needed (an empty round), or the password for a lone
-/// hidden question, given once. `None` for anything else (a one-time code,
-/// a second password question): there is no one to ask here.
+/// Echo suppression alone does not distinguish passwords from other secrets.
+/// Leave unfamiliar labels (including localized challenges) for manual entry.
+pub(super) fn password_prompt(p: &russh::client::Prompt) -> bool {
+    let label = p.prompt.trim();
+    !p.echo && label.strip_suffix(':').unwrap_or(label).trim_end().eq_ignore_ascii_case("password")
+}
+
+/// Answer an empty round or supply a saved password at most once.
 fn kbd_answers(prompts: &[russh::client::Prompt], password: &mut Option<&str>) -> Option<Vec<String>> {
     match prompts {
         [] => Some(Vec::new()),
-        [p] if !p.echo => password.take().map(|pw| vec![pw.to_string()]),
+        [p] if password_prompt(p) => password.take().map(|pw| vec![pw.to_string()]),
         _ => None,
     }
 }
 
-/// Log in with keyboard-interactive, answering the server's password
-/// question with the session's password. True when the server let us in.
-async fn kbd_interactive_with_password<H: russh::client::Handler>(
+/// Ask manually for all other challenges. Headless callers stop here.
+async fn keyboard_login<H: russh::client::Handler>(
     handle: &mut russh::client::Handle<H>,
     username: &str,
-    password: &str,
+    mut password: Option<&str>,
+    ui: Option<super::userauth::Ui<'_>>,
 ) -> Result<bool, SshError> {
     use russh::client::KeyboardInteractiveAuthResponse as K;
     let err = |e: russh::Error| {
         tracing::error!("SSH keyboard-interactive auth error: {}", e);
         SshError::ConnectionFailed(format!("Auth error: {}", e))
     };
-    tracing::info!("SSH keyboard-interactive auth: attempting as '{}' with the session password", username);
-    let mut password = Some(password);
     let mut r = handle.authenticate_keyboard_interactive_start(username, None::<String>).await.map_err(err)?;
     // A server may send a few rounds (an empty one, a banner); bounded so a
     // server that keeps asking cannot hold the login.
@@ -597,9 +620,17 @@ async fn kbd_interactive_with_password<H: russh::client::Handler>(
                 return Ok(true);
             }
             K::Failure { .. } => break,
-            K::InfoRequest { prompts, .. } => {
-                let Some(answers) = kbd_answers(&prompts, &mut password) else {
-                    tracing::info!("SSH keyboard-interactive: the server asks something other than the password; skipped");
+            K::InfoRequest { name, instructions, prompts } => {
+                let answers = if let Some(answers) = kbd_answers(&prompts, &mut password) {
+                    answers
+                } else if let Some(ui) = ui {
+                    let fields = prompts.iter().map(|p| super::prompt::Field { text: p.prompt.clone(), echo: p.echo }).collect();
+                    let Some(answers) = ui.ask(super::prompt::Kind::Keyboard, &name, &instructions, fields).await else {
+                        return Ok(false);
+                    };
+                    password = None;
+                    answers
+                } else {
                     break;
                 };
                 r = handle.authenticate_keyboard_interactive_respond(answers).await.map_err(err)?;
@@ -617,13 +648,14 @@ async fn kbd_interactive_with_password<H: russh::client::Handler>(
 async fn try_agent_auth<H: russh::client::Handler>(
     handle: &mut russh::client::Handle<H>,
     username: String,
+    ui: Option<super::userauth::Ui<'_>>,
 ) -> Result<bool, String> {
     #[cfg(unix)]
     {
         let agent = russh::keys::agent::client::AgentClient::connect_env()
             .await
             .map_err(|e| format!("ssh-agent unavailable (SSH_AUTH_SOCK): {}", e))?;
-        try_agent_auth_inner(handle, username, agent).await
+        try_agent_auth_inner(handle, username, agent, ui).await
     }
     #[cfg(windows)]
     {
@@ -633,7 +665,7 @@ async fn try_agent_auth<H: russh::client::Handler>(
         )
         .await
         {
-            Ok(agent) => try_agent_auth_inner(handle, username, agent).await,
+            Ok(agent) => try_agent_auth_inner(handle, username, agent, ui).await,
             Err(e) => {
                 tracing::debug!("OpenSSH Windows agent named pipe unavailable: {}", e);
                 // The pageant transport unwraps the window lookup inside a
@@ -646,7 +678,7 @@ async fn try_agent_auth<H: russh::client::Handler>(
                 let pageant = russh::keys::agent::client::AgentClient::connect_pageant()
                     .await
                     .map_err(|e| format!("Pageant unavailable: {}", e))?;
-                try_agent_auth_inner(handle, username, pageant).await
+                try_agent_auth_inner(handle, username, pageant, ui).await
             }
         }
     }
@@ -666,6 +698,7 @@ async fn try_agent_auth_inner<S, H: russh::client::Handler>(
     handle: &mut russh::client::Handle<H>,
     username: String,
     mut agent: russh::keys::agent::client::AgentClient<S>,
+    ui: Option<super::userauth::Ui<'_>>,
 ) -> Result<bool, String>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static,
@@ -693,14 +726,16 @@ where
         let hash_alg = if key.algorithm().is_rsa() { rsa_hash } else { None };
         let result = handle
             .authenticate_publickey_with(username.clone(), key, hash_alg, &mut agent)
-            .await
-            .map(|r| r.success());
+            .await;
         match result {
-            Ok(true) => {
+            Ok(ref r) if needs_keyboard(r) && ui.is_some() => {
+                return keyboard_login(handle, &username, None, ui).await.map_err(|e| e.to_string());
+            }
+            Ok(r) if r.success() => {
                 tracing::info!("SSH agent: identity #{} accepted by server", idx + 1);
                 return Ok(true);
             }
-            Ok(false) => {
+            Ok(_) => {
                 tracing::info!("SSH agent: identity #{} rejected by server", idx + 1);
             }
             Err(e) => {
@@ -3378,7 +3413,13 @@ mod shell_tests {
         assert_eq!(kbd_answers(&[prompt("Password: ", false)], &mut pw), Some(vec!["secret".to_string()]));
         assert_eq!(kbd_answers(&[prompt("Password: ", false)], &mut pw), None, "given once");
         let mut pw = Some("secret");
-        assert_eq!(kbd_answers(&[prompt("Username: ", true)], &mut pw), None);
+        assert_eq!(kbd_answers(&[prompt("One-time password: ", false)], &mut pw), None);
+        assert_eq!(kbd_answers(&[prompt("Verification code: ", false)], &mut pw), None);
+        for label in ["Passcode:", "Ověřovací kód:", "Password or token:", "", "Username:"] {
+            assert_eq!(kbd_answers(&[prompt(label, false)], &mut pw), None);
+        }
+        assert_eq!(kbd_answers(&[prompt("Password:", true)], &mut pw), None);
+        assert!(password_prompt(&prompt("  PASSWORD : ", false)));
         assert_eq!(kbd_answers(&[prompt("Password: ", false), prompt("OTP: ", false)], &mut pw), None);
         assert_eq!(pw, Some("secret"));
     }
