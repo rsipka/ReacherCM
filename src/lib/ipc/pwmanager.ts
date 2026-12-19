@@ -13,7 +13,7 @@ import { invoke } from '@tauri-apps/api/core';
 
 /** A pointer to an entry in a password manager. Not secret. */
 export interface SecretRef {
-	/** Provider id: "passbolt", "onepassword", "bitwarden", "keepass". */
+	/** Provider id: "passbolt", "onepassword", "bitwarden", "keepass", "immurok". */
 	provider: string;
 	/** The provider's id for the entry (Passbolt: the resource UUID). */
 	entry_id: string;
@@ -118,6 +118,7 @@ export interface PasswordManagersView {
 	passbolt: PassboltView;
 	onepassword: OnePasswordView;
 	bitwarden: BitwardenView;
+	immurok_enabled: boolean;
 	keepass: KeepassView;
 }
 
@@ -172,6 +173,7 @@ export interface PasswordManagersConfigInput {
 	passbolt: PassboltConfigInput;
 	onepassword: OnePasswordConfigInput;
 	bitwarden: BitwardenConfigInput;
+	immurok_enabled: boolean;
 	keepass: KeepassConfigInput;
 }
 
@@ -218,6 +220,7 @@ export function configInputFromView(view: PasswordManagersView): PasswordManager
 	const k = view.keepass;
 	return {
 		enabled: view.enabled,
+		immurok_enabled: view.immurok_enabled,
 		passbolt: {
 			cli_path: p.cli_path,
 			credentials: p.credentials,
@@ -275,13 +278,19 @@ export interface PassphrasePrompt {
 	rememberSecs: number;
 	/** The server's host name (not secret), so questions for different accounts can be told apart. */
 	server: string | null;
+	destination?: {
+		role: 'target' | 'jump' | 'proxy';
+		host: string;
+		port: number;
+		username: string | null;
+	} | null;
 	/** What is asked for: a key's passphrase (Passbolt) or a vault's master password. Older backends leave it out. */
-	secretKind?: 'passphrase' | 'master_password';
+	secretKind?: 'passphrase' | 'master_password' | 'immurok_approval';
 }
 
 /** Answer a passphrase question; null cancels. Rejected (question stays open) if the passphrase cannot be taken. */
-export function pwmanagerPassphraseResponse(promptId: string, passphrase: string | null): Promise<void> {
-	return invoke('pwmanager_passphrase_response', { promptId, passphrase });
+export function pwmanagerPassphraseResponse(promptId: string, passphrase: string | null, approved = false): Promise<void> {
+	return invoke('pwmanager_passphrase_response', { promptId, passphrase, approved });
 }
 
 /** Drop any passphrase kept in memory. */

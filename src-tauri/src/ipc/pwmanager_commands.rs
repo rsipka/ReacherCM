@@ -103,8 +103,8 @@ pub async fn pwmanager_list(
 /// passphrase, or `None` for Cancel. Refused (and the question left open)
 /// if Reach cannot take it, so the window can say why.
 #[tauri::command]
-pub fn pwmanager_passphrase_response(prompt_id: String, passphrase: Option<String>) -> Result<(), String> {
-    pwmanager::answer_prompt(&prompt_id, passphrase)
+pub fn pwmanager_passphrase_response(prompt_id: String, passphrase: Option<String>, approved: Option<bool>) -> Result<(), String> {
+    pwmanager::answer_prompt(&prompt_id, passphrase, approved.unwrap_or(false))
 }
 
 /// Settings → "Forget now": drop any passphrase kept in memory, and cancel

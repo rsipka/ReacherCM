@@ -461,10 +461,10 @@ async fn an_answer_to_a_question_open_while_everything_was_forgotten_is_not_used
 
 #[test]
 fn an_answer_to_no_open_question_is_refused() {
-    let e = crate::pwmanager::prompt::answer("no-such-prompt", Some("secret".into())).unwrap_err();
+    let e = crate::pwmanager::prompt::answer("no-such-prompt", Some("secret".into()), false).unwrap_err();
     assert!(!e.contains("secret"), "{e}");
-    assert!(crate::pwmanager::prompt::answer("no-such-prompt", None).is_err());
+    assert!(crate::pwmanager::prompt::answer("no-such-prompt", None, false).is_err());
     // Too long is refused before anything is looked up.
-    let e = crate::pwmanager::prompt::answer("no-such-prompt", Some("x".repeat(MAX_PASSPHRASE_BYTES + 1))).unwrap_err();
+    let e = crate::pwmanager::prompt::answer("no-such-prompt", Some("x".repeat(MAX_PASSPHRASE_BYTES + 1)), false).unwrap_err();
     assert!(e.contains("too long"), "{e}");
 }

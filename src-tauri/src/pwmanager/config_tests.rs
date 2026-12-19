@@ -149,6 +149,7 @@ fn the_cli_file_is_checked_only_when_it_matters() {
 fn the_cli_path_is_not_kept_in_the_synced_vault() {
     let config = PasswordManagersConfig {
         enabled: true,
+        immurok_enabled: true,
         passbolt: PassboltConfig { cli_path: Some("/usr/bin/passbolt".into()), ..Default::default() },
         onepassword: OnePasswordConfig { cli_path: Some("/usr/bin/op".into()), ..Default::default() },
         bitwarden: BitwardenConfig { cli_path: Some("/usr/bin/bw".into()), ..Default::default() },
@@ -159,6 +160,7 @@ fn the_cli_path_is_not_kept_in_the_synced_vault() {
         },
     };
     let json = serde_json::to_string(&config).unwrap();
+    assert!(!json.contains("immurok_enabled"));
     assert!(!json.contains("cli_path") && !json.contains("_path") && !json.contains("/usr/bin"), "{json}");
     // One written by an earlier build is ignored.
     let c = parse_config(r#"{"enabled":true,"passbolt":{"cli_path":"\\\\evil\\share\\passbolt.exe"}}"#).unwrap();
@@ -535,4 +537,15 @@ fn keepass_paths_are_checked_and_kept_on_this_device() {
     assert_eq!(k.database_path.as_deref(), Some(missing));
     assert_eq!(k.remember_secs, MAX_REMEMBER_SECS);
     assert!(!serde_json::to_string(&k).unwrap().contains("kdbx"), "the path is not in the synced configuration");
+}
+
+#[test]
+fn immurok_requires_local_opt_in_and_survives_an_older_settings_form() {
+    assert!(!parse_config(r#"{"enabled":true,"immurok_enabled":true}"#).unwrap().immurok_enabled);
+    let mut old = input(serde_json::json!({"enabled":true,"passbolt":{}}));
+    assert!(!validate_input_with(&mut old, &DeviceSettings::default()).unwrap().config.immurok_enabled);
+    let device = DeviceSettings { immurok_enabled: true, ..Default::default() };
+    assert!(validate_input_with(&mut old, &device).unwrap().config.immurok_enabled);
+    let mut off = input(serde_json::json!({"enabled":true,"passbolt":{},"immurok_enabled":false}));
+    assert!(!validate_input_with(&mut off, &device).unwrap().config.immurok_enabled);
 }

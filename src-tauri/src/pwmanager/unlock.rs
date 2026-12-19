@@ -170,9 +170,42 @@ impl Reason {
     }
 }
 
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Target,
+    Jump,
+    Proxy,
+}
+
+/// Only the endpoint of this read. Never send the full login or proxy to the UI.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Destination {
+    pub role: Role,
+    pub host: String,
+    pub port: u16,
+    pub username: Option<String>,
+}
+
+impl Destination {
+    pub fn ssh(role: Role, host: &str, port: u16, username: &str) -> Self {
+        Self { role, host: host.into(), port, username: Some(username.into()) }
+    }
+
+    pub fn proxy(p: &crate::state::ProxyConfig) -> Self {
+        Self { role: Role::Proxy, host: p.host.clone(), port: p.port, username: p.username.clone() }
+    }
+
+    // One operation can include multiple reads, even of the same entry.
+    pub async fn during<F: Future>(self, read: F) -> F::Output {
+        DESTINATION.scope(self, read).await
+    }
+}
+
 /// One question to the user.
 #[derive(Debug, Clone)]
 pub struct PromptRequest {
+    pub destination: Option<Destination>,
     pub provider: ProviderId,
     pub reason: Reason,
     /// The previous passphrase was rejected; `error` says how.
@@ -189,6 +222,7 @@ pub struct PromptRequest {
 
 /// What the user did with the question.
 pub enum Answer {
+    Approved,
     Entered(Passphrase),
     Cancelled,
     /// There was nobody to ask.
@@ -299,7 +333,7 @@ impl PromptHub {
         };
         match tokio::time::timeout(self.timeout, asker.ask(request)).await {
             Ok(Answer::Entered(p)) => Ok(Arc::new(p)),
-            Ok(Answer::Cancelled) => Err(PromptError::Cancelled),
+            Ok(Answer::Cancelled | Answer::Approved) => Err(PromptError::Cancelled),
             Ok(Answer::NoWindow) => Err(PromptError::NoWindow),
             Err(_) => Err(PromptError::TimedOut),
         }
@@ -480,6 +514,7 @@ impl Operation {
 }
 
 tokio::task_local! {
+    static DESTINATION: Destination;
     static OPERATION: Arc<Operation>;
 }
 
@@ -491,6 +526,24 @@ pub async fn operation<F: Future>(asker: Option<Arc<dyn PassphraseAsker>>, reaso
         return fut.await;
     }
     OPERATION.scope(Arc::new(Operation::new(asker, reason)), fut).await
+}
+
+/// A device read is approved separately for every entry, even within one
+/// operation. Never share these decisions through the passphrase hub or cache.
+pub(super) async fn approve_immurok(name: &str) -> bool {
+    let Ok(op) = OPERATION.try_with(Arc::clone) else { return false };
+    let Some(asker) = &op.asker else { return false };
+    let request = PromptRequest {
+        provider: ProviderId::Immurok,
+        reason: lock(&op.reason).clone(),
+        destination: DESTINATION.try_with(Clone::clone).ok(),
+        server: Some(name.to_string()),
+        secret_kind: SecretKind::ImmurokApproval,
+        retry: false,
+        error: None,
+        remember_secs: 0,
+    };
+    matches!(tokio::time::timeout(Duration::from_secs(120), asker.ask(request)).await, Ok(Answer::Approved))
 }
 
 /// Say more precisely what the current operation connects to, once it is
@@ -589,6 +642,7 @@ impl Unlocker {
             retry: rejected.is_some(),
             error: rejected,
             remember_secs,
+            destination: None,
             server: policy.server.clone(),
             secret_kind: policy.secret_kind,
         };

@@ -61,6 +61,7 @@ pub mod bitwarden;
 mod cache;
 pub(crate) mod cli;
 pub mod config;
+mod immurok;
 pub mod keepass;
 pub mod onepassword;
 pub mod passbolt;
@@ -197,11 +198,12 @@ pub enum ProviderId {
     OnePassword,
     Bitwarden,
     Keepass,
+    Immurok,
 }
 
 impl ProviderId {
     pub const ALL: &'static [ProviderId] =
-        &[ProviderId::Passbolt, ProviderId::OnePassword, ProviderId::Bitwarden, ProviderId::Keepass];
+        &[ProviderId::Passbolt, ProviderId::OnePassword, ProviderId::Bitwarden, ProviderId::Keepass, ProviderId::Immurok];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -209,6 +211,7 @@ impl ProviderId {
             ProviderId::OnePassword => "onepassword",
             ProviderId::Bitwarden => "bitwarden",
             ProviderId::Keepass => "keepass",
+            ProviderId::Immurok => "immurok",
         }
     }
 
@@ -218,6 +221,7 @@ impl ProviderId {
             ProviderId::OnePassword => "1Password",
             ProviderId::Bitwarden => "Bitwarden",
             ProviderId::Keepass => "KeePass",
+            ProviderId::Immurok => "Immurok",
         }
     }
 
@@ -227,6 +231,7 @@ impl ProviderId {
             "onepassword" => Ok(ProviderId::OnePassword),
             "bitwarden" => Ok(ProviderId::Bitwarden),
             "keepass" => Ok(ProviderId::Keepass),
+            "immurok" => Ok(ProviderId::Immurok),
             other => Err(format!("Unknown password manager '{}'", sanitize_display(other, 40))),
         }
     }
@@ -296,6 +301,7 @@ pub enum SecretKind {
     Passphrase,
     /// The master password of a vault (Bitwarden, KeePass).
     MasterPassword,
+    ImmurokApproval,
 }
 
 /// A manager, configured and ready to call. Built fresh for every call from
@@ -306,6 +312,7 @@ pub(crate) enum Provider {
     OnePassword(onepassword::OnePassword),
     Bitwarden(bitwarden::Bitwarden),
     Keepass(keepass::Keepass),
+    Immurok(immurok::Immurok),
 }
 
 impl Provider {
@@ -325,6 +332,7 @@ impl Provider {
                 Provider::Bitwarden(bitwarden::Bitwarden::new(loaded.config.bitwarden, loaded.config.enabled))
             }
             ProviderId::Keepass => Provider::Keepass(keepass::Keepass::new(loaded.config.keepass, loaded.config.enabled)),
+            ProviderId::Immurok => Provider::Immurok(immurok::Immurok::new(loaded.config.enabled && loaded.config.immurok_enabled)),
         }
     }
 
@@ -334,6 +342,7 @@ impl Provider {
             Provider::OnePassword(p) => p.status().await,
             Provider::Bitwarden(p) => p.status().await,
             Provider::Keepass(p) => p.status().await,
+            Provider::Immurok(p) => p.status().await,
         }
     }
 
@@ -343,6 +352,7 @@ impl Provider {
             Provider::OnePassword(p) => p.passphrase_prompt(),
             Provider::Bitwarden(p) => p.passphrase_prompt(),
             Provider::Keepass(p) => p.passphrase_prompt(),
+            Provider::Immurok(p) => p.passphrase_prompt(),
         }
     }
 
@@ -352,6 +362,7 @@ impl Provider {
             Provider::OnePassword(p) => p.list(passphrase).await,
             Provider::Bitwarden(p) => p.list(passphrase).await,
             Provider::Keepass(p) => p.list(passphrase).await,
+            Provider::Immurok(p) => p.list(passphrase).await,
         }
     }
 
@@ -361,6 +372,7 @@ impl Provider {
             Provider::OnePassword(p) => p.resolve(entry_id, passphrase).await,
             Provider::Bitwarden(p) => p.resolve(entry_id, passphrase).await,
             Provider::Keepass(p) => p.resolve(entry_id, passphrase).await,
+            Provider::Immurok(p) => p.resolve(entry_id, passphrase).await,
         }
     }
 
@@ -370,6 +382,7 @@ impl Provider {
             Provider::OnePassword(p) => p.server_host(),
             Provider::Bitwarden(p) => p.server_host(),
             Provider::Keepass(p) => p.server_host(),
+            Provider::Immurok(p) => p.server_host(),
         }
     }
 
@@ -379,6 +392,7 @@ impl Provider {
             Provider::OnePassword(_) => ProviderId::OnePassword,
             Provider::Bitwarden(_) => ProviderId::Bitwarden,
             Provider::Keepass(_) => ProviderId::Keepass,
+            Provider::Immurok(_) => ProviderId::Immurok,
         }
     }
 
@@ -388,6 +402,7 @@ impl Provider {
             Provider::OnePassword(p) => p.secret_kind(),
             Provider::Bitwarden(p) => p.secret_kind(),
             Provider::Keepass(p) => p.secret_kind(),
+            Provider::Immurok(p) => p.secret_kind(),
         }
     }
 
@@ -398,6 +413,7 @@ impl Provider {
             Provider::OnePassword(p) => p.hash_account(h),
             Provider::Bitwarden(p) => p.hash_account(h),
             Provider::Keepass(p) => p.hash_account(h),
+            Provider::Immurok(p) => p.hash_account(h),
         }
     }
 
@@ -407,6 +423,7 @@ impl Provider {
             Provider::OnePassword(p) => p.check_entry(entry_id, field),
             Provider::Bitwarden(p) => p.check_entry(entry_id, field),
             Provider::Keepass(p) => p.check_entry(entry_id, field),
+            Provider::Immurok(p) => p.check_entry(entry_id, field),
         }
     }
 
@@ -463,6 +480,7 @@ pub fn name_operation(name: &str) {
 pub fn forget_passphrase() {
     unlock::global().cache.forget();
     bitwarden::sessions::forget();
+    immurok::cancel_reads();
     prompt::cancel_all();
 }
 
@@ -484,8 +502,8 @@ pub fn passphrase_cached(id: ProviderId, loaded: &config::Loaded) -> bool {
 }
 
 /// The window's answer to a passphrase question (`None`: cancelled).
-pub fn answer_prompt(prompt_id: &str, passphrase: Option<String>) -> Result<(), String> {
-    prompt::answer(prompt_id, passphrase)
+pub fn answer_prompt(prompt_id: &str, passphrase: Option<String>, approved: bool) -> Result<(), String> {
+    prompt::answer(prompt_id, passphrase, approved)
 }
 
 /// The message every gated call returns while the master switch is off.
@@ -711,7 +729,7 @@ pub async fn fill_proxy(
 ) -> Result<(), String> {
     if let Some(p) = proxy.as_mut() {
         if let Some(r) = p.password_ref.as_ref() {
-            p.password = Some(resolve_to_string(state, r).await?);
+            p.password = Some(unlock::Destination::proxy(p).during(resolve_to_string(state, r)).await?);
         }
     }
     Ok(())
