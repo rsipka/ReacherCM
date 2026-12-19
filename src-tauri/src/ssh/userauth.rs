@@ -1044,6 +1044,7 @@ mod tests {
         assert!(!window.0.load(Ordering::Relaxed));
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn immurok_socket_uses_local_overrides_in_companion_order() {
         assert_eq!(immurok_socket(None, None), "/run/immurok/agent.sock");
@@ -1051,6 +1052,7 @@ mod tests {
         assert_eq!(immurok_socket(Some("/tmp/key.sock"), Some("/run/test")), "/tmp/key.sock");
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn immurok_socket_trims_each_entry_before_selecting_a_path() {
         assert_eq!(immurok_socket(Some("  :  /tmp/my key.sock  :/ignored"), Some("/run/test")), "/tmp/my key.sock");
