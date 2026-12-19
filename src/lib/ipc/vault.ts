@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 
 // Types
 export interface VaultInfo {
@@ -132,8 +132,32 @@ export function immurokEnable(): Promise<void> {
 	return invoke<void>('vault_immurok_enable');
 }
 
-export function immurokUnlock(): Promise<boolean> {
-	return invoke<boolean>('vault_immurok_unlock');
+export async function immurokUnlock(signal: AbortSignal, committing: () => void): Promise<boolean> {
+	let id: string | undefined;
+	let finished = false;
+	function decide(accept: boolean) {
+		// If IPC fails, the backend times out without releasing the reply.
+		if (id) void invoke('vault_immurok_decide', { id, accept }).catch(() => {});
+	}
+	const cancel = () => decide(false);
+	const progress = new Channel<[string, boolean]>(([attempt, ready]) => {
+		id = attempt;
+		// Cancellation may precede delivery of the first channel message.
+		if (signal.aborted || finished) cancel();
+		else if (ready) {
+			committing();
+			decide(true);
+		}
+	});
+	if (signal.aborted) return false;
+	signal.addEventListener('abort', cancel, { once: true });
+	try {
+		const opened = await invoke<boolean>('vault_immurok_unlock', { progress });
+		return opened && !signal.aborted;
+	} finally {
+		finished = true;
+		signal.removeEventListener('abort', cancel);
+	}
 }
 
 /** Turn the platform biometric on; shows the system prompt. */

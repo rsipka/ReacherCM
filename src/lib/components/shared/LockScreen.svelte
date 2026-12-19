@@ -8,6 +8,7 @@
 	 * method (Windows Hello, Touch ID, a security key), never by one click: the backend
 	 * refuses that too.
 	 */
+	import { onDestroy } from 'svelte';
 	import Button from '#lib/components/shared/Button.svelte';
 	import Input from '#lib/components/shared/Input.svelte';
 	import { hasMasterPassword } from '#lib/ipc/credentials.js';
@@ -30,7 +31,11 @@
 	const method = $derived(biometricName(platform?.kind as UnlockMethods['platform'], platform?.label));
 	const hasKey = $derived(!!methods?.methods.some((m) => m.kind === 'fido2'));
 	const hasImmurok = $derived(methods?.immurok_supported && methods.methods.some((m) => m.kind === 'immurok'));
-	let usingImmurok = $state(false);
+	let device = $state<AbortController | null>(null);
+	let committing = $state(false);
+	onDestroy(() => {
+		if (!committing) device?.abort();
+	});
 	const hasDeviceMethod = $derived(hasBiometric || hasKey || hasImmurok);
 	const passwordHint = $derived(
 		t('lock.set_password_hint', { place: `${t('settings.title')} → ${t('settings.security')}` })
@@ -75,12 +80,36 @@
 	}
 
 	async function openWithImmurok() {
-		usingImmurok = true;
+		const controller = new AbortController();
+		device = controller;
+		busy = true;
+		error = '';
 		try {
-			await attempt(() => resume({ immurok: true }), t('lock.unlock_failed'));
+			const opened = await resume({
+				immurok: controller.signal,
+				committing: () => { committing = true; }
+			});
+			if (!controller.signal.aborted && !opened) error = t('lock.unlock_failed');
+		} catch (err) {
+			if (!controller.signal.aborted) error = String(err);
 		} finally {
-			usingImmurok = false;
+			// A password attempt or another device request may already be running.
+			if (device === controller) {
+				device = null;
+				committing = false;
+				busy = false;
+			}
 		}
+	}
+
+	function usePassword() {
+		if (device && !committing) {
+			device.abort();
+			device = null;
+			busy = false;
+		}
+		error = '';
+		view = 'password';
 	}
 
 	function openWithKey(): void {
@@ -150,7 +179,7 @@
 					<Button onclick={openWithImmurok} disabled={busy}>
 						{t('lock.unlock_biometric', { method: 'Immurok' })}
 					</Button>
-					{#if usingImmurok}
+					{#if device}
 						<p class="hint" role="status">{t('security.im_touch')}</p>
 					{/if}
 				{/if}
@@ -158,7 +187,7 @@
 					<Button variant={hasBiometric || hasImmurok ? 'secondary' : 'primary'} onclick={openWithKey} disabled={busy}>
 						{t('lock.unlock_key')}
 					</Button>
-					{#if busy && !usingImmurok && !methods?.keys_ask_pin}
+					{#if busy && !device && !methods?.keys_ask_pin}
 						<p class="hint">{t('lock.key_touch')}</p>
 					{/if}
 				{/if}
@@ -169,7 +198,7 @@
 					<p class="hint">{passwordHint}</p>
 				{/if}
 				{#if passwordAvailable && hasDeviceMethod}
-					<button class="link" disabled={busy} onclick={() => (view = 'password')}>{t('lock.use_password')}</button>
+					<button class="link" disabled={busy && (!device || committing)} onclick={usePassword}>{t('lock.use_password')}</button>
 				{/if}
 			{/if}
 

@@ -410,8 +410,21 @@ pub async fn vault_immurok_enable(state: State<'_, AppState>) -> Result<(), Stri
 }
 
 #[tauri::command]
-pub async fn vault_immurok_unlock(state: State<'_, AppState>) -> Result<bool, String> {
-    crate::vault::immurok::unlock(&state.vault_manager, crate::vault::immurok::request).await
+pub async fn vault_immurok_unlock(
+    state: State<'_, AppState>,
+    progress: tauri::ipc::Channel<(String, bool)>,
+) -> Result<bool, String> {
+    use crate::vault::immurok;
+    immurok::unlock(&state.vault_manager, |cmd| {
+        immurok::cancellable(immurok::request(cmd), |id, ready| {
+            progress.send((id.to_owned(), ready)).map_err(|_| "Lock screen closed".to_string())
+        })
+    }).await
+}
+
+#[tauri::command]
+pub fn vault_immurok_decide(id: String, accept: bool) {
+    crate::vault::immurok::decide(&id, accept);
 }
 
 /// Add a security key. The user touches it twice (and gives its PIN): once

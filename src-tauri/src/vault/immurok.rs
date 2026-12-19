@@ -42,6 +42,60 @@ pub(crate) async fn request(_: Zeroizing<String>) -> Result<Zeroizing<String>, S
     Err(ERROR.into())
 }
 
+// BUSY permits one device operation. Scope replies to its unique ID so a
+// delayed cancellation cannot dismiss the next attempt.
+struct Pending {
+    id: String,
+    decision: tokio::sync::oneshot::Sender<bool>,
+}
+
+static PENDING: std::sync::Mutex<Option<Pending>> = std::sync::Mutex::new(None);
+
+pub(crate) fn decide(id: &str, accept: bool) {
+    let mut slot = PENDING.lock().unwrap();
+    if slot.as_ref().is_some_and(|p| p.id == id) {
+        if let Some(p) = slot.take() {
+            let _ = p.decision.send(accept);
+        }
+    }
+}
+
+struct Attempt(String);
+
+impl Drop for Attempt {
+    fn drop(&mut self) {
+        decide(&self.0, false);
+    }
+}
+
+/// Drop the socket on cancellation. Even if a reply wins the race, only
+/// release it after the lock screen confirms this attempt is still active.
+pub(crate) async fn cancellable(
+    request: impl std::future::Future<Output = Result<Zeroizing<String>, String>>,
+    notify: impl Fn(&str, bool) -> Result<(), String>,
+) -> Result<Zeroizing<String>, String> {
+    let attempt = Attempt(uuid::Uuid::new_v4().to_string());
+    let (decision, mut rx) = tokio::sync::oneshot::channel();
+    *PENDING.lock().unwrap() = Some(Pending {
+        id: attempt.0.clone(),
+        decision,
+    });
+    notify(&attempt.0, false)?;
+    let reply = tokio::select! {
+        biased;
+        _ = &mut rx => return Err(CHANGED.into()),
+        result = request => result?,
+    };
+    if !reply.starts_with("OK:") {
+        return Err(ERROR.into());
+    }
+    notify(&attempt.0, true)?;
+    match tokio::time::timeout(std::time::Duration::from_secs(5), rx).await {
+        Ok(Ok(true)) => Ok(reply),
+        _ => Err(CHANGED.into()),
+    }
+}
+
 async fn read<F: std::future::Future<Output = Result<Zeroizing<String>, String>>>(
     name: &str,
     send: impl Fn(Zeroizing<String>) -> F,
@@ -177,6 +231,53 @@ pub async fn unlock<F: std::future::Future<Output = Result<Zeroizing<String>, St
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn switch_to_password_disconnects_silent_companion_and_rejects_late_replies() {
+        use tokio::io::AsyncReadExt;
+        let (client, mut server) = tokio::net::UnixStream::pair().unwrap();
+        let id = std::cell::RefCell::new(String::new());
+        let waiting = cancellable(
+            crate::immurok_socket::exchange(client, "GET:api:example", 256),
+            |attempt, ready| {
+                assert!(!ready);
+                *id.borrow_mut() = attempt.into();
+                Ok(())
+            },
+        );
+        let switch = async {
+            let mut line = [0; 16];
+            server.read_exact(&mut line).await.unwrap();
+            assert_eq!(&line, b"GET:api:example\n");
+            decide(&id.borrow(), false);
+            assert_eq!(server.read(&mut line).await.unwrap(), 0);
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            let (result, ()) = tokio::join!(waiting, switch);
+            assert!(result.is_err());
+        })
+        .await
+        .unwrap();
+        // A reply already buffered when the user switches still needs a
+        // positive response from the same screen. A retry gets a fresh ID.
+        for accept in [false, true] {
+            let result = cancellable(
+                async { Ok(Zeroizing::new("OK:example".into())) },
+                |attempt, ready| {
+                    assert_ne!(attempt, *id.borrow());
+                    decide(&id.borrow(), true);
+                    if ready {
+                        decide(attempt, accept);
+                    }
+                    Ok(())
+                },
+            )
+            .await;
+            assert_eq!(result.is_ok(), accept);
+        }
+        assert!(PENDING.lock().unwrap().is_none());
+    }
+
     const NAME: &str = "RCM-Vault-0123456789abcdef0123";
 
     #[tokio::test]
