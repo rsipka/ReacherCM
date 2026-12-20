@@ -305,9 +305,10 @@ mod tests {
             &tokio::sync::Mutex::new(crate::vault::manager::VaultManager::new(dir.path().into()));
         assert!(enable(mgr, send).await.is_err());
         assert!(device.borrow().is_empty());
+        let recovery_password = uuid::Uuid::new_v4().to_string();
         mgr.lock()
             .await
-            .init_identity("recovery-password")
+            .init_identity(&recovery_password)
             .await
             .unwrap();
         enable(mgr, send).await.unwrap();
@@ -330,7 +331,7 @@ mod tests {
         *device.borrow_mut() = format!("{MARKER}{}", STANDARD.encode([7; 32]));
         assert!(unlock(mgr, send).await.is_err());
         assert!(mgr.lock().await.is_locked());
-        assert!(mgr.lock().await.unlock("recovery-password").await.unwrap());
+        assert!(mgr.lock().await.unlock(&recovery_password).await.unwrap());
         mgr.lock().await.remove_unlocker(&id).unwrap();
         assert!(mgr.lock().await.unlockers().is_none());
     }
