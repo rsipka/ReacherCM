@@ -131,7 +131,7 @@ async fn provision<F: std::future::Future<Output = Result<Zeroizing<String>, Str
     let key = Zeroizing::new(rand::random::<[u8; 32]>());
     let mut encoded = Zeroizing::new([0u8; 44]);
     STANDARD
-        .encode_slice(&*key, &mut *encoded)
+        .encode_slice(key.as_slice(), &mut *encoded)
         .map_err(|_| ERROR)?;
     // KEY:API_IMPORT appends a new slot. Never overwrite or delete by index.
     let mut label = [0u8; 32];
