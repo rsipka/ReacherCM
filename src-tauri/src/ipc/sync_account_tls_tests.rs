@@ -29,7 +29,9 @@ async fn exchange(
     io::Result<String>,
 ) {
     let _ = crate::tls::ring_provider().install_default();
-    let config = ServerConfig::builder()
+    let config = ServerConfig::builder_with_provider(Arc::new(crate::tls::ring_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
         .with_no_client_auth()
         .with_single_cert(
             vec![CertificateDer::from(CERT)],
