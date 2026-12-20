@@ -21,6 +21,7 @@
     "sync-vault-setup:test": "node scripts/sync-vault-setup-live-test.mjs",
     "modal-escape:test": "node --experimental-strip-types scripts/modal-escape-test.mjs",
     "immurok-settings:test": "node --experimental-strip-types --import ./scripts/resolve-lib.mjs scripts/immurok-settings-test.mjs",
+    "immurok-unlock:test": "node --experimental-strip-types scripts/immurok-unlock-test.mjs",
     "immurok-deploy:test": "node --experimental-strip-types scripts/immurok-deploy-test.mjs",
     "web-agent-choice:test": "node --experimental-strip-types scripts/web-agent-choice-test.mjs",
     "web-password-fields:test": "node scripts/web-password-fields-test.mjs",

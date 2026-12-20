@@ -15,6 +15,7 @@
 	import { biometricName, biometricPrompt, lock as lockVault } from '#lib/state/vault.svelte.js';
 	import {
 		biometricEnable,
+		immurokEnable,
 		securityKeyAdd,
 		unlockMethodRemove,
 		unlockMethods,
@@ -54,7 +55,9 @@
 	let addingKey = $state(false);
 	let keyLabel = $state('');
 	let keyPin = $state('');
-	const biometric = $derived(methods?.methods.find((m) => m.kind !== 'fido2'));
+	let enrollingImmurok = $state(false);
+	const immurok = $derived(methods?.methods.find((m) => m.kind === 'immurok'));
+	const biometric = $derived(methods?.methods.find((m) => m.kind === methods?.platform));
 	const method = $derived(biometricName(methods?.platform, methods?.platform_label));
 
 	// Off forgets the passphrases remembered behind the biometric; so does
@@ -189,6 +192,23 @@
 			// Keep the last known state
 		}
 		methodBusy = false;
+	}
+
+	function toggleImmurok(on: boolean) {
+		void changeMethods(async () => {
+			if (!on && immurok) {
+				const { id, label } = immurok;
+				await unlockMethodRemove(id);
+				addToast(t('security.im_cleanup', { label }), 'info');
+			} else if (on) {
+				enrollingImmurok = true;
+				try {
+					await immurokEnable();
+				} finally {
+					enrollingImmurok = false;
+				}
+			}
+		});
 	}
 
 	function toggleBiometric(on: boolean) {
@@ -553,6 +573,30 @@
 		</div>
 	{/if}
 
+	{#if methods?.immurok_supported}
+		{@const title = t('security.im_unlock')}
+		<div class="setting-row">
+			<div class="setting-info">
+				<span class="setting-label">{title}</span>
+				<span class="setting-description" role="status">
+					{#if enrollingImmurok}
+						{t('security.im_touch')}
+					{:else if immurok}
+						{immurok.label} · {t('security.im_vault')}
+					{:else if hasPassword}
+						{t('security.im_vault')}
+					{:else}
+						{t('security.biometric_needs_password', { method: 'Immurok' })}
+					{/if}
+				</span>
+			</div>
+			<div class="setting-control">
+				<Toggle hideLabel checked={!!immurok} label={title}
+					disabled={methodBusy || locked || (!immurok && !hasPassword)} onchange={toggleImmurok} />
+			</div>
+		</div>
+	{/if}
+
 	{#if methods?.keys_supported}
 		<div class="setting-row keys-row">
 			<div class="setting-info">
@@ -604,9 +648,6 @@
 						</div>
 					</form>
 				{/if}
-				{#if methodError}
-					<span class="form-error">{methodError}</span>
-				{/if}
 			</div>
 			{#if !addingKey}
 				<div class="setting-control">
@@ -621,7 +662,8 @@
 				</div>
 			{/if}
 		</div>
-	{:else if methodError}
+	{/if}
+	{#if methodError}
 		<span class="form-error">{methodError}</span>
 	{/if}
 

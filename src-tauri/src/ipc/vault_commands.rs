@@ -105,6 +105,7 @@ pub struct UnlockMethods {
     /// iOS; `ssh::biometric_keys`).
     keys_biometric: bool,
     platform_available: bool,
+    immurok_supported: bool,
     keys_supported: bool,
     /// Reach asks for the key's PIN itself (macOS, Linux, Android); Windows asks.
     keys_ask_pin: bool,
@@ -366,6 +367,7 @@ pub async fn vault_unlock_methods(app: tauri::AppHandle, state: State<'_, AppSta
         platform_label: (platform == Some(biometric::IOS_BIOMETRIC)).then(crate::vault::apple_biometric::name),
         keys_biometric: platform_available && crate::ssh::biometric_keys::storage_available().await,
         platform_available,
+        immurok_supported: cfg!(target_os = "linux"),
         keys_supported: fido2::supported(),
         keys_ask_pin: fido2::asks_pin_itself(),
         methods,
@@ -400,6 +402,29 @@ pub async fn vault_biometric_unlock(
     let secret = device::open_biometric(&app, unlockers, prompt.unwrap_or_default()).await?;
     let mut manager = state.vault_manager.lock().await;
     manager.unlock_with_device(&secret).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn vault_immurok_enable(state: State<'_, AppState>) -> Result<(), String> {
+    crate::vault::immurok::enable(&state.vault_manager, crate::vault::immurok::request).await
+}
+
+#[tauri::command]
+pub async fn vault_immurok_unlock(
+    state: State<'_, AppState>,
+    progress: tauri::ipc::Channel<(String, bool)>,
+) -> Result<bool, String> {
+    use crate::vault::immurok;
+    immurok::unlock(&state.vault_manager, |cmd| {
+        immurok::cancellable(immurok::request(cmd), |id, ready| {
+            progress.send((id.to_owned(), ready)).map_err(|_| "Lock screen closed".to_string())
+        })
+    }).await
+}
+
+#[tauri::command]
+pub fn vault_immurok_decide(id: String, accept: bool) {
+    crate::vault::immurok::decide(&id, accept);
 }
 
 /// Add a security key. The user touches it twice (and gives its PIN): once

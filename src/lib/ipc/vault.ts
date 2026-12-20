@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 
 // Types
 export interface VaultInfo {
@@ -95,7 +95,7 @@ export type PlatformBiometric = 'windows_hello' | 'touch_id' | 'android_biometri
 /** A device unlock method that is on: the platform biometric, or one security key. */
 export interface UnlockMethod {
 	id: string;
-	kind: PlatformBiometric | 'fido2';
+	kind: PlatformBiometric | 'fido2' | 'immurok';
 	label: string;
 	created: number;
 }
@@ -109,6 +109,7 @@ export interface UnlockMethods {
 	/** Key passphrases can be remembered behind the biometric (Android, iOS). */
 	keys_biometric?: boolean;
 	platform_available: boolean;
+	immurok_supported: boolean;
 	keys_supported: boolean;
 	/** Reach asks for the key's PIN itself (macOS, Linux); Windows asks. */
 	keys_ask_pin: boolean;
@@ -125,6 +126,38 @@ export interface PromptText {
 	title: string;
 	subtitle?: string;
 	cancel: string;
+}
+
+export function immurokEnable(): Promise<void> {
+	return invoke<void>('vault_immurok_enable');
+}
+
+export async function immurokUnlock(signal: AbortSignal, committing: () => void): Promise<boolean> {
+	let id: string | undefined;
+	let finished = false;
+	function decide(accept: boolean) {
+		// If IPC fails, the backend times out without releasing the reply.
+		if (id) void invoke('vault_immurok_decide', { id, accept }).catch(() => {});
+	}
+	const cancel = () => decide(false);
+	const progress = new Channel<[string, boolean]>(([attempt, ready]) => {
+		id = attempt;
+		// Cancellation may precede delivery of the first channel message.
+		if (signal.aborted || finished) cancel();
+		else if (ready) {
+			committing();
+			decide(true);
+		}
+	});
+	if (signal.aborted) return false;
+	signal.addEventListener('abort', cancel, { once: true });
+	try {
+		const opened = await invoke<boolean>('vault_immurok_unlock', { progress });
+		return opened && !signal.aborted;
+	} finally {
+		finished = true;
+		signal.removeEventListener('abort', cancel);
+	}
 }
 
 /** Turn the platform biometric on; shows the system prompt. */

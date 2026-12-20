@@ -236,7 +236,7 @@ export async function lock(): Promise<void> {
 /** Open a held vault with the keychain: the lock screen's unlock button. */
 /** How a held vault is opened: the keychain (only without a master
  * password), the platform biometric, or a security key. */
-export type ResumeVia = { biometric: true } | { key: true; pin?: string };
+export type ResumeVia = { immurok: AbortSignal; committing: () => void } | { biometric: true } | { key: true; pin?: string };
 
 /** The fingerprint prompt's text, for platforms that show Reach's own. */
 export function biometricPrompt(title: string): vaultIpc.PromptText {
@@ -263,7 +263,9 @@ export async function resume(via?: ResumeVia): Promise<boolean> {
 		? await vaultIpc.resume()
 		: 'biometric' in via
 			? await vaultIpc.biometricUnlock(biometricPrompt(t('lock.title')))
-			: await vaultIpc.securityKeyUnlock(via.pin);
+			: 'immurok' in via
+				? await vaultIpc.immurokUnlock(via.immurok, via.committing)
+				: await vaultIpc.securityKeyUnlock(via.pin);
 	if (success) {
 		vaultState.held = false;
 		vaultState.locked = false;
