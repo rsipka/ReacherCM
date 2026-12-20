@@ -10,7 +10,8 @@
 		connected: 'termbar.connected',
 		connecting: 'sharing.connecting',
 		disconnected: 'tabs.disconnected',
-		unpaired: 'settings.immurok_unpaired'
+		unpaired: 'settings.immurok_unpaired',
+		unknown: 'k8s.node_unknown'
 	} as const;
 	type DeviceStatus = {
 		connection: keyof typeof connectionLabels;

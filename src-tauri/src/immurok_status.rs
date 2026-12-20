@@ -1,4 +1,4 @@
-//! Read only the companion's public STATUS snapshot, independently of its SSH key cache.
+//! Combine the companion's read-only STATUS and PAIR:STATUS replies, independently of its SSH key cache.
 use serde::Serialize;
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -8,6 +8,7 @@ enum Connection {
     Connecting,
     Disconnected,
     Unpaired,
+    Unknown,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -25,7 +26,7 @@ fn flag(value: &str) -> Option<bool> {
     }
 }
 
-fn parse(line: &str) -> Option<Status> {
+fn parse(line: &str, pairing: Option<&str>) -> Option<Status> {
     // Older companions omit the trailing pairing and Bluetooth flags.
     let mut fields = line.split(':');
     if fields.next()? != "STATUS" {
@@ -35,12 +36,17 @@ fn parse(line: &str) -> Option<Status> {
     let name = fields.next()?;
     let battery = fields.next()?;
     let version = fields.next()?;
-    let unpaired = flag(fields.next().unwrap_or("0"))?;
+    let rejected = flag(fields.next().unwrap_or("0"))?;
     let link = flag(fields.next().unwrap_or("0"))?;
-    let connection = if unpaired {
-        Connection::Unpaired
-    } else if connected {
-        Connection::Connected
+    // STATUS flags a device rejecting a stored pairing. Only PAIR:STATUS
+    // distinguishes a fresh host from one with a local pairing record.
+    let connection = if connected {
+        match pairing {
+            _ if rejected => Connection::Unpaired,
+            Some("OK:UNPAIRED") => Connection::Unpaired,
+            Some("OK:PAIRED") => Connection::Connected,
+            _ => Connection::Unknown,
+        }
     } else if link {
         Connection::Connecting
     } else {
@@ -66,8 +72,10 @@ fn parse(line: &str) -> Option<Status> {
 
 #[tauri::command]
 pub(crate) async fn immurok_status() -> Result<Status, String> {
-    let line = crate::immurok_socket::request("STATUS", 512, 3).await?;
-    parse(&line).ok_or_else(|| "Invalid Immurok status".into())
+    use crate::immurok_socket::request;
+    let (line, pairing) = tokio::join!(request("STATUS", 512, 3), request("PAIR:STATUS", 64, 3));
+    parse(&line?, pairing.as_ref().ok().map(|s| s.as_str()))
+        .ok_or_else(|| "Invalid Immurok status".into())
 }
 
 #[cfg(test)]
@@ -81,15 +89,40 @@ mod tests {
             "STATUS:1:device:85:v1.0.0",
         ] {
             assert_eq!(
-                serde_json::to_value(parse(line).unwrap()).unwrap(),
+                serde_json::to_value(parse(line, Some("OK:PAIRED")).unwrap()).unwrap(),
                 serde_json::json!({"connection":"connected","battery":85,"firmware":"v1.0.0"})
             );
         }
         assert_eq!(
-            parse("STATUS:1:device:0:1.2.3:1:1").unwrap().connection,
+            parse("STATUS:1:device:0:1.2.3:1:1", Some("OK:PAIRED"))
+                .unwrap()
+                .connection,
             Connection::Unpaired
         );
-        assert_eq!(parse("STATUS:1:device:0:1.2.3").unwrap().battery, Some(0));
+        assert_eq!(
+            parse("STATUS:1:device:0:1.2.3", Some("OK:PAIRED"))
+                .unwrap()
+                .battery,
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn connected_device_on_a_fresh_host_is_unpaired() {
+        let line = "STATUS:1:immurok:85:v1.0.0:0:1";
+        let fresh = parse(line, Some("OK:UNPAIRED")).unwrap();
+        assert_eq!(fresh.connection, Connection::Unpaired);
+        assert_eq!(fresh.battery, Some(85));
+        assert_eq!(fresh.firmware.as_deref(), Some("v1.0.0"));
+        for reply in [None, Some("ERROR:UNSUPPORTED"), Some("OK:PAIRED_EXTRA")] {
+            assert_eq!(parse(line, reply).unwrap().connection, Connection::Unknown);
+        }
+        assert_eq!(
+            parse("STATUS:0::0::0:0", Some("OK:UNPAIRED"))
+                .unwrap()
+                .connection,
+            Connection::Disconnected
+        );
     }
 
     #[test]
@@ -101,7 +134,7 @@ mod tests {
             ("STATUS:1:device:255:bad\\n1", Connection::Connected),
         ] {
             assert_eq!(
-                parse(line),
+                parse(line, Some("OK:PAIRED")),
                 Some(Status {
                     connection,
                     battery: None,
@@ -115,7 +148,7 @@ mod tests {
             "STATUS:x:device:85:v1",
             "STATUS:0::0::x:1",
         ] {
-            assert!(parse(line).is_none());
+            assert!(parse(line, Some("OK:PAIRED")).is_none());
         }
     }
 }
