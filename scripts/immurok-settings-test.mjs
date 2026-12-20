@@ -15,11 +15,15 @@ for (const [platform, userAgent, supported] of [
 	assert.equal(isPageId('immurok'), supported);
 	const search = (query, mobile = false) => searchSettings(query, key => key, page => page, mobile);
 	const results = search('immurok');
-	assert.equal(results.length, supported ? 4 : 0);
+	assert.equal(results.length, supported ? 5 : 0);
 	assert.deepEqual(
 		results.filter(row => row.page === 'security').map(row => row.label),
 		supported ? ['security.im_unlock'] : []
 	);
+	for (const query of ['immurok battery', 'immurok firmware', 'immurok diagnostics']) {
+		assert.deepEqual(search(query).map(row => [row.page, row.label]),
+			supported ? [['immurok', 'settings.immurok_status']] : []);
+	}
 	assert.equal(search('immurok password')[0]?.page, supported ? 'pwmanagers' : undefined);
 	assert.equal(search('immurok deploy').length, supported ? 1 : 0);
 	assert.equal(search('immurok', true).length, 0);
