@@ -1,6 +1,17 @@
-//! Bounded Linux companion requests shared by SSH TOTP and password references.
+//! Companion response validation and bounded Linux requests shared by SSH TOTP and password references.
 use zeroize::Zeroizing;
 const UNAVAILABLE: &str = "Immurok unavailable";
+
+// Remove exactly the macOS transport delimiter. Spaces belong to the value.
+pub(crate) fn get_reply(
+    mut reply: Zeroizing<String>,
+    mac: bool,
+) -> Result<Zeroizing<String>, String> {
+    if mac && reply.pop() != Some('\n') {
+        return Err(UNAVAILABLE.into());
+    }
+    Ok(reply)
+}
 
 pub(crate) fn safe_label(label: &str) -> bool {
     label.len() <= 256

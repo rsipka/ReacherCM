@@ -4,7 +4,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use unicode_normalization::UnicodeNormalization;
 use zeroize::Zeroizing;
 
-const ERROR: &str = "Immurok TOTP unavailable";
+const ERROR: &str = "Immurok companion unavailable";
 
 #[cfg(target_os = "macos")]
 async fn connect() -> Option<tokio::net::UnixStream> {
@@ -43,7 +43,11 @@ async fn exchange(
 }
 
 #[cfg(any(target_os = "macos", windows))]
-async fn request(command: &str, limit: u64, seconds: u64) -> Result<Zeroizing<String>, String> {
+pub(crate) async fn request(
+    command: &str,
+    limit: u64,
+    seconds: u64,
+) -> Result<Zeroizing<String>, String> {
     tokio::time::timeout(std::time::Duration::from_secs(seconds), async {
         exchange(connect().await.ok_or(ERROR)?, command, limit).await
     })
@@ -51,7 +55,7 @@ async fn request(command: &str, limit: u64, seconds: u64) -> Result<Zeroizing<St
     .map_err(|_| ERROR)?
 }
 
-fn names(reply: &str, mac: bool) -> Result<Vec<String>, String> {
+pub(crate) fn names(reply: &str, mac: bool) -> Result<Vec<String>, String> {
     let (body, count) = if mac {
         let (header, rows) = reply
             .strip_suffix('\n')
@@ -114,11 +118,8 @@ pub(crate) async fn otp(name: &str) -> Result<Zeroizing<String>, String> {
         return Err(ERROR.into());
     }
     // macOS may refresh the name cache for 10s before its 35s approval wait.
-    let mut reply = request(&format!("GET:otp:{name}"), 64, 50).await?;
-    if cfg!(target_os = "macos") && reply.pop() != Some('\n') {
-        return Err(ERROR.into());
-    }
-    Ok(reply)
+    let reply = request(&format!("GET:otp:{name}"), 64, 50).await?;
+    crate::immurok_socket::get_reply(reply, cfg!(target_os = "macos"))
 }
 
 #[cfg(test)]

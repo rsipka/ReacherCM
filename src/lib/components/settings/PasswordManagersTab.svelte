@@ -48,7 +48,7 @@
 	import { addToast } from '#lib/state/toasts.svelte.js';
 	import { t } from '#lib/state/i18n.svelte.js';
 	import { isLocked } from '#lib/state/vault.svelte.js';
-	import { isMobile, isLinuxDesktop } from '#lib/platform.js';
+	import { isMobile, supportsImmurokPasswords } from '#lib/platform.js';
 
 	const mobile = isMobile();
 	const RELEASES_URL = 'https://github.com/passbolt/go-passbolt-cli/releases';
@@ -721,7 +721,7 @@
 		</div>
 	</div>
 
-	{#if view && isLinuxDesktop()}
+	{#if view && supportsImmurokPasswords()}
 		<div class="section provider" class:dimmed={!enabled}>
 			<h3 class="section-title">Immurok</h3>
 			<div class="setting-row">

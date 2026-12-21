@@ -41,7 +41,7 @@ fn matches_service(server: u32, running_service: Option<u32>) -> bool {
 }
 
 #[cfg(windows)]
-fn service_pid() -> Option<u32> {
+pub(crate) fn service_pid() -> Option<u32> {
     use std::ptr::{from_mut, null};
     use windows_sys::Win32::System::Services::*;
 
