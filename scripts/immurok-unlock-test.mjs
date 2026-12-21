@@ -1,7 +1,7 @@
 // Exercise the lock screen's IPC boundary without a physical device.
 import assert from 'node:assert/strict';
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
-import { immurokUnlock } from '../src/lib/ipc/vault.ts';
+import { immurokUnlock, immurokPrepare, immurokCancelSetup, immurokEnable } from '../src/lib/ipc/vault.ts';
 
 globalThis.window = { crypto: globalThis.crypto };
 const attempts = [];
@@ -42,4 +42,21 @@ assert.deepEqual(decisions.at(-1), { id: 'retry', accept: true });
 resolve(true);
 assert.equal(await retry, true);
 assert.equal(commits, 1);
+clearMocks();
+
+// Only the label is returned to the backend for verification or cancellation.
+const calls = [];
+mockIPC((command, args) => {
+	calls.push([command, args]);
+	if (command === 'vault_immurok_prepare') return ['RCM-Vault-example', 'private'];
+});
+const [label] = await immurokPrepare();
+await immurokEnable(label);
+await immurokCancelSetup(label);
+await immurokEnable();
+assert.deepEqual(calls.slice(1), [
+	['vault_immurok_enable', { label }],
+	['vault_immurok_cancel_setup', { label }],
+	['vault_immurok_enable', { label: null }]
+]);
 clearMocks();

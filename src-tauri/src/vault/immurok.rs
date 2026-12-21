@@ -1,4 +1,4 @@
-//! Linux companion API entries are exportable secrets. Use a fresh, reserved
+//! Companion API entries are exportable secrets. Use a fresh, reserved
 //! entry per enrollment, never an SSH signature or the user's master password.
 use super::biometric::{Seal, Unlockers};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -37,7 +37,25 @@ pub(crate) async fn request(command: Zeroizing<String>) -> Result<Zeroizing<Stri
     .map_err(|_| ERROR)?
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) async fn request(command: Zeroizing<String>) -> Result<Zeroizing<String>, String> {
+    use crate::immurok_cli;
+    let label = command.strip_prefix("GET:api:").ok_or(ERROR)?;
+    let mac = cfg!(target_os = "macos");
+    let list = immurok_cli::request("LIST:api", 65536, 12)
+        .await
+        .map_err(|_| ERROR)?;
+    let names = immurok_cli::names(&list, mac).map_err(|_| ERROR)?;
+    if !names.iter().any(|name| name == label) {
+        return Err(ERROR.into());
+    }
+    let reply = immurok_cli::request(&command, 256, if mac { 80 } else { 40 })
+        .await
+        .map_err(|_| ERROR)?;
+    crate::immurok_socket::get_reply(reply, mac)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub(crate) async fn request(_: Zeroizing<String>) -> Result<Zeroizing<String>, String> {
     Err(ERROR.into())
 }
@@ -152,10 +170,74 @@ async fn provision<F: std::future::Future<Output = Result<Zeroizing<String>, Str
     Ok(key)
 }
 
+// The macOS and Windows public CLI cannot import an API entry. Give the
+// user one fresh value to transfer. Keep only a commitment in the backend,
+// never accept a sealing key or a caller-selected entry from the webview.
+struct Setup {
+    label: String,
+    uuid: String,
+    epoch: u64,
+    started: std::time::Instant,
+    digest: [u8; 32],
+    lifetime: tokio::sync::watch::Sender<()>,
+}
+static SETUP: std::sync::Mutex<Option<Setup>> = std::sync::Mutex::new(None);
+
+fn new_label() -> String {
+    format!(
+        "{PREFIX}{}",
+        &uuid::Uuid::new_v4().simple().to_string()[..20]
+    )
+}
+
+pub(crate) async fn prepare(
+    manager: &tokio::sync::Mutex<super::manager::VaultManager>,
+) -> Result<(String, String), String> {
+    use sha2::{Digest, Sha256};
+    let _guard = BUSY.try_lock().map_err(|_| ERROR)?;
+    let vault = manager.lock().await;
+    let (methods, _) = vault.unlock_enrolment().await.map_err(|e| e.to_string())?;
+    if methods.has(KIND) {
+        return Err(CHANGED.into());
+    }
+    let key = Zeroizing::new(rand::random::<[u8; 32]>());
+    let label = new_label();
+    *SETUP.lock().unwrap() = Some(Setup {
+        label: label.clone(),
+        uuid: methods.user_uuid,
+        epoch: vault.lock_epoch(),
+        started: std::time::Instant::now(),
+        lifetime: tokio::sync::watch::Sender::new(()),
+        digest: Sha256::digest(key.as_slice()).into(),
+    });
+    let mut value = String::with_capacity(MARKER.len() + 44);
+    value.push_str(MARKER);
+    STANDARD.encode_string(key.as_slice(), &mut value);
+    Ok((label, value))
+}
+
+pub(crate) fn cancel_setup(label: &str) {
+    let mut pending = SETUP.lock().unwrap();
+    if pending.as_ref().is_some_and(|s| s.label == label) {
+        pending.take();
+    }
+}
+
+impl Setup {
+    fn matches(&self, label: &str, uuid: &str, epoch: u64) -> bool {
+        self.label == label
+            && self.uuid == uuid
+            && self.epoch == epoch
+            && self.started.elapsed() < std::time::Duration::from_secs(300)
+    }
+}
+
 pub async fn enable<F: std::future::Future<Output = Result<Zeroizing<String>, String>>>(
     manager: &tokio::sync::Mutex<super::manager::VaultManager>,
+    manual: Option<String>,
     send: impl Fn(Zeroizing<String>) -> F,
 ) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
     let _guard = BUSY.try_lock().map_err(|_| ERROR)?;
     let (uuid, epoch) = {
         let vault = manager.lock().await;
@@ -165,13 +247,29 @@ pub async fn enable<F: std::future::Future<Output = Result<Zeroizing<String>, St
         }
         (methods.user_uuid, vault.lock_epoch())
     };
-    let name = format!(
-        "{PREFIX}{}",
-        &uuid::Uuid::new_v4().simple().to_string()[..20]
-    );
+    let name = manual.clone().unwrap_or_else(new_label);
     let cleanup =
         format!("Enrollment failed. If present, remove {name} in Immurok before retrying.");
-    let key = provision(&name, send).await.map_err(|_| cleanup.clone())?;
+    let key = if manual.is_some() {
+        let (digest, mut lifetime) = SETUP
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|s| s.matches(&name, &uuid, epoch))
+            .map(|s| (s.digest, s.lifetime.subscribe()))
+            .ok_or(CHANGED)?;
+        let key = tokio::select! {
+            biased;
+            _ = lifetime.changed() => return Err(CHANGED.into()),
+            result = read(&name, send) => result?,
+        };
+        if <[u8; 32]>::from(Sha256::digest(key.as_slice())) != digest {
+            return Err(ERROR.into());
+        }
+        key
+    } else {
+        provision(&name, send).await.map_err(|_| cleanup.clone())?
+    };
     // Re-read after the device wait, preserving unrelated changes and refusing stale enrollment.
     let vault = manager.lock().await;
     let (mut methods, secret) = vault
@@ -180,6 +278,16 @@ pub async fn enable<F: std::future::Future<Output = Result<Zeroizing<String>, St
         .map_err(|_| cleanup.clone())?;
     if vault.lock_epoch() != epoch || methods.user_uuid != uuid || methods.has(KIND) {
         return Err(cleanup);
+    }
+    if manual.is_some() {
+        let mut pending = SETUP.lock().unwrap();
+        if !pending
+            .as_ref()
+            .is_some_and(|s| s.matches(&name, &uuid, epoch))
+        {
+            return Err(CHANGED.into());
+        }
+        pending.take();
     }
     let seal = methods
         .seal_with(&key, KIND, &name, &secret[..])
@@ -303,7 +411,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mgr =
             &tokio::sync::Mutex::new(crate::vault::manager::VaultManager::new(dir.path().into()));
-        assert!(enable(mgr, send).await.is_err());
+        assert!(enable(mgr, None, send).await.is_err());
         assert!(device.borrow().is_empty());
         let recovery_password = uuid::Uuid::new_v4().to_string();
         mgr.lock()
@@ -311,8 +419,8 @@ mod tests {
             .init_identity(&recovery_password)
             .await
             .unwrap();
-        enable(mgr, send).await.unwrap();
-        assert!(enable(mgr, send).await.is_err());
+        enable(mgr, None, send).await.unwrap();
+        assert!(enable(mgr, None, send).await.is_err());
         let methods = mgr.lock().await.unlockers().unwrap();
         let id = enrolled(&methods).unwrap().id.clone();
         let json = serde_json::to_string(&methods).unwrap();
@@ -334,6 +442,40 @@ mod tests {
         assert!(mgr.lock().await.unlock(&recovery_password).await.unwrap());
         mgr.lock().await.remove_unlocker(&id).unwrap();
         assert!(mgr.lock().await.unlockers().is_none());
+
+        // Manual setup must read back the generated key from the exact entry.
+        let (expired, _) = prepare(mgr).await.unwrap();
+        SETUP.lock().unwrap().as_mut().unwrap().started -= std::time::Duration::from_secs(301);
+        assert!(enable(mgr, Some(expired), send).await.is_err());
+        let (stale, _) = prepare(mgr).await.unwrap();
+        mgr.lock().await.hold();
+        mgr.lock().await.unlock(&recovery_password).await.unwrap();
+        assert!(enable(mgr, Some(stale), send).await.is_err());
+        let (old, _) = prepare(mgr).await.unwrap();
+        let (name, value) = prepare(mgr).await.unwrap();
+        cancel_setup(&old);
+        assert!(enable(mgr, Some(old), send).await.is_err());
+        *label.borrow_mut() = name.clone();
+        assert!(enable(mgr, Some(name.clone()), send).await.is_err());
+        assert!(mgr.lock().await.unlockers().is_none());
+        *device.borrow_mut() = value;
+        let silent = enable(mgr, Some(name.clone()), |_| {
+            cancel_setup(&name);
+            std::future::pending()
+        });
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_secs(1), silent)
+                .await
+                .unwrap()
+                .is_err()
+        );
+        assert!(enable(mgr, Some(name), send).await.is_err());
+        let (name, value) = prepare(mgr).await.unwrap();
+        *label.borrow_mut() = name.clone();
+        *device.borrow_mut() = value;
+        enable(mgr, Some(name), send).await.unwrap();
+        mgr.lock().await.hold();
+        assert!(unlock(mgr, send).await.unwrap());
     }
 
     #[tokio::test]

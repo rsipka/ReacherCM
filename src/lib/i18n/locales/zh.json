@@ -2732,6 +2732,7 @@
   "lock.key_touch": "安全密钥闪烁时请触摸它。",
   "security.keys": "安全密钥",
   "security.im_vault": "在 Immurok 上创建可导出的 API 密钥。请勿分享。最近已批准过的情况下，可能无需再次触摸即可解锁。",
+  "security.im_setup": "在 Immurok 中使用此名称和值添加新 API 密钥，然后在 5 分钟内点击验证。在 macOS 上请启用 imk CLI。请将此值保密，避免存入剪贴板历史记录。",
   "security.im_touch": "请按提示在 Immurok 上确认。设置时可能需要确认两次。",
   "security.im_cleanup": "请在 Immurok 中单独删除 {{label}}。",
   "security.keys_desc": "使用 FIDO2 密钥（如 YubiKey）解锁。可添加第二把密钥作为备用；主密码始终可用。",

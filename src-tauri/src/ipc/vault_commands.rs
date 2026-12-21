@@ -367,7 +367,7 @@ pub async fn vault_unlock_methods(app: tauri::AppHandle, state: State<'_, AppSta
         platform_label: (platform == Some(biometric::IOS_BIOMETRIC)).then(crate::vault::apple_biometric::name),
         keys_biometric: platform_available && crate::ssh::biometric_keys::storage_available().await,
         platform_available,
-        immurok_supported: cfg!(target_os = "linux"),
+        immurok_supported: cfg!(any(target_os = "linux", target_os = "macos", windows)),
         keys_supported: fido2::supported(),
         keys_ask_pin: fido2::asks_pin_itself(),
         methods,
@@ -405,8 +405,24 @@ pub async fn vault_biometric_unlock(
 }
 
 #[tauri::command]
-pub async fn vault_immurok_enable(state: State<'_, AppState>) -> Result<(), String> {
-    crate::vault::immurok::enable(&state.vault_manager, crate::vault::immurok::request).await
+pub async fn vault_immurok_prepare(state: State<'_, AppState>) -> Result<(String, String), String> {
+    if !cfg!(any(target_os = "macos", windows)) {
+        return Err("Manual setup unavailable".into());
+    }
+    crate::vault::immurok::prepare(&state.vault_manager).await
+}
+
+#[tauri::command]
+pub fn vault_immurok_cancel_setup(label: String) {
+    crate::vault::immurok::cancel_setup(&label);
+}
+
+#[tauri::command]
+pub async fn vault_immurok_enable(state: State<'_, AppState>, label: Option<String>) -> Result<(), String> {
+    if label.is_some() != cfg!(any(target_os = "macos", windows)) {
+        return Err("Invalid Immurok setup method".into());
+    }
+    crate::vault::immurok::enable(&state.vault_manager, label, crate::vault::immurok::request).await
 }
 
 #[tauri::command]

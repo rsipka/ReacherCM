@@ -11,7 +11,7 @@ export function isLinuxDesktop(): boolean {
 	return typeof navigator !== 'undefined' && navigator.platform.startsWith('Linux') && !isMobile();
 }
 
-// Generation, vault unlock and diagnostics have separate gates.
+// Generation and diagnostics have separate gates.
 export function supportsImmurokSsh(): boolean {
 	return !isMobile() && (isLinuxDesktop() || isMac() || isWindows());
 }

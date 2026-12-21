@@ -17,10 +17,10 @@ for (const [platform, userAgent, supported] of [
 	const search = (query, mobile = false) => searchSettings(query, key => key, page => page, mobile);
 	const linux = platform === 'Linux x86_64';
 	const results = search('immurok');
-	assert.equal(results.length, linux ? 5 : supported ? 3 : 0);
+	assert.equal(results.length, linux ? 5 : supported ? 4 : 0);
 	assert.deepEqual(
 		results.filter(row => row.page === 'security').map(row => row.label),
-		linux ? ['security.im_unlock'] : []
+		supported ? ['security.im_unlock'] : []
 	);
 	for (const query of ['immurok battery', 'immurok firmware', 'immurok diagnostics']) {
 		assert.deepEqual(search(query).map(row => [row.page, row.label]),

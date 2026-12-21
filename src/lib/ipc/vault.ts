@@ -128,8 +128,16 @@ export interface PromptText {
 	cancel: string;
 }
 
-export function immurokEnable(): Promise<void> {
-	return invoke<void>('vault_immurok_enable');
+export function immurokPrepare(): Promise<[string, string]> {
+	return invoke('vault_immurok_prepare');
+}
+
+export function immurokCancelSetup(label: string): Promise<void> {
+	return invoke('vault_immurok_cancel_setup', { label });
+}
+
+export function immurokEnable(label?: string): Promise<void> {
+	return invoke<void>('vault_immurok_enable', { label: label ?? null });
 }
 
 export async function immurokUnlock(signal: AbortSignal, committing: () => void): Promise<boolean> {

@@ -2732,6 +2732,7 @@
   "lock.key_touch": "Touchez votre clé de sécurité lorsqu’elle clignote.",
   "security.keys": "Clés de sécurité",
   "security.im_vault": "Crée un secret API exportable sur Immurok. Gardez-le confidentiel. Une approbation récente peut permettre le déverrouillage sans toucher à nouveau le capteur.",
+  "security.im_setup": "Dans Immurok, ajoutez une clé API avec ce nom et cette valeur, puis cliquez sur Vérifier dans les 5 minutes. Sur macOS, activez imk CLI. Gardez cette valeur secrète et hors de l’historique du presse-papiers.",
   "security.im_touch": "Confirmez sur Immurok si nécessaire. La configuration peut demander deux confirmations.",
   "security.im_cleanup": "Supprimez {{label}} séparément dans Immurok.",
   "security.keys_desc": "Déverrouiller avec une clé FIDO2 comme une YubiKey. Ajoutez une deuxième clé en secours ; votre mot de passe maître fonctionne toujours.",

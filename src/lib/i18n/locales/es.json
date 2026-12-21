@@ -2732,6 +2732,7 @@
   "lock.key_touch": "Toca tu llave de seguridad cuando parpadee.",
   "security.keys": "Llaves de seguridad",
   "security.im_vault": "Crea un secreto de API exportable en Immurok. No lo compartas. Una aprobación reciente puede permitir el desbloqueo sin volver a tocar el sensor.",
+  "security.im_setup": "En Immurok, añade una clave de API con este nombre y valor y pulsa Verificar antes de 5 minutos. En macOS activa imk CLI. Mantén el valor en secreto y fuera del historial del portapapeles.",
   "security.im_touch": "Confirma en Immurok si se solicita. Durante la configuración puede pedirse dos veces.",
   "security.im_cleanup": "Elimina {{label}} por separado en Immurok.",
   "security.keys_desc": "Desbloquea con una llave FIDO2 como una YubiKey. Añade una segunda llave de respaldo; tu contraseña maestra también sigue funcionando.",
