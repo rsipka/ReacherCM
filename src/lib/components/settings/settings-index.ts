@@ -11,7 +11,7 @@
  * own language.
  */
 
-import { isLinuxDesktop, supportsImmurokSsh } from '#lib/platform.js';
+import { isLinuxDesktop, isMac, supportsImmurokSsh } from '#lib/platform.js';
 import type { PageId } from './settings-pages.js';
 
 export interface IndexedRow {
@@ -28,12 +28,8 @@ export interface IndexedRow {
 	phoneOnly?: boolean;
 }
 
-const linuxRows: IndexedRow[] = isLinuxDesktop() ? [
-	{ page: 'immurok', label: 'settings.immurok_status', desc: 'settings.immurok_status_desc', words: 'immurok diagnostics companion bluetooth battery firmware', desktopOnly: true },
-] : [];
-
 const immurokRows: IndexedRow[] = supportsImmurokSsh() ? [
-	...linuxRows,
+	{ page: 'immurok', label: 'settings.immurok_status', desc: isMac() ? 'settings.immurok_mac_status' : 'settings.immurok_status_desc', words: 'immurok diagnostics companion bluetooth battery firmware pairing', desktopOnly: true },
 	{ page: 'security', label: 'security.im_unlock', desc: 'security.im_vault', words: 'immurok vault unlock', desktopOnly: true },
 	{ page: 'pwmanagers', label: 'pwmanager.im_enable', desc: 'pwmanager.im_desc', words: 'immurok api password hardware', desktopOnly: true },
 	{ page: 'immurok', label: 'session.agent_detect', desc: 'settings.immurok_hint', words: 'ssh agent hardware fingerprint discovery', desktopOnly: true },

@@ -15,16 +15,19 @@ for (const [platform, userAgent, supported] of [
 	const { searchSettings } = await import(path + 'settings-index.ts?' + platform);
 	assert.equal(isPageId('immurok'), supported);
 	const search = (query, mobile = false) => searchSettings(query, key => key, page => page, mobile);
-	const linux = platform === 'Linux x86_64';
 	const results = search('immurok');
-	assert.equal(results.length, linux ? 5 : supported ? 4 : 0);
+	assert.equal(results.length, supported ? 5 : 0);
 	assert.deepEqual(
 		results.filter(row => row.page === 'security').map(row => row.label),
 		supported ? ['security.im_unlock'] : []
 	);
-	for (const query of ['immurok battery', 'immurok firmware', 'immurok diagnostics']) {
+	for (const query of ['immurok battery', 'immurok firmware', 'immurok diagnostics', 'immurok pairing']) {
 		assert.deepEqual(search(query).map(row => [row.page, row.label]),
-			linux ? [['immurok', 'settings.immurok_status']] : []);
+			supported ? [['immurok', 'settings.immurok_status']] : []);
+	}
+	if (supported) {
+		assert.equal(search('immurok diagnostics')[0].desc, platform === 'MacIntel'
+			? 'settings.immurok_mac_status' : 'settings.immurok_status_desc');
 	}
 	assert.equal(search('immurok password')[0]?.page, supported ? 'pwmanagers' : undefined);
 	assert.equal(search('immurok agent')[0]?.page, supported ? 'immurok' : undefined);

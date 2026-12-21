@@ -11,7 +11,7 @@ export function isLinuxDesktop(): boolean {
 	return typeof navigator !== 'undefined' && navigator.platform.startsWith('Linux') && !isMobile();
 }
 
-// Generation and diagnostics have separate gates.
+// In-app SSH key generation still requires the Linux companion.
 export function supportsImmurokSsh(): boolean {
 	return !isMobile() && (isLinuxDesktop() || isMac() || isWindows());
 }

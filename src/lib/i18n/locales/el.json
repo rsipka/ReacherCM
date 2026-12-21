@@ -359,6 +359,7 @@
   "session.auth_key": "Κλειδί",
   "settings.immurok": "Immurok",
   "settings.immurok_status": "Κατάσταση συσκευής",
+  "settings.immurok_mac_status": "Ελέγξτε εδώ τη σύνδεση Bluetooth και το υλικολογισμικό. Για τη σύζευξη και την μπαταρία ανοίξτε την εφαρμογή Immurok.",
   "settings.immurok_status_desc": "Ελέγξτε τη σύνδεση, την μπαταρία και το υλικολογισμικό του Immurok.",
   "settings.immurok_companion": "Συνοδευτική εφαρμογή",
   "settings.immurok_battery": "Μπαταρία",

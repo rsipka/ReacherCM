@@ -77,7 +77,7 @@ pub(crate) async fn request(
     .map_err(|_| UNAVAILABLE)?
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 pub(crate) async fn request(_: &str, _: u64, _: u64) -> Result<Zeroizing<String>, String> {
     Err(UNAVAILABLE.into())
 }

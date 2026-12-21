@@ -359,6 +359,7 @@
   "session.auth_key": "Key",
   "settings.immurok": "Immurok",
   "settings.immurok_status": "Device status",
+  "settings.immurok_mac_status": "Check the Bluetooth link and firmware here. Open the Immurok app to check pairing and battery.",
   "settings.immurok_status_desc": "Check the Immurok connection, battery and firmware.",
   "settings.immurok_companion": "Companion",
   "settings.immurok_battery": "Battery",

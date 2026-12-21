@@ -38,6 +38,14 @@ Treat the setup value like a password. It can unlock the vault with a copy of th
 
 Lock ReacherCM and choose Immurok to test it. A recent approval may allow the read without a new touch. Choose **Use password** to stop waiting. To disable the method, turn it off in ReacherCM and then remove the matching entry from Immurok.
 
+## Device status
+
+Open **Settings → Integrations → Immurok** and click **Check** next to **Device status**. Use **Refresh** after reconnecting or pairing. This check is independent of SSH key discovery and does not request authentication.
+
+- On Windows, ReacherCM checks the running Immurok service, local pairing and the device report. A missing or mismatched pairing appears as **Unpaired**. If the device is claimed by another user or the connection cannot be confirmed, check the companion under the active Windows account.
+- On macOS, **Bluetooth connected** means the companion sees a link. Check pairing and battery in the Immurok app. ReacherCM shows the companion’s reported firmware version when available.
+- On all desktops, a dash means a reading is unavailable. An available companion may still report a disconnected device.
+
 ## ReacherCM support
 
 | Feature | Linux | macOS | Windows |
@@ -47,12 +55,13 @@ Lock ReacherCM and choose Immurok to test it. A recent approval may allow the re
 | TOTP and preferred SSH accounts | Yes | Yes | Yes |
 | API entry password references | Yes | Yes | Yes |
 | Immurok vault unlock | Automatic setup | Guided setup | Guided setup |
-| Connection, pairing, battery and firmware diagnostics | Yes | Pending | Pending |
+| Connection and firmware | Yes | Yes | Yes |
+| Pairing and battery | Yes | In companion | Yes |
 
 ## Companion interfaces
 
 - [Linux](https://github.com/immurok/app-linux-rs/blob/v0.9.6-beta/crates/immurok-daemon/src/socket.rs) provides a dedicated agent plus management commands over a Unix socket. ReacherCM uses the companion’s metadata cache, including slot indexes, for password references.
-- [macOS SSH](https://github.com/immurok/app-macos/blob/main/Sources/SSHAgentServer.swift) uses the current user’s `~/.immurok/agent.sock`. The [CLI socket](https://github.com/immurok/app-macos/blob/main/Sources/CLISocketServer.swift) supports listing names and reading OTP or API entries. Its list includes a count and a blank terminator. The [PAM socket](https://github.com/immurok/app-macos/blob/main/Sources/PAMSocketServer.swift) returns a shorter status record than Linux.
-- [Windows SSH](https://github.com/immurok/app-win/blob/main/ImmurokService/Ssh/SshAgentServer.cs) uses `\\.\pipe\openssh-ssh-agent`. The [CLI pipe](https://github.com/immurok/app-win/blob/main/ImmurokService/Ipc/CliServer.cs) supports name lists and owner-restricted reads. It closes after each response. The [management service](https://github.com/immurok/app-win/blob/main/ImmurokService/Ipc/CommandHandlers.cs) restricts key creation and import to trusted clients.
+- [macOS SSH](https://github.com/immurok/app-macos/blob/main/Sources/SSHAgentServer.swift) uses the current user’s `~/.immurok/agent.sock`. The [CLI socket](https://github.com/immurok/app-macos/blob/main/Sources/CLISocketServer.swift) supports listing names and reading OTP or API entries. Its list includes a count and a blank terminator. The [PAM socket](https://github.com/immurok/app-macos/blob/main/Sources/PAMSocketServer.swift) reports the Bluetooth link via `STATUS` and the cached firmware via `OTA:VERSION`.
+- [Windows SSH](https://github.com/immurok/app-win/blob/main/ImmurokService/Ssh/SshAgentServer.cs) uses `\\.\pipe\openssh-ssh-agent`. The [CLI pipe](https://github.com/immurok/app-win/blob/main/ImmurokService/Ipc/CliServer.cs) supports name lists and owner-restricted reads. It closes after each response. The [management service](https://github.com/immurok/app-win/blob/main/ImmurokService/Ipc/CommandHandlers.cs) permits read-only `STATUS`, `PAIR:STATUS` and `INFO` queries and restricts key creation and import to trusted clients.
 
 The name lists on macOS and Windows do not establish the Linux slot identity. Reusing an array position as a saved credential ID could select a different secret after a reorder. Vault enrollment also requires a trusted way to provision a dedicated random key. An SSH signature or a successful device status check cannot substitute for that operation.
