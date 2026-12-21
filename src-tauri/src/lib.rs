@@ -6,6 +6,7 @@ pub mod mqtt;
 pub mod plugin;
 pub mod pwmanager;
 mod immurok_socket;
+mod immurok_status;
 pub mod ipc;
 pub mod mcp;
 pub mod monitoring;
@@ -579,6 +580,7 @@ pub fn run() {
             ssh_prepare_connect,
             ssh_connect,
             crate::ssh::userauth::ssh_agent_keys,
+            crate::immurok_status::immurok_status,
             crate::ssh::immurok::immurok_generate_ssh,
             crate::ssh::immurok_otp::immurok_otp_accounts,
             crate::ssh::immurok_otp::ssh_answer_immurok_otp,
@@ -1339,6 +1341,7 @@ pub fn run() {
             ssh_prepare_connect,
             ssh_connect,
             crate::ssh::userauth::ssh_agent_keys,
+            crate::immurok_status::immurok_status,
             crate::ssh::immurok::immurok_generate_ssh,
             crate::ssh::immurok_otp::immurok_otp_accounts,
             crate::ssh::immurok_otp::ssh_answer_immurok_otp,

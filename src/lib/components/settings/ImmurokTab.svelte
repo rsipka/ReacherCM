@@ -6,6 +6,30 @@
 	import Button from '#lib/components/shared/Button.svelte';
 	import ImmurokKeys from '#lib/components/vault/ImmurokKeys.svelte';
 
+	const connectionLabels = {
+		connected: 'termbar.connected',
+		connecting: 'sharing.connecting',
+		disconnected: 'tabs.disconnected',
+		unpaired: 'settings.immurok_unpaired',
+		unknown: 'k8s.node_unknown'
+	} as const;
+	type DeviceStatus = {
+		connection: keyof typeof connectionLabels;
+		battery: number | null;
+		firmware: string | null;
+	};
+	let status = $state<DeviceStatus | 'loading' | 'unavailable' | null>(null);
+
+	async function checkDevice() {
+		if (status === 'loading') return;
+		status = 'loading';
+		try {
+			status = await invoke<DeviceStatus>('immurok_status');
+		} catch {
+			status = 'unavailable';
+		}
+	}
+
 	let managing = $state(false);
 	let checking = $state(false);
 	let result = $state<number | null>(null);
@@ -25,6 +49,31 @@
 	}
 </script>
 
+<div class="setting-row">
+	<div class="setting-info">
+		<span class="setting-label">{t('settings.immurok_status')}</span>
+		<div class="setting-description" role="status" aria-live="polite">
+			{#if status === 'loading'}
+				{t('common.loading')}
+			{:else if status === 'unavailable'}
+				{t('settings.immurok_no_reply')}
+			{:else if status}
+				<dl class="diagnostics">
+					<dt>{t('settings.immurok_companion')}</dt><dd>{t('k8s.available')}</dd>
+					<dt>Immurok</dt><dd>{t(connectionLabels[status.connection])}</dd>
+					<dt>{t('settings.immurok_battery')}</dt>
+					<dd>{status.battery === null ? '—' : status.battery + '%'}</dd>
+					<dt>{t('bmc.firmware')}</dt><dd>{status.firmware ?? '—'}</dd>
+				</dl>
+			{:else}
+				{t('settings.immurok_status_desc')}
+			{/if}
+		</div>
+	</div>
+	<Button size="sm" disabled={status === 'loading' || managing} onclick={checkDevice}>
+		{status ? t('serial.refresh') : t('sync_account.check')}
+	</Button>
+</div>
 <div class="setting-row">
 	<div class="setting-info">
 		<span class="setting-label">{t('session.agent_detect')}</span>
@@ -61,3 +110,19 @@
 {#if managing}
 	<ImmurokKeys onclose={() => (managing = false)} />
 {/if}
+
+<style>
+	.diagnostics {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		gap: 4px 16px;
+		margin: 6px 0 0;
+	}
+
+	.diagnostics dd {
+		margin: 0;
+		color: var(--color-text-primary);
+		overflow-wrap: anywhere;
+		font-variant-numeric: tabular-nums;
+	}
+</style>

@@ -31,6 +31,7 @@ export interface IndexedRow {
 const immurokRows: IndexedRow[] = isLinuxDesktop() ? [
 	{ page: 'security', label: 'security.im_unlock', desc: 'security.im_vault', words: 'immurok vault unlock', desktopOnly: true },
 	{ page: 'pwmanagers', label: 'pwmanager.im_enable', desc: 'pwmanager.im_desc', words: 'immurok api password hardware', desktopOnly: true },
+	{ page: 'immurok', label: 'settings.immurok_status', desc: 'settings.immurok_status_desc', words: 'immurok diagnostics companion bluetooth battery firmware', desktopOnly: true },
 	{ page: 'immurok', label: 'session.agent_detect', desc: 'settings.immurok_hint', words: 'ssh agent hardware fingerprint discovery', desktopOnly: true },
 	{ page: 'immurok', label: 'sidebar.ssh_keys', desc: 'settings.immurok_manage_desc', words: 'generate deploy public keys', desktopOnly: true }
 ] : [];
