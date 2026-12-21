@@ -13,7 +13,7 @@ If a Windows check fails, confirm that the Immurok service is running and its SS
 
 On macOS enable **imk CLI** in the companion. On Windows enable OTP and run ReacherCM as the companion’s owner. The SSH agent switch is separate.
 
-When SSH asks for a one-time code, choose Immurok, select an account and approve on the device. You can star an account for a saved login to show it first next time. You still choose it each time. The preference stays on this computer and applies to that session, host, port and username.
+When SSH asks for a one-time code, choose Immurok, select an account and touch the device if prompted. On macOS, the companion can reuse a recent fingerprint approval. You can star an account for a saved login to show it first next time. You still choose it each time. The preference stays on this computer and applies to that session, host, port and username.
 
 On macOS and Windows the companion identifies accounts by name. Renaming an account clears the match. Reusing the same name can bring back the suggestion. If names are ambiguous or the companion is unavailable, enter the code manually.
 
