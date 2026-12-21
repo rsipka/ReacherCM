@@ -1,8 +1,13 @@
-//! Linux Immurok API entries explicitly selected as password references.
-//! Only the metadata cache is queried when listing or testing. The device
+//! Immurok API entries explicitly selected as password references.
+//! Only metadata is queried when listing or testing. The device
 //! can reuse a recent touch, so each read also requires an app confirmation.
 use super::{unlock, EntrySummary, Failure, PasswordManager, ProviderId, ProviderStatus};
-use crate::immurok_socket::{request, safe_label};
+#[cfg(any(target_os = "macos", windows))]
+use crate::immurok_cli::request;
+#[cfg(not(any(target_os = "macos", windows)))]
+use crate::immurok_socket::request;
+#[cfg(any(test, not(any(target_os = "macos", windows))))]
+use crate::immurok_socket::safe_label;
 use sha2::{Digest, Sha256};
 use std::hash::{Hash, Hasher};
 use tokio::sync::watch;
@@ -30,19 +35,22 @@ pub(crate) struct Immurok {
 impl Immurok {
     pub(super) fn new(enabled: bool) -> Self {
         Self {
-            enabled: enabled && cfg!(target_os = "linux"),
+            enabled: enabled && cfg!(any(target_os = "linux", target_os = "macos", windows)),
             stop: cancellations().subscribe(),
         }
     }
 
     fn require(&self) -> Result<(), String> {
         if !self.enabled {
-            return Err("Immurok: enable the provider in Password managers on Linux.".into());
+            return Err(
+                "Immurok: enable the provider in Password managers on this desktop.".into(),
+            );
         }
         Ok(())
     }
 }
 
+#[cfg(any(test, not(any(target_os = "macos", windows))))]
 fn entries(line: &str) -> Result<Vec<EntrySummary>, String> {
     let rows: Vec<serde_json::Value> =
         serde_json::from_str(line.strip_prefix("OK:").ok_or(UNAVAILABLE)?)
@@ -64,46 +72,138 @@ fn entries(line: &str) -> Result<Vec<EntrySummary>, String> {
         {
             return Err(UNAVAILABLE.into());
         }
-        if name.starts_with(crate::vault::immurok::PREFIX) { continue; }
+        if name.starts_with(crate::vault::immurok::PREFIX) {
+            continue;
+        }
         // GET uses a name, but a reference must not follow a moved name
         // or a renamed slot. Never use a stored label as a wire command.
-        let mut hash = Sha256::new();
-        hash.update([index]);
-        hash.update(name.as_bytes());
-        let id = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-        entries.push(EntrySummary {
-            id,
-            name: name.into(),
-            username: None,
-            uri: None,
-            folder_id: None,
-        });
+        entries.push(summary(name, Some(index)));
     }
     Ok(entries)
 }
 
+// A name-only reference must never match a Linux slot pin, even after sync.
+const NAMED: &str = "name-v1-";
+
+fn summary(name: &str, index: Option<u8>) -> EntrySummary {
+    let mut hash = Sha256::new();
+    if let Some(slot) = index {
+        hash.update([slot]);
+    }
+    hash.update(name.as_bytes());
+    let mut id = String::from(if index.is_none() { NAMED } else { "" });
+    for byte in hash.finalize() {
+        use std::fmt::Write;
+        write!(id, "{byte:02x}").expect("writing to a string");
+    }
+    EntrySummary {
+        id,
+        name: name.into(),
+        username: None,
+        uri: None,
+        folder_id: None,
+    }
+}
+
+#[cfg(any(test, target_os = "macos", windows))]
+fn named_entries(line: &str, mac: bool) -> Result<Vec<EntrySummary>, String> {
+    let names = crate::immurok_cli::names(line, mac).map_err(|_| UNAVAILABLE)?;
+    names
+        .into_iter()
+        .filter(|name| !name.starts_with(crate::vault::immurok::PREFIX))
+        .map(|name| {
+            if name.len() > 32 {
+                return Err(UNAVAILABLE.into());
+            }
+            Ok(summary(&name, None))
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy)]
+struct Protocol {
+    prefix: &'static str,
+    cache: &'static str,
+    list_seconds: u64,
+    get_seconds: u64,
+    parse: fn(&str) -> Result<Vec<EntrySummary>, String>,
+    mac: bool,
+}
+
+#[cfg(any(test, not(any(target_os = "macos", windows))))]
 const CACHE: &str = "KEY:CACHE:names";
 
-async fn read_entry(
-    id: &str,
-    send: impl AsyncFn(&str, u64, u64) -> Result<Zeroizing<String>, String>,
-) -> Result<Zeroizing<String>, String> {
-    let lookup = async || {
-        let line = send(CACHE, 65536, 5).await.map_err(|_| UNAVAILABLE)?;
-        selected(entries(&line)?, id)
-    };
-    let name = lookup().await?;
-    if !unlock::approve_immurok(&name).await {
-        return Err(CANCELLED.into());
+#[cfg(any(test, not(any(target_os = "macos", windows))))]
+const INDEXED: Protocol = Protocol {
+    prefix: "",
+    cache: CACHE,
+    list_seconds: 5,
+    get_seconds: 40,
+    parse: entries,
+    mac: false,
+};
+
+#[cfg(any(target_os = "macos", windows))]
+const LOCAL: Protocol = Protocol::cli(cfg!(target_os = "macos"));
+#[cfg(not(any(target_os = "macos", windows)))]
+const LOCAL: Protocol = INDEXED;
+
+impl Protocol {
+    #[cfg(any(test, target_os = "macos", windows))]
+    const fn cli(mac: bool) -> Self {
+        Self {
+            prefix: NAMED,
+            cache: "LIST:api",
+            list_seconds: 12,
+            // macOS may refresh twice, probe, wait for a touch and read the entry.
+            get_seconds: if mac { 80 } else { 40 },
+            parse: if mac {
+                |s| named_entries(s, true)
+            } else {
+                |s| named_entries(s, false)
+            },
+            mac,
+        }
     }
-    // Never use stale picker metadata after a prompt or a device touch.
-    let name = lookup().await?;
-    let line = send(&format!("GET:api:{name}"), 256, 40)
-        .await
-        .map_err(|_| DENIED)?;
-    let secret = password(&line)?;
-    lookup().await?;
-    Ok(secret)
+
+    fn accepts(self, id: &str) -> bool {
+        id.strip_prefix(self.prefix)
+            .is_some_and(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+    }
+
+    async fn list(self) -> Result<Vec<EntrySummary>, String> {
+        let line = request(self.cache, 65536, self.list_seconds)
+            .await
+            .map_err(|_| UNAVAILABLE)?;
+        (self.parse)(&line)
+    }
+
+    async fn read_entry(
+        self,
+        id: &str,
+        send: impl AsyncFn(&str, u64, u64) -> Result<Zeroizing<String>, String>,
+    ) -> Result<Zeroizing<String>, String> {
+        let lookup = async || {
+            let line = send(self.cache, 65536, self.list_seconds)
+                .await
+                .map_err(|_| UNAVAILABLE)?;
+            selected((self.parse)(&line)?, id)
+        };
+        let name = lookup().await?;
+        if !unlock::approve_immurok(&name).await {
+            return Err(CANCELLED.into());
+        }
+        // Never use stale picker metadata after a prompt or a device touch.
+        let name = lookup().await?;
+        let command = format!("GET:api:{name}");
+        let reply = send(&command, 256, self.get_seconds)
+            .await
+            .map_err(|_| DENIED)?;
+        let line = crate::immurok_socket::get_reply(reply, self.mac).map_err(|_| DENIED)?;
+        let secret = password(&line)?;
+        lookup().await?;
+        Ok(secret)
+    }
 }
 
 fn selected(items: Vec<EntrySummary>, id: &str) -> Result<String, String> {
@@ -116,7 +216,11 @@ fn selected(items: Vec<EntrySummary>, id: &str) -> Result<String, String> {
 
 fn password(line: &str) -> Result<Zeroizing<String>, String> {
     let value = line.strip_prefix("OK:").ok_or(DENIED)?;
-    if value.starts_with(crate::vault::immurok::MARKER) || value.is_empty() || value.len() > 128 || value.chars().any(char::is_control) {
+    if value.starts_with(crate::vault::immurok::MARKER)
+        || value.is_empty()
+        || value.len() > 128
+        || value.chars().any(char::is_control)
+    {
         return Err(DENIED.into());
     }
     Ok(Zeroizing::new(value.to_owned()))
@@ -131,7 +235,18 @@ impl PasswordManager for Immurok {
                 .metadata()
                 .is_ok_and(|m| m.file_type().is_socket())
         };
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
+        let available = {
+            use std::os::unix::fs::FileTypeExt;
+            dirs::home_dir().is_some_and(|home| {
+                home.join(".immurok/cli.sock")
+                    .metadata()
+                    .is_ok_and(|m| m.file_type().is_socket())
+            })
+        };
+        #[cfg(windows)]
+        let available = crate::immurok_agent::service_pid().is_some();
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         let available = false;
         ProviderStatus {
             id: ProviderId::Immurok.as_str().into(),
@@ -161,7 +276,7 @@ impl PasswordManager for Immurok {
         if let Some(field) = field {
             return Err(super::unsupported_field(ProviderId::Immurok, field));
         }
-        if entry_id.len() != 64 || !entry_id.bytes().all(|c| c.is_ascii_hexdigit()) {
+        if !LOCAL.accepts(entry_id) {
             return Err(MISSING.into());
         }
         Ok(entry_id.into())
@@ -169,10 +284,7 @@ impl PasswordManager for Immurok {
 
     async fn list(&self, _: Option<&unlock::Passphrase>) -> Result<Vec<EntrySummary>, Failure> {
         self.require()?;
-        let line = request(CACHE, 65536, 5)
-            .await
-            .map_err(|_| UNAVAILABLE.to_string())?;
-        Ok(entries(&line)?)
+        Ok(LOCAL.list().await?)
     }
 
     async fn resolve(
@@ -185,7 +297,7 @@ impl PasswordManager for Immurok {
         tokio::select! {
             biased;
             _ = stop.changed() => Err(Failure::Other(CANCELLED.into())),
-            result = read_entry(id, request) => result.map_err(Failure::Other),
+            result = LOCAL.read_entry(id, request) => result.map_err(Failure::Other),
         }
     }
 }
@@ -197,7 +309,11 @@ mod tests {
 
     #[test]
     fn vault_material_is_never_a_password_even_after_renaming() {
-        assert!(entries(&format!("OK:[{}]", ROW.replace("Login", "RCM-Vault-001"))).unwrap().is_empty());
+        assert!(
+            entries(&format!("OK:[{}]", ROW.replace("Login", "RCM-Vault-001")))
+                .unwrap()
+                .is_empty()
+        );
         assert!(password("OK:RCM-vault-key-v1:example").is_err());
     }
 
@@ -222,6 +338,21 @@ mod tests {
         assert!(Immurok::new(true)
             .check_entry(&item.id, Some("otp"))
             .is_err());
+    }
+
+    #[test]
+    fn cli_references_are_exact_and_never_substitute_for_linux_slots() {
+        let indexed = entries(&format!("OK:[{ROW}]")).unwrap().remove(0).id;
+        let id = named_entries("OK\nLogin", false).unwrap().remove(0).id;
+        assert!(Protocol::cli(false).accepts(&id));
+        assert!(!Protocol::cli(true).accepts(&indexed));
+        assert!(!INDEXED.accepts(&id));
+        let list = named_entries("OK:3\nOther\nRCM-Vault-001\nLogin\n\n", true).unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(selected(list, &id).unwrap(), "Login");
+        assert!(selected(named_entries("OK\nlogin", false).unwrap(), &id).is_err());
+        assert!(named_entries("OK\nLogin\nLogin", false).is_err());
+        assert!(named_entries("OK\nLogin\rGET:api:Other", false).is_err());
     }
 
     #[test]
@@ -288,18 +419,18 @@ mod tests {
                     Some(("password", dest)),
                     &mut jumps,
                     None,
-                    |r| async move { Ok(read_entry(&r.entry_id, mock).await?.to_string()) },
+                    |r| async move { Ok(INDEXED.read_entry(&r.entry_id, mock).await?.to_string()) },
                 )
                 .await
                 .unwrap();
                 // The proxy replaces the jump chain on a direct connection.
                 let mut proxy = stored.proxy.clone();
                 resolve_route_entries(&stored, None, &mut [], proxy.as_mut(), |r| async move {
-                    Ok(read_entry(&r.entry_id, mock).await?.to_string())
+                    Ok(INDEXED.read_entry(&r.entry_id, mock).await?.to_string())
                 })
                 .await
                 .unwrap();
-                read_entry(&refs[0].id, &send).await.unwrap();
+                INDEXED.read_entry(&refs[0].id, &send).await.unwrap();
             },
         )
         .await;
@@ -333,41 +464,57 @@ mod tests {
                 })
             }
         }
-        let list = format!("OK:[{ROW}]");
-        let id = entries(&list).unwrap().remove(0).id;
-        for (approved, change_at, reads) in
-            [(false, 0, 0), (true, 2, 0), (true, 4, 1), (true, 0, 1)]
-        {
-            let calls = RefCell::new(Vec::new());
-            let send = async |cmd: &str, _: u64, _: u64| {
-                let mut log = calls.borrow_mut();
-                log.push(cmd.to_owned());
-                let line = match cmd {
-                    CACHE if log.len() == change_at => list.replace("Login", "Other"),
-                    CACHE => list.clone(),
-                    "GET:api:Login" => "OK: example ".into(),
-                    _ => panic!("unexpected command"),
+        for (protocol, cache, list, reply) in [
+            (INDEXED, CACHE, format!("OK:[{ROW}]"), "OK: example "),
+            (
+                Protocol::cli(false),
+                "LIST:api",
+                "OK\nLogin".into(),
+                "OK: example ",
+            ),
+            (
+                Protocol::cli(true),
+                "LIST:api",
+                "OK:1\nLogin\n\n".into(),
+                "OK: example \n",
+            ),
+        ] {
+            assert_eq!(protocol.cache, cache);
+            let id = (protocol.parse)(&list).unwrap().remove(0).id;
+            for (approved, change_at, reads) in
+                [(false, 0, 0), (true, 2, 0), (true, 4, 1), (true, 0, 1)]
+            {
+                let calls = RefCell::new(Vec::new());
+                let send = async |cmd: &str, _: u64, _: u64| {
+                    let mut log = calls.borrow_mut();
+                    log.push(cmd.to_owned());
+                    let line = match cmd {
+                        c if c == cache && log.len() == change_at => list.replace("Login", "Other"),
+                        c if c == cache => list.clone(),
+                        "GET:api:Login" => reply.into(),
+                        _ => panic!("unexpected command"),
+                    };
+                    Ok(Zeroizing::new(line))
                 };
-                Ok(Zeroizing::new(line))
-            };
-            let result = unlock::operation(
-                Some(Arc::new(Ask(approved))),
-                Reason::Connect("example.com".into()),
-                read_entry(&id, send),
-            )
-            .await;
-            assert_eq!(
-                calls
-                    .borrow()
-                    .iter()
-                    .filter(|s| s.starts_with("GET:"))
-                    .count(),
-                reads
-            );
-            if approved && change_at == 0 {
-                assert_eq!(&**result.unwrap(), " example ");
-            } else {
-                assert!(result.is_err());
+                let result = unlock::operation(
+                    Some(Arc::new(Ask(approved))),
+                    Reason::Connect("example.com".into()),
+                    protocol.read_entry(&id, send),
+                )
+                .await;
+                assert_eq!(
+                    calls
+                        .borrow()
+                        .iter()
+                        .filter(|s| s.starts_with("GET:"))
+                        .count(),
+                    reads
+                );
+                if approved && change_at == 0 {
+                    assert_eq!(&**result.unwrap(), " example ");
+                } else {
+                    assert!(result.is_err());
+                }
             }
         }
     }
@@ -380,7 +527,11 @@ mod tests {
             stop: receiver,
         };
         stop.send_replace(());
-        let result = provider.resolve(&"a".repeat(64), None).await;
+        let mut id = "a".repeat(64);
+        if !LOCAL.accepts(&id) {
+            id.insert_str(0, NAMED);
+        }
+        let result = provider.resolve(&id, None).await;
         assert!(matches!(result, Err(Failure::Other(message)) if message == CANCELLED));
     }
 

@@ -17,7 +17,7 @@ for (const [platform, userAgent, supported] of [
 	const search = (query, mobile = false) => searchSettings(query, key => key, page => page, mobile);
 	const linux = platform === 'Linux x86_64';
 	const results = search('immurok');
-	assert.equal(results.length, linux ? 5 : supported ? 2 : 0);
+	assert.equal(results.length, linux ? 5 : supported ? 3 : 0);
 	assert.deepEqual(
 		results.filter(row => row.page === 'security').map(row => row.label),
 		linux ? ['security.im_unlock'] : []
@@ -26,7 +26,7 @@ for (const [platform, userAgent, supported] of [
 		assert.deepEqual(search(query).map(row => [row.page, row.label]),
 			linux ? [['immurok', 'settings.immurok_status']] : []);
 	}
-	assert.equal(search('immurok password')[0]?.page, linux ? 'pwmanagers' : undefined);
+	assert.equal(search('immurok password')[0]?.page, supported ? 'pwmanagers' : undefined);
 	assert.equal(search('immurok agent')[0]?.page, supported ? 'immurok' : undefined);
 	assert.equal(search('immurok deploy').length, supported ? 1 : 0);
 	assert.equal(search('immurok', true).length, 0);

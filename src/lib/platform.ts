@@ -11,11 +11,12 @@ export function isLinuxDesktop(): boolean {
 	return typeof navigator !== 'undefined' && navigator.platform.startsWith('Linux') && !isMobile();
 }
 
-// Dedicated SSH agents exist on all three desktops. Other companion
-// capabilities (generation, secrets and device status) have separate gates.
+// Generation, vault unlock and diagnostics have separate gates.
 export function supportsImmurokSsh(): boolean {
 	return !isMobile() && (isLinuxDesktop() || isMac() || isWindows());
 }
+
+export const supportsImmurokPasswords = supportsImmurokSsh;
 
 export function isMac(): boolean {
 	return typeof navigator !== 'undefined' && /Mac|iPod|iPhone|iPad/.test(navigator.platform);

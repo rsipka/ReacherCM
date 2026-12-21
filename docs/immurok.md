@@ -17,6 +17,16 @@ When SSH asks for a one-time code, choose Immurok, select an account and touch t
 
 On macOS and Windows the companion identifies accounts by name. Renaming an account clears the match. Reusing the same name can bring back the suggestion. If names are ambiguous or the companion is unavailable, enter the code manually.
 
+## Password references
+
+Enable **imk CLI** on macOS. On Windows, run ReacherCM as the companion’s owner. In **Settings → Password managers**, enable password managers and **Use Immurok for passwords** on each computer. **Test** lists API entry names without reading a password.
+
+Choose Immurok in the password field and select an API entry dedicated to that login. Check the entry and destination on each approval, including separate requests for jump hosts and proxies. Touch the device if prompted. ReacherCM excludes its vault unlock entries from the picker.
+
+Windows and macOS share references by exact name. Keep each name unique and never reuse it for another login. Reordering entries is safe, but replacing one under the same name changes the password the reference will read. Renaming an entry requires selecting it again.
+
+Linux pins both the slot and the name. A synced reference from Linux cannot be used on Windows or macOS, or vice versa. If you need both formats, keep separate credentials. Editing a shared reference also changes it on other synced computers.
+
 ## ReacherCM support
 
 | Feature | Linux | macOS | Windows |
@@ -24,7 +34,7 @@ On macOS and Windows the companion identifies accounts by name. Renaming an acco
 | Discover keys, pin logins, sign and deploy public keys | Yes | Yes | Yes |
 | Generate SSH keys | In ReacherCM | In companion | In companion |
 | TOTP and preferred SSH accounts | Yes | Yes | Yes |
-| API entry password references | Yes | Pending | Pending |
+| API entry password references | Yes | Yes | Yes |
 | Immurok vault unlock | Yes | Pending | Pending |
 | Connection, pairing, battery and firmware diagnostics | Yes | Pending | Pending |
 
