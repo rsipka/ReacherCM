@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isLinuxDesktop } from '#lib/platform.js';
 	import { onMount } from 'svelte';
 	import { invoke } from '@tauri-apps/api/core';
 	import { writeText } from '@tauri-apps/plugin-clipboard-manager';
@@ -66,13 +67,17 @@
 {:else}
 	<Modal open={true} title="Immurok · SSH" maxWidth="580px" onclose={() => !generating && onclose()}>
 		<div class="body">
-			<p>{t('sshkeys.immurok_generate')}</p>
-			<div class="row">
-				<div class="name"><Input label={t('sshkeys.name')} bind:value={name} disabled={busy} placeholder={t('sshkeys.name_placeholder')} /></div>
-				<Button variant="primary" disabled={busy || !valid} onclick={generate}>{t(generating ? 'sshkeys.generating' : 'sshkeys.generate')}</Button>
-			</div>
-			{#if generating && !generated}
-				<strong role="status">{t('sshkeys.immurok_press')}</strong>
+			{#if isLinuxDesktop()}
+				<p>{t('sshkeys.immurok_generate')}</p>
+				<div class="row">
+					<div class="name"><Input label={t('sshkeys.name')} bind:value={name} disabled={busy} placeholder={t('sshkeys.name_placeholder')} /></div>
+					<Button variant="primary" disabled={busy || !valid} onclick={generate}>{t(generating ? 'sshkeys.generating' : 'sshkeys.generate')}</Button>
+				</div>
+				{#if generating && !generated}
+					<strong role="status">{t('sshkeys.immurok_press')}</strong>
+				{/if}
+			{:else}
+				<p>{t('settings.immurok_external')}</p>
 			{/if}
 			{#if error}<p role="alert">{error}</p>{/if}
 			<div class="row">

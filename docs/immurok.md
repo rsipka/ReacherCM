@@ -1,0 +1,29 @@
+# Immurok on desktop
+
+Pair the device in the Immurok companion and enable its SSH agent. On Windows, use the companion’s SSH agent toggle to let its service take over the OpenSSH pipe. ReacherCM does not stop or reconfigure Windows services.
+
+1. On Windows or macOS, generate a key in the companion. On Linux you can also generate one directly in ReacherCM.
+2. Open **Settings → Integrations → Immurok** and check the SSH agent. The companion may return cached public keys even when the device is offline.
+3. In **Vault → SSH keys → Immurok**, refresh the list. Copy a public key or deploy it to a server where you already have access. Keep the existing login until you verify a new connection.
+4. Choose **Agent** in a session or saved credential and select the Immurok fingerprint. Approve signing on the device when prompted. A pinned login requires the selected key, including on reconnect.
+
+If a Windows check fails, confirm that the Immurok service is running and its SSH agent toggle is on. The system agent and Immurok use the same pipe name. ReacherCM checks the server process against the running ImmurokService before requesting keys or signatures. If Windows OpenSSH owns the pipe, the separate system agent choice remains available.
+
+## ReacherCM support
+
+| Feature | Linux | macOS | Windows |
+| --- | --- | --- | --- |
+| Discover keys, pin logins, sign and deploy public keys | Yes | Yes | Yes |
+| Generate SSH keys | In ReacherCM | In companion | In companion |
+| TOTP and preferred SSH accounts | Yes | Pending | Pending |
+| API entry password references | Yes | Pending | Pending |
+| Immurok vault unlock | Yes | Pending | Pending |
+| Connection, pairing, battery and firmware diagnostics | Yes | Pending | Pending |
+
+## Companion interfaces
+
+- [Linux](https://github.com/immurok/app-linux-rs/blob/v0.9.6-beta/crates/immurok-daemon/src/socket.rs) provides a dedicated agent plus management commands over a Unix socket. ReacherCM uses the companion’s metadata cache, including slot indexes, for password references.
+- [macOS SSH](https://github.com/immurok/app-macos/blob/main/Sources/SSHAgentServer.swift) uses the current user’s `~/.immurok/agent.sock`. The [CLI socket](https://github.com/immurok/app-macos/blob/main/Sources/CLISocketServer.swift) supports listing names and reading OTP or API entries. Its list includes a count and a blank terminator. The [PAM socket](https://github.com/immurok/app-macos/blob/main/Sources/PAMSocketServer.swift) returns a shorter status record than Linux.
+- [Windows SSH](https://github.com/immurok/app-win/blob/main/ImmurokService/Ssh/SshAgentServer.cs) uses `\\.\pipe\openssh-ssh-agent`. The [CLI pipe](https://github.com/immurok/app-win/blob/main/ImmurokService/Ipc/CliServer.cs) supports name lists and owner-restricted reads. It closes after each response. The [management service](https://github.com/immurok/app-win/blob/main/ImmurokService/Ipc/CommandHandlers.cs) restricts key creation and import to trusted clients.
+
+The name lists on macOS and Windows do not establish the Linux slot identity. Reusing an array position as a saved credential ID could select a different secret after a reorder. Vault enrollment also requires a trusted way to provision a dedicated random key. An SSH signature or a successful device status check cannot substitute for that operation.

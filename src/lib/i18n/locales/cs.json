@@ -366,6 +366,7 @@
   "settings.immurok_no_reply": "Doprovodná aplikace Immurok neposlala platnou odpověď. Zkontrolujte, zda běží.",
   "settings.immurok_hint": "V relaci nebo přihlašovacích údajích zvolte Agent a vyberte SSH klíč Immurok. Automatická kontrola proběhne při otevření výběru klíče.",
   "settings.immurok_unavailable": "SSH agent Immurok není dostupný. Zkontrolujte, zda běží doprovodná aplikace.",
+  "settings.immurok_external": "V aplikaci Immurok zapněte SSH agenta a vygenerujte klíče. Zde obnovte seznam a zkopírujte nebo nasaďte veřejné klíče.",
   "settings.immurok_manage_desc": "Vytvářejte SSH klíče na zařízení Immurok, kopírujte veřejné klíče nebo je nasazujte na servery.",
   "settings.immurok_manage": "Spravovat klíče",
   "session.agent_detect": "Automaticky vyhledat Immurok na tomto počítači",

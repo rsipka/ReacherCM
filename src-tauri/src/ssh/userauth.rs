@@ -25,34 +25,21 @@ pub struct AgentKey {
     pub fingerprint: String,
 }
 
-// Match the companion's local overrides. Never accept a socket path from
-// a synced session or from the webview.
-fn immurok_socket(socket: Option<&str>, runtime: Option<&str>) -> String {
-    fn first(value: &str) -> Option<&str> {
-        value.split(':').map(str::trim).find(|entry| !entry.is_empty())
-    }
-    if let Some(path) = socket.and_then(first) {
-        return path.to_owned();
-    }
-    let dir = runtime.and_then(first).unwrap_or("/run/immurok");
-    Path::new(dir).join("agent.sock").to_string_lossy().into_owned()
-}
-
-// The session can select a provider but cannot supply an arbitrary socket.
+// A saved pin chooses the provider, never the endpoint. Discovery and signing
+// open the same dedicated transport, independently of the default SSH agent.
 async fn agent_keys(immurok: bool) -> Result<(Agent, Vec<AgentIdentity>), String> {
-    let choice = if immurok {
-        if !cfg!(target_os = "linux") {
-            return Err("The Immurok socket requires Linux".into());
-        }
-        AgentChoice::Socket(immurok_socket(
-            std::env::var("IMMUROK_AGENT_SOCKET").ok().as_deref(),
-            std::env::var("IMMUROK_RUNTIME_DIR").ok().as_deref(),
-        ))
-    } else {
-        AgentChoice::Default
-    };
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        let mut agent = connect_agent(&choice).await.ok_or("SSH agent unavailable")?;
+        let mut agent: Agent = if immurok {
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            {
+                let stream = crate::immurok_agent::connect().await.ok_or("Immurok SSH agent unavailable")?;
+                AgentClient::connect(Box::new(stream) as Box<dyn AgentStream + Send + Unpin>)
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+            return Err("Immurok SSH requires a supported desktop".to_string());
+        } else {
+            connect_agent(&AgentChoice::Default).await.ok_or("SSH agent unavailable")?
+        };
         let mut keys = agent.request_identities().await.map_err(|e| e.to_string())?;
         // A certificate needs a distinct selector and certificate authentication.
         keys.retain(|id| matches!(id, AgentIdentity::PublicKey { .. }));
@@ -1050,22 +1037,6 @@ mod tests {
             }
         }
         assert!(!window.0.load(Ordering::Relaxed));
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn immurok_socket_uses_local_overrides_in_companion_order() {
-        assert_eq!(immurok_socket(None, None), "/run/immurok/agent.sock");
-        assert_eq!(immurok_socket(Some(""), Some(":/run/test:/ignored")), "/run/test/agent.sock");
-        assert_eq!(immurok_socket(Some("/tmp/key.sock"), Some("/run/test")), "/tmp/key.sock");
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn immurok_socket_trims_each_entry_before_selecting_a_path() {
-        assert_eq!(immurok_socket(Some("  :  /tmp/my key.sock  :/ignored"), Some("/run/test")), "/tmp/my key.sock");
-        assert_eq!(immurok_socket(Some(" :\t"), Some("  : /run/test  :/ignored")), "/run/test/agent.sock");
-        assert_eq!(immurok_socket(Some("  "), Some(": \t:")), "/run/immurok/agent.sock");
     }
 
     #[test]

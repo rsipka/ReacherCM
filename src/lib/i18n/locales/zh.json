@@ -366,6 +366,7 @@
   "settings.immurok_no_reply": "未收到 Immurok 配套应用的有效响应。请确认它正在运行。",
   "settings.immurok_hint": "在会话或凭据中选择代理，然后选择 Immurok SSH 密钥。打开密钥选择器时会自动检查。",
   "settings.immurok_unavailable": "无法连接到 Immurok SSH 代理。请确认配套应用正在运行。",
+  "settings.immurok_external": "在 Immurok 应用中启用 SSH 代理并生成密钥。在此刷新列表以复制或部署公钥。",
   "settings.immurok_manage_desc": "在 Immurok 设备上生成 SSH 密钥，复制公钥或将公钥部署到服务器。",
   "settings.immurok_manage": "管理密钥",
   "session.agent_detect": "在此计算机上自动检测 Immurok",

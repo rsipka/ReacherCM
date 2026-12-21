@@ -5,8 +5,9 @@ import { get } from 'svelte/store';
 for (const [platform, userAgent, supported] of [
 	['Linux x86_64', 'WebKitGTK', true],
 	['Linux aarch64', 'Android', false],
-	['MacIntel', 'Macintosh', false],
-	['Win32', 'Windows', false]
+	['MacIntel', 'Macintosh', true],
+	['iPad', 'iPad', false],
+	['Win32', 'Windows', true]
 ]) {
 	Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { platform, userAgent } });
 	const path = '../src/lib/components/settings/';
@@ -14,17 +15,19 @@ for (const [platform, userAgent, supported] of [
 	const { searchSettings } = await import(path + 'settings-index.ts?' + platform);
 	assert.equal(isPageId('immurok'), supported);
 	const search = (query, mobile = false) => searchSettings(query, key => key, page => page, mobile);
+	const linux = platform === 'Linux x86_64';
 	const results = search('immurok');
-	assert.equal(results.length, supported ? 5 : 0);
+	assert.equal(results.length, linux ? 5 : supported ? 2 : 0);
 	assert.deepEqual(
 		results.filter(row => row.page === 'security').map(row => row.label),
-		supported ? ['security.im_unlock'] : []
+		linux ? ['security.im_unlock'] : []
 	);
 	for (const query of ['immurok battery', 'immurok firmware', 'immurok diagnostics']) {
 		assert.deepEqual(search(query).map(row => [row.page, row.label]),
-			supported ? [['immurok', 'settings.immurok_status']] : []);
+			linux ? [['immurok', 'settings.immurok_status']] : []);
 	}
-	assert.equal(search('immurok password')[0]?.page, supported ? 'pwmanagers' : undefined);
+	assert.equal(search('immurok password')[0]?.page, linux ? 'pwmanagers' : undefined);
+	assert.equal(search('immurok agent')[0]?.page, supported ? 'immurok' : undefined);
 	assert.equal(search('immurok deploy').length, supported ? 1 : 0);
 	assert.equal(search('immurok', true).length, 0);
 }

@@ -7,7 +7,7 @@
  * a change to where the setting is stored.
  */
 
-import { isLinuxDesktop } from '#lib/platform.js';
+import { supportsImmurokSsh } from '#lib/platform.js';
 
 export type PageId =
 	| 'general'
@@ -77,7 +77,7 @@ export const PAGES: SettingsPage[] = [
 	{ id: 'pwmanagers', label: 'settings.password_managers', group: 'data', icon: ICON.key },
 	{ id: 'sync', label: 'settings.page_sync', group: 'data', icon: ICON.sync },
 	{ id: 'backup', label: 'settings.backup', group: 'data', icon: ICON.archive },
-	...(isLinuxDesktop() ? [{ id: 'immurok', label: 'settings.immurok', group: 'integrations', icon: ICON.key, desktopOnly: true } as const] : []),
+	...(supportsImmurokSsh() ? [{ id: 'immurok', label: 'settings.immurok', group: 'integrations', icon: ICON.key, desktopOnly: true } as const] : []),
 	{ id: 'ai', label: 'settings.page_ai_mcp', group: 'integrations', icon: ICON.bulb },
 	{ id: 'devops', label: 'settings.page_devops_plugins', group: 'integrations', icon: ICON.server },
 	{ id: 'sharing', label: 'settings.sharing', group: 'integrations', icon: ICON.share },

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { autoDetect, setAutoDetect } from '#lib/state/immurok.js';
-	import { isLinuxDesktop } from '#lib/platform.js';
+	import { supportsImmurokSsh } from '#lib/platform.js';
 	import { onMount } from 'svelte';
 	import { invoke } from '@tauri-apps/api/core';
 	import { writeText } from '@tauri-apps/plugin-clipboard-manager';
@@ -15,14 +15,14 @@
 		status: 'idle' | 'loading' | 'ready' | 'unavailable';
 		keys: Key[];
 	};
-	const linux = isLinuxDesktop();
+	const hardwareSupported = supportsImmurokSsh();
 	let { pin = $bindable(), disabled }: { pin?: SshOptions['agent_key']; disabled: boolean } = $props();
 	let system = $state<Provider>({ name: 'SSH Agent', immurok: false, status: 'idle', keys: [] });
 	let hardware = $state<Provider>({ name: 'Immurok', immurok: true, status: 'idle', keys: [] });
 	const group = $props.id();
 
 	onMount(() => {
-		if (linux && $autoDetect) void discover(hardware);
+		if (hardwareSupported && $autoDetect) void discover(hardware);
 		if (pin && !pin.immurok) void discover(system);
 	});
 
@@ -56,12 +56,12 @@
 <fieldset {disabled}>
 	<legend>{t('session.agent_pin')}</legend>
 	<label><input type="radio" name={group} checked={!pin} onchange={() => (pin = null)} />{t('session.agent_auto')}</label>
-	{#if linux}
+	{#if hardwareSupported}
 		<label><input type="checkbox" checked={$autoDetect} onchange={(e) => toggle(e.currentTarget.checked)} />{t('session.agent_detect')}</label>
 	{/if}
 	{#each [system, hardware] as provider (provider.name)}
-		{#if !provider.immurok || linux || pin?.immurok}
-			{@const supported = !provider.immurok || linux}
+		{#if !provider.immurok || hardwareSupported || pin?.immurok}
+			{@const supported = !provider.immurok || hardwareSupported}
 			<section>
 				<header>
 					<strong>{provider.name}</strong>
