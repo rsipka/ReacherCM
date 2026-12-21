@@ -125,6 +125,7 @@ struct Protocol {
     prefix: &'static str,
     cache: &'static str,
     list_seconds: u64,
+    list_hint: &'static str,
     get_seconds: u64,
     parse: fn(&str) -> Result<Vec<EntrySummary>, String>,
     mac: bool,
@@ -138,6 +139,7 @@ const INDEXED: Protocol = Protocol {
     prefix: "",
     cache: CACHE,
     list_seconds: 5,
+    list_hint: UNAVAILABLE,
     get_seconds: 40,
     parse: entries,
     mac: false,
@@ -155,6 +157,11 @@ impl Protocol {
             prefix: NAMED,
             cache: "LIST:api",
             list_seconds: 12,
+            list_hint: if mac {
+                "Immurok: could not list API entries. Open the Immurok app, enable imk CLI and retry."
+            } else {
+                "Immurok: could not list API entries. Check that ImmurokService is running and use the Windows account that owns the device."
+            },
             // macOS may refresh twice, probe, wait for a touch and read the entry.
             get_seconds: if mac { 80 } else { 40 },
             parse: if mac {
@@ -171,11 +178,21 @@ impl Protocol {
             .is_some_and(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
     }
 
+    // A socket or service only indicates installation. Both the picker and
+    // Settings must handle refusal without exposing raw companion output.
+    fn list_result(
+        self,
+        result: Result<Zeroizing<String>, String>,
+    ) -> Result<Vec<EntrySummary>, String> {
+        let line = result.map_err(|_| self.list_hint)?;
+        if self.mac && line.trim_end_matches('\n') == "ERROR:CLI_DISABLED" {
+            return Err("Immurok: enable imk CLI in the Immurok app, then retry.".into());
+        }
+        (self.parse)(&line).map_err(|_| self.list_hint.to_owned())
+    }
+
     async fn list(self) -> Result<Vec<EntrySummary>, String> {
-        let line = request(self.cache, 65536, self.list_seconds)
-            .await
-            .map_err(|_| UNAVAILABLE)?;
-        (self.parse)(&line)
+        self.list_result(request(self.cache, 65536, self.list_seconds).await)
     }
 
     async fn read_entry(
@@ -184,10 +201,8 @@ impl Protocol {
         send: impl AsyncFn(&str, u64, u64) -> Result<Zeroizing<String>, String>,
     ) -> Result<Zeroizing<String>, String> {
         let lookup = async || {
-            let line = send(self.cache, 65536, self.list_seconds)
-                .await
-                .map_err(|_| UNAVAILABLE)?;
-            selected((self.parse)(&line)?, id)
+            let result = send(self.cache, 65536, self.list_seconds).await;
+            selected(self.list_result(result)?, id)
         };
         let name = lookup().await?;
         if !unlock::approve_immurok(&name).await {
@@ -338,6 +353,24 @@ mod tests {
         assert!(Immurok::new(true)
             .check_entry(&item.id, Some("otp"))
             .is_err());
+    }
+
+    #[test]
+    fn listing_failures_give_setup_instructions_without_echoing_companion_data() {
+        let mac = Protocol::cli(true);
+        let win = Protocol::cli(false);
+        let reply = |s: &str| Ok(Zeroizing::new(s.to_owned()));
+        let disabled = mac.list_result(reply("ERROR:CLI_DISABLED\n")).unwrap_err();
+        assert!(disabled.contains("enable imk CLI"));
+        for (protocol, hint) in [(mac, "imk CLI"), (win, "ImmurokService")] {
+            for failure in [Err("private".into()), reply("ERROR:private")] {
+                let message = protocol.list_result(failure).unwrap_err();
+                assert!(message.contains(hint));
+                assert!(!message.contains("private"));
+            }
+        }
+        assert!(mac.list_result(reply("OK:0\n\n")).unwrap().is_empty());
+        assert!(win.list_result(reply("OK")).unwrap().is_empty());
     }
 
     #[test]
