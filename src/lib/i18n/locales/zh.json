@@ -359,6 +359,7 @@
   "session.auth_key": "密钥",
   "settings.immurok": "Immurok",
   "settings.immurok_status": "设备状态",
+  "settings.immurok_mac_status": "在此检查蓝牙连接和固件。请打开 Immurok 应用查看配对状态和电量。",
   "settings.immurok_status_desc": "检查 Immurok 的连接、电量和固件。",
   "settings.immurok_companion": "配套应用",
   "settings.immurok_battery": "电量",

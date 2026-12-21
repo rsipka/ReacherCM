@@ -359,6 +359,7 @@
   "session.auth_key": "Schlüssel",
   "settings.immurok": "Immurok",
   "settings.immurok_status": "Gerätestatus",
+  "settings.immurok_mac_status": "Hier können Sie Bluetooth-Verbindung und Firmware prüfen. Kopplung und Akkustand finden Sie in der Immurok-App.",
   "settings.immurok_status_desc": "Verbindung, Akku und Firmware von Immurok prüfen.",
   "settings.immurok_companion": "Begleit-App",
   "settings.immurok_battery": "Akku",

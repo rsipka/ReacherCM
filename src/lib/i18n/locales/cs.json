@@ -359,6 +359,7 @@
   "session.auth_key": "Klíč",
   "settings.immurok": "Immurok",
   "settings.immurok_status": "Stav zařízení",
+  "settings.immurok_mac_status": "Zde ověříte připojení Bluetooth a verzi firmwaru. Stav spárování a baterie najdete v aplikaci Immurok.",
   "settings.immurok_status_desc": "Zkontrolujte připojení, baterii a firmware zařízení Immurok.",
   "settings.immurok_companion": "Doprovodná aplikace",
   "settings.immurok_battery": "Baterie",

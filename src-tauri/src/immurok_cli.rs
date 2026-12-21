@@ -8,7 +8,12 @@ const ERROR: &str = "Immurok companion unavailable";
 
 #[cfg(target_os = "macos")]
 async fn connect() -> Option<tokio::net::UnixStream> {
-    let path = dirs::home_dir()?.join(".immurok/cli.sock");
+    user_socket(".immurok/cli.sock").await
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) async fn user_socket(relative: &'static str) -> Option<tokio::net::UnixStream> {
+    let path = dirs::home_dir()?.join(relative);
     let stream = tokio::net::UnixStream::connect(path).await.ok()?;
     // SAFETY: geteuid has no preconditions.
     let uid = unsafe { libc::geteuid() };

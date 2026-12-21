@@ -359,6 +359,7 @@
   "session.auth_key": "Ключ",
   "settings.immurok": "Immurok",
   "settings.immurok_status": "Състояние на устройството",
+  "settings.immurok_mac_status": "Проверете Bluetooth връзката и фърмуера тук. За сдвояването и батерията отворете приложението Immurok.",
   "settings.immurok_status_desc": "Проверете връзката, батерията и фърмуера на Immurok.",
   "settings.immurok_companion": "Придружаващо приложение",
   "settings.immurok_battery": "Батерия",

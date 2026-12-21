@@ -359,6 +359,7 @@
   "session.auth_key": "Cle",
   "settings.immurok": "Immurok",
   "settings.immurok_status": "État de l’appareil",
+  "settings.immurok_mac_status": "Vérifiez ici la connexion Bluetooth et le micrologiciel. Ouvrez l’application Immurok pour vérifier le jumelage et la batterie.",
   "settings.immurok_status_desc": "Vérifiez la connexion, la batterie et le micrologiciel d’Immurok.",
   "settings.immurok_companion": "Application compagnon",
   "settings.immurok_battery": "Batterie",
