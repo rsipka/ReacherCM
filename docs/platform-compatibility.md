@@ -13,6 +13,7 @@ This table covers common differences between Windows, macOS, Linux, Android, and
 | Full-pane file manager and FTP, SFTP, SCP sessions | Supported | Supported |
 | SSH X11 forwarding and X11 desktop sessions | Requires a local X server. Reacher CM can set one up on Windows. | Desktop only |
 | OpenSSH local commands and Kerberos (GSSAPI) | Desktop support depends on the local command or Kerberos setup. | `ProxyCommand`, `LocalCommand`, and GSSAPI require desktop. |
+| Immurok | [SSH integration](immurok.md) on all three desktops. Other features vary by platform. | Unavailable |
 | SSH hardware-backed keys | Depends on the key, driver, and platform. PKCS#11 needs a provider library, and FIDO2 keys require a supported device. | Use another SSH authentication method for setups that need USB security keys or PKCS#11 middleware. |
 | Biometric vault unlock | Windows Hello or Touch ID on supported devices and builds | Android biometrics, Face ID, or Touch ID on supported devices |
 | Local Ansible and OpenTofu execution | Enable the tool in **Settings → DevOps** and install the required binary. Ansible uses WSL on Windows. | Running the local tools requires a desktop. |

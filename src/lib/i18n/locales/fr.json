@@ -366,6 +366,7 @@
   "settings.immurok_no_reply": "Aucune réponse valide de l’application Immurok. Vérifiez qu’elle est en cours d’exécution.",
   "settings.immurok_hint": "Choisissez Agent dans une session ou un identifiant pour sélectionner une clé SSH Immurok. La vérification automatique se fait à l’ouverture du sélecteur de clés.",
   "settings.immurok_unavailable": "L’agent SSH Immurok est inaccessible. Vérifiez que l’application compagnon est lancée.",
+  "settings.immurok_external": "Activez l’agent SSH et générez les clés dans l’application Immurok. Actualisez la liste ici pour copier ou déployer les clés publiques.",
   "settings.immurok_manage_desc": "Générez des clés SSH sur votre Immurok, copiez des clés publiques ou déployez-les sur des serveurs.",
   "settings.immurok_manage": "Gérer les clés",
   "session.agent_detect": "Détecter automatiquement Immurok sur cet ordinateur",

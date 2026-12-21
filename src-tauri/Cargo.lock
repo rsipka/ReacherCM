@@ -7672,6 +7672,7 @@ dependencies = [
  "windows-core 0.101.0",
  "windows-core 0.62.2",
  "windows-native-keyring-store",
+ "windows-sys 0.61.2",
  "x25519-dalek 3.0.0",
  "xattr",
  "zbus 5.19.0",

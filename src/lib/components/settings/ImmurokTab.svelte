@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isLinuxDesktop } from '#lib/platform.js';
 	import { invoke } from '@tauri-apps/api/core';
 	import { t } from '#lib/state/i18n.svelte.js';
 	import { autoDetect, setAutoDetect } from '#lib/state/immurok.js';
@@ -49,31 +50,33 @@
 	}
 </script>
 
-<div class="setting-row">
-	<div class="setting-info">
-		<span class="setting-label">{t('settings.immurok_status')}</span>
-		<div class="setting-description" role="status" aria-live="polite">
-			{#if status === 'loading'}
-				{t('common.loading')}
-			{:else if status === 'unavailable'}
-				{t('settings.immurok_no_reply')}
-			{:else if status}
-				<dl class="diagnostics">
-					<dt>{t('settings.immurok_companion')}</dt><dd>{t('k8s.available')}</dd>
-					<dt>Immurok</dt><dd>{t(connectionLabels[status.connection])}</dd>
-					<dt>{t('settings.immurok_battery')}</dt>
-					<dd>{status.battery === null ? '—' : status.battery + '%'}</dd>
-					<dt>{t('bmc.firmware')}</dt><dd>{status.firmware ?? '—'}</dd>
-				</dl>
-			{:else}
-				{t('settings.immurok_status_desc')}
-			{/if}
+{#if isLinuxDesktop()}
+	<div class="setting-row">
+		<div class="setting-info">
+			<span class="setting-label">{t('settings.immurok_status')}</span>
+			<div class="setting-description" role="status" aria-live="polite">
+				{#if status === 'loading'}
+					{t('common.loading')}
+				{:else if status === 'unavailable'}
+					{t('settings.immurok_no_reply')}
+				{:else if status}
+					<dl class="diagnostics">
+						<dt>{t('settings.immurok_companion')}</dt><dd>{t('k8s.available')}</dd>
+						<dt>Immurok</dt><dd>{t(connectionLabels[status.connection])}</dd>
+						<dt>{t('settings.immurok_battery')}</dt>
+						<dd>{status.battery === null ? '—' : status.battery + '%'}</dd>
+						<dt>{t('bmc.firmware')}</dt><dd>{status.firmware ?? '—'}</dd>
+					</dl>
+				{:else}
+					{t('settings.immurok_status_desc')}
+				{/if}
+			</div>
 		</div>
+		<Button size="sm" disabled={status === 'loading' || managing} onclick={checkDevice}>
+			{status ? t('serial.refresh') : t('sync_account.check')}
+		</Button>
 	</div>
-	<Button size="sm" disabled={status === 'loading' || managing} onclick={checkDevice}>
-		{status ? t('serial.refresh') : t('sync_account.check')}
-	</Button>
-</div>
+{/if}
 <div class="setting-row">
 	<div class="setting-info">
 		<span class="setting-label">{t('session.agent_detect')}</span>
@@ -102,7 +105,7 @@
 <div class="setting-row">
 	<div class="setting-info">
 		<span class="setting-label">{t('sidebar.ssh_keys')}</span>
-		<span class="setting-description">{t('settings.immurok_manage_desc')}</span>
+		<span class="setting-description">{t(isLinuxDesktop() ? 'settings.immurok_manage_desc' : 'settings.immurok_external')}</span>
 	</div>
 	<Button size="sm" disabled={checking} onclick={() => { result = null; managing = true; }}>{t('settings.immurok_manage')}</Button>
 </div>
