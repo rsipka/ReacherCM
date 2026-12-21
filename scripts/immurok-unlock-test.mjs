@@ -60,3 +60,22 @@ assert.deepEqual(calls.slice(1), [
 	['vault_immurok_enable', { label: null }]
 ]);
 clearMocks();
+
+// Never suggest deleting an enrolled key on a late or unconfirmed cancellation.
+for (const outcome of [false, undefined, 'error', true]) {
+	let finish;
+	let cleanup = 0;
+	mockIPC((cmd, args) => {
+		assert.equal(cmd, 'vault_immurok_cancel_setup');
+		assert.deepEqual(args, { label });
+		return new Promise((resolve, reject) => {
+			finish = () => outcome === 'error' ? reject(new Error('offline')) : resolve(outcome);
+		});
+	});
+	const pending = immurokCancelSetup(label, () => cleanup++);
+	assert.equal(cleanup, 0);
+	finish();
+	await pending;
+	assert.equal(cleanup, outcome === true ? 1 : 0);
+	clearMocks();
+}

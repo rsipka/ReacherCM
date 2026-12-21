@@ -132,8 +132,11 @@ export function immurokPrepare(): Promise<[string, string]> {
 	return invoke('vault_immurok_prepare');
 }
 
-export function immurokCancelSetup(label: string): Promise<void> {
-	return invoke('vault_immurok_cancel_setup', { label });
+/** Verification may already have committed when Settings closes. Only a
+ * confirmed cancellation of this exact entry permits removal guidance. */
+export async function immurokCancelSetup(label: string, onCancelled?: () => void): Promise<void> {
+	const cancelled = await invoke<boolean>('vault_immurok_cancel_setup', { label }).catch(() => false);
+	if (cancelled === true) onCancelled?.();
 }
 
 export function immurokEnable(label?: string): Promise<void> {

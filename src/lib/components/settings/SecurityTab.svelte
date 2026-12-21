@@ -210,8 +210,9 @@
 		setup = null;
 		revealSetup = false;
 		if (cancel && label) {
-			void immurokCancelSetup(label).catch(() => {});
-			addToast(t('security.im_cleanup', { label }), 'info');
+			void immurokCancelSetup(label, () => {
+				addToast(t('security.im_cleanup', { label }), 'info');
+			});
 		}
 	}
 

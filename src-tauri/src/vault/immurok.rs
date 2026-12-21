@@ -216,11 +216,27 @@ pub(crate) async fn prepare(
     Ok((label, value))
 }
 
-pub(crate) fn cancel_setup(label: &str) {
-    let mut pending = SETUP.lock().unwrap();
-    if pending.as_ref().is_some_and(|s| s.label == label) {
-        pending.take();
+/// Only the winner of the race with Verify can authorize cleanup. Use the
+/// same lock order as enrollment and wait for any in-flight save to finish.
+pub(crate) async fn cancel_setup(
+    manager: &tokio::sync::Mutex<super::manager::VaultManager>,
+    label: &str,
+) -> bool {
+    let vault = manager.lock().await;
+    if SETUP
+        .lock()
+        .unwrap()
+        .take_if(|s| s.label == label)
+        .is_none()
+    {
+        return false;
     }
+    !vault.unlockers().is_some_and(|methods| {
+        methods
+            .seals
+            .iter()
+            .any(|seal| seal.kind == KIND && seal.label == label)
+    })
 }
 
 impl Setup {
@@ -248,8 +264,12 @@ pub async fn enable<F: std::future::Future<Output = Result<Zeroizing<String>, St
         (methods.user_uuid, vault.lock_epoch())
     };
     let name = manual.clone().unwrap_or_else(new_label);
-    let cleanup =
-        format!("Enrollment failed. If present, remove {name} in Immurok before retrying.");
+    let cleanup = if manual.is_some() {
+        // Manual cleanup guidance requires an acknowledged cancellation.
+        "Enrollment failed. Check your unlock methods before retrying.".to_owned()
+    } else {
+        format!("Enrollment failed. If present, remove {name} in Immurok before retrying.")
+    };
     let key = if manual.is_some() {
         let (digest, mut lifetime) = SETUP
             .lock()
@@ -453,15 +473,16 @@ mod tests {
         assert!(enable(mgr, Some(stale), send).await.is_err());
         let (old, _) = prepare(mgr).await.unwrap();
         let (name, value) = prepare(mgr).await.unwrap();
-        cancel_setup(&old);
+        assert!(!cancel_setup(mgr, &old).await);
         assert!(enable(mgr, Some(old), send).await.is_err());
         *label.borrow_mut() = name.clone();
         assert!(enable(mgr, Some(name.clone()), send).await.is_err());
         assert!(mgr.lock().await.unlockers().is_none());
         *device.borrow_mut() = value;
-        let silent = enable(mgr, Some(name.clone()), |_| {
-            cancel_setup(&name);
-            std::future::pending()
+        let silent = enable(mgr, Some(name.clone()), |_| async {
+            assert!(cancel_setup(mgr, &name).await);
+            assert!(!cancel_setup(mgr, &name).await);
+            std::future::pending().await
         });
         assert!(
             tokio::time::timeout(std::time::Duration::from_secs(1), silent)
@@ -473,7 +494,9 @@ mod tests {
         let (name, value) = prepare(mgr).await.unwrap();
         *label.borrow_mut() = name.clone();
         *device.borrow_mut() = value;
-        enable(mgr, Some(name), send).await.unwrap();
+        enable(mgr, Some(name.clone()), send).await.unwrap();
+        // A late Cancel (including teardown) must not advise deleting the active key.
+        assert!(!cancel_setup(mgr, &name).await);
         mgr.lock().await.hold();
         assert!(unlock(mgr, send).await.unwrap());
     }

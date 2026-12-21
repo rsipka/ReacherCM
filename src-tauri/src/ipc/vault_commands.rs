@@ -413,8 +413,8 @@ pub async fn vault_immurok_prepare(state: State<'_, AppState>) -> Result<(String
 }
 
 #[tauri::command]
-pub fn vault_immurok_cancel_setup(label: String) {
-    crate::vault::immurok::cancel_setup(&label);
+pub async fn vault_immurok_cancel_setup(state: State<'_, AppState>, label: String) -> Result<bool, String> {
+    Ok(crate::vault::immurok::cancel_setup(&state.vault_manager, &label).await)
 }
 
 #[tauri::command]

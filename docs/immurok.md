@@ -34,7 +34,7 @@ Set a master password and keep it available for recovery. Go to **Settings → S
 - On Linux, ReacherCM creates a dedicated API entry automatically.
 - On macOS, enable **imk CLI**. On Windows, run ReacherCM as the companion’s owner. Open **API keys** in Immurok and add a new entry with the exact name and value shown by ReacherCM. Include the entire value, starting with `RCM-vault-key-v1:`. Save it, then click **Verify** in ReacherCM within five minutes. Touch the device if prompted.
 
-Treat the setup value like a password. It can unlock the vault with a copy of the local unlock data. Keep it out of clipboard history, screen recordings and shared notes. ReacherCM verifies the value by reading it back from Immurok. If setup expires or is cancelled, remove the unfinished entry from the companion before restarting.
+Treat the setup value like a password. It can unlock the vault with a copy of the local unlock data. Keep it out of clipboard history, screen recordings and shared notes. ReacherCM verifies the value by reading it back from Immurok. If you cancel or setup expires, remove the entry only when ReacherCM confirms cancellation and asks you to remove that exact name. Verification may already have finished.
 
 Lock ReacherCM and choose Immurok to test it. A recent approval may allow the read without a new touch. Choose **Use password** to stop waiting. To disable the method, turn it off in ReacherCM and then remove the matching entry from Immurok.
 
