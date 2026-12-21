@@ -111,7 +111,8 @@ pub(crate) async fn ask(
     let app = app?;
     let id = uuid::Uuid::new_v4().to_string();
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let otp_field = super::immurok_otp::field(kind, &fields).filter(|_| cfg!(target_os = "linux"));
+    let otp_field = super::immurok_otp::field(kind, &fields)
+        .filter(|_| cfg!(any(target_os = "linux", target_os = "macos", windows)));
     pending().lock().unwrap().insert(id.clone(), Pending {
         lifetime: tokio::sync::watch::Sender::new(()),
         otp_scope: otp_field.and_then(|_| super::immurok_otp::current_scope()),

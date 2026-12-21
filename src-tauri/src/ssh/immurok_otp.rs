@@ -1,8 +1,11 @@
-//! Linux Immurok TOTP for an explicitly selected SSH keyboard challenge.
+//! Immurok TOTP for an explicitly selected SSH keyboard challenge.
 //! No generic code-reading IPC. Only the pending SSH exchange gets the code.
 use super::prompt::{self, Field, Kind};
+#[cfg(not(any(target_os = "macos", windows)))]
+use crate::immurok_socket::request;
+#[cfg(any(not(any(target_os = "macos", windows)), test))]
+use crate::immurok_socket::safe_label;
 use crate::state::AppState;
-use crate::immurok_socket::{request, safe_label};
 
 const UNAVAILABLE: &str = "Immurok unavailable";
 const STALE: &str = "SSH prompt closed or account changed";
@@ -87,12 +90,14 @@ pub(super) fn field(kind: Kind, fields: &[Field]) -> Option<usize> {
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
 pub struct Account {
-    index: u8,
+    // Only the Linux companion returns a slot. Never invent one from list order.
+    index: Option<u8>,
     name: String,
     #[serde(default)]
     service: String,
 }
 
+#[cfg(any(not(any(target_os = "macos", windows)), test))]
 fn accounts(line: &str) -> Result<Vec<Account>, String> {
     let entries: Vec<serde_json::Value> =
         serde_json::from_str(line.strip_prefix("OK:").ok_or(UNAVAILABLE)?)
@@ -101,7 +106,8 @@ fn accounts(line: &str) -> Result<Vec<Account>, String> {
     for entry in entries.into_iter().filter(|e| e["category"] == "otp") {
         let item: Account = serde_json::from_value(entry).map_err(|_| UNAVAILABLE)?;
         // GET:otp addresses entries by name. Duplicates are ambiguous.
-        if item.name.is_empty()
+        if item.index.is_none()
+            || item.name.is_empty()
             || !safe_label(&item.name)
             || !safe_label(&item.service)
             || out
@@ -121,6 +127,20 @@ fn code(line: &str) -> Result<&str, String> {
         .ok_or_else(|| UNAVAILABLE.into())
 }
 
+#[cfg(any(target_os = "macos", windows))]
+async fn list() -> Result<Vec<Account>, String> {
+    Ok(crate::immurok_cli::otp_names()
+        .await?
+        .into_iter()
+        .map(|name| Account {
+            index: None,
+            name,
+            service: String::new(),
+        })
+        .collect())
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 async fn list() -> Result<Vec<Account>, String> {
     let line = request("KEY:CACHE:names", 65536, 5).await?;
     accounts(&line)
@@ -161,7 +181,10 @@ pub async fn ssh_answer_immurok_otp(
         if !list().await?.contains(&account) || prompt::otp_slot(&prompt_id).is_none() {
             return Err(STALE.into());
         }
+        #[cfg(not(any(target_os = "macos", windows)))]
         let reply = request(&format!("GET:otp:{}", account.name), 64, 40).await?;
+        #[cfg(any(target_os = "macos", windows))]
+        let reply = crate::immurok_cli::otp(&account.name).await?;
         let otp = code(&reply)?;
         let vault = state.vault_manager.lock().await;
         if vault.is_locked() || prompt::otp_slot(&prompt_id).is_none() {
@@ -223,10 +246,13 @@ mod tests {
             .remove(0)
             .id
         };
-        let saved = id(1, "Work", "SSH");
-        assert_ne!(saved, id(2, "Work", "SSH"));
-        assert_ne!(saved, id(1, "Other", "SSH"));
-        assert_ne!(saved, id(1, "Work", "VPN"));
+        let named = id(None, "Work", "");
+        assert_ne!(named, id(Some(0), "Work", ""));
+        assert_ne!(named, id(None, "work", ""));
+        let saved = id(Some(1), "Work", "SSH");
+        assert_ne!(saved, id(Some(2), "Work", "SSH"));
+        assert_ne!(saved, id(Some(1), "Other", "SSH"));
+        assert_ne!(saved, id(Some(1), "Work", "VPN"));
     }
 
     #[test]
@@ -285,7 +311,9 @@ mod tests {
             assert_eq!(line, "GET:otp:Work\n");
             client.write_all(b"OK:001234\n").await.unwrap();
         });
-        let result = crate::immurok_socket::exchange(stream, "GET:otp:Work", 64).await.unwrap();
+        let result = crate::immurok_socket::exchange(stream, "GET:otp:Work", 64)
+            .await
+            .unwrap();
         assert_eq!(code(&result).unwrap(), "001234");
         server.await.unwrap();
     }

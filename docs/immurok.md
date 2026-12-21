@@ -9,13 +9,21 @@ Pair the device in the Immurok companion and enable its SSH agent. On Windows, u
 
 If a Windows check fails, confirm that the Immurok service is running and its SSH agent toggle is on. The system agent and Immurok use the same pipe name. ReacherCM checks the server process against the running ImmurokService before requesting keys or signatures. If Windows OpenSSH owns the pipe, the separate system agent choice remains available.
 
+## SSH one-time codes
+
+On macOS enable **imk CLI** in the companion. On Windows enable OTP and run ReacherCM as the companion’s owner. The SSH agent switch is separate.
+
+When SSH asks for a one-time code, choose Immurok, select an account and approve on the device. You can star an account for a saved login to show it first next time. You still choose it each time. The preference stays on this computer and applies to that session, host, port and username.
+
+On macOS and Windows the companion identifies accounts by name. Renaming an account clears the match. Reusing the same name can bring back the suggestion. If names are ambiguous or the companion is unavailable, enter the code manually.
+
 ## ReacherCM support
 
 | Feature | Linux | macOS | Windows |
 | --- | --- | --- | --- |
 | Discover keys, pin logins, sign and deploy public keys | Yes | Yes | Yes |
 | Generate SSH keys | In ReacherCM | In companion | In companion |
-| TOTP and preferred SSH accounts | Yes | Pending | Pending |
+| TOTP and preferred SSH accounts | Yes | Yes | Yes |
 | API entry password references | Yes | Pending | Pending |
 | Immurok vault unlock | Yes | Pending | Pending |
 | Connection, pairing, battery and firmware diagnostics | Yes | Pending | Pending |
