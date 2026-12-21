@@ -77,15 +77,20 @@ fn service_pid() -> Option<u32> {
 
 #[cfg(windows)]
 pub(crate) async fn connect() -> Option<tokio::net::windows::named_pipe::NamedPipeClient> {
+    verified_pipe(r"\\.\pipe\openssh-ssh-agent").await
+}
+
+// Both the shared SSH pipe and the companion CLI must belong to the running
+// service. Check the opened handle before sending any command.
+#[cfg(windows)]
+pub(crate) async fn verified_pipe(
+    path: &'static str,
+) -> Option<tokio::net::windows::named_pipe::NamedPipeClient> {
     use std::os::windows::io::AsRawHandle;
     use tokio::net::windows::named_pipe::ClientOptions;
     use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
 
-    // Windows OpenSSH and Immurok use the same name. Check the actual handle
-    // before sending an identities or signing request, including on reconnect.
-    let pipe = ClientOptions::new()
-        .open(r"\\.\pipe\openssh-ssh-agent")
-        .ok()?;
+    let pipe = ClientOptions::new().open(path).ok()?;
     let mut server = 0;
     // SAFETY: pipe owns a live handle and server is a writable ULONG.
     if unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle(), &mut server) } == 0 {

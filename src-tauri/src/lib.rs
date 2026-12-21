@@ -7,6 +7,8 @@ pub mod plugin;
 pub mod pwmanager;
 #[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
 mod immurok_agent;
+#[cfg(any(target_os = "macos", windows, test))]
+mod immurok_cli;
 mod immurok_socket;
 mod immurok_status;
 pub mod ipc;

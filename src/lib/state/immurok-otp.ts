@@ -1,4 +1,4 @@
-export type OtpAccount = { name: string; service: string; index: number };
+export type OtpAccount = { name: string; service: string; index: number | null };
 export type OtpChoice = { id: string; account: OtpAccount };
 export type OtpChoices = { scope: string | null; accounts: OtpChoice[] };
 

@@ -59,6 +59,8 @@ assert.equal(readPreferred('login-B'), null);
 assert.equal(readPreferred(null), null);
 assert.deepEqual(preferredFirst(choices, readPreferred('login-A')), [choices[1], choices[0], choices[2]]);
 assert.equal(choices[0].id, 'one');
+const named = choices.map(({ id, account }) => ({ id, account: { ...account, index: null, service: '' } }));
+assert.deepEqual(preferredFirst([named[2], named[0], named[1]], readPreferred('login-A')), [named[1], named[2], named[0]]);
 assert.equal(preferredFirst(choices, 'missing'), choices);
 assert.equal(savePreferred('login-A', null), true);
 assert.equal(readPreferred('login-A'), null);
