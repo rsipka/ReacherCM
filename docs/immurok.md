@@ -27,6 +27,17 @@ Windows and macOS share references by exact name. Keep each name unique and neve
 
 Linux pins both the slot and the name. A synced reference from Linux cannot be used on Windows or macOS, or vice versa. If you need both formats, keep separate credentials. Editing a shared reference also changes it on other synced computers.
 
+## Unlock the local vault
+
+Set a master password and keep it available for recovery. Go to **Settings → Security → Unlock with Immurok**. Each computer needs its own enrollment.
+
+- On Linux, ReacherCM creates a dedicated API entry automatically.
+- On macOS, enable **imk CLI**. On Windows, run ReacherCM as the companion’s owner. Open **API keys** in Immurok and add a new entry with the exact name and value shown by ReacherCM. Include the entire value, starting with `RCM-vault-key-v1:`. Save it, then click **Verify** in ReacherCM within five minutes. Touch the device if prompted.
+
+Treat the setup value like a password. It can unlock the vault with a copy of the local unlock data. Keep it out of clipboard history, screen recordings and shared notes. ReacherCM verifies the value by reading it back from Immurok. If you cancel or setup expires, remove the entry only when ReacherCM confirms cancellation and asks you to remove that exact name. Verification may already have finished.
+
+Lock ReacherCM and choose Immurok to test it. A recent approval may allow the read without a new touch. Choose **Use password** to stop waiting. To disable the method, turn it off in ReacherCM and then remove the matching entry from Immurok.
+
 ## ReacherCM support
 
 | Feature | Linux | macOS | Windows |
@@ -35,7 +46,7 @@ Linux pins both the slot and the name. A synced reference from Linux cannot be u
 | Generate SSH keys | In ReacherCM | In companion | In companion |
 | TOTP and preferred SSH accounts | Yes | Yes | Yes |
 | API entry password references | Yes | Yes | Yes |
-| Immurok vault unlock | Yes | Pending | Pending |
+| Immurok vault unlock | Automatic setup | Guided setup | Guided setup |
 | Connection, pairing, battery and firmware diagnostics | Yes | Pending | Pending |
 
 ## Companion interfaces

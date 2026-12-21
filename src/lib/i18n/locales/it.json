@@ -2732,6 +2732,7 @@
   "lock.key_touch": "Tocca la chiave di sicurezza quando lampeggia.",
   "security.keys": "Chiavi di sicurezza",
   "security.im_vault": "Crea un segreto API esportabile su Immurok. Non condividerlo. Dopo una conferma recente potrebbe essere possibile sbloccare senza toccare di nuovo il sensore.",
+  "security.im_setup": "In Immurok aggiungi una chiave API con questo nome e valore, poi premi Verifica entro 5 minuti. Su macOS attiva imk CLI. Mantieni segreto il valore ed evita la cronologia degli appunti.",
   "security.im_touch": "Conferma su Immurok se richiesto. La configurazione può richiedere due conferme.",
   "security.im_cleanup": "Rimuovi {{label}} separatamente in Immurok.",
   "security.keys_desc": "Sblocca con una chiave FIDO2 come una YubiKey. Aggiungi una seconda chiave di riserva; la password principale funziona sempre.",

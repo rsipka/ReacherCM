@@ -2732,6 +2732,7 @@
   "lock.key_touch": "Berühren Sie Ihren Sicherheitsschlüssel, wenn er blinkt.",
   "security.keys": "Sicherheitsschlüssel",
   "security.im_vault": "Erstellt ein exportierbares API-Geheimnis auf Immurok. Halten Sie es geheim. Nach einer kürzlichen Freigabe ist eventuell keine erneute Berührung nötig.",
+  "security.im_setup": "In Immurok einen neuen API-Schlüssel mit diesem Namen und Wert anlegen und innerhalb von 5 Minuten bestätigen. Auf macOS imk CLI aktivieren. Den Wert geheim halten und den Zwischenablageverlauf vermeiden.",
   "security.im_touch": "Bestätigen Sie bei Aufforderung auf Immurok. Bei der Einrichtung eventuell zweimal.",
   "security.im_cleanup": "Entfernen Sie {{label}} separat in Immurok.",
   "security.keys_desc": "Mit einem FIDO2-Schlüssel wie einem YubiKey entsperren. Fügen Sie einen zweiten Schlüssel als Reserve hinzu; Ihr Master-Passwort funktioniert weiterhin.",

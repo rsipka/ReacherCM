@@ -128,8 +128,19 @@ export interface PromptText {
 	cancel: string;
 }
 
-export function immurokEnable(): Promise<void> {
-	return invoke<void>('vault_immurok_enable');
+export function immurokPrepare(): Promise<[string, string]> {
+	return invoke('vault_immurok_prepare');
+}
+
+/** Verification may already have committed when Settings closes. Only a
+ * confirmed cancellation of this exact entry permits removal guidance. */
+export async function immurokCancelSetup(label: string, onCancelled?: () => void): Promise<void> {
+	const cancelled = await invoke<boolean>('vault_immurok_cancel_setup', { label }).catch(() => false);
+	if (cancelled === true) onCancelled?.();
+}
+
+export function immurokEnable(label?: string): Promise<void> {
+	return invoke<void>('vault_immurok_enable', { label: label ?? null });
 }
 
 export async function immurokUnlock(signal: AbortSignal, committing: () => void): Promise<boolean> {

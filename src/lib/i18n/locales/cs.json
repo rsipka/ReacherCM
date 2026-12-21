@@ -2704,6 +2704,7 @@
   "lock.key_touch": "Až bezpečnostní klíč zabliká, dotkněte se ho.",
   "security.keys": "Bezpečnostní klíče",
   "security.im_vault": "Na Immuroku vznikne exportovatelný tajný klíč API. Nesdílejte ho. Po nedávném schválení může odemknutí proběhnout bez dalšího dotyku.",
+  "security.im_setup": "V aplikaci Immurok přidejte nový klíč API s tímto názvem a hodnotou. Do 5 minut klikněte na Ověřit. Na macOS zapněte imk CLI. Hodnotu chraňte a neukládejte ji do historie schránky.",
   "security.im_touch": "Na výzvu potvrďte akci na Immuroku. Při nastavení může být potřeba potvrdit dvakrát.",
   "security.im_cleanup": "Odstraňte {{label}} samostatně v Immuroku.",
   "security.keys_desc": "Odemykejte klíčem FIDO2, například YubiKey. Jako zálohu přidejte druhý klíč; hlavní heslo funguje vždy také.",

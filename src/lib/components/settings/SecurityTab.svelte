@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
+	import { isLinuxDesktop } from '#lib/platform.js';
 	import Button from '#lib/components/shared/Button.svelte';
 	import Input from '#lib/components/shared/Input.svelte';
 	import {
@@ -12,10 +14,12 @@
 	import Dropdown from '#lib/components/shared/Dropdown.svelte';
 	import Toggle from '#lib/components/shared/Toggle.svelte';
 	import { getSettings, updateSetting } from '#lib/state/settings.svelte.js';
-	import { biometricName, biometricPrompt, lock as lockVault } from '#lib/state/vault.svelte.js';
+	import { biometricName, biometricPrompt, lock as lockVault, vaultState } from '#lib/state/vault.svelte.js';
 	import {
 		biometricEnable,
 		immurokEnable,
+		immurokPrepare,
+		immurokCancelSetup,
 		securityKeyAdd,
 		unlockMethodRemove,
 		unlockMethods,
@@ -194,12 +198,58 @@
 		methodBusy = false;
 	}
 
+	let setup = $state.raw<[string, string] | null>(null);
+	let revealSetup = $state(false);
+	let setupTimer: ReturnType<typeof setTimeout> | undefined;
+	let generation = 0;
+
+	function clearSetup(cancel = true) {
+		generation++;
+		clearTimeout(setupTimer);
+		const label = setup?.[0];
+		setup = null;
+		revealSetup = false;
+		if (cancel && label) {
+			void immurokCancelSetup(label, () => {
+				addToast(t('security.im_cleanup', { label }), 'info');
+			});
+		}
+	}
+
+	onDestroy(() => clearSetup());
+	$effect(() => {
+		if (vaultState.locked) clearSetup();
+	});
+
+	async function startSetup() {
+		const attempt = ++generation;
+		const pair = await immurokPrepare();
+		if (attempt !== generation || vaultState.locked) {
+			await immurokCancelSetup(pair[0]);
+			return;
+		}
+		setup = pair;
+		setupTimer = setTimeout(() => clearSetup(), 300_000);
+	}
+
+	function verifySetup() {
+		const label = setup?.[0];
+		if (!label || methodBusy) return;
+		revealSetup = false;
+		void changeMethods(async () => {
+			await immurokEnable(label);
+			clearSetup(false);
+		});
+	}
+
 	function toggleImmurok(on: boolean) {
 		void changeMethods(async () => {
 			if (!on && immurok) {
 				const { id, label } = immurok;
 				await unlockMethodRemove(id);
 				addToast(t('security.im_cleanup', { label }), 'info');
+			} else if (on && !isLinuxDesktop()) {
+				await startSetup();
 			} else if (on) {
 				enrollingImmurok = true;
 				try {
@@ -579,7 +629,11 @@
 			<div class="setting-info">
 				<span class="setting-label">{title}</span>
 				<span class="setting-description" role="status">
-					{#if enrollingImmurok}
+					{#if setup && methodBusy}
+						{t('security.im_touch')}
+					{:else if setup}
+						{t('security.im_setup')}
+					{:else if enrollingImmurok}
 						{t('security.im_touch')}
 					{:else if immurok}
 						{immurok.label} · {t('security.im_vault')}
@@ -590,11 +644,31 @@
 					{/if}
 				</span>
 			</div>
-			<div class="setting-control">
-				<Toggle hideLabel checked={!!immurok} label={title}
-					disabled={methodBusy || locked || (!immurok && !hasPassword)} onchange={toggleImmurok} />
-			</div>
+			{#if !setup}
+				<div class="setting-control">
+					<Toggle hideLabel checked={!!immurok} label={title}
+						disabled={methodBusy || locked || (!immurok && !hasPassword)} onchange={toggleImmurok} />
+				</div>
+			{/if}
 		</div>
+		{#if setup && !vaultState.locked}
+			<div class="password-form">
+				<label>{t('session.field_name')}
+					<input readonly value={setup[0]} onfocus={(e) => e.currentTarget.select()} />
+				</label>
+				<label>{t('session.field_value')}
+					<input readonly type={revealSetup ? 'text' : 'password'} autocomplete="off"
+						spellcheck={false} value={setup[1]} onfocus={(e) => e.currentTarget.select()} />
+				</label>
+				<div class="form-actions">
+					<Button variant="ghost" size="sm" disabled={methodBusy} onclick={() => (revealSetup = !revealSetup)}>
+						{t(revealSetup ? 'vault.hide' : 'vault.show')}
+					</Button>
+					<Button variant="ghost" size="sm" onclick={() => clearSetup()}>{t('common.cancel')}</Button>
+					<Button size="sm" disabled={methodBusy} onclick={verifySetup}>{t('backup.verify')}</Button>
+				</div>
+			</div>
+		{/if}
 	{/if}
 
 	{#if methods?.keys_supported}
@@ -810,6 +884,19 @@
 		flex-direction: column;
 		gap: 8px;
 		margin-top: 8px;
+	}
+
+	.password-form input[readonly] {
+		display: block;
+		width: 100%;
+		box-sizing: border-box;
+		padding: 8px;
+		margin-top: 4px;
+		font-family: monospace;
+		color: var(--color-text-primary);
+		background: var(--color-bg-secondary);
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-btn);
 	}
 
 	.password-form {

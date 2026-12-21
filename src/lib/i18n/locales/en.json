@@ -2732,6 +2732,7 @@
   "lock.key_touch": "Touch your security key when it blinks.",
   "security.keys": "Security keys",
   "security.im_vault": "Creates an exportable API secret on Immurok. Keep it private. A recent approval may allow unlock without another touch.",
+  "security.im_setup": "In Immurok, add a new API key with this name and value, then click Verify within 5 minutes. On macOS enable imk CLI. Keep the value private and out of clipboard history.",
   "security.im_touch": "Approve on Immurok if prompted. Setup may ask twice.",
   "security.im_cleanup": "Remove {{label}} separately in Immurok.",
   "security.keys_desc": "Unlock with a FIDO2 key such as a YubiKey. Add a second key as a backup; your master password always works too.",

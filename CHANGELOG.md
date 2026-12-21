@@ -4,6 +4,7 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+- **Immurok vault unlock on macOS and Windows** — In Settings → Security, add the generated API entry in the Immurok companion and verify it to enable local unlock. Keep your master password for recovery.
 - **Immurok passwords on macOS and Windows** — Enable Immurok under Settings → Password managers to select API entries by name. Confirm each read in ReacherCM and touch the device if prompted. Linux references still require a matching slot and name.
 - **Immurok SSH one-time codes on macOS and Windows** — Choose a TOTP account in an SSH challenge and star it for that saved login. Enable imk CLI on macOS or OTP on Windows.
 - **Immurok SSH on macOS and Windows** — Enable the SSH agent and generate keys in the Immurok app. Select a key in a session or credential, or copy and deploy public keys from Vault → SSH keys → Immurok. On Windows the Immurok service must own the OpenSSH agent pipe.
