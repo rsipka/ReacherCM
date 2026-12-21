@@ -139,16 +139,34 @@ fn windows_info(pair: &str, info: &str) -> Status {
 }
 
 #[cfg(any(test, windows))]
-async fn windows_status(
-    mut stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+async fn windows_status<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
+    connect: impl std::future::Future<Output = Option<S>>,
+    info_timeout: std::time::Duration,
 ) -> Option<Status> {
-    let line = frame(&mut stream, "STATUS").await?;
+    use std::time::Duration;
+    use tokio::time::timeout;
+
+    let (mut stream, line) = timeout(Duration::from_secs(5), async {
+        let mut stream = connect.await?;
+        let line = frame(&mut stream, "STATUS").await?;
+        Some((stream, line))
+    })
+    .await
+    .ok()??;
     match line.as_str() {
         "STATUS:0::NOT_CONSOLE_USER" | "STATUS:0::CLAIMED" => Some(empty(Connection::Unknown)),
         "STATUS:0:" => Some(empty(Connection::Disconnected)),
         s if s.starts_with("STATUS:1:") => {
-            let pair = frame(&mut stream, "PAIR:STATUS").await?;
-            let info = frame(&mut stream, "INFO").await?;
+            // STATUS proved the companion is available. Drop the pipe on a
+            // missed reply so a late frame cannot answer the next query.
+            let Ok(Some(pair)) =
+                timeout(Duration::from_secs(3), frame(&mut stream, "PAIR:STATUS")).await
+            else {
+                return Some(empty(Connection::Unknown));
+            };
+            let Ok(Some(info)) = timeout(info_timeout, frame(&mut stream, "INFO")).await else {
+                return Some(empty(Connection::Unknown));
+            };
             Some(windows_info(&pair, &info))
         }
         _ => None,
@@ -157,8 +175,12 @@ async fn windows_status(
 
 #[cfg(windows)]
 async fn desktop_status() -> Option<Status> {
-    let pipe = crate::immurok_agent::verified_pipe(r"\\.\pipe\immurok").await?;
-    windows_status(pipe).await
+    // INFO may queue behind another command before its five-second BLE wait.
+    windows_status(
+        crate::immurok_agent::verified_pipe(r"\\.\pipe\immurok"),
+        std::time::Duration::from_secs(10),
+    )
+    .await
 }
 
 #[cfg(any(test, target_os = "macos"))]
@@ -211,11 +233,14 @@ async fn desktop_status() -> Option<Status> {
 #[cfg(any(windows, target_os = "macos"))]
 #[tauri::command]
 pub(crate) async fn immurok_status() -> Result<Status, String> {
-    tokio::time::timeout(std::time::Duration::from_secs(5), desktop_status())
+    #[cfg(target_os = "macos")]
+    let status = tokio::time::timeout(std::time::Duration::from_secs(5), desktop_status())
         .await
         .ok()
-        .flatten()
-        .ok_or_else(|| "Immurok status unavailable".into())
+        .flatten();
+    #[cfg(windows)]
+    let status = desktop_status().await;
+    status.ok_or_else(|| "Immurok status unavailable".into())
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -270,7 +295,13 @@ mod tests {
                 server.write_all(reply.as_bytes()).await.unwrap();
             }
         };
-        let (result, ()) = tokio::join!(windows_status(client), peer);
+        let (result, ()) = tokio::join!(
+            windows_status(
+                std::future::ready(Some(client)),
+                std::time::Duration::from_secs(1)
+            ),
+            peer
+        );
         assert_eq!(
             result,
             Some(Status {
@@ -281,7 +312,46 @@ mod tests {
         );
         let (client, mut server) = tokio::io::duplex(16);
         server.write_u32_le(u32::MAX).await.unwrap();
-        assert!(windows_status(client).await.is_none());
+        assert!(windows_status(
+            std::future::ready(Some(client)),
+            std::time::Duration::from_secs(1)
+        )
+        .await
+        .is_none());
+    }
+
+    #[tokio::test]
+    async fn silent_info_keeps_the_windows_companion_available() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (client, mut server) = tokio::io::duplex(128);
+        let peer = async {
+            for (cmd, reply) in [
+                ("STATUS", Some("STATUS:1:private")),
+                ("PAIR:STATUS", Some("OK:PAIRED")),
+                ("INFO", None),
+            ] {
+                assert_eq!(server.read_u32_le().await.unwrap() as usize, cmd.len());
+                let mut bytes = vec![0; cmd.len()];
+                server.read_exact(&mut bytes).await.unwrap();
+                assert_eq!(bytes, cmd.as_bytes());
+                if let Some(reply) = reply {
+                    server.write_u32_le(reply.len() as u32).await.unwrap();
+                    server.write_all(reply.as_bytes()).await.unwrap();
+                }
+            }
+            // Keep the service open without answering INFO until the client times out.
+            assert_eq!(server.read(&mut [0]).await.unwrap(), 0);
+        };
+        let check = windows_status(
+            std::future::ready(Some(client)),
+            std::time::Duration::from_millis(20),
+        );
+        let result = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            tokio::join!(check, peer).0
+        })
+        .await
+        .unwrap();
+        assert_eq!(result, Some(empty(Connection::Unknown)));
     }
 
     #[tokio::test]
