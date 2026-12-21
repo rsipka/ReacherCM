@@ -17,10 +17,10 @@ name: Build check
 # Variables). ios-build.yml and webkit-input.yml follow the same rules.
 on:
   pull_request:
-    branches: [main]
     paths-ignore: ['CHANGELOG.md']
-    # labeled: adding full-ci starts the full tier on the pull request.
-    types: [opened, synchronize, reopened, labeled]
+    # Check stacked PRs against their current base. A retarget needs a new check.
+    # Adding full-ci starts the full tier; other labels are ignored by the jobs.
+    types: [opened, synchronize, reopened, edited, labeled]
   # Also on main itself: a pull request can only restore build caches saved
   # on its own branch or on main, so this is what lets a new one start warm.
   push:
@@ -35,10 +35,10 @@ permissions:
   contents: read
 
 # A newer push to the same pull request makes the older run pointless.
-# Another label than full-ci gets a group of its own, so it neither cancels
-# the run in progress nor starts any job (see the changes job).
+# Ignored label and metadata-edit events get their own group so they do not
+# cancel a real run in progress.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'full-ci' && format('-{0}', github.run_id) || '' }}
+  group: ${{ github.workflow }}-${{ github.ref }}${{ ((github.event.action == 'labeled' && github.event.label.name != 'full-ci') || (github.event.action == 'edited' && !github.event.changes.base)) && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -54,7 +54,7 @@ jobs:
   # check to make required (a skipped job counts as passed, a check that
   # never starts would leave the pull request waiting forever).
   changes:
-    if: github.event.action != 'labeled' || github.event.label.name == 'full-ci'
+    if: (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base)
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -603,9 +603,9 @@ jobs:
   # The one check to require in branch protection: it always runs, passes
   # when every job above passed or was skipped, and fails otherwise.
   result:
-    name: Build check result
-    # Not for a label other than full-ci: that event checks nothing.
-    if: always() && (github.event.action != 'labeled' || github.event.label.name == 'full-ci')
+    # A skipped metadata event must not publish the real summary check name.
+    name: ${{ ((github.event.action == 'labeled' && github.event.label.name != 'full-ci') || (github.event.action == 'edited' && !github.event.changes.base)) && 'Build check (ignored PR event)' || 'Build check result' }}
+    if: always() && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base)
     needs: [changes, frontend, web, test, android, android-apk]
     runs-on: ubuntu-latest
     steps:
