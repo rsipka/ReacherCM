@@ -4,6 +4,8 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+### v26.12.1-dev.12 · 2026-12-22
+
 - **Immurok device status on Windows and macOS** — Check connection and firmware under Settings → Integrations → Immurok. Windows also reports pairing and battery. On macOS, check those in the companion.
 - **Immurok vault unlock on macOS and Windows** — In Settings → Security, add the generated API entry in the Immurok companion and verify it to enable local unlock. Keep your master password for recovery.
 - **Immurok passwords on macOS and Windows** — Enable Immurok under Settings → Password managers to select API entries by name. Confirm each read in ReacherCM and touch the device if prompted. Linux references still require a matching slot and name.
