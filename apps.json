@@ -23,9 +23,19 @@
       "versions": [
         {
           "version": "26.12.1",
+          "buildVersion": "12",
+          "marketingVersion": "26.12.1-dev.12",
+          "date": "2026-12-22T12:02:06.893Z",
+          "localizedDescription": "Reacher CM Dev 26.12.1-dev.12, a pre-release built from the fork's main.\n\nNew since v26.12.1-dev.11:\n\n- Immurok device status on Windows and macOS\n- Immurok vault unlock on macOS and Windows\n- Immurok passwords on macOS and Windows\n- Immurok SSH one-time codes on macOS and Windows\n- Immurok SSH on macOS and Windows\n- Immurok device status on Linux\n- Immurok vault unlock on Linux\n- Immurok passwords on Linux\n- Immurok settings on Linux\n- Immurok TOTP for SSH on Linux\n- Custom SSH key paths\n- Immurok SSH keys on Linux\n- Linked SSH agent keys\n- Immurok discovery\n- SSH agent keys\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
+          "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.12.1-dev.12/ReacherCM_26.12.1-dev.12_ios_arm64_unsigned.ipa",
+          "size": 39175881,
+          "minOSVersion": "15.0"
+        },
+        {
+          "version": "26.12.1",
           "buildVersion": "11",
           "marketingVersion": "26.12.1-dev.11",
-          "date": "2026-12-17T08:50:58.622Z",
+          "date": "2026-12-17T08:51:01.000Z",
           "localizedDescription": "Reacher CM Dev 26.12.1-dev.11, a pre-release built from the fork's main.\n\nNew since v26.12.1-dev.10:\n\n- Web workspace\n- Web app: choosing a Reacher Link agent\n- Compact session list in the web app\n- Web SSH monitoring\n- Web app password prompts\n- Web SSH terminal size\n- Web terminal sessions\n- Web app: unlock keys after sign-in, open sessions with a double click\n- Web app: session sorting, Compare, Run a command and Quick Connect\n- Web app: install it, lock it, use it on a phone\n- Lock when hidden\n- Web app: loading screen\n- Web app: command history\n- Web app: Proxmox VE and server management sessions\n- Web app: S3, MQTT and Kubernetes\n- In-app updates on Fedora and other RPM installs\n- Web app: full-pane file manager and SFTP sessions\n- Web app: better RDP\n- Web app: split view and broadcast input\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
           "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.12.1-dev.11/ReacherCM_26.12.1-dev.11_ios_arm64_unsigned.ipa",
           "size": 38921771,
@@ -110,23 +120,13 @@
           "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.12.1-dev.2/ReacherCM_26.12.1-dev.2_ios_arm64_unsigned.ipa",
           "size": 36184610,
           "minOSVersion": "15.0"
-        },
-        {
-          "version": "26.12.1",
-          "buildVersion": "1",
-          "marketingVersion": "26.12.1-dev.1",
-          "date": "2026-12-01T11:54:56.000Z",
-          "localizedDescription": "Reacher CM Dev 26.12.1-dev.1, a pre-release built from the fork's main.\n\nNew since v26.11.1-dev.14:\n\n- Cancel pending connections\n- Capture remote desktop shortcuts\n- Mask secrets in terminal logs\n- DevOps context menus\n- Flatpak update downloads\n- Password managers\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
-          "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.12.1-dev.1/ReacherCM_26.12.1-dev.1_ios_arm64_unsigned.ipa",
-          "size": 36131301,
-          "minOSVersion": "15.0"
         }
       ],
       "version": "26.12.1",
-      "versionDate": "2026-12-17T08:50:58.622Z",
-      "versionDescription": "Reacher CM Dev 26.12.1-dev.11, a pre-release built from the fork's main.\n\nNew since v26.12.1-dev.10:\n\n- Web workspace\n- Web app: choosing a Reacher Link agent\n- Compact session list in the web app\n- Web SSH monitoring\n- Web app password prompts\n- Web SSH terminal size\n- Web terminal sessions\n- Web app: unlock keys after sign-in, open sessions with a double click\n- Web app: session sorting, Compare, Run a command and Quick Connect\n- Web app: install it, lock it, use it on a phone\n- Lock when hidden\n- Web app: loading screen\n- Web app: command history\n- Web app: Proxmox VE and server management sessions\n- Web app: S3, MQTT and Kubernetes\n- In-app updates on Fedora and other RPM installs\n- Web app: full-pane file manager and SFTP sessions\n- Web app: better RDP\n- Web app: split view and broadcast input\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
-      "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.12.1-dev.11/ReacherCM_26.12.1-dev.11_ios_arm64_unsigned.ipa",
-      "size": 38921771,
+      "versionDate": "2026-12-22T12:02:06.893Z",
+      "versionDescription": "Reacher CM Dev 26.12.1-dev.12, a pre-release built from the fork's main.\n\nNew since v26.12.1-dev.11:\n\n- Immurok device status on Windows and macOS\n- Immurok vault unlock on macOS and Windows\n- Immurok passwords on macOS and Windows\n- Immurok SSH one-time codes on macOS and Windows\n- Immurok SSH on macOS and Windows\n- Immurok device status on Linux\n- Immurok vault unlock on Linux\n- Immurok passwords on Linux\n- Immurok settings on Linux\n- Immurok TOTP for SSH on Linux\n- Custom SSH key paths\n- Immurok SSH keys on Linux\n- Linked SSH agent keys\n- Immurok discovery\n- SSH agent keys\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
+      "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.12.1-dev.12/ReacherCM_26.12.1-dev.12_ios_arm64_unsigned.ipa",
+      "size": 39175881,
       "appPermissions": {
         "entitlements": [],
         "privacy": {
