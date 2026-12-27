@@ -64,7 +64,7 @@ smoltcp = { version = "0.14", default-features = false, features = ["std", "log"
 
 # ZMODEM (rz/sz) in terminal sessions (src/zmodem): a sans-IO state machine
 # the session loops drive, tested against lrzsz upstream.
-zmodem2 = "0.7"
+zmodem2 = "0.8"
 
 # Encryption
 # zeroize: wipe the hashing blocks and the keys ciphers hold when they drop.
