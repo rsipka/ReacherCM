@@ -4,6 +4,8 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+- **Tauri 2.13** — The app runs on Tauri 2.13.1 with the newer GTK and WebKitGTK libraries on Linux. This also clears the old GLib security alert.
+
 ### v26.12.1-dev.12 · 2026-12-22
 
 - **Immurok device status on Windows and macOS** — Check connection and firmware under Settings → Integrations → Immurok. Windows also reports pairing and battery. On macOS, check those in the companion.
