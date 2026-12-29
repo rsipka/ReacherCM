@@ -19,6 +19,12 @@ let open = $state(false);
 let loading = $state(false);
 let startChecked = false;
 let waitTimer: ReturnType<typeof setInterval> | null = null;
+/** What the waiting popup is for: the start check (which the setting can
+ *  still cancel) or Settings > About > Show (which it never does). */
+let waitFor: 'start' | 'show' = 'start';
+/** Dialogs already open when Show was pressed (Settings itself): those may
+ *  stay under the popup. Any dialog that opens later makes it wait. */
+let allowed: Element[] = [];
 
 export const newsState = {
 	get items() { return items; },
@@ -36,21 +42,34 @@ async function current(): Promise<NewsItem[]> {
 	return currentNews(feed.items, { day: today(), version: __APP_VERSION__, platform: feed.platform });
 }
 
-/** Something else needs the keyboard: the vault is locked or held (the lock
- *  screen), or a password, host key, login or question dialog is open. The
- *  start popup waits for all of them, so it never takes focus from one. */
-function busy(): boolean {
-	if (vaultState.locked || vaultState.held || isPasswordPromptOpen() || currentQuestion()) return true;
-	return typeof document !== 'undefined' && document.querySelector('[aria-modal="true"]') !== null;
+function modals(): Element[] {
+	return typeof document === 'undefined' ? [] : [...document.querySelectorAll('[aria-modal="true"]')];
 }
 
-/** Show the start popup once nothing else needs the keyboard. */
+/** Something else needs the keyboard: the vault is locked or held (the lock
+ *  screen), or a password, host key, login or question dialog is open. The
+ *  popup waits for all of them, so it never takes focus from one. */
+function busy(): boolean {
+	if (vaultState.locked || vaultState.held || isPasswordPromptOpen() || currentQuestion()) return true;
+	return modals().some((el) => !allowed.includes(el));
+}
+
+function stopWaiting(): void {
+	if (waitTimer) clearInterval(waitTimer);
+	waitTimer = null;
+}
+
+/** Show the popup once nothing else needs the keyboard. */
 function showWhenFree(): void {
-	if (waitTimer) return;
+	stopWaiting();
 	const tryOpen = () => {
-		if (items.length === 0 || busy()) return false;
-		if (waitTimer) clearInterval(waitTimer);
-		waitTimer = null;
+		// News turned off while the start popup waited: it never shows.
+		if (items.length === 0 || (waitFor === 'start' && !getSettings().showNews)) {
+			stopWaiting();
+			return true;
+		}
+		if (busy()) return false;
+		stopWaiting();
 		open = true;
 		return true;
 	};
@@ -77,7 +96,11 @@ export async function startupNews(): Promise<void> {
 		const fresh = unseenNews(feed.items, { day: today(), version: __APP_VERSION__, platform: feed.platform }, settings.newsSeen);
 		// The setting may have been turned off while the file was read.
 		if (fresh.length === 0 || !getSettings().showNews) return;
+		// Show was pressed meanwhile: that one wins.
+		if (open || waitFor === 'show') return;
 		items = fresh;
+		waitFor = 'start';
+		allowed = [];
 		showWhenFree();
 	} catch (err) {
 		console.debug('News could not be read:', err);
@@ -88,6 +111,7 @@ export async function startupNews(): Promise<void> {
 export async function showAllNews(): Promise<void> {
 	if (loading) return;
 	loading = true;
+	const already = modals();
 	try {
 		const list = await current();
 		if (list.length === 0) {
@@ -95,7 +119,10 @@ export async function showAllNews(): Promise<void> {
 			return;
 		}
 		items = list;
-		open = true;
+		if (open) return;
+		waitFor = 'show';
+		allowed = already;
+		showWhenFree();
 	} catch (err) {
 		addToast(t('news.failed', { error: String(err) }), 'error', 5000);
 	} finally {
@@ -106,8 +133,9 @@ export async function showAllNews(): Promise<void> {
 /** Closing marks everything that was on screen as shown on this device. */
 export function closeNews(): void {
 	open = false;
-	if (waitTimer) clearInterval(waitTimer);
-	waitTimer = null;
+	stopWaiting();
+	waitFor = 'start';
+	allowed = [];
 	const shown = items.map((item) => item.id);
 	const seen = getSettings().newsSeen;
 	if (shown.some((id) => !seen.includes(id))) updateSetting('newsSeen', markSeen(seen, shown));
