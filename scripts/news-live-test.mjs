@@ -11,6 +11,9 @@
  *     none, a notice says so.
  *   - While another dialog has the keyboard (lock screen, password or host
  *     key prompt) the popup waits, and shows once it closes.
+ *   - Show waits too for a prompt that opened while the file was read.
+ *   - Turning news off cancels a start popup that is still waiting, but
+ *     Show keeps working.
  *   - The app's language picks an item's translation.
  *   - Messages from the Sync account's organizations come first, even with
  *     Show news at start off. Closing reports the one-time ones to the
@@ -107,6 +110,7 @@ const ITEMS = [
 let feed = { platform: 'linux', items: ITEMS };
 let messages = [];
 let seenFails = false;
+let fetchDelay = 0;
 const calls = [];
 await page.addInitScript(() => {
 	if (!localStorage.getItem('reach-settings')) localStorage.setItem('reach-settings', JSON.stringify({ setupComplete: true, seenFeatures: ['devops', 'containers-k8s'], checkForUpdates: false, terminalBar: 'hidden', serverMonitoring: false, theme: 'dark', newsSeen: ['old-seen'] }));
@@ -118,6 +122,7 @@ await page.exposeBinding('__bridge', async (_src, { cmd, args }) => {
 		case 'plugin:event|listen':
 			return args.handler;
 		case 'news_fetch':
+			await sleep(fetchDelay);
 			return feed;
 		case 'sync_account_messages':
 			return messages;
@@ -254,6 +259,54 @@ try {
 	await page.evaluate(() => document.getElementById('other-dialog')?.remove());
 	check('and appears once it closes', await until(async () => (await dialog.count()) === 1, 3000));
 
+	await closeDialog();
+
+	const addDialog = () =>
+		page.evaluate(() => {
+			const d = document.createElement('div');
+			d.id = 'other-dialog';
+			d.setAttribute('aria-modal', 'true');
+			document.body.append(d);
+		});
+	const removeDialog = () => page.evaluate(() => document.getElementById('other-dialog')?.remove());
+	const openAbout = async () => {
+		await page.keyboard.press('Control+,');
+		await page.locator('text=About').first().click().catch(() => {});
+		await show.waitFor({ timeout: 5000 });
+	};
+
+	// Show, then a prompt opens while the file is read: Show waits for it too.
+	await openAbout();
+	fetchDelay = 1500;
+	await show.click();
+	await addDialog();
+	await sleep(2500);
+	check('Show waits for a prompt that opened while reading', (await dialog.count()) === 0);
+	await removeDialog();
+	check('and shows once it closes', await until(async () => (await dialog.count()) === 1, 3000));
+	await closeDialog();
+	fetchDelay = 0;
+
+	// The start popup is waiting behind a prompt and news is turned off.
+	await setStored({ showNews: true, newsSeen: [] });
+	await start();
+	await addDialog();
+	await until(async () => fetches() === 1, 8000);
+	await sleep(800);
+	await openAbout();
+	await page.locator('.setting-row', { hasText: 'Show news at start' }).locator('[role="switch"], input[type="checkbox"]').first().click();
+	check('the toggle turned news off', (await stored('showNews')) === false);
+	await removeDialog();
+	// Settings is a dialog too: close it, so nothing is in the popup's way.
+	await page.keyboard.press('Escape');
+	await until(async () => (await page.locator('[aria-modal="true"]').count()) === 0, 3000);
+	await sleep(1500);
+	check('turning news off cancels the waiting start popup', (await dialog.count()) === 0);
+	await openAbout();
+	await show.click();
+	check('Show still works with news off', await until(async () => (await dialog.count()) === 1, 3000));
+	await closeDialog();
+
 	await setStored({ showNews: true, newsSeen: [], locale: 'cs' });
 	await start();
 	check('Czech picks the translation', await until(async () => (await titles()).includes('Vyšlo Reacher CM 26.12.2'), 8000), JSON.stringify(await titles()));
@@ -279,6 +332,19 @@ try {
 	check('the persistent message is back at the next start, with news off', await until(async () => JSON.stringify(await titles()) === JSON.stringify(['Production freeze']), 8000) && fetches() === 0, JSON.stringify(await titles()));
 	check('alone it is titled Messages', (await page.locator('[role="dialog"]').first().textContent()).includes('Messages'));
 	await shot('messages');
+	await closeDialog();
+
+	// News turned off while the start popup waits: only the news is dropped.
+	await setStored({ showNews: true, newsSeen: [] });
+	await start();
+	await addDialog();
+	await until(async () => fetches() === 1, 8000);
+	await sleep(800);
+	await openAbout();
+	await page.locator('.setting-row', { hasText: 'Show news at start' }).locator('[role="switch"], input[type="checkbox"]').first().click();
+	await removeDialog();
+	await page.keyboard.press('Escape');
+	check('turning news off keeps a waiting organization message', await until(async () => JSON.stringify(await titles()) === JSON.stringify(['Production freeze']), 5000), JSON.stringify(await titles()));
 	await closeDialog();
 
 	seenFails = true;
