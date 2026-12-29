@@ -30,7 +30,7 @@ kotlin {
 }
 
 dependencies {
-    implementation("androidx.core:core-ktx:1.19.1")
+    implementation("androidx.core:core-ktx:1.20.0")
     implementation("androidx.appcompat:appcompat:1.8.0")
     // BiometricPrompt with a CryptoObject (latest stable).
     implementation("androidx.biometric:biometric:1.4.0")
