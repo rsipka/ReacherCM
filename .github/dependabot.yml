@@ -10,6 +10,11 @@ updates:
       # as the windows and webview2-com bindings. Lift this with their upgrade.
       - dependency-name: "windows-core"
         versions: [">=0.63"]
+      # The RDP code hands smallvec! values to the vendored ironrdp-client,
+      # which is on smallvec 1, so both must move together. smallvec 2 also
+      # needs Rust 1.100 and CI is on 1.99.1. Lift this when IronRDP moves.
+      - dependency-name: "smallvec"
+        versions: [">=2"]
     groups:
       cargo-minor:
         update-types: ["minor", "patch"]
