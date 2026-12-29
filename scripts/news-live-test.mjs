@@ -12,6 +12,10 @@
  *   - While another dialog has the keyboard (lock screen, password or host
  *     key prompt) the popup waits, and shows once it closes.
  *   - The app's language picks an item's translation.
+ *   - Messages from the Sync account's organizations come first, even with
+ *     Show news at start off. Closing reports the one-time ones to the
+ *     server and never the persistent ones, which are back at the next
+ *     start. If the server cannot be told, this device still remembers.
  *
  * Needs Playwright's Chromium; skips cleanly without it. SHOT_DIR=<dir>
  * saves screenshots.
@@ -101,6 +105,8 @@ const ITEMS = [
 	{ id: 'windows', date: day(-1), title: 'Windows only', platforms: ['windows'] }
 ];
 let feed = { platform: 'linux', items: ITEMS };
+let messages = [];
+let seenFails = false;
 const calls = [];
 await page.addInitScript(() => {
 	if (!localStorage.getItem('reach-settings')) localStorage.setItem('reach-settings', JSON.stringify({ setupComplete: true, seenFeatures: ['devops', 'containers-k8s'], checkForUpdates: false, terminalBar: 'hidden', serverMonitoring: false, theme: 'dark', newsSeen: ['old-seen'] }));
@@ -113,6 +119,12 @@ await page.exposeBinding('__bridge', async (_src, { cmd, args }) => {
 			return args.handler;
 		case 'news_fetch':
 			return feed;
+		case 'sync_account_messages':
+			return messages;
+		case 'sync_account_message_seen':
+			if (seenFails) throw new Error('offline');
+			messages = messages.map((m) => (m.id === args.id ? { ...m, seen: true } : m));
+			return null;
 		case 'vault_has_identity':
 		case 'credential_has_master_password':
 		case 'vault_auto_unlock':
@@ -246,6 +258,44 @@ try {
 	await start();
 	check('Czech picks the translation', await until(async () => (await titles()).includes('Vyšlo Reacher CM 26.12.2'), 8000), JSON.stringify(await titles()));
 	await shot('popup-cs');
+
+	const reported = () => calls.filter((c) => c.cmd === 'sync_account_message_seen').map((c) => c.args.id);
+	const message = (id, title, extra) => ({ id, organizationName: 'Example Team', title, body: '', persistent: false, createdAt: new Date().toISOString(), seen: false, ...extra });
+	messages = [
+		message('m1', 'New jump host', { body: 'Use the new jump host from Monday.\n- The old one stops on Friday\n- Ask in the team chat if a session fails' }),
+		message('m2', 'Production freeze', { body: 'No changes on production servers this week.', persistent: true }),
+		message('m3', 'Seen on the phone', { seen: true })
+	];
+	await setStored({ showNews: true, newsSeen: ['old-seen', 'today'], locale: 'en' });
+	await start();
+	await until(async () => (await dialog.count()) === 1, 8000);
+	check('organization messages come before the news', JSON.stringify(await titles()) === JSON.stringify(['New jump host', 'Production freeze', 'Reacher CM 26.12.2 is out']), JSON.stringify(await titles()));
+	check('with their sender, and the persistent one marked', JSON.stringify((await page.locator('.news .from').allTextContents()).map((s) => s.trim())) === JSON.stringify(['From Example Team', 'From Example Team · shown at every start']), JSON.stringify(await page.locator('.news .from').allTextContents()));
+	await closeDialog();
+	check('closing reports only the one-time message', await until(() => JSON.stringify(reported()) === JSON.stringify(['m1']), 2000), JSON.stringify(reported()));
+
+	await setStored({ showNews: false });
+	await start();
+	check('the persistent message is back at the next start, with news off', await until(async () => JSON.stringify(await titles()) === JSON.stringify(['Production freeze']), 8000) && fetches() === 0, JSON.stringify(await titles()));
+	check('alone it is titled Messages', (await page.locator('[role="dialog"]').first().textContent()).includes('Messages'));
+	await shot('messages');
+	await closeDialog();
+
+	seenFails = true;
+	messages = [message('m4', 'Posted while offline')];
+	await start();
+	await until(async () => (await dialog.count()) === 1, 8000);
+	await closeDialog();
+	seenFails = false;
+	await start();
+	await until(() => reported().length > 0, 8000);
+	await sleep(1000);
+	check('a report that failed is sent at the next start, and the message stays away', JSON.stringify(reported()) === JSON.stringify(['m4']) && (await dialog.count()) === 0, JSON.stringify(reported()));
+
+	await page.keyboard.press('Control+,');
+	await page.locator('text=About').first().click().catch(() => {});
+	await show.click();
+	check('Settings > About > Show lists the messages too', await until(async () => (await titles())[0] === 'Posted while offline' && (await titles()).length > 1, 5000), JSON.stringify(await titles()));
 } catch (e) {
 	failures++;
 	console.log(`  FAIL  ${e.message}`);

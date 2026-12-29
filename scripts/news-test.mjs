@@ -1,8 +1,10 @@
-// Which news items a device shows (src/lib/news/news.ts).
+// Which news items (src/lib/news/news.ts) and organization messages
+// (src/lib/news/messages.ts) a device shows.
 //   npm run news:test
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { compareVersions, currentNews, lastDay, localized, markSeen, SEEN_LIMIT, today, unseenNews } from '../src/lib/news/news.ts';
+import { currentMessages, messageItem, startMessages, unreportedMessages } from '../src/lib/news/messages.ts';
 
 const ctx = { day: '2026-12-29', version: '26.12.3', platform: 'linux' };
 const item = (id, extra = {}) => ({ id, date: '2026-12-20', title: id, body: '', ...extra });
@@ -69,3 +71,27 @@ test('today is the local date', () => {
 	assert.equal(today(new Date(2026, 0, 5, 23, 30)), '2026-01-05');
 });
 
+const message = (id, extra = {}) => ({ id, organizationName: 'Example Team', title: id, body: '', persistent: false, createdAt: '2026-01-05T12:00:00Z', seen: false, ...extra });
+
+test('organization messages: once per account, persistent ones at every start', () => {
+	const list = [
+		message('new'),
+		message('seen-elsewhere', { seen: true }),
+		message('seen-here'),
+		message('always', { persistent: true, seen: true }),
+		message('last-day', { until: ctx.day }),
+		message('ended', { persistent: true, until: '2026-12-28' }),
+	];
+	const seen = ['org:seen-here', 'new'];
+	assert.deepEqual(startMessages(list, ctx.day, seen).map((m) => m.id), ['new', 'always', 'last-day']);
+	assert.deepEqual(currentMessages(list, ctx.day).length, 5);
+	assert.deepEqual(unreportedMessages(list, seen).map((m) => m.id), ['seen-here']);
+});
+
+test('a message as a popup item', () => {
+	const it = messageItem(message('a', { title: 'Hi', body: 'Text' }));
+	assert.equal(it.id, 'org:a');
+	assert.equal(it.date, today(new Date('2026-01-05T12:00:00Z')));
+	assert.deepEqual(localized(it, 'cs'), { title: 'Hi', body: 'Text' });
+	assert.match(messageItem(message('b', { createdAt: 'nonsense' })).date, /^\d{4}-\d\d-\d\d$/);
+});

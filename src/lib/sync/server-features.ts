@@ -27,6 +27,7 @@ export const APP_SYNC_FEATURES = {
 	vault_device_links: 'sync_server.feature_vault_device_links',
 	terminal_history: 'sync_server.feature_terminal_history',
 	reacher_link: 'sync_server.feature_reacher_link',
+	organization_messages: 'sync_server.feature_organization_messages',
 } as const;
 
 export type AppSyncFeature = keyof typeof APP_SYNC_FEATURES;

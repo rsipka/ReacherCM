@@ -62,3 +62,8 @@ The news popup reads `news.json` from the same registry at start (unless
 *Settings > About > News* is off): one GET of a public file, with no account,
 device or version sent. Its text is shown as plain text with links that open
 in the browser; nothing in it runs.
+
+When the device is signed in to a Sync server, the same popup shows messages
+from the owner and admins of the account's organizations, read with the account's
+device token and drawn the same way. Closing the popup tells the server that the
+account has seen a message. These messages are not end-to-end encrypted.

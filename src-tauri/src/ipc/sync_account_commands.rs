@@ -1222,6 +1222,60 @@ mod tests {
 
     #[cfg(desktop)]
     #[tokio::test]
+    async fn organization_messages_are_read_and_reported_seen() {
+        use axum::extract::Path;
+        let _account = VAULT_TEST_ACCOUNT.lock().await;
+        assert!(sync_account_messages().await.unwrap().is_empty(), "signed out");
+        const ID: &str = "70000000-0000-4000-8000-000000000041";
+        let body = format!(
+            r#"{{"messages":[
+                {{"id":"{ID}","organization_id":"x","organization_name":"Example\u0007 Team","title":"Hello","body":"a\nb",
+                  "persistent":true,"until":"2027-01-05","created_at":"2026-12-29T10:00:00Z","seen":true}},
+                {{"id":"../me","organization_name":"x","title":"bad id","created_at":"2026-12-29T10:00:00Z"}}]}}"#
+        );
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let router = Router::new()
+            .route("/api/v1/messages", get(move || async move { body }))
+            .route("/api/v1/messages/{id}/seen", axum::routing::post({
+                let seen = seen.clone();
+                move |Path(id): Path<String>| async move {
+                    seen.lock().unwrap().push(id);
+                    StatusCode::NO_CONTENT
+                }
+            }));
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let service = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        seed_vault_test_account(&url, "member").await;
+        let messages = sync_account_messages().await;
+        let reported = sync_account_message_seen(ID.into()).await;
+        let refused = sync_account_message_seen("../me".into()).await;
+        clear_vault_test_account().await;
+        service.abort();
+
+        // A server without messages.
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let service = tokio::spawn(async move { axum::serve(listener, Router::new()).await.unwrap() });
+        seed_vault_test_account(&url, "member").await;
+        let older = sync_account_messages().await;
+        clear_vault_test_account().await;
+        service.abort();
+
+        let messages = messages.unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].organization_name, "Example Team");
+        assert_eq!(messages[0].body, "a\nb");
+        assert!(messages[0].persistent && messages[0].seen);
+        assert_eq!(messages[0].until.as_deref(), Some("2027-01-05"));
+        reported.unwrap();
+        assert!(refused.is_err());
+        assert_eq!(*seen.lock().unwrap(), [ID]);
+        assert!(older.unwrap().is_empty());
+    }
+
+    #[cfg(desktop)]
+    #[tokio::test]
     async fn blocked_event_route_does_not_block_sync_or_require_sign_in() {
         let _account = VAULT_TEST_ACCOUNT.lock().await;
         let entered = Arc::new(Notify::new());
@@ -1599,4 +1653,78 @@ pub(crate) async fn link_pass(server: &str, agent: &str, host: &str, port: u16) 
         return Err(link_error(response).await);
     }
     response.sync_json::<LinkPass>().await.map_err(|_| SERVER_ERROR)
+}
+
+// Messages an organization's owner or admins post on the Sync server for
+// its members, shown in the popup at start (src/lib/state/news.svelte.ts).
+
+/// A current message for the signed-in account.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct OrganizationMessage {
+    pub id: String,
+    pub organization_name: String,
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    /// Shown at every start; otherwise once per account.
+    #[serde(default)]
+    pub persistent: bool,
+    /// Last day shown, YYYY-MM-DD; without it, until removed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
+    pub created_at: String,
+    /// Already shown to this account, on this or another device.
+    #[serde(default)]
+    pub seen: bool,
+}
+
+#[derive(Deserialize)]
+struct MessagesAnswer {
+    messages: Vec<OrganizationMessage>,
+}
+
+/// The current messages of the account's organizations. Empty when signed
+/// out, and on a server too old to have messages.
+#[tauri::command]
+pub async fn sync_account_messages() -> Result<Vec<OrganizationMessage>> {
+    let Some(stored) = saved()?.filter(|stored| !stored.needs_sign_in) else { return Ok(Vec::new()) };
+    let response = account_request(
+        |account| *account == stored.account,
+        |http, server| http.get(endpoint(server, "/api/v1/messages")),
+    )
+    .await?;
+    match response.status() {
+        StatusCode::OK => {}
+        StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => return Ok(Vec::new()),
+        _ => return Err(SERVER_ERROR),
+    }
+    let mut messages = response.sync_json::<MessagesAnswer>().await.map_err(|_| SERVER_ERROR)?.messages;
+    messages.truncate(100);
+    messages.retain(|message| uuid::Uuid::parse_str(&message.id).is_ok());
+    for message in &mut messages {
+        for text in [&mut message.organization_name, &mut message.title] {
+            text.retain(|c| !c.is_control());
+            text.truncate(text.char_indices().nth(200).map_or(text.len(), |(i, _)| i));
+        }
+        let body = &mut message.body;
+        body.truncate(body.char_indices().nth(8000).map_or(body.len(), |(i, _)| i));
+    }
+    Ok(messages)
+}
+
+/// Tell the server this account has been shown a message, so its other
+/// devices leave it out. A message removed meanwhile is fine.
+#[tauri::command]
+pub async fn sync_account_message_seen(id: String) -> Result<()> {
+    let id = uuid::Uuid::parse_str(&id).map_err(|_| SERVER_ERROR)?;
+    let response = account_request(
+        |_| true,
+        |http, server| http.post(endpoint(server, &format!("/api/v1/messages/{id}/seen"))),
+    )
+    .await?;
+    match response.status() {
+        StatusCode::NO_CONTENT | StatusCode::NOT_FOUND => Ok(()),
+        _ => Err(SERVER_ERROR),
+    }
 }
