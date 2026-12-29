@@ -797,12 +797,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "block-modes"
-version = "0.9.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9e2211b0817f061502a8dd9f11a37e879e79763e3c698d2418cf824d8cb2f21e"
-
-[[package]]
 name = "block-padding"
 version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1748,14 +1742,13 @@ dependencies = [
 
 [[package]]
 name = "ctap-hid-fido2"
-version = "3.6.1"
+version = "3.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe0d3f8b069ea5c3da6d9d0d483a39cd09df25457aff86033ae8f09661be0396"
+checksum = "5b5a1d046e5ec9f739f91f75c0f2e96c4adb14aa8e1dc7eedd900a2b511c1274"
 dependencies = [
  "aes 0.9.4",
  "anyhow",
  "base64 0.23.1",
- "byteorder",
  "cbc",
  "ciborium",
  "hex",
@@ -1766,6 +1759,7 @@ dependencies = [
  "strum",
  "strum_macros",
  "x509-parser",
+ "zeroize",
 ]
 
 [[package]]
@@ -2098,7 +2092,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -3058,11 +3052,10 @@ dependencies = [
 
 [[package]]
 name = "granit-parser"
-version = "3.1.0"
+version = "3.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bfca8de6ceb4723d6793dd7af8e5afbcff4232e619b4314bb060ed80e36e477c"
+checksum = "0c0c9c8d86604ffb2ea33fd74af1c56902afeabd6570996f27088cd56cbcdaec"
 dependencies = [
- "arraydeque",
  "smallvec",
 ]
 
@@ -4660,13 +4653,12 @@ dependencies = [
 
 [[package]]
 name = "keepass"
-version = "0.18.9"
+version = "0.18.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e303e46dcd05900df6faee121650bfcdaf993aa8dbcd7eda87096cdcd4b45bbb"
+checksum = "cbe2bb95d29cc6759831fa77a6a12c1b8f8d86adff9029a3d7991d6c4985584a"
 dependencies = [
  "aes 0.9.4",
  "base64 0.23.1",
- "block-modes",
  "byteorder",
  "cbc",
  "chacha20 0.10.2",
@@ -4714,9 +4706,9 @@ dependencies = [
 
 [[package]]
 name = "keyring-core"
-version = "1.1.0"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "281c851dbae0de36d405299dd463126df4826dc32665c1314e931696b8cdee77"
+checksum = "b62474079ee378452204a211fd13a2ba8fe769f6e57505bdf6265cc60aa951a2"
 dependencies = [
  "chrono",
  "dashmap",
@@ -7529,7 +7521,7 @@ dependencies = [
  "security-framework",
  "semver",
  "serde",
- "serde-saphyr 3.1.0",
+ "serde-saphyr 3.2.0",
  "serde_json",
  "serialport",
  "sha1 0.11.0",
@@ -8409,14 +8401,14 @@ dependencies = [
 
 [[package]]
 name = "serde-saphyr"
-version = "3.1.0"
+version = "3.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5587fbafefea75483aab6909a20bb990d235b20b98e9d021e41c761cc9b38d02"
+checksum = "34d6267b8456f3b735f8b11b9ac358f269f18fddcc948ec588f0fa64cfc230fe"
 dependencies = [
  "annotate-snippets",
  "base64 0.23.1",
  "encoding_rs_io",
- "granit-parser 3.1.0",
+ "granit-parser 3.1.1",
  "nohash-hasher",
  "num-traits",
  "serde_core",
