@@ -9,6 +9,8 @@
  *   - Show news at start off: the feed is not even read at start.
  *   - Settings > About > News > Show lists every current item again; with
  *     none, a notice says so.
+ *   - While another dialog has the keyboard (lock screen, password or host
+ *     key prompt) the popup waits, and shows once it closes.
  *   - The app's language picks an item's translation.
  *
  * Needs Playwright's Chromium; skips cleanly without it. SHOT_DIR=<dir>
@@ -223,7 +225,23 @@ try {
 	await show.click();
 	check('with no news a notice says so', await until(async () => (await page.locator('text=No news right now.').count()) > 0, 4000));
 
+	// Another dialog (the lock screen, a password or host key prompt) has
+	// the keyboard: the popup waits for it to close.
 	feed = { platform: 'linux', items: ITEMS };
+	await setStored({ showNews: true, newsSeen: [] });
+	await start();
+	await page.evaluate(() => {
+		const d = document.createElement('div');
+		d.id = 'other-dialog';
+		d.setAttribute('aria-modal', 'true');
+		document.body.append(d);
+	});
+	await until(async () => fetches() === 1, 8000);
+	await sleep(1500);
+	check('the popup waits while another dialog is open', (await dialog.count()) === 0);
+	await page.evaluate(() => document.getElementById('other-dialog')?.remove());
+	check('and appears once it closes', await until(async () => (await dialog.count()) === 1, 3000));
+
 	await setStored({ showNews: true, newsSeen: [], locale: 'cs' });
 	await start();
 	check('Czech picks the translation', await until(async () => (await titles()).includes('Vyšlo Reacher CM 26.12.2'), 8000), JSON.stringify(await titles()));

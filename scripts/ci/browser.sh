@@ -4,7 +4,7 @@ npm install --no-save playwright@1.64.1
 # Hosted Ubuntu already has Chrome runtime libraries. Avoid an apt upgrade of fonts and Mesa.
 node_modules/.bin/playwright install chromium --only-shell
 failed=0
-for suite in workspaces tab-colors search-suggest; do
+for suite in workspaces tab-colors search-suggest news; do
   echo "::group::$suite"
   log="$RUNNER_TEMP/$suite.log"
   if ! timeout 150s node "scripts/$suite-live-test.mjs" 2>&1 | tee "$log" ||

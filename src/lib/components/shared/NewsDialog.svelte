@@ -3,11 +3,18 @@
 	import Modal from '#lib/components/shared/Modal.svelte';
 	import Button from '#lib/components/shared/Button.svelte';
 	import ReleaseNotes from '#lib/components/shared/ReleaseNotes.svelte';
-	import { closeNews, newsState, newsText } from '#lib/state/news.svelte.js';
+	import { closeNews, newsState, newsText, suspendNews } from '#lib/state/news.svelte.js';
+	import { vaultState } from '#lib/state/vault.svelte.js';
 	import { getLocale, t } from '#lib/state/i18n.svelte.js';
 
 	/** The project's news: at start with what this device has not shown yet
 	 *  (#lib/state/news), or every current item from Settings > About. */
+
+	// Locked while it was up: the lock screen gets the keyboard, and the news
+	// comes back after unlock.
+	$effect(() => {
+		if (newsState.open && (vaultState.locked || vaultState.held)) suspendNews();
+	});
 
 	function posted(date: string): string {
 		const [y, m, d] = date.split('-').map(Number);

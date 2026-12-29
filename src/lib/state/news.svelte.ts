@@ -10,11 +10,15 @@ import { getLocale } from '#lib/state/i18n.svelte.js';
 import { addToast } from '#lib/state/toasts.svelte.js';
 import { t } from '#lib/state/i18n.svelte.js';
 import { __APP_VERSION__ } from '#lib/version.js';
+import { vaultState } from '#lib/state/vault.svelte.js';
+import { isPasswordPromptOpen } from '#lib/state/password-prompt.svelte.js';
+import { currentQuestion } from '#lib/state/ask.svelte.js';
 
 let items = $state<NewsItem[]>([]);
 let open = $state(false);
 let loading = $state(false);
 let startChecked = false;
+let waitTimer: ReturnType<typeof setInterval> | null = null;
 
 export const newsState = {
 	get items() { return items; },
@@ -32,6 +36,35 @@ async function current(): Promise<NewsItem[]> {
 	return currentNews(feed.items, { day: today(), version: __APP_VERSION__, platform: feed.platform });
 }
 
+/** Something else needs the keyboard: the vault is locked or held (the lock
+ *  screen), or a password, host key, login or question dialog is open. The
+ *  start popup waits for all of them, so it never takes focus from one. */
+function busy(): boolean {
+	if (vaultState.locked || vaultState.held || isPasswordPromptOpen() || currentQuestion()) return true;
+	return typeof document !== 'undefined' && document.querySelector('[aria-modal="true"]') !== null;
+}
+
+/** Show the start popup once nothing else needs the keyboard. */
+function showWhenFree(): void {
+	if (waitTimer) return;
+	const tryOpen = () => {
+		if (items.length === 0 || busy()) return false;
+		if (waitTimer) clearInterval(waitTimer);
+		waitTimer = null;
+		open = true;
+		return true;
+	};
+	if (!tryOpen()) waitTimer = setInterval(tryOpen, 500);
+}
+
+/** The vault locked while the popup was up: take it down, unseen, and show
+ *  it again once the vault is open and nothing else is asking. */
+export function suspendNews(): void {
+	if (!open) return;
+	open = false;
+	showWhenFree();
+}
+
 /** Once per launch: show what this device has not shown yet. Quiet when
  *  offline or when there is nothing new. */
 export async function startupNews(): Promise<void> {
@@ -45,7 +78,7 @@ export async function startupNews(): Promise<void> {
 		// The setting may have been turned off while the file was read.
 		if (fresh.length === 0 || !getSettings().showNews) return;
 		items = fresh;
-		open = true;
+		showWhenFree();
 	} catch (err) {
 		console.debug('News could not be read:', err);
 	}
@@ -73,6 +106,8 @@ export async function showAllNews(): Promise<void> {
 /** Closing marks everything that was on screen as shown on this device. */
 export function closeNews(): void {
 	open = false;
+	if (waitTimer) clearInterval(waitTimer);
+	waitTimer = null;
 	const shown = items.map((item) => item.id);
 	const seen = getSettings().newsSeen;
 	if (shown.some((id) => !seen.includes(id))) updateSetting('newsSeen', markSeen(seen, shown));
