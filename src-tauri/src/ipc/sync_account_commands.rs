@@ -1057,13 +1057,15 @@ async fn account_request(
     // getting or refreshing the access token takes turns, so refresh-token
     // rotation stays serialized while a slow vault transfer runs unlocked and
     // does not leave the other requests waiting until they report "busy".
-    let (first, server, http, mut access) = {
+    let first;
+    let (server, http, mut access) = {
         let _action = lock_account_request().await?;
         let mut stored = account_for(&matches)?;
         let server = origin(&stored.account.server)?;
         let http = http(&server)?;
         let access = access_for(&http, &server, &mut stored).await?;
-        (stored.account, server, http, access)
+        first = stored.account;
+        (server, http, access)
     };
     // The account can change while a request is in flight. A retry goes to the
     // first server, so it must never use another account's credentials.
