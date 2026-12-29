@@ -1230,7 +1230,7 @@ mod tests {
     async fn organization_messages_are_read_and_reported_seen() {
         use axum::extract::Path;
         let _account = VAULT_TEST_ACCOUNT.lock().await;
-        assert!(sync_account_messages().await.unwrap().is_none(), "signed out");
+        assert!(sync_account_messages(true).await.unwrap().is_none(), "signed out");
         const ID: &str = "70000000-0000-4000-8000-000000000041";
         let body = format!(
             r#"{{"messages":[
@@ -1252,7 +1252,7 @@ mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let service = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         let account = seed_vault_test_account(&url, "member").await;
-        let messages = sync_account_messages().await;
+        let messages = sync_account_messages(true).await;
         let reported = sync_account_message_seen(account.clone(), ID.into()).await;
         let refused = sync_account_message_seen(account.clone(), "../me".into()).await;
         // The same person signed in again is a new device, not this one.
@@ -1266,7 +1266,7 @@ mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let service = tokio::spawn(async move { axum::serve(listener, Router::new()).await.unwrap() });
         seed_vault_test_account(&url, "member").await;
-        let older = sync_account_messages().await;
+        let older = sync_account_messages(true).await;
         clear_vault_test_account().await;
         service.abort();
 
@@ -1283,6 +1283,46 @@ mod tests {
         assert_eq!(other_device, Err(REVOKED));
         assert_eq!(*seen.lock().unwrap(), [ID]);
         assert!(older.unwrap().unwrap().messages.is_empty());
+    }
+
+    #[cfg(desktop)]
+    #[tokio::test]
+    async fn organization_messages_are_read_page_by_page() {
+        let _account = VAULT_TEST_ACCOUNT.lock().await;
+        let queries = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let router = Router::new().route("/api/v1/messages", get({
+            let queries = queries.clone();
+            move |uri: Uri| async move {
+                let query = uri.query().unwrap_or_default().to_owned();
+                // Three pages; the second repeats a message of the first.
+                let (from, next) = match query.split_once("&after=") {
+                    None => (0, r#","next":"1.a b""#),
+                    Some((_, "1.a+b")) => (49, r#","next":"2""#),
+                    Some(_) => (99, ""),
+                };
+                queries.lock().unwrap().push(query);
+                let messages: Vec<_> = (from..from + 50).map(|i| format!(
+                    r#"{{"id":"70000000-0000-4000-8000-{i:012}","organization_name":"x","title":"{i}","created_at":"2026-12-29T10:00:00Z"}}"#
+                )).collect();
+                format!(r#"{{"messages":[{}]{next}}}"#, messages.join(","))
+            }
+        }));
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let service = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        seed_vault_test_account(&url, "member").await;
+        let unseen = sync_account_messages(true).await;
+        let all = sync_account_messages(false).await;
+        clear_vault_test_account().await;
+        service.abort();
+
+        let titles: Vec<_> = unseen.unwrap().unwrap().messages.into_iter().map(|message| message.title).collect();
+        assert_eq!(titles, (0..149).map(|i| i.to_string()).collect::<Vec<_>>());
+        assert_eq!(all.unwrap().unwrap().messages.len(), 149);
+        assert_eq!(*queries.lock().unwrap(), [
+            "unseen=true", "unseen=true&after=1.a+b", "unseen=true&after=2",
+            "unseen=false", "unseen=false&after=1.a+b", "unseen=false&after=2",
+        ]);
     }
 
     /// The account changes while a request is in flight and its server then
@@ -1735,6 +1775,9 @@ pub struct OrganizationMessage {
 #[derive(Deserialize)]
 struct MessagesAnswer {
     messages: Vec<OrganizationMessage>,
+    /// Where the next page starts; absent on the last one.
+    #[serde(default)]
+    next: Option<String>,
 }
 
 /// Messages with the account they were read for. The app drops them when
@@ -1745,33 +1788,54 @@ pub struct AccountMessages {
     messages: Vec<OrganizationMessage>,
 }
 
+/// Pages read at most, 50 messages each, in case a server never ends them.
+const MESSAGE_PAGES: usize = 40;
+
 /// The current messages of the account's organizations; `None` when signed
-/// out, no messages on a server too old to have them.
+/// out, no messages on a server too old to have them. With `unseen`, the
+/// server leaves out one-time messages the account has been shown.
 #[tauri::command]
-pub async fn sync_account_messages() -> Result<Option<AccountMessages>> {
+pub async fn sync_account_messages(unseen: bool) -> Result<Option<AccountMessages>> {
     let Some(account) = account_status()? else { return Ok(None) };
-    let response = account_request(
-        |current| *current == account,
-        |http, server| http.get(endpoint(server, "/api/v1/messages")),
-    )
-    .await?;
-    match response.status() {
-        StatusCode::OK => {}
-        StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => {
-            return Ok(Some(AccountMessages { account, messages: Vec::new() }));
+    let mut messages = Vec::new();
+    let mut known = std::collections::HashSet::new();
+    let mut after: Option<String> = None;
+    for _ in 0..MESSAGE_PAGES {
+        let response = account_request(
+            |current| *current == account,
+            |http, server| {
+                let mut url = endpoint(server, "/api/v1/messages");
+                url.query_pairs_mut().append_pair("unseen", if unseen { "true" } else { "false" });
+                if let Some(after) = &after {
+                    url.query_pairs_mut().append_pair("after", after);
+                }
+                http.get(url)
+            },
+        )
+        .await?;
+        match response.status() {
+            StatusCode::OK => {}
+            StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => break,
+            _ => return Err(SERVER_ERROR),
         }
-        _ => return Err(SERVER_ERROR),
-    }
-    let mut messages = response.sync_json::<MessagesAnswer>().await.map_err(|_| SERVER_ERROR)?.messages;
-    messages.truncate(100);
-    messages.retain(|message| uuid::Uuid::parse_str(&message.id).is_ok());
-    for message in &mut messages {
-        for text in [&mut message.organization_name, &mut message.title] {
-            text.retain(|c| !c.is_control());
-            text.truncate(text.char_indices().nth(200).map_or(text.len(), |(i, _)| i));
+        let page = response.sync_json::<MessagesAnswer>().await.map_err(|_| SERVER_ERROR)?;
+        for mut message in page.messages {
+            // The popup needs unique ids.
+            if uuid::Uuid::parse_str(&message.id).is_err() || !known.insert(message.id.clone()) {
+                continue;
+            }
+            for text in [&mut message.organization_name, &mut message.title] {
+                text.retain(|c| !c.is_control());
+                text.truncate(text.char_indices().nth(200).map_or(text.len(), |(i, _)| i));
+            }
+            let body = &mut message.body;
+            body.truncate(body.char_indices().nth(8000).map_or(body.len(), |(i, _)| i));
+            messages.push(message);
         }
-        let body = &mut message.body;
-        body.truncate(body.char_indices().nth(8000).map_or(body.len(), |(i, _)| i));
+        after = page.next.filter(|next| !next.is_empty() && next.len() <= 256);
+        if after.is_none() {
+            break;
+        }
     }
     Ok(Some(AccountMessages { account, messages }))
 }

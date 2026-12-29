@@ -8,9 +8,10 @@ export async function newsFetch(): Promise<NewsFeed> {
 }
 
 /** Messages from the organizations of the signed-in Sync account; null when
- *  signed out. */
-export async function syncAccountMessages(): Promise<AccountMessages | null> {
-	return invoke<AccountMessages | null>('sync_account_messages');
+ *  signed out. `unseen` leaves out one-time messages the account has been
+ *  shown. */
+export async function syncAccountMessages(unseen: boolean): Promise<AccountMessages | null> {
+	return invoke<AccountMessages | null>('sync_account_messages', { unseen });
 }
 
 /** Tell the server that `account` has been shown a message. Fails when it is

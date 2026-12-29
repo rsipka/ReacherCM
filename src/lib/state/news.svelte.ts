@@ -63,8 +63,8 @@ export function setNewsAccount(next: MessageAccount | null): void {
 
 /** The signed-in account's messages. An answer that arrives after the
  *  account changed is dropped. */
-async function readMessages(): Promise<AccountMessages | null> {
-	const answer = await syncAccountMessages();
+async function readMessages(unseen: boolean): Promise<AccountMessages | null> {
+	const answer = await syncAccountMessages(unseen);
 	return answer && (account === undefined || sameSignIn(answer.account, account)) ? answer : null;
 }
 
@@ -135,7 +135,7 @@ async function freshNews(): Promise<NewsItem[]> {
 
 async function freshMessages(): Promise<PopupItem[]> {
 	try {
-		const answer = await readMessages();
+		const answer = await readMessages(true);
 		if (!answer) return [];
 		const seen = getSettings().newsSeen;
 		// Shown here earlier while the server could not be reached.
@@ -179,7 +179,7 @@ export async function showAllNews(): Promise<void> {
 	loading = true;
 	const already = modals();
 	try {
-		const [messages, news] = await Promise.allSettled([readMessages(), current()]);
+		const [messages, news] = await Promise.allSettled([readMessages(false), current()]);
 		const answer = messages.status === 'fulfilled' ? messages.value : null;
 		const list = forAccount([
 			...(answer ? currentMessages(answer.messages, today()).map((message) => messageItem(answer.account, message)) : []),

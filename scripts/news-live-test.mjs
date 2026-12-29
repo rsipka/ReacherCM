@@ -131,7 +131,7 @@ await page.exposeBinding('__bridge', async (_src, { cmd, args }) => {
 			return feed;
 		case 'sync_account_messages':
 		{
-			const answer = account && { account, messages };
+			const answer = account && { account, messages: messages.filter((m) => !args.unseen || m.persistent || !m.seen) };
 			await sleep(messagesDelay);
 			return answer;
 		}
@@ -375,6 +375,7 @@ try {
 	await page.keyboard.press('Control+,');
 	await page.locator('text=About').first().click().catch(() => {});
 	await show.click();
+	check('Show asks for seen messages too, the start does not', JSON.stringify(calls.filter((c) => c.cmd === 'sync_account_messages').map((c) => c.args.unseen)) === JSON.stringify([true, false]));
 	check('Settings > About > Show lists the messages too', await until(async () => (await titles())[0] === 'Posted while offline' && (await titles()).length > 1, 5000), JSON.stringify(await titles()));
 	await closeDialog();
 
