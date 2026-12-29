@@ -1080,7 +1080,7 @@ async fn account_request(
             return Ok(response);
         }
         let _action = lock_account_request().await?;
-        let mut stored = account_for(&matches)?;
+        let mut stored = account_for(matches)?;
         if attempt == 0 {
             // Another request may have refreshed while this one was in flight.
             let fresh = access_for(&http, &server, &mut stored).await?;
