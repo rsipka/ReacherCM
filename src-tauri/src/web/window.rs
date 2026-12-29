@@ -170,11 +170,11 @@ pub async fn clear_store(app: &AppHandle, session_id: &str) -> Result<(), String
         return Ok(());
     }
     let id = store_id(&format!("sessions/{}", folder_name(session_id)));
-    let known = app.fetch_data_store_identifiers().await.map_err(|e| e.to_string())?;
+    let known = app.fetch_profile_identifiers().await.map_err(|e| e.to_string())?;
     if !known.contains(&id) {
         return Ok(());
     }
-    app.remove_data_store(id).await.map_err(|e| e.to_string())
+    app.remove_profile(id).await.map_err(|e| e.to_string())
 }
 
 /// The folder a session's lasting storage is in, for Clear browser data
@@ -308,7 +308,7 @@ fn build(
         #[cfg(target_os = "macos")]
         Some(Place::Dir(_)) => b = b.incognito(true),
         #[cfg(target_os = "macos")]
-        Some(Place::Store(id)) => b = b.data_store_identifier(id),
+        Some(Place::Store(id)) => b = b.profile_identifier(id),
         Some(Place::Memory) => b = b.incognito(true),
         None => {}
     }
