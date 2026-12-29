@@ -19,6 +19,9 @@
  *     Show news at start off. Closing reports the one-time ones to the
  *     server and never the persistent ones, which are back at the next
  *     start. If the server cannot be told, this device still remembers.
+ *   - When the Sync account changes, its messages leave the popup, waiting
+ *     or open, and an answer still on its way is dropped. Nothing is
+ *     reported, and the next account gets its own messages.
  *
  * Needs Playwright's Chromium; skips cleanly without it. SHOT_DIR=<dir>
  * saves screenshots.
@@ -109,6 +112,8 @@ const ITEMS = [
 ];
 let feed = { platform: 'linux', items: ITEMS };
 let messages = [];
+let account = { server: 'https://sync.example.com/', username: 'alex', deviceId: 'd1' };
+let messagesDelay = 0;
 let seenFails = false;
 let fetchDelay = 0;
 const calls = [];
@@ -125,7 +130,16 @@ await page.exposeBinding('__bridge', async (_src, { cmd, args }) => {
 			await sleep(fetchDelay);
 			return feed;
 		case 'sync_account_messages':
-			return messages;
+		{
+			const answer = account && { account, messages };
+			await sleep(messagesDelay);
+			return answer;
+		}
+		case 'sync_account_status':
+			return account;
+		case 'sync_account_sign_out':
+			account = null;
+			return true;
 		case 'sync_account_message_seen':
 			if (seenFails) throw new Error('offline');
 			messages = messages.map((m) => (m.id === args.id ? { ...m, seen: true } : m));
@@ -362,6 +376,52 @@ try {
 	await page.locator('text=About').first().click().catch(() => {});
 	await show.click();
 	check('Settings > About > Show lists the messages too', await until(async () => (await titles())[0] === 'Posted while offline' && (await titles()).length > 1, 5000), JSON.stringify(await titles()));
+	await closeDialog();
+
+	// The account changes: the app looks again when its window gets focus.
+	const switchTo = async (next) => {
+		account = next;
+		await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+	};
+	const alex = account;
+	const sam = { server: 'https://other.example.com/', username: 'sam', deviceId: 'd2' };
+	messages = [message('m5', 'For alex only')];
+	await setStored({ showNews: true, newsSeen: ['old-seen', 'today'] });
+	await start();
+	await until(async () => (await titles()).length === 2, 8000);
+	await switchTo(sam);
+	check('an open popup loses the old account\'s message and keeps the news', await until(async () => JSON.stringify(await titles()) === JSON.stringify(['Reacher CM 26.12.2 is out']), 3000), JSON.stringify(await titles()));
+	await closeDialog();
+	check('and nothing is reported for it', reported().length === 0 && !JSON.stringify(await stored('newsSeen')).includes('m5'));
+
+	account = alex;
+	await setStored({ showNews: false, newsSeen: [] });
+	await start();
+	await addDialog();
+	await until(() => calls.some((c) => c.cmd === 'sync_account_messages'), 8000);
+	await sleep(500);
+	await switchTo(null);
+	await sleep(300);
+	await removeDialog();
+	await sleep(1200);
+	check('signing out drops a waiting message', (await dialog.count()) === 0 && reported().length === 0);
+
+	account = alex;
+	messagesDelay = 1500;
+	await start();
+	await until(() => calls.some((c) => c.cmd === 'sync_account_messages'), 8000);
+	await switchTo(sam);
+	await sleep(2500);
+	check('an answer for the old account is dropped', (await dialog.count()) === 0);
+	messagesDelay = 0;
+
+	// The same message id was shown to alex here, never to sam.
+	await setStored({ newsSeen: [`org:${JSON.stringify([alex.server, alex.username, 'm5'])}`] });
+	await start();
+	check('the next account gets its own message', await until(async () => JSON.stringify(await titles()) === JSON.stringify(['For alex only']), 8000) && reported().length === 0);
+	await closeDialog();
+	const receipt = calls.find((c) => c.cmd === 'sync_account_message_seen');
+	check('and its receipt names that account', JSON.stringify(receipt?.args.account) === JSON.stringify(sam), JSON.stringify(receipt));
 } catch (e) {
 	failures++;
 	console.log(`  FAIL  ${e.message}`);

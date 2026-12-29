@@ -1057,13 +1057,18 @@ async fn account_request(
     // getting or refreshing the access token takes turns, so refresh-token
     // rotation stays serialized while a slow vault transfer runs unlocked and
     // does not leave the other requests waiting until they report "busy".
-    let (server, http, mut access) = {
+    let (first, server, http, mut access) = {
         let _action = lock_account_request().await?;
         let mut stored = account_for(&matches)?;
         let server = origin(&stored.account.server)?;
         let http = http(&server)?;
         let access = access_for(&http, &server, &mut stored).await?;
-        (server, http, access)
+        (stored.account, server, http, access)
+    };
+    // The account can change while a request is in flight. A retry goes to the
+    // first server, so it must never use another account's credentials.
+    let matches = |account: &AccountView| {
+        account.server == first.server && account.username == first.username && matches(account)
     };
     for attempt in 0..2 {
         let response = request(&http, &server)
@@ -1225,7 +1230,7 @@ mod tests {
     async fn organization_messages_are_read_and_reported_seen() {
         use axum::extract::Path;
         let _account = VAULT_TEST_ACCOUNT.lock().await;
-        assert!(sync_account_messages().await.unwrap().is_empty(), "signed out");
+        assert!(sync_account_messages().await.unwrap().is_none(), "signed out");
         const ID: &str = "70000000-0000-4000-8000-000000000041";
         let body = format!(
             r#"{{"messages":[
@@ -1246,10 +1251,13 @@ mod tests {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let service = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        seed_vault_test_account(&url, "member").await;
+        let account = seed_vault_test_account(&url, "member").await;
         let messages = sync_account_messages().await;
-        let reported = sync_account_message_seen(ID.into()).await;
-        let refused = sync_account_message_seen("../me".into()).await;
+        let reported = sync_account_message_seen(account.clone(), ID.into()).await;
+        let refused = sync_account_message_seen(account.clone(), "../me".into()).await;
+        // The same person signed in again is a new device, not this one.
+        seed_vault_test_account(&url, "member").await;
+        let other_device = sync_account_message_seen(account.clone(), ID.into()).await;
         clear_vault_test_account().await;
         service.abort();
 
@@ -1262,7 +1270,9 @@ mod tests {
         clear_vault_test_account().await;
         service.abort();
 
-        let messages = messages.unwrap();
+        let answer = messages.unwrap().unwrap();
+        assert!(answer.account == account);
+        let messages = answer.messages;
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0].organization_name, "Example Team");
         assert_eq!(messages[0].body, "a\nb");
@@ -1270,8 +1280,51 @@ mod tests {
         assert_eq!(messages[0].until.as_deref(), Some("2027-01-05"));
         reported.unwrap();
         assert!(refused.is_err());
+        assert_eq!(other_device, Err(REVOKED));
         assert_eq!(*seen.lock().unwrap(), [ID]);
-        assert!(older.unwrap().is_empty());
+        assert!(older.unwrap().unwrap().messages.is_empty());
+    }
+
+    /// The account changes while a request is in flight and its server then
+    /// answers 401: the new account's credentials must not go to that server,
+    /// for a receipt or for a request with a looser account check.
+    #[cfg(desktop)]
+    #[tokio::test]
+    async fn a_retry_never_sends_another_accounts_credentials() {
+        use axum::http::{HeaderMap, Method};
+        let _account = VAULT_TEST_ACCOUNT.lock().await;
+        for receipt in [true, false] {
+            const NEW: &str = "http://127.0.0.1:9/";
+            let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let router = Router::new().fallback({
+                let requests = requests.clone();
+                move |method: Method, uri: Uri, headers: HeaderMap, body: String| async move {
+                    let authorization = headers.get("authorization").and_then(|v| v.to_str().ok()).unwrap_or_default();
+                    requests.lock().unwrap().push(format!("{method} {uri} {authorization} {body}"));
+                    seed_vault_test_tokens(NEW, "other", "new-access".into(), "new-refresh".into(), "new-device".into()).await;
+                    StatusCode::UNAUTHORIZED
+                }
+            });
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let service = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+            let account = seed_vault_test_account(&url, "member").await;
+            let result = if receipt {
+                sync_account_message_seen(account, "70000000-0000-4000-8000-000000000041".into()).await
+            } else {
+                account_request(|_| true, |http, server| http.get(endpoint(server, "/api/v1/me"))).await.map(|_| ())
+            };
+            let current = account_status();
+            clear_vault_test_account().await;
+            service.abort();
+
+            assert_eq!(result, Err(REVOKED));
+            let requests = requests.lock().unwrap();
+            assert_eq!(requests.len(), 1, "{requests:?}");
+            assert!(!requests[0].contains("new-"), "{requests:?}");
+            // The new account stays signed in.
+            assert!(current.unwrap().is_some_and(|account| account.server == NEW && account.username == "other"));
+        }
     }
 
     #[cfg(desktop)]
@@ -1684,19 +1737,29 @@ struct MessagesAnswer {
     messages: Vec<OrganizationMessage>,
 }
 
-/// The current messages of the account's organizations. Empty when signed
-/// out, and on a server too old to have messages.
+/// Messages with the account they were read for. The app drops them when
+/// that account is no longer the signed-in one.
+#[derive(Serialize)]
+pub struct AccountMessages {
+    account: AccountView,
+    messages: Vec<OrganizationMessage>,
+}
+
+/// The current messages of the account's organizations; `None` when signed
+/// out, no messages on a server too old to have them.
 #[tauri::command]
-pub async fn sync_account_messages() -> Result<Vec<OrganizationMessage>> {
-    let Some(stored) = saved()?.filter(|stored| !stored.needs_sign_in) else { return Ok(Vec::new()) };
+pub async fn sync_account_messages() -> Result<Option<AccountMessages>> {
+    let Some(account) = account_status()? else { return Ok(None) };
     let response = account_request(
-        |account| *account == stored.account,
+        |current| *current == account,
         |http, server| http.get(endpoint(server, "/api/v1/messages")),
     )
     .await?;
     match response.status() {
         StatusCode::OK => {}
-        StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => return Ok(Vec::new()),
+        StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => {
+            return Ok(Some(AccountMessages { account, messages: Vec::new() }));
+        }
         _ => return Err(SERVER_ERROR),
     }
     let mut messages = response.sync_json::<MessagesAnswer>().await.map_err(|_| SERVER_ERROR)?.messages;
@@ -1710,16 +1773,17 @@ pub async fn sync_account_messages() -> Result<Vec<OrganizationMessage>> {
         let body = &mut message.body;
         body.truncate(body.char_indices().nth(8000).map_or(body.len(), |(i, _)| i));
     }
-    Ok(messages)
+    Ok(Some(AccountMessages { account, messages }))
 }
 
-/// Tell the server this account has been shown a message, so its other
-/// devices leave it out. A message removed meanwhile is fine.
+/// Tell the server that `account` has been shown a message, so its other
+/// devices leave it out. Refused once another account, or another sign-in of
+/// the same one, has taken its place. A message removed meanwhile is fine.
 #[tauri::command]
-pub async fn sync_account_message_seen(id: String) -> Result<()> {
+pub async fn sync_account_message_seen(account: AccountView, id: String) -> Result<()> {
     let id = uuid::Uuid::parse_str(&id).map_err(|_| SERVER_ERROR)?;
     let response = account_request(
-        |_| true,
+        |current| *current == account,
         |http, server| http.post(endpoint(server, &format!("/api/v1/messages/{id}/seen"))),
     )
     .await?;

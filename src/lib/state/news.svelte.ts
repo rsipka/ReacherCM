@@ -9,7 +9,10 @@
  */
 import { newsFetch, syncAccountMessages, syncAccountMessageSeen } from '#lib/ipc/news.js';
 import { currentNews, localized, markSeen, today, unseenNews, type NewsItem } from '#lib/news/news.js';
-import { currentMessages, messageItem, startMessages, unreportedMessages, type OrganizationMessage, type PopupItem } from '#lib/news/messages.js';
+import {
+	currentMessages, itemsFor, messageItem, sameSignIn, startMessages, unreportedMessages,
+	type AccountMessages, type MessageAccount, type OrganizationMessage, type PopupItem
+} from '#lib/news/messages.js';
 import { getSettings, updateSetting } from '#lib/state/settings.svelte.js';
 import { getLocale } from '#lib/state/i18n.svelte.js';
 import { addToast } from '#lib/state/toasts.svelte.js';
@@ -30,6 +33,8 @@ let waitFor: 'start' | 'show' = 'start';
 /** Dialogs already open when Show was pressed (Settings itself): those may
  *  stay under the popup. Any dialog that opens later makes it wait. */
 let allowed: Element[] = [];
+/** The signed-in Sync account; undefined until it is known. */
+let account: MessageAccount | null | undefined;
 
 export const newsState = {
 	get items() { return items; },
@@ -40,6 +45,27 @@ export const newsState = {
 /** Title and body of an item in the app's language. */
 export function newsText(item: NewsItem): { title: string; body: string } {
 	return localized(item, getLocale());
+}
+
+/** The Sync account changed, or is being signed out: messages read for any
+ *  other sign-in go at once, unseen, whether waiting or on screen. */
+export function setNewsAccount(next: MessageAccount | null): void {
+	account = next;
+	const left = itemsFor(items, next);
+	if (left.length === items.length) return;
+	items = left;
+	if (items.length > 0) return;
+	open = false;
+	stopWaiting();
+	waitFor = 'start';
+	allowed = [];
+}
+
+/** The signed-in account's messages. An answer that arrives after the
+ *  account changed is dropped. */
+async function readMessages(): Promise<AccountMessages | null> {
+	const answer = await syncAccountMessages();
+	return answer && (account === undefined || sameSignIn(answer.account, account)) ? answer : null;
 }
 
 async function current(): Promise<NewsItem[]> {
@@ -109,11 +135,12 @@ async function freshNews(): Promise<NewsItem[]> {
 
 async function freshMessages(): Promise<PopupItem[]> {
 	try {
-		const messages = await syncAccountMessages();
+		const answer = await readMessages();
+		if (!answer) return [];
 		const seen = getSettings().newsSeen;
 		// Shown here earlier while the server could not be reached.
-		reportSeen(unreportedMessages(messages, seen));
-		return startMessages(messages, today(), seen).map(messageItem);
+		for (const message of unreportedMessages(answer, seen)) reportSeen(answer.account, message);
+		return startMessages(answer, today(), seen).map((message) => messageItem(answer.account, message));
 	} catch (err) {
 		console.debug('Organization messages could not be read:', err);
 		return [];
@@ -121,10 +148,12 @@ async function freshMessages(): Promise<PopupItem[]> {
 }
 
 /** Offline is fine: this device remembers, and tells the server next start. */
-function reportSeen(messages: OrganizationMessage[]): void {
-	for (const message of messages) {
-		syncAccountMessageSeen(message.id).catch((err) => console.debug('Message could not be reported as seen:', err));
-	}
+function reportSeen(from: MessageAccount, message: OrganizationMessage): void {
+	syncAccountMessageSeen(from, message.id).catch((err) => console.debug('Message could not be reported as seen:', err));
+}
+
+function forAccount(list: PopupItem[]): PopupItem[] {
+	return account === undefined ? list : itemsFor(list, account);
 }
 
 /** Once per launch: the organizations' messages, then the project's news.
@@ -134,8 +163,11 @@ export async function startupNews(): Promise<void> {
 	startChecked = true;
 	const [messages, news] = await Promise.all([freshMessages(), freshNews()]);
 	// Show was pressed meanwhile: that one wins.
-	if (open || waitFor === 'show' || messages.length + news.length === 0) return;
-	items = [...messages, ...news];
+	if (open || waitFor === 'show') return;
+	// The account may have changed while the news was still being read.
+	const list = forAccount([...messages, ...news]);
+	if (list.length === 0) return;
+	items = list;
 	waitFor = 'start';
 	allowed = [];
 	showWhenFree();
@@ -147,11 +179,12 @@ export async function showAllNews(): Promise<void> {
 	loading = true;
 	const already = modals();
 	try {
-		const [messages, news] = await Promise.allSettled([syncAccountMessages(), current()]);
-		const list: PopupItem[] = [
-			...(messages.status === 'fulfilled' ? currentMessages(messages.value, today()).map(messageItem) : []),
+		const [messages, news] = await Promise.allSettled([readMessages(), current()]);
+		const answer = messages.status === 'fulfilled' ? messages.value : null;
+		const list = forAccount([
+			...(answer ? currentMessages(answer.messages, today()).map((message) => messageItem(answer.account, message)) : []),
 			...(news.status === 'fulfilled' ? news.value : [])
-		];
+		]);
 		if (list.length === 0) {
 			if (news.status === 'rejected') throw news.reason;
 			addToast(t('news.none'), 'info', 3000);
@@ -179,6 +212,8 @@ export function closeNews(): void {
 	const once = items.filter((item) => !item.message?.persistent);
 	const shown = once.map((item) => item.id);
 	const seen = getSettings().newsSeen;
-	reportSeen(once.flatMap((item) => (item.message && !item.message.seen ? [item.message] : [])));
+	for (const { account: from, message } of once) {
+		if (from && message && !message.seen) reportSeen(from, message);
+	}
 	if (shown.some((id) => !seen.includes(id))) updateSetting('newsSeen', markSeen(seen, shown));
 }

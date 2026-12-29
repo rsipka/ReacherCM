@@ -1,19 +1,20 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { NewsFeed } from '#lib/news/news.js';
-import type { OrganizationMessage } from '#lib/news/messages.js';
+import type { AccountMessages, MessageAccount } from '#lib/news/messages.js';
 
 /** news.json from the ReacherCM-Registry repository (a plain GET, nothing sent). */
 export async function newsFetch(): Promise<NewsFeed> {
 	return invoke<NewsFeed>('news_fetch');
 }
 
-/** Messages from the organizations of the signed-in Sync account; empty when
- *  signed out or when the server has none. */
-export async function syncAccountMessages(): Promise<OrganizationMessage[]> {
-	return (await invoke<OrganizationMessage[] | null>('sync_account_messages')) ?? [];
+/** Messages from the organizations of the signed-in Sync account; null when
+ *  signed out. */
+export async function syncAccountMessages(): Promise<AccountMessages | null> {
+	return invoke<AccountMessages | null>('sync_account_messages');
 }
 
-/** Tell the server this account has been shown a message. */
-export async function syncAccountMessageSeen(id: string): Promise<void> {
-	await invoke('sync_account_message_seen', { id });
+/** Tell the server that `account` has been shown a message. Fails when it is
+ *  no longer the signed-in one. */
+export async function syncAccountMessageSeen(account: MessageAccount, id: string): Promise<void> {
+	await invoke('sync_account_message_seen', { account, id });
 }
