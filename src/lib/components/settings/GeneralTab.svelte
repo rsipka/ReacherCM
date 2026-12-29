@@ -18,6 +18,7 @@
 	import ReportProblem from './ReportProblem.svelte';
 	import { getSettings, updateSetting, syncTraySettings } from '#lib/state/settings.svelte.js';
 	import { checkForUpdatesNow, getUpdaterState, openWhatsNew, setUpdateChannel } from '#lib/state/updater.svelte.js';
+	import { newsState, showAllNews } from '#lib/state/news.svelte.js';
 	import type { UpdateChannel } from '#lib/state/settings-store.js';
 	import { openSetupWizard } from '#lib/state/setup-wizard.svelte.js';
 	import { effectiveThreshold, MIN_PASTE_THRESHOLD } from '#lib/terminal/paste.js';
@@ -831,6 +832,26 @@
 				checked={settings.checkForUpdates}
 				label={t('settings.check_updates')}
 				onchange={onCheckForUpdatesChange}
+			/>
+		</div>
+	</div>
+
+	<!-- The project's news: shown once at start when something new is posted
+	     (#lib/state/news); Show lists every current item again. -->
+	<div class="setting-row">
+		<div class="setting-info">
+			<span class="setting-label">{t('settings.show_news')}</span>
+			<span class="setting-description">{t('settings.show_news_desc')}</span>
+		</div>
+		<div class="setting-control update-controls">
+			<button class="discord-link" onclick={() => void showAllNews()} disabled={newsState.loading}>
+				<span>{t('settings.show_news_now')}</span>
+			</button>
+			<Toggle
+				hideLabel
+				checked={settings.showNews}
+				label={t('settings.show_news')}
+				onchange={(checked) => updateSetting('showNews', checked)}
 			/>
 		</div>
 	</div>

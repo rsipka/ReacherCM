@@ -1,0 +1,240 @@
+/**
+ * The news popup at start and Settings > About > News, in a browser page with
+ * a stand-in for Tauri (news_fetch answers a made-up feed).
+ *
+ * What it proves:
+ *   - At start, the items this device has not shown appear, newest first,
+ *     expired, future and other-platform ones left out.
+ *   - Closing marks them shown: after a reload nothing appears.
+ *   - Show news at start off: the feed is not even read at start.
+ *   - Settings > About > News > Show lists every current item again; with
+ *     none, a notice says so.
+ *   - The app's language picks an item's translation.
+ *
+ * Needs Playwright's Chromium; skips cleanly without it. SHOT_DIR=<dir>
+ * saves screenshots.
+ *
+ * Run: node scripts/news-live-test.mjs
+ */
+
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
+import net from 'node:net';
+import path from 'node:path';
+
+const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+
+let chromium;
+try {
+	({ chromium } = await import('playwright'));
+} catch {
+	try {
+		({ chromium } = createRequire(import.meta.url)('playwright'));
+	} catch {
+		console.log('SKIP: playwright is not installed');
+		process.exit(0);
+	}
+}
+
+let failures = 0;
+const check = (name, cond, extra = '') => {
+	if (cond) console.log(`  PASS  ${name}`);
+	else {
+		failures++;
+		console.log(`  FAIL  ${name}${extra ? '\n        ' + extra : ''}`);
+	}
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, ms = 15000, step = 50) {
+	const end = Date.now() + ms;
+	while (Date.now() < end) {
+		if (await fn()) return true;
+		await sleep(step);
+	}
+	return false;
+}
+
+const port = await new Promise((resolve) => {
+	const s = net.createServer().listen(0, () => {
+		const p = s.address().port;
+		s.close(() => resolve(p));
+	});
+});
+const vite = spawn('npx', ['vite', 'dev', '--port', String(port), '--strictPort'], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
+let viteOut = '';
+vite.stdout.on('data', (d) => (viteOut += d));
+vite.stderr.on('data', (d) => (viteOut += d));
+const up = await until(async () => {
+	try {
+		return (await fetch(`http://localhost:${port}/`)).ok;
+	} catch {
+		return false;
+	}
+}, 60000, 250);
+if (!up) {
+	console.log('FAIL: vite did not start\n' + viteOut);
+	vite.kill();
+	process.exit(1);
+}
+
+
+
+
+const browser = await chromium.launch({ args: ['--disable-webgl', '--disable-3d-apis'] });
+const ctx = await browser.newContext({ viewport: { width: 1200, height: 760 }, colorScheme: 'dark', deviceScaleFactor: process.env.SHOT_DIR ? 2 : 1 });
+const page = await ctx.newPage();
+const pad = (n) => String(n).padStart(2, '0');
+const day = (offset) => {
+	const d = new Date();
+	d.setDate(d.getDate() + offset);
+	return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+const ITEMS = [
+	{ id: 'old-seen', date: day(-5), title: 'Seen before', body: 'Shown last week.' },
+	{ id: 'release', date: day(-1), title: 'Reacher CM 26.12.2 is out', body: '# What changed\n- News in the app\n- Faster start\nRead more at https://example.com/notes', link: 'https://example.com/post', linkLabel: 'Release notes', translations: { cs: { title: 'Vyšlo Reacher CM 26.12.2' } } },
+	{ id: 'today', date: day(0), title: 'Maintenance tonight', body: 'The demo server is down from 22:00 to 23:00.' },
+	{ id: 'expired', date: day(-40), title: 'Expired' },
+	{ id: 'future', date: day(3), title: 'Not yet' },
+	{ id: 'windows', date: day(-1), title: 'Windows only', platforms: ['windows'] }
+];
+let feed = { platform: 'linux', items: ITEMS };
+const calls = [];
+await page.addInitScript(() => {
+	if (!localStorage.getItem('reach-settings')) localStorage.setItem('reach-settings', JSON.stringify({ setupComplete: true, seenFeatures: ['devops', 'containers-k8s'], checkForUpdates: false, terminalBar: 'hidden', serverMonitoring: false, theme: 'dark', newsSeen: ['old-seen'] }));
+});
+page.on('pageerror', (e) => console.log(`  page error: ${e.message}`, process.env.STACK ? e.stack : ''));
+await page.exposeBinding('__bridge', async (_src, { cmd, args }) => {
+	calls.push({ cmd, args });
+	switch (cmd) {
+		case 'plugin:event|listen':
+			return args.handler;
+		case 'news_fetch':
+			return feed;
+		case 'vault_has_identity':
+		case 'credential_has_master_password':
+		case 'vault_auto_unlock':
+			return true;
+		case 'vault_is_locked':
+		case 'vault_is_held':
+			return false;
+		case 'session_list':
+		case 'saved_credential_list':
+		case 'session_list_folders':
+		case 'vault_list':
+		case 'vault_duplicates':
+		case 'ssh_list_connections':
+		case 'snippet_list':
+		case 'theme_list_installed':
+		case 'theme_fetch_registry':
+		case 'wireguard_list':
+		case 'wireguard_running':
+		case 'plugin:window|available_monitors':
+			return [];
+		case 'share_load':
+		case 'share_get_config':
+			return { enabled: false, iceServers: [] };
+		case 'mcp_status':
+			return { enabled: false, running: false, port: null, shared: [] };
+		case 'history_start':
+			return { recording: 'commands', paused: false, logFile: null };
+		default:
+			return null;
+	}
+});
+await page.addInitScript(() => {
+	const callbacks = new Map();
+	let next = 1;
+	window.__TAURI_INTERNALS__ = {
+		metadata: { currentWindow: { label: 'main' }, currentWebview: { windowLabel: 'main', label: 'main' } },
+		transformCallback(cb, once) {
+			const id = next++;
+			callbacks.set(id, (d) => {
+				if (once) callbacks.delete(id);
+				cb(d);
+			});
+			return id;
+		},
+		unregisterCallback(id) {
+			callbacks.delete(id);
+		},
+		invoke: (cmd, args) => window.__bridge({ cmd, args: args ?? {} }),
+		convertFileSrc: (p) => p
+	};
+	window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+});
+
+async function shot(name, sel = '[role="dialog"]') {
+	if (!process.env.SHOT_DIR) return;
+	await sleep(400);
+	const el = sel ? page.locator(sel).first() : page;
+	await el.screenshot({ path: `${process.env.SHOT_DIR}/${name}.png` }).catch(() => {});
+}
+const dialog = page.locator('.news');
+const titles = () => page.locator('.news h3').allTextContents();
+const stored = (key) => page.evaluate((k) => JSON.parse(localStorage.getItem('reach-settings'))[k], key);
+const setStored = (patch) =>
+	page.evaluate((p) => {
+		const s = JSON.parse(localStorage.getItem('reach-settings'));
+		localStorage.setItem('reach-settings', JSON.stringify({ ...s, ...p }));
+	}, patch);
+const fetches = () => calls.filter((c) => c.cmd === 'news_fetch').length;
+async function start() {
+	calls.length = 0;
+	await page.goto(`http://localhost:${port}/`);
+	await page.waitForSelector('.new-tab-btn', { timeout: 30000 });
+}
+async function closeDialog() {
+	await page.locator('[role="dialog"] button', { hasText: 'Close' }).last().click();
+	await until(async () => (await dialog.count()) === 0, 3000);
+}
+
+try {
+	await start();
+	check('the popup appears at start', await until(async () => (await dialog.count()) === 1, 8000));
+	check('only new, current items for this platform, newest first', JSON.stringify(await titles()) === JSON.stringify(['Maintenance tonight', 'Reacher CM 26.12.2 is out']), JSON.stringify(await titles()));
+	check('the body is drawn as a list with a link', (await page.locator('.news .item .bullet').count()) === 2 && (await page.locator('.news a', { hasText: 'https://example.com/notes' }).count()) === 1);
+	check('the item link has its label', (await page.locator('.news button.link', { hasText: 'Release notes' }).count()) === 1);
+	await shot('popup');
+	await closeDialog();
+	check('closing marks them shown', JSON.stringify(await stored('newsSeen')) === JSON.stringify(['old-seen', 'today', 'release']), JSON.stringify(await stored('newsSeen')));
+
+	await start();
+	await sleep(4500);
+	check('after a reload nothing appears', (await dialog.count()) === 0 && fetches() === 1);
+
+	feed = { platform: 'linux', items: [...ITEMS, { id: 'newer', date: day(0), title: 'One more' }] };
+	await setStored({ showNews: false });
+	await start();
+	await sleep(4500);
+	check('with Show news at start off the feed is not read', fetches() === 0 && (await dialog.count()) === 0);
+
+	await page.keyboard.press('Control+,');
+	await page.locator('text=About').first().click().catch(() => {});
+	const show = page.locator('.setting-row', { hasText: 'Show news at start' }).locator('button', { hasText: 'Show' });
+	await show.waitFor({ timeout: 5000 });
+	await shot('settings-row', '.setting-row:has-text("Show news at start")');
+	await show.click();
+	check('Settings > About > Show lists every current item', await until(async () => JSON.stringify(await titles()) === JSON.stringify(['Maintenance tonight', 'One more', 'Reacher CM 26.12.2 is out', 'Seen before']), 5000), JSON.stringify(await titles()));
+	await closeDialog();
+	check('the toggle is off in Settings', (await page.locator('.setting-row', { hasText: 'Show news at start' }).locator('[role="switch"], input[type="checkbox"]').first().evaluate((el) => el.getAttribute('aria-checked') ?? String(el.checked))) === 'false');
+
+	feed = { platform: 'linux', items: [] };
+	await show.click();
+	check('with no news a notice says so', await until(async () => (await page.locator('text=No news right now.').count()) > 0, 4000));
+
+	feed = { platform: 'linux', items: ITEMS };
+	await setStored({ showNews: true, newsSeen: [], locale: 'cs' });
+	await start();
+	check('Czech picks the translation', await until(async () => (await titles()).includes('Vyšlo Reacher CM 26.12.2'), 8000), JSON.stringify(await titles()));
+	await shot('popup-cs');
+} catch (e) {
+	failures++;
+	console.log(`  FAIL  ${e.message}`);
+} finally {
+	await browser.close();
+	vite.kill();
+}
+
+console.log(failures ? `\n${failures} failed` : '\nall passed');
+process.exit(failures ? 1 : 0);

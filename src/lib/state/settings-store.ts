@@ -121,6 +121,10 @@ export interface Settings {
 	 *  Settings > General > Check now asks, so nothing goes out on its own. */
 	checkForUpdates: boolean;
 	updateChannel: UpdateChannel;
+	/** At start, read the project's news (news.json in ReacherCM-Registry)
+	 *  and show what this device has not shown yet. Off: nothing is read
+	 *  until Settings > About > News > Show is pressed. */
+	showNews: boolean;
 	/** The chime when a notification (toast) appears. Off by default on phones
 	 *  and tablets, where the system's own sounds already say enough. */
 	playSounds: boolean;
@@ -294,6 +298,9 @@ export interface Settings {
 	 * first time should not be told which three corners of it are recent.
 	 */
 	seenFeatures: string[];
+	/** Ids of the news items this device has shown (#lib/news/news), newest
+	 *  last. Device state, never synced. */
+	newsSeen: string[];
 
 	/**
 	 * DevOps workspaces switched on, by id from `#lib/state/devops`.
@@ -360,6 +367,7 @@ export const defaults: Settings = {
 	checkAddresses: true,
 	checkForUpdates: true,
 	updateChannel: defaultUpdateChannel,
+	showNews: true,
 	playSounds: !isMobile(),
 	terminalBellSound: !isMobile(),
 	terminalBellFlash: isMobile(),
@@ -423,6 +431,7 @@ export const defaults: Settings = {
 	communityPromptDismissed: false,
 	communityPromptLastShown: 0,
 	seenFeatures: [],
+	newsSeen: [],
 	devopsTools: [],
 	autoLockMinutes: 0,
 	lockOnSystemLock: false,
@@ -488,6 +497,7 @@ export function readStoredSettings(parsed: Partial<Settings>): Settings {
 	settings.serverMonitoring = parsed.serverMonitoring ?? defaults.serverMonitoring;
 	settings.checkAddresses = parsed.checkAddresses ?? defaults.checkAddresses;
 	settings.checkForUpdates = parsed.checkForUpdates ?? defaults.checkForUpdates;
+	settings.showNews = typeof parsed.showNews === 'boolean' ? parsed.showNews : defaults.showNews;
 	if (parsed.updateChannel === 'release' || parsed.updateChannel === 'prerelease' || parsed.updateChannel === 'nightly') {
 		settings.updateChannel = parsed.updateChannel;
 	}
@@ -563,6 +573,9 @@ export function readStoredSettings(parsed: Partial<Settings>): Settings {
 	// Absent for anyone upgrading, which is exactly who should see the
 	// badges — so it stays empty rather than being seeded.
 	settings.seenFeatures = parsed.seenFeatures ?? defaults.seenFeatures;
+	settings.newsSeen = Array.isArray(parsed.newsSeen)
+		? parsed.newsSeen.filter((id): id is string => typeof id === 'string').slice(-200)
+		: [];
 	// A fresh install starts with every DevOps tool off, so Reach opens
 	// as a remote-access app. Anyone upgrading has had Ansible and
 	// OpenTofu in the tab bar all along, and an update should not take

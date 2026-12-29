@@ -116,7 +116,7 @@ test('saved choices survive a restart and older journals adopt defaults', () => 
 	});
 	const saved = JSON.parse(JSON.stringify({ ...legacy, catalogVersion: 3, skipped: ['theme', 'theme', 'unknown'] }));
 	assert.deepEqual(readPreferenceJournal(saved), {
-		initialized: true, pending: {}, remote: { locale: 'cs' }, skipped: ['updateChannel', 'theme', 'titlebarButtons', 'startLayout', 'sessionLogMaskSecrets', 'lockWhenHidden'], catalogVersion: PREFERENCE_CATALOG_VERSION, seed: ['tabStyle'],
+		initialized: true, pending: {}, remote: { locale: 'cs' }, skipped: ['updateChannel', 'showNews', 'theme', 'titlebarButtons', 'startLayout', 'sessionLogMaskSecrets', 'lockWhenHidden'], catalogVersion: PREFERENCE_CATALOG_VERSION, seed: ['tabStyle'],
 	});
 });
 
@@ -261,14 +261,14 @@ test('first opt-in only seeds missing values and preserves a value another devic
 
 test('an expanded journal keeps the newly supported log folder local by default', () => {
 	const previous = readPreferenceJournal({ catalogVersion: 2, skipped: ['theme'] });
-	assert.deepEqual(previous.skipped, ['updateChannel', 'theme', 'titlebarButtons', 'startLayout', 'sessionLogFolder', 'sessionLogMaskSecrets', 'lockWhenHidden']);
+	assert.deepEqual(previous.skipped, ['updateChannel', 'showNews', 'theme', 'titlebarButtons', 'startLayout', 'sessionLogFolder', 'sessionLogMaskSecrets', 'lockWhenHidden']);
 	setPreferenceIncluded(previous, 'sessionLogFolder', true);
-	assert.deepEqual(readPreferenceJournal(previous).skipped, ['updateChannel', 'theme', 'titlebarButtons', 'startLayout', 'sessionLogMaskSecrets', 'lockWhenHidden']);
+	assert.deepEqual(readPreferenceJournal(previous).skipped, ['updateChannel', 'showNews', 'theme', 'titlebarButtons', 'startLayout', 'sessionLogMaskSecrets', 'lockWhenHidden']);
 });
 
 test('text log masking can sync with the shared patterns after opting in', async () => {
 	const state = readPreferenceJournal({ initialized: true, catalogVersion: 4, skipped: ['theme'] });
-	assert.deepEqual(state.skipped, ['updateChannel', 'theme', 'titlebarButtons', 'startLayout', 'sessionLogMaskSecrets', 'lockWhenHidden']);
+	assert.deepEqual(state.skipped, ['updateChannel', 'showNews', 'theme', 'titlebarButtons', 'startLayout', 'sessionLogMaskSecrets', 'lockWhenHidden']);
 	setPreferenceIncluded(state, 'sessionLogMaskSecrets', true);
 	const values = encodePreferences({ sessionLogMaskSecrets: true, historyPatterns: 'example-[0-9]+' });
 	state.pending = { historyPatterns: values.historyPatterns };
@@ -279,16 +279,16 @@ test('text log masking can sync with the shared patterns after opting in', async
 	}, () => values, () => true, () => {});
 	assert.deepEqual(incoming, values);
 	assert.deepEqual(decodePreferences(incoming), { sessionLogMaskSecrets: true, historyPatterns: 'example-[0-9]+' });
-	assert.deepEqual(readPreferenceJournal(state).skipped, ['updateChannel', 'theme', 'titlebarButtons', 'startLayout', 'lockWhenHidden']);
+	assert.deepEqual(readPreferenceJournal(state).skipped, ['updateChannel', 'showNews', 'theme', 'titlebarButtons', 'startLayout', 'lockWhenHidden']);
 });
 
 test('a catalog 5 journal syncs tab style and keeps top bar buttons and update channel local', () => {
 	const state = readPreferenceJournal({ initialized: true, catalogVersion: 5, skipped: ['theme', 'fontSize'], seed: ['locale'] });
-	assert.deepEqual(state.skipped, ['updateChannel', 'theme', 'fontSize', 'titlebarButtons', 'startLayout', 'lockWhenHidden']);
+	assert.deepEqual(state.skipped, ['updateChannel', 'showNews', 'theme', 'fontSize', 'titlebarButtons', 'startLayout', 'lockWhenHidden']);
 	assert.deepEqual(state.seed, ['locale', 'tabStyle']);
 	setPreferenceIncluded(state, 'titlebarButtons', true);
 	const again = readPreferenceJournal(JSON.parse(JSON.stringify(state)));
-	assert.deepEqual(again.skipped, ['updateChannel', 'theme', 'fontSize', 'startLayout', 'lockWhenHidden']);
+	assert.deepEqual(again.skipped, ['updateChannel', 'showNews', 'theme', 'fontSize', 'startLayout', 'lockWhenHidden']);
 	assert.ok(again.seed.includes('titlebarButtons'));
 	const fresh = readPreferenceJournal({});
 	assert.ok(fresh.skipped.includes('titlebarButtons') && fresh.skipped.includes('updateChannel') && !fresh.skipped.includes('tabStyle'));
@@ -296,7 +296,7 @@ test('a catalog 5 journal syncs tab style and keeps top bar buttons and update c
 
 test('a catalog 6 journal keeps its choices and the new start layout local', () => {
 	const state = readPreferenceJournal({ initialized: true, catalogVersion: 6, skipped: ['theme'], seed: ['locale'] });
-	assert.deepEqual(state.skipped, ['theme', 'startLayout', 'lockWhenHidden']);
+	assert.deepEqual(state.skipped, ['showNews', 'theme', 'startLayout', 'lockWhenHidden']);
 	assert.deepEqual(state.seed, ['locale']);
 	setPreferenceIncluded(state, 'startLayout', true);
 	const again = readPreferenceJournal(JSON.parse(JSON.stringify(state)));
@@ -306,13 +306,24 @@ test('a catalog 6 journal keeps its choices and the new start layout local', () 
 
 test('a catalog 7 journal keeps its choices and the new lock when hidden local', () => {
 	const state = readPreferenceJournal({ initialized: true, catalogVersion: 7, skipped: ['theme'], seed: ['locale'] });
-	assert.deepEqual(state.skipped, ['theme', 'lockWhenHidden']);
+	assert.deepEqual(state.skipped, ['showNews', 'theme', 'lockWhenHidden']);
 	assert.deepEqual(state.seed, ['locale']);
 	setPreferenceIncluded(state, 'lockWhenHidden', true);
 	const again = readPreferenceJournal(JSON.parse(JSON.stringify(state)));
-	assert.deepEqual(again.skipped, ['theme']);
+	assert.deepEqual(again.skipped, ['showNews', 'theme']);
 	assert.ok(again.seed.includes('lockWhenHidden'));
 	assert.ok(readPreferenceJournal({}).skipped.includes('lockWhenHidden'));
+});
+
+test('a catalog 8 journal keeps its choices and the new show news local', () => {
+	const state = readPreferenceJournal({ initialized: true, catalogVersion: 8, skipped: ['theme'], seed: ['locale'] });
+	assert.deepEqual(state.skipped, ['showNews', 'theme']);
+	assert.deepEqual(state.seed, ['locale']);
+	setPreferenceIncluded(state, 'showNews', true);
+	const again = readPreferenceJournal(JSON.parse(JSON.stringify(state)));
+	assert.deepEqual(again.skipped, ['theme']);
+	assert.ok(again.seed.includes('showNews'));
+	assert.ok(readPreferenceJournal({}).skipped.includes('showNews'));
 });
 
 test('a missing log folder can be held back while other preference edits are sent', async () => {
