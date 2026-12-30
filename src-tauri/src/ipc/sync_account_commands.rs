@@ -1057,13 +1057,20 @@ async fn account_request(
     // getting or refreshing the access token takes turns, so refresh-token
     // rotation stays serialized while a slow vault transfer runs unlocked and
     // does not leave the other requests waiting until they report "busy".
+    let first;
     let (server, http, mut access) = {
         let _action = lock_account_request().await?;
         let mut stored = account_for(&matches)?;
         let server = origin(&stored.account.server)?;
         let http = http(&server)?;
         let access = access_for(&http, &server, &mut stored).await?;
+        first = stored.account;
         (server, http, access)
+    };
+    // The account can change while a request is in flight. A retry goes to the
+    // first server, so it must never use another account's credentials.
+    let matches = |account: &AccountView| {
+        account.server == first.server && account.username == first.username && matches(account)
     };
     for attempt in 0..2 {
         let response = request(&http, &server)
@@ -1075,7 +1082,7 @@ async fn account_request(
             return Ok(response);
         }
         let _action = lock_account_request().await?;
-        let mut stored = account_for(&matches)?;
+        let mut stored = account_for(matches)?;
         if attempt == 0 {
             // Another request may have refreshed while this one was in flight.
             let fresh = access_for(&http, &server, &mut stored).await?;
@@ -1217,6 +1224,148 @@ mod tests {
             clear_vault_test_account().await;
             service.abort();
             assert_eq!(info.unwrap(), expected);
+        }
+    }
+
+    #[cfg(desktop)]
+    #[tokio::test]
+    async fn organization_messages_are_read_and_reported_seen() {
+        use axum::extract::Path;
+        let _account = VAULT_TEST_ACCOUNT.lock().await;
+        assert!(sync_account_messages(true).await.unwrap().is_none(), "signed out");
+        const ID: &str = "70000000-0000-4000-8000-000000000041";
+        let body = format!(
+            r#"{{"messages":[
+                {{"id":"{ID}","organization_id":"x","organization_name":"Example\u0007 Team","title":"Hello","body":"a\nb",
+                  "persistent":true,"until":"2027-01-05","created_at":"2026-12-29T10:00:00Z","seen":true}},
+                {{"id":"../me","organization_name":"x","title":"bad id","created_at":"2026-12-29T10:00:00Z"}}]}}"#
+        );
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let router = Router::new()
+            .route("/api/v1/messages", get(move || async move { body }))
+            .route("/api/v1/messages/{id}/seen", axum::routing::post({
+                let seen = seen.clone();
+                move |Path(id): Path<String>| async move {
+                    seen.lock().unwrap().push(id);
+                    StatusCode::NO_CONTENT
+                }
+            }));
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let service = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let account = seed_vault_test_account(&url, "member").await;
+        let messages = sync_account_messages(true).await;
+        let reported = sync_account_message_seen(account.clone(), ID.into()).await;
+        let refused = sync_account_message_seen(account.clone(), "../me".into()).await;
+        // The same person signed in again is a new device, not this one.
+        seed_vault_test_account(&url, "member").await;
+        let other_device = sync_account_message_seen(account.clone(), ID.into()).await;
+        clear_vault_test_account().await;
+        service.abort();
+
+        // A server without messages.
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let service = tokio::spawn(async move { axum::serve(listener, Router::new()).await.unwrap() });
+        seed_vault_test_account(&url, "member").await;
+        let older = sync_account_messages(true).await;
+        clear_vault_test_account().await;
+        service.abort();
+
+        let answer = messages.unwrap().unwrap();
+        assert!(answer.account == account);
+        let messages = answer.messages;
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].organization_name, "Example Team");
+        assert_eq!(messages[0].body, "a\nb");
+        assert!(messages[0].persistent && messages[0].seen);
+        assert_eq!(messages[0].until.as_deref(), Some("2027-01-05"));
+        reported.unwrap();
+        assert!(refused.is_err());
+        assert_eq!(other_device, Err(REVOKED));
+        assert_eq!(*seen.lock().unwrap(), [ID]);
+        assert!(older.unwrap().unwrap().messages.is_empty());
+    }
+
+    #[cfg(desktop)]
+    #[tokio::test]
+    async fn organization_messages_are_read_page_by_page() {
+        let _account = VAULT_TEST_ACCOUNT.lock().await;
+        let queries = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let router = Router::new().route("/api/v1/messages", get({
+            let queries = queries.clone();
+            move |uri: Uri| async move {
+                let query = uri.query().unwrap_or_default().to_owned();
+                // Three pages; the second repeats a message of the first.
+                let (from, next) = match query.split_once("&after=") {
+                    None => (0, r#","next":"1.a b""#),
+                    Some((_, "1.a+b")) => (49, r#","next":"2""#),
+                    Some(_) => (99, ""),
+                };
+                queries.lock().unwrap().push(query);
+                let messages: Vec<_> = (from..from + 50).map(|i| format!(
+                    r#"{{"id":"70000000-0000-4000-8000-{i:012}","organization_name":"x","title":"{i}","created_at":"2026-12-29T10:00:00Z"}}"#
+                )).collect();
+                format!(r#"{{"messages":[{}]{next}}}"#, messages.join(","))
+            }
+        }));
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let service = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        seed_vault_test_account(&url, "member").await;
+        let unseen = sync_account_messages(true).await;
+        let all = sync_account_messages(false).await;
+        clear_vault_test_account().await;
+        service.abort();
+
+        let titles: Vec<_> = unseen.unwrap().unwrap().messages.into_iter().map(|message| message.title).collect();
+        assert_eq!(titles, (0..149).map(|i| i.to_string()).collect::<Vec<_>>());
+        assert_eq!(all.unwrap().unwrap().messages.len(), 149);
+        assert_eq!(*queries.lock().unwrap(), [
+            "unseen=true", "unseen=true&after=1.a+b", "unseen=true&after=2",
+            "unseen=false", "unseen=false&after=1.a+b", "unseen=false&after=2",
+        ]);
+    }
+
+    /// The account changes while a request is in flight and its server then
+    /// answers 401: the new account's credentials must not go to that server,
+    /// for a receipt or for a request with a looser account check.
+    #[cfg(desktop)]
+    #[tokio::test]
+    async fn a_retry_never_sends_another_accounts_credentials() {
+        use axum::http::{HeaderMap, Method};
+        let _account = VAULT_TEST_ACCOUNT.lock().await;
+        for receipt in [true, false] {
+            const NEW: &str = "http://127.0.0.1:9/";
+            let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let router = Router::new().fallback({
+                let requests = requests.clone();
+                move |method: Method, uri: Uri, headers: HeaderMap, body: String| async move {
+                    let authorization = headers.get("authorization").and_then(|v| v.to_str().ok()).unwrap_or_default();
+                    requests.lock().unwrap().push(format!("{method} {uri} {authorization} {body}"));
+                    seed_vault_test_tokens(NEW, "other", "new-access".into(), "new-refresh".into(), "new-device".into()).await;
+                    StatusCode::UNAUTHORIZED
+                }
+            });
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let service = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+            let account = seed_vault_test_account(&url, "member").await;
+            let result = if receipt {
+                sync_account_message_seen(account, "70000000-0000-4000-8000-000000000041".into()).await
+            } else {
+                account_request(|_| true, |http, server| http.get(endpoint(server, "/api/v1/me"))).await.map(|_| ())
+            };
+            let current = account_status();
+            clear_vault_test_account().await;
+            service.abort();
+
+            assert_eq!(result, Err(REVOKED));
+            let requests = requests.lock().unwrap();
+            assert_eq!(requests.len(), 1, "{requests:?}");
+            assert!(!requests[0].contains("new-"), "{requests:?}");
+            // The new account stays signed in.
+            assert!(current.unwrap().is_some_and(|account| account.server == NEW && account.username == "other"));
         }
     }
 
@@ -1599,4 +1748,113 @@ pub(crate) async fn link_pass(server: &str, agent: &str, host: &str, port: u16) 
         return Err(link_error(response).await);
     }
     response.sync_json::<LinkPass>().await.map_err(|_| SERVER_ERROR)
+}
+
+// Messages an organization's owner or admins post on the Sync server for
+// its members, shown in the popup at start (src/lib/state/news.svelte.ts).
+
+/// A current message for the signed-in account.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct OrganizationMessage {
+    pub id: String,
+    pub organization_name: String,
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    /// Shown at every start; otherwise once per account.
+    #[serde(default)]
+    pub persistent: bool,
+    /// Last day shown, YYYY-MM-DD; without it, until removed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
+    pub created_at: String,
+    /// Already shown to this account, on this or another device.
+    #[serde(default)]
+    pub seen: bool,
+}
+
+#[derive(Deserialize)]
+struct MessagesAnswer {
+    messages: Vec<OrganizationMessage>,
+    /// Where the next page starts; absent on the last one.
+    #[serde(default)]
+    next: Option<String>,
+}
+
+/// Messages with the account they were read for. The app drops them when
+/// that account is no longer the signed-in one.
+#[derive(Serialize)]
+pub struct AccountMessages {
+    account: AccountView,
+    messages: Vec<OrganizationMessage>,
+}
+
+/// Pages read at most, 50 messages each, in case a server never ends them.
+const MESSAGE_PAGES: usize = 40;
+
+/// The current messages of the account's organizations; `None` when signed
+/// out, no messages on a server too old to have them. With `unseen`, the
+/// server leaves out one-time messages the account has been shown.
+#[tauri::command]
+pub async fn sync_account_messages(unseen: bool) -> Result<Option<AccountMessages>> {
+    let Some(account) = account_status()? else { return Ok(None) };
+    let mut messages = Vec::new();
+    let mut known = std::collections::HashSet::new();
+    let mut after: Option<String> = None;
+    for _ in 0..MESSAGE_PAGES {
+        let response = account_request(
+            |current| *current == account,
+            |http, server| {
+                let mut url = endpoint(server, "/api/v1/messages");
+                url.query_pairs_mut().append_pair("unseen", if unseen { "true" } else { "false" });
+                if let Some(after) = &after {
+                    url.query_pairs_mut().append_pair("after", after);
+                }
+                http.get(url)
+            },
+        )
+        .await?;
+        match response.status() {
+            StatusCode::OK => {}
+            StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => break,
+            _ => return Err(SERVER_ERROR),
+        }
+        let page = response.sync_json::<MessagesAnswer>().await.map_err(|_| SERVER_ERROR)?;
+        for mut message in page.messages {
+            // The popup needs unique ids.
+            if uuid::Uuid::parse_str(&message.id).is_err() || !known.insert(message.id.clone()) {
+                continue;
+            }
+            for text in [&mut message.organization_name, &mut message.title] {
+                text.retain(|c| !c.is_control());
+                text.truncate(text.char_indices().nth(200).map_or(text.len(), |(i, _)| i));
+            }
+            let body = &mut message.body;
+            body.truncate(body.char_indices().nth(8000).map_or(body.len(), |(i, _)| i));
+            messages.push(message);
+        }
+        after = page.next.filter(|next| !next.is_empty() && next.len() <= 256);
+        if after.is_none() {
+            break;
+        }
+    }
+    Ok(Some(AccountMessages { account, messages }))
+}
+
+/// Tell the server that `account` has been shown a message, so its other
+/// devices leave it out. Refused once another account, or another sign-in of
+/// the same one, has taken its place. A message removed meanwhile is fine.
+#[tauri::command]
+pub async fn sync_account_message_seen(account: AccountView, id: String) -> Result<()> {
+    let id = uuid::Uuid::parse_str(&id).map_err(|_| SERVER_ERROR)?;
+    let response = account_request(
+        |current| *current == account,
+        |http, server| http.post(endpoint(server, &format!("/api/v1/messages/{id}/seen"))),
+    )
+    .await?;
+    match response.status() {
+        StatusCode::NO_CONTENT | StatusCode::NOT_FOUND => Ok(()),
+        _ => Err(SERVER_ERROR),
+    }
 }

@@ -16,6 +16,7 @@
 	import { syncAccountErrorKey } from '#lib/sync/account.js';
 	import { PREFERENCE_CATALOG, PREFERENCE_KEYS, unavailablePreferenceKeys, type PreferenceKey } from '#lib/sync/preference-catalog.js';
 	import { t } from '#lib/state/i18n.svelte.js';
+	import { setNewsAccount } from '#lib/state/news.svelte.js';
 	import { checkSyncServer, syncServer } from '#lib/state/sync-server.svelte.js';
 	import { APP_SYNC_FEATURES } from '#lib/sync/server-features.js';
 
@@ -139,12 +140,15 @@
 		checkResult = '';
 		error = '';
 		message = '';
+		// Telling the server can take a while; its messages go right away.
+		setNewsAccount(null);
 		try {
 			const revoked = await invoke<boolean>('sync_account_sign_out');
 			bindPreferenceAccount(null);
 			setupVaults = false;
 			if (!revoked) message = 'sync_account.signed_out_locally';
 		} catch (cause) {
+			setNewsAccount(getSyncAccount());
 			error = syncAccountErrorKey(cause);
 		} finally {
 			action = null;

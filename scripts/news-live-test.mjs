@@ -15,6 +15,13 @@
  *   - Turning news off cancels a start popup that is still waiting, but
  *     Show keeps working.
  *   - The app's language picks an item's translation.
+ *   - Messages from the Sync account's organizations come first, even with
+ *     Show news at start off. Closing reports the one-time ones to the
+ *     server and never the persistent ones, which are back at the next
+ *     start. If the server cannot be told, this device still remembers.
+ *   - When the Sync account changes, its messages leave the popup, waiting
+ *     or open, and an answer still on its way is dropped. Nothing is
+ *     reported, and the next account gets its own messages.
  *
  * Needs Playwright's Chromium; skips cleanly without it. SHOT_DIR=<dir>
  * saves screenshots.
@@ -104,6 +111,10 @@ const ITEMS = [
 	{ id: 'windows', date: day(-1), title: 'Windows only', platforms: ['windows'] }
 ];
 let feed = { platform: 'linux', items: ITEMS };
+let messages = [];
+let account = { server: 'https://sync.example.com/', username: 'alex', deviceId: 'd1' };
+let messagesDelay = 0;
+let seenFails = false;
 let fetchDelay = 0;
 const calls = [];
 await page.addInitScript(() => {
@@ -118,6 +129,21 @@ await page.exposeBinding('__bridge', async (_src, { cmd, args }) => {
 		case 'news_fetch':
 			await sleep(fetchDelay);
 			return feed;
+		case 'sync_account_messages':
+		{
+			const answer = account && { account, messages: messages.filter((m) => !args.unseen || m.persistent || !m.seen) };
+			await sleep(messagesDelay);
+			return answer;
+		}
+		case 'sync_account_status':
+			return account;
+		case 'sync_account_sign_out':
+			account = null;
+			return true;
+		case 'sync_account_message_seen':
+			if (seenFails) throw new Error('offline');
+			messages = messages.map((m) => (m.id === args.id ? { ...m, seen: true } : m));
+			return null;
 		case 'vault_has_identity':
 		case 'credential_has_master_password':
 		case 'vault_auto_unlock':
@@ -299,6 +325,104 @@ try {
 	await start();
 	check('Czech picks the translation', await until(async () => (await titles()).includes('Vyšlo Reacher CM 26.12.2'), 8000), JSON.stringify(await titles()));
 	await shot('popup-cs');
+
+	const reported = () => calls.filter((c) => c.cmd === 'sync_account_message_seen').map((c) => c.args.id);
+	const message = (id, title, extra) => ({ id, organizationName: 'Example Team', title, body: '', persistent: false, createdAt: new Date().toISOString(), seen: false, ...extra });
+	messages = [
+		message('m1', 'New jump host', { body: 'Use the new jump host from Monday.\n- The old one stops on Friday\n- Ask in the team chat if a session fails' }),
+		message('m2', 'Production freeze', { body: 'No changes on production servers this week.', persistent: true }),
+		message('m3', 'Seen on the phone', { seen: true })
+	];
+	await setStored({ showNews: true, newsSeen: ['old-seen', 'today'], locale: 'en' });
+	await start();
+	await until(async () => (await dialog.count()) === 1, 8000);
+	check('organization messages come before the news', JSON.stringify(await titles()) === JSON.stringify(['New jump host', 'Production freeze', 'Reacher CM 26.12.2 is out']), JSON.stringify(await titles()));
+	check('with their sender, and the persistent one marked', JSON.stringify((await page.locator('.news .from').allTextContents()).map((s) => s.trim())) === JSON.stringify(['From Example Team', 'From Example Team · shown at every start']), JSON.stringify(await page.locator('.news .from').allTextContents()));
+	await closeDialog();
+	check('closing reports only the one-time message', await until(() => JSON.stringify(reported()) === JSON.stringify(['m1']), 2000), JSON.stringify(reported()));
+
+	await setStored({ showNews: false });
+	await start();
+	check('the persistent message is back at the next start, with news off', await until(async () => JSON.stringify(await titles()) === JSON.stringify(['Production freeze']), 8000) && fetches() === 0, JSON.stringify(await titles()));
+	check('alone it is titled Messages', (await page.locator('[role="dialog"]').first().textContent()).includes('Messages'));
+	await shot('messages');
+	await closeDialog();
+
+	// News turned off while the start popup waits: only the news is dropped.
+	await setStored({ showNews: true, newsSeen: [] });
+	await start();
+	await addDialog();
+	await until(async () => fetches() === 1, 8000);
+	await sleep(800);
+	await openAbout();
+	await page.locator('.setting-row', { hasText: 'Show news at start' }).locator('[role="switch"], input[type="checkbox"]').first().click();
+	await removeDialog();
+	await page.keyboard.press('Escape');
+	check('turning news off keeps a waiting organization message', await until(async () => JSON.stringify(await titles()) === JSON.stringify(['Production freeze']), 5000), JSON.stringify(await titles()));
+	await closeDialog();
+
+	seenFails = true;
+	messages = [message('m4', 'Posted while offline')];
+	await start();
+	await until(async () => (await dialog.count()) === 1, 8000);
+	await closeDialog();
+	seenFails = false;
+	await start();
+	await until(() => reported().length > 0, 8000);
+	await sleep(1000);
+	check('a report that failed is sent at the next start, and the message stays away', JSON.stringify(reported()) === JSON.stringify(['m4']) && (await dialog.count()) === 0, JSON.stringify(reported()));
+
+	await page.keyboard.press('Control+,');
+	await page.locator('text=About').first().click().catch(() => {});
+	await show.click();
+	check('Show asks for seen messages too, the start does not', JSON.stringify(calls.filter((c) => c.cmd === 'sync_account_messages').map((c) => c.args.unseen)) === JSON.stringify([true, false]));
+	check('Settings > About > Show lists the messages too', await until(async () => (await titles())[0] === 'Posted while offline' && (await titles()).length > 1, 5000), JSON.stringify(await titles()));
+	await closeDialog();
+
+	// The account changes: the app looks again when its window gets focus.
+	const switchTo = async (next) => {
+		account = next;
+		await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+	};
+	const alex = account;
+	const sam = { server: 'https://other.example.com/', username: 'sam', deviceId: 'd2' };
+	messages = [message('m5', 'For alex only')];
+	await setStored({ showNews: true, newsSeen: ['old-seen', 'today'] });
+	await start();
+	await until(async () => (await titles()).length === 2, 8000);
+	await switchTo(sam);
+	check('an open popup loses the old account\'s message and keeps the news', await until(async () => JSON.stringify(await titles()) === JSON.stringify(['Reacher CM 26.12.2 is out']), 3000), JSON.stringify(await titles()));
+	await closeDialog();
+	check('and nothing is reported for it', reported().length === 0 && !JSON.stringify(await stored('newsSeen')).includes('m5'));
+
+	account = alex;
+	await setStored({ showNews: false, newsSeen: [] });
+	await start();
+	await addDialog();
+	await until(() => calls.some((c) => c.cmd === 'sync_account_messages'), 8000);
+	await sleep(500);
+	await switchTo(null);
+	await sleep(300);
+	await removeDialog();
+	await sleep(1200);
+	check('signing out drops a waiting message', (await dialog.count()) === 0 && reported().length === 0);
+
+	account = alex;
+	messagesDelay = 1500;
+	await start();
+	await until(() => calls.some((c) => c.cmd === 'sync_account_messages'), 8000);
+	await switchTo(sam);
+	await sleep(2500);
+	check('an answer for the old account is dropped', (await dialog.count()) === 0);
+	messagesDelay = 0;
+
+	// The same message id was shown to alex here, never to sam.
+	await setStored({ newsSeen: [`org:${JSON.stringify([alex.server, alex.username, 'm5'])}`] });
+	await start();
+	check('the next account gets its own message', await until(async () => JSON.stringify(await titles()) === JSON.stringify(['For alex only']), 8000) && reported().length === 0);
+	await closeDialog();
+	const receipt = calls.find((c) => c.cmd === 'sync_account_message_seen');
+	check('and its receipt names that account', JSON.stringify(receipt?.args.account) === JSON.stringify(sam), JSON.stringify(receipt));
 } catch (e) {
 	failures++;
 	console.log(`  FAIL  ${e.message}`);

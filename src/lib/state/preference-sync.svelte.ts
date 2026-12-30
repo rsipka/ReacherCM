@@ -5,6 +5,7 @@ import { clearLogFolderWarning, logFolderExists, warnAboutLogFolder } from '#lib
 import { getSettings, onPortableSettingChanged, applyPortableSettings } from '#lib/state/settings.svelte.js';
 import { encodePreferences, unavailablePreferenceKeys } from '#lib/sync/preference-catalog.js';
 import { devicePreferenceReport } from '#lib/sync/device-preferences.js';
+import { setNewsAccount } from '#lib/state/news.svelte.js';
 import { checkSyncServer } from '#lib/state/sync-server.svelte.js';
 import { defaults } from '#lib/state/settings-store.js';
 import {
@@ -88,6 +89,7 @@ export function bindPreferenceAccount(account: SyncAccount | null): void {
 	if (accountRevision && scope(current) === scope(account)) return;
 	accountRevision++;
 	current = account;
+	setNewsAccount(account);
 	updateEventSubscription?.();
 	clearLogFolderWarning('account');
 	const saved = readJournal();
