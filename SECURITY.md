@@ -57,3 +57,8 @@ what was merged there. A recipe is a shell script that runs on your server, and
 a plugin can be given permission to run commands there, so read what you
 install. A different registry address can be set in *Settings > Plugins >
 Registries* and in the Marketplace panel.
+
+The news popup reads `news.json` from the same registry at start (unless
+*Settings > About > News* is off): one GET of a public file, with no account,
+device or version sent. Its text is shown as plain text with links that open
+in the browser; nothing in it runs.

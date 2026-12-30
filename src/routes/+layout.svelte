@@ -14,6 +14,8 @@
 	import WelcomeScreen from '#lib/components/setup/WelcomeScreen.svelte';
 	import { setupWizard } from '#lib/state/setup-wizard.svelte.js';
 	import CommunityPrompt from '#lib/components/shared/CommunityPrompt.svelte';
+	import NewsDialog from '#lib/components/shared/NewsDialog.svelte';
+	import { startupNews } from '#lib/state/news.svelte.js';
 	import { SHOW_COMMUNITY } from '#lib/brand.js';
 	import LockScreen from '#lib/components/shared/LockScreen.svelte';
 	import CommandPalette from '#lib/components/shared/CommandPalette.svelte';
@@ -205,6 +207,17 @@
 		}
 	});
 
+	// Settings > About > News: once per launch, after the setup and the lock
+	// screen and a moment after the window has painted, the project's news
+	// that this device has not shown yet. Nothing new, or offline: nothing.
+	let newsQueued = false;
+	$effect(() => {
+		if (isFloat || isEditorWindow || newsQueued || !settingsLoaded) return;
+		if (!settings.setupComplete || vaultState.locked) return;
+		newsQueued = true;
+		setTimeout(() => void startupNews(), 3000);
+	});
+
 	// Settings → Security → "Unlock credential keys at start": once the vault
 	// is open, ask for the passphrases of the saved credentials' keys. Asked
 	// again after a lock, which forgets them, and at once when the setting is
@@ -316,6 +329,7 @@
 	     is setting the app up, and must never meet this on top of that. -->
 	{#if settings.setupComplete}
 		<CommandPalette />
+		<NewsDialog />
 		{#if SHOW_COMMUNITY}
 			<CommunityPrompt />
 		{/if}

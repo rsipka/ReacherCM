@@ -15,6 +15,7 @@ pub mod ipc;
 pub mod mcp;
 pub mod monitoring;
 pub mod net;
+pub mod news;
 #[cfg(desktop)]
 pub mod pty;
 #[cfg(desktop)]
@@ -1121,6 +1122,7 @@ pub fn run() {
             marketplace_load_url,
             marketplace_reset_url,
             theme_fetch_registry,
+            news::news_fetch,
             theme_install,
             theme_list_installed,
             theme_uninstall,
@@ -1855,6 +1857,7 @@ pub fn run() {
             marketplace_load_url,
             marketplace_reset_url,
             theme_fetch_registry,
+            news::news_fetch,
             theme_install,
             theme_list_installed,
             theme_uninstall,
