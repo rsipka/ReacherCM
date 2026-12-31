@@ -23,9 +23,19 @@
       "versions": [
         {
           "version": "26.12.1",
+          "buildVersion": "15",
+          "marketingVersion": "26.12.1-dev.15",
+          "date": "2026-12-31T10:05:27.199Z",
+          "localizedDescription": "Reacher CM Dev 26.12.1-dev.15, a pre-release built from the fork's main.\n\nNew since v26.12.1-dev.12:\n\n- News at start\n- Messages from your organization\n- Tauri 2.13\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
+          "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.12.1-dev.15/ReacherCM_26.12.1-dev.15_ios_arm64_unsigned.ipa",
+          "size": 39373822,
+          "minOSVersion": "15.0"
+        },
+        {
+          "version": "26.12.1",
           "buildVersion": "12",
           "marketingVersion": "26.12.1-dev.12",
-          "date": "2026-12-22T12:02:06.893Z",
+          "date": "2026-12-22T12:02:09.000Z",
           "localizedDescription": "Reacher CM Dev 26.12.1-dev.12, a pre-release built from the fork's main.\n\nNew since v26.12.1-dev.11:\n\n- Immurok device status on Windows and macOS\n- Immurok vault unlock on macOS and Windows\n- Immurok passwords on macOS and Windows\n- Immurok SSH one-time codes on macOS and Windows\n- Immurok SSH on macOS and Windows\n- Immurok device status on Linux\n- Immurok vault unlock on Linux\n- Immurok passwords on Linux\n- Immurok settings on Linux\n- Immurok TOTP for SSH on Linux\n- Custom SSH key paths\n- Immurok SSH keys on Linux\n- Linked SSH agent keys\n- Immurok discovery\n- SSH agent keys\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
           "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.12.1-dev.12/ReacherCM_26.12.1-dev.12_ios_arm64_unsigned.ipa",
           "size": 39175881,
@@ -110,23 +120,13 @@
           "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.12.1-dev.3/ReacherCM_26.12.1-dev.3_ios_arm64_unsigned.ipa",
           "size": 36733396,
           "minOSVersion": "15.0"
-        },
-        {
-          "version": "26.12.1",
-          "buildVersion": "2",
-          "marketingVersion": "26.12.1-dev.2",
-          "date": "2026-12-03T00:48:09.000Z",
-          "localizedDescription": "Reacher CM Dev 26.12.1-dev.2, a pre-release built from the fork's main.\n\nNew since v26.12.1-dev.1:\n\n- Many open tabs\n- Reconnect from the keyboard\n- Dialogs take the keyboard\n- Phone terminal touch\n- Saved folder sorting\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
-          "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.12.1-dev.2/ReacherCM_26.12.1-dev.2_ios_arm64_unsigned.ipa",
-          "size": 36184610,
-          "minOSVersion": "15.0"
         }
       ],
       "version": "26.12.1",
-      "versionDate": "2026-12-22T12:02:06.893Z",
-      "versionDescription": "Reacher CM Dev 26.12.1-dev.12, a pre-release built from the fork's main.\n\nNew since v26.12.1-dev.11:\n\n- Immurok device status on Windows and macOS\n- Immurok vault unlock on macOS and Windows\n- Immurok passwords on macOS and Windows\n- Immurok SSH one-time codes on macOS and Windows\n- Immurok SSH on macOS and Windows\n- Immurok device status on Linux\n- Immurok vault unlock on Linux\n- Immurok passwords on Linux\n- Immurok settings on Linux\n- Immurok TOTP for SSH on Linux\n- Custom SSH key paths\n- Immurok SSH keys on Linux\n- Linked SSH agent keys\n- Immurok discovery\n- SSH agent keys\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
-      "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.12.1-dev.12/ReacherCM_26.12.1-dev.12_ios_arm64_unsigned.ipa",
-      "size": 39175881,
+      "versionDate": "2026-12-31T10:05:27.199Z",
+      "versionDescription": "Reacher CM Dev 26.12.1-dev.15, a pre-release built from the fork's main.\n\nNew since v26.12.1-dev.12:\n\n- News at start\n- Messages from your organization\n- Tauri 2.13\n\niPhone and iPad: add https://raw.githubusercontent.com/rsipka/ReacherCM/update-feed/apps.json as a source in LiveContainer to get updates.\nFull list of changes: https://github.com/rsipka/ReacherCM/blob/main/CHANGELOG.md",
+      "downloadURL": "https://github.com/rsipka/ReacherCM/releases/download/v26.12.1-dev.15/ReacherCM_26.12.1-dev.15_ios_arm64_unsigned.ipa",
+      "size": 39373822,
       "appPermissions": {
         "entitlements": [],
         "privacy": {
