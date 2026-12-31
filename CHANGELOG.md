@@ -4,6 +4,8 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+- **Nightly builds** — The iOS build no longer stops on the nightly version number, which kept nightlies from being published for every platform.
+
 ### v26.12.1-dev.15 · 2026-12-31
 
 - **News at start** — When the project posts news, the app shows it once in a popup at the next start. Only a public file in the Registry repository is read, nothing is sent about you; with nothing new or offline, nothing appears. Turn it off, or show current news again, in Settings → About → News (syncable).
