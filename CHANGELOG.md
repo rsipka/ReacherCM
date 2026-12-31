@@ -4,6 +4,8 @@ Reacher CM is a personal fork of [Reach](https://github.com/alexandrosnt/Reach),
 
 ## Reacher CM (unreleased, based on Reach v0.9.2)
 
+### v26.12.1-dev.15 · 2026-12-31
+
 - **News at start** — When the project posts news, the app shows it once in a popup at the next start. Only a public file in the Registry repository is read, nothing is sent about you; with nothing new or offline, nothing appears. Turn it off, or show current news again, in Settings → About → News (syncable).
 - **Messages from your organization** — Owners and admins of an organization on the Sync server can post messages to its members in the portal. A message appears in the popup at start once per member, or at every start when it is marked so. Needs an updated Sync server.
 - **Tauri 2.13** — The app runs on Tauri 2.13.1 with the newer GTK and WebKitGTK libraries on Linux. This also clears the old GLib security alert.
