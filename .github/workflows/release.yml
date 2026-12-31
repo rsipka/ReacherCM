@@ -939,9 +939,11 @@ jobs:
           # it sorts after that version's dev builds. scripts/ios-source.mjs
           # derives the same number from the tag for apps.json.
           if [[ "$VERSION" == *-dev.* ]]; then BUILD_NUMBER=$(sed -E 's/.*-dev\.([0-9]+).*/\1/' <<< "$VERSION"); else BUILD_NUMBER=1000; fi
-          ./scripts/ios-init.sh
-          npx tauri ios build --ci --target aarch64 --no-sign \
-            --config "{\"version\":\"${VERSION%-dev.*}\",\"bundle\":{\"iOS\":{\"bundleVersion\":\"$BUILD_NUMBER\"}}}"
+          # init checks the version too, and refuses a nightly's
+          # (X.Y.Z-dev.N.nightly): Apple's may only hold numbers.
+          CONFIG="{\"version\":\"${VERSION%-dev.*}\",\"bundle\":{\"iOS\":{\"bundleVersion\":\"$BUILD_NUMBER\"}}}"
+          ./scripts/ios-init.sh --config "$CONFIG"
+          npx tauri ios build --ci --target aarch64 --no-sign --config "$CONFIG"
           ipa=$(find src-tauri/gen/apple/build -type f -name '*.ipa' -print)
           test -f "$ipa"
           unzip -tq "$ipa"
